@@ -175,7 +175,7 @@ through the `<meta-data>` entry above (`NotificationIcon(metaDataName: …)`), n
 resource name — without it the notification falls back to the launcher icon.
 
 The plugin's own manifest contributes `RECEIVE_BOOT_COMPLETED` for its optional boot
-receiver. A boot receiver is out of scope for v1 (`03-architecture.md` §5) and the
+receiver. A boot receiver is out of scope for v1 (`03-architecture-flutter.md` §5) and the
 service is configured with `autoRunOnBoot: false`, so the app manifest merges the
 permission out with `tools:node="remove"`.
 
@@ -184,14 +184,14 @@ Dart side, in `lib/platform/`:
 | File | Role |
 |------|------|
 | `background_reasons.dart` | `BackgroundReason`, reason set → service types, notification text and its 30 s update throttle. Pure, unit-tested. |
-| `background_runner.dart` | The `BackgroundRunner` interface (`03-architecture.md` §2). |
+| `background_runner.dart` | The `BackgroundRunner` interface (`03-architecture-flutter.md` §2). |
 | `android_foreground_runner.dart` | The plugin wrapper. |
 | `noop_background_runner.dart` | Every non-Android platform. |
 | `background_runner_factory.dart` | Picks the implementation; one of the `platform/` files allowed a `Platform.isAndroid` branch. |
 | `fake_background_runner.dart` | Recording fake for tests. |
 
 Options used (`ForegroundTaskOptions`): `eventAction: nothing()` — the task handler is
-empty on purpose, see `03-architecture.md` §5 item 2 — `allowWakeLock: true` (LO-24's
+empty on purpose, see `03-architecture-flutter.md` §5 item 2 — `allowWakeLock: true` (LO-24's
 partial wake lock), `allowWifiLock: false`, `autoRunOnBoot: false`,
 `autoRunOnMyPackageReplaced: false`, `allowAutoRestart: false`. The service must also die
 with the app task, but that is set **only** as `android:stopWithTask="true"` on the

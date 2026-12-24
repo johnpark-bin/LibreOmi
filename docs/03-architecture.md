@@ -1,0 +1,111 @@
+# 03 — 구조
+
+Rust 코어를 Android 앱, iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
+[`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에 있다. 전환이 끝날 때까지 동작 기준인 Flutter
+구현의 구조는 [`03-architecture-flutter.md`](03-architecture-flutter.md)에 있다. Dart 코드의 주석이
+가리키는 `docs/03-architecture.md`의 절 번호는 그 문서의 것이다.
+
+## 1. 디렉터리와 경계
+
+```
+crates/
+  core/        libreomi-core    업무 규칙 전부. UI·플랫폼 API 없음
+  ffi/         libreomi-ffi     UniFFI 바인딩 (liblibreomi.so, Kotlin·Swift 코드 생성)
+  server/      libreomi-server  자체 서버와 TUI (실행 파일 하나)
+apps/
+  android/     Kotlin, Jetpack Compose
+  ios/         Swift 셸 (RW-42)
+lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
+```
+
+| 코드 | 가져다 쓸 수 있는 것 | 쓸 수 없는 것 |
+|------|----------------------|----------------|
+| `core` | 표준 라이브러리, 순수 Rust·C 라이브러리 (SQLite, Opus, HTTP, WebSocket) | UniFFI, JNI, UI 프레임워크, 다른 크레이트 |
+| `ffi` | `core`, UniFFI | 업무 규칙. 타입 변환과 스레드 경계만 둔다 |
+| `server` | `core`, 비동기 런타임, TUI 라이브러리 | `ffi` |
+| `apps/android` | 생성된 Kotlin 바인딩, AndroidX, 추론 런타임 | SQLite, HTTP 직접 호출 (모델 내려받기는 예외) |
+
+데스크톱 클라이언트(GPUI)는 `core`에 바로 기댄다. `server`가 `ffi` 없이 `core`만으로 빌드되는 것이
+코어가 UI와 플랫폼에 기대지 않는다는 확인이다.
+
+### 코어 모듈
+
+| 모듈 | 맡은 일 |
+|------|---------|
+| `protocol`, `capture` | GATT 상수와 패킷 파서, BLE 캡처 형식 |
+| `audio`, `recording` | Opus 디코드, WAV, 미전사 녹음 파일 |
+| `model`, `store`, `backup`, `settings` | 데이터, SQLite, 내보내기 JSON v1, 설정과 사용량 |
+| `session` | 녹음 세션 상태 머신. 시계와 입출력이 없는 순수 코드 |
+| `insights` | 프롬프트, LLM 응답 해석, 긴 전사문 나누기, 결과 반영 |
+| `vault` | Markdown 렌더링, 경로, 쓰기 규칙 |
+| `sdcard` | SD 카드 전송 상태 머신 |
+| `backend` | 전사·LLM 계약과 클라우드·자체 서버 클라이언트 |
+| `platform` | 플랫폼이 구현하는 인터페이스 |
+| `engine` | 위를 묶는다. 스레드, 작업 큐, 이벤트 |
+
+## 2. 플랫폼 경계
+
+플랫폼은 화면, BLE와 마이크, 서비스, 알림, 권한, 비밀 저장, 폴더 쓰기, 온디바이스 추론을 맡는다.
+코어가 플랫폼에 부탁하는 길은 셋이다.
+
+- **인터페이스** (`platform` 모듈): `SecretStore`, `VaultFolder`, `OnDevice`. 코어의 작업 스레드에서
+  부르므로 블로킹으로 구현한다.
+- **이벤트**: 엔진이 리스너 하나로 상태 변화와 요청(햅틱, 알림, 리마인더 예약, 녹음 시작 요청)을
+  보낸다. 받는 쪽은 바로 돌아오고 화면 스레드로 넘긴다. 이벤트 안에서 엔진을 다시 부르지 않는다.
+- **전달**: 플랫폼이 BLE 알림과 마이크 PCM을 받은 순서대로 엔진에 넣는다. 연결과 구독은 플랫폼이
+  관리하고 코어는 바이트만 본다.
+
+경계의 함수는 모두 동기다. Kotlin은 `Dispatchers.IO`에서 부른다. 오류는 종류를 나눈 예외 하나로
+넘어가며, 사용자 문구는 플랫폼이 종류를 보고 정한다. 코어는 사용자에게 보일 문장을 만들지 않는다.
+
+## 3. 스레드
+
+비동기 런타임은 서버에만 있다. 코어는 스레드와 채널을 쓴다.
+
+| 스레드 | 하는 일 | 규칙 |
+|--------|---------|------|
+| 엔진 | 세션 명령, 버튼, 오디오, 전사 이벤트를 도착 순서대로 처리한다 | 세션 상태는 이 스레드만 바꾼다. 네트워크를 기다리지 않는다 |
+| 작업 | 전사, 요약, Markdown 쓰기를 대기열에서 하나씩 꺼내 한다 | 느린 전사가 요약을 막지 않도록 종류마다 스레드 하나 |
+| 전사 연결 | 실시간 WebSocket 하나를 읽고 쓴다 | 세션마다 하나. 끝나면 사라진다 |
+| 질문 | LLM 답변을 기다린다 | 끝나면 엔진에 결과를 보낸다 |
+
+SQLite 연결은 하나이고 잠금으로 나눠 쓴다. 잠금을 쥔 채 네트워크나 플랫폼을 부르지 않는다.
+
+## 4. 세션 상태
+
+```
+idle ─start→ starting ─준비됨→ listening ─싱글탭→ asking ─싱글탭→ answering ─답변→ listening
+                 └─실패·stop→ idle        listening·asking·answering ─stop→ stopping ─꼬리 조각→ idle
+```
+
+- `starting`에서 온 `stop`도 처리한다.
+- `stopping`은 전사기가 남은 조각을 낼 때까지(최대 10초) 기다린 뒤 대화를 마무리한다.
+- 조각은 올 때마다 `live_segments`에 남긴다. 앱이 죽으면 다음 실행이 남은 대화를 마무리한다.
+- 2분 동안 새 조각이 없거나 더블탭이면 대화를 저장하고 듣기를 이어 간다.
+- 원격 전사가 끊기면 그때부터의 오디오를 녹음 파일로 남긴다. 연결이 돌아오면 파일을 닫고, 나중에
+  전사한 조각을 같은 대화에 시각 순서로 합친 뒤 다시 요약한다.
+- 답변을 기다리는 동안의 오디오는 전사하지 않는다.
+
+## 5. 저장과 재시도
+
+[`specs/storage.md`](specs/storage.md)가 스키마와 대기열 규칙을 정한다. 대화는 전사만으로 먼저 저장되고
+요약과 Markdown은 뒤따른다. 키가 없거나 실패해도 대화는 남는다.
+
+## 6. 처리 구성과 서버
+
+[`specs/processing-backends.md`](specs/processing-backends.md)와
+[`specs/server-protocol.md`](specs/server-protocol.md)에 있다. 프롬프트와 결과 해석은 코어에 한 벌만
+있으므로 어느 구성이든 같은 규칙으로 요약한다.
+
+## 7. 로그
+
+코어와 서버는 `log` 크레이트로 `key=value` 한 줄을 남긴다. `ffi`가 플랫폼 로그로 넘긴다. 작업 ID, 종류,
+걸린 시간, 결과를 남기고 전사 내용, 제목, 키, 주소의 인증 정보, 기기 식별자는 남기지 않는다.
+
+## 8. 검증
+
+- 코어: 모듈 안의 단위 테스트, `crates/core/tests/`의 픽스처 재생과 Dart 기준값 비교, 대역 서버를 쓴
+  백엔드 테스트.
+- 바인딩: 호스트 JVM에서 Kotlin이 픽스처 세션 하나를 끝까지 처리한다.
+- 앱: 단위 테스트, 린트, 에뮬레이터에서 화면 조작.
+- 실기기: [`09-device-verification.md`](09-device-verification.md).

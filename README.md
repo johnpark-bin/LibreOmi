@@ -99,7 +99,8 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 |------|------|
 | [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md) | 업스트림 omibutfree 분석, 이식 가능/불가능한 부분 |
 | [`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md) | 포크 당시의 기술 선택 근거 (`docs/12`가 대체) |
-| [`docs/03-architecture.md`](docs/03-architecture.md) | 모듈 구조, 인터페이스, 데이터 흐름, 백그라운드 설계 |
+| [`docs/03-architecture.md`](docs/03-architecture.md) | Rust 코어, 바인딩, 앱, 서버의 구조와 경계 |
+| [`docs/03-architecture-flutter.md`](docs/03-architecture-flutter.md) | 기존 Flutter 구현의 구조. RW-41까지 동작 기준 |
 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) | 권한, 포그라운드 서비스, BLE MTU, 빌드 도구, 함정 |
 | [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md) | 이 앱이 쓰는 Omi BLE GATT 레퍼런스 |
 | [`docs/06-roadmap.md`](docs/06-roadmap.md) | Flutter 구현의 마일스톤(M0–M6)과 인수 조건 |
@@ -109,8 +110,14 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 화면 구성, 상태 표시, 확인 항목 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 네이티브 재작성 계획, 작업 목록과 상태 |
+| [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 조사, 선정, 측정 |
 | [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) | `build.sh` 동작 계약 |
+| [`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md) | 기존 구현 감사: 유지할 동작, 결함, 테스트 대응표 |
+| [`docs/specs/storage.md`](docs/specs/storage.md) | 저장소, 작업 대기열, 내보내기 JSON 계약 |
+| [`docs/specs/processing-backends.md`](docs/specs/processing-backends.md) | 전사·LLM 백엔드 계약 |
+| [`docs/specs/markdown-vault.md`](docs/specs/markdown-vault.md) | Markdown 저장 계약 |
+| [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 결정과 근거, 소유자가 직접 해야 하는 일 요약 |
 | [`AGENTS.md`](AGENTS.md) | 코딩 에이전트·기여자를 위한 작업 규칙 |
 

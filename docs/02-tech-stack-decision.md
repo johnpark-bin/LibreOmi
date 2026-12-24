@@ -55,7 +55,7 @@ device features we do not need).
 - **Android minSdk 26, targetSdk 35, compileSdk 36.** `compileSdk` follows Flutter 3.47.2's
   Gradle plugin; `targetSdk` follows Play policy. See `04-android-platform-notes.md`.
 - **Keep `provider`.** Switching state management is churn with no user value; split
-  `AppProvider` instead (`03-architecture.md`).
+  `AppProvider` instead (`03-architecture-flutter.md`).
 - **Keep `sqflite` and the v3 schema** for the first release; migrate to `drift` only
   if typed queries become a pain point.
 - **Pin plugin versions** in `pubspec.yaml` (no `^` on BLE, opus, sherpa) and upgrade
