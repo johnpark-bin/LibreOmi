@@ -7,6 +7,8 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.libreomi.app.device.BleController
@@ -61,6 +63,12 @@ class AppGraph(val context: Application) {
         vault.follow(data.settings, scope)
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }
+        scope.launch {
+            // 기기를 잊으면 꺼 둘 것이 없다. 언어가 바뀌면 다시 쓴다.
+            combine(session.paused, data.settings) { paused, it -> (paused && it.savedDeviceId.isNotEmpty()) to it.appLanguage }
+                .distinctUntilChanged()
+                .collect { (paused, _) -> if (paused) notifications.paused() else notifications.clearPaused() }
+        }
         scope.launch { foreground.collect { if (it) notifications.clearSeen() } }
         scope.launch { DeviceAlerts(data, notifications, foreground).follow(device.state) }
         scope.launch {

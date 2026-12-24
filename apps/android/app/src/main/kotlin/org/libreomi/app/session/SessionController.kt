@@ -11,9 +11,20 @@ interface SessionController {
     val snapshot: StateFlow<SessionSnapshot?>
     val problem: StateFlow<SessionProblem?>
 
-    /** 필요한 권한은 화면이 먼저 받는다. `OMI`는 연결돼 있어야 한다. */
+    /** 사용자가 녹음을 껐다. 다시 켤 때까지 재연결, 버튼, 재부팅으로 녹음하지 않는다. */
+    val paused: StateFlow<Boolean>
+
+    /** 사용자가 시작한다. 일시 중지가 풀린다. 필요한 권한은 화면이 먼저 받는다. `OMI`는 연결돼 있어야 한다. */
     fun start(source: Source)
+
+    /** 사용자가 끈다. 저장한 Omi가 있으면 일시 중지가 된다. */
     fun stop()
+
+    /** 위젯과 알림의 스위치. 켜면 저장한 Omi를 기다렸다가 녹음한다. 다 처리한 뒤에 돌아온다. */
+    suspend fun switch(on: Boolean)
+
+    /** 앱이 최근 목록에서 사라졌다. 일시 중지하지 않고 멈춘다. */
+    fun leave()
     fun saveNow()
     fun dismissProblem()
 
@@ -41,8 +52,11 @@ sealed interface SessionProblem {
 object NoSession : SessionController {
     override val snapshot = MutableStateFlow<SessionSnapshot?>(null)
     override val problem = MutableStateFlow<SessionProblem?>(null)
+    override val paused = MutableStateFlow(false)
     override fun start(source: Source) = Unit
     override fun stop() = Unit
+    override suspend fun switch(on: Boolean) = Unit
+    override fun leave() = Unit
     override fun saveNow() = Unit
     override fun dismissProblem() = Unit
     override suspend fun recordTest(source: Source, seconds: Int): ByteArray? = null

@@ -24,8 +24,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.libreomi.app.AppData
-import org.libreomi.app.device.BleController
 import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.device.DeviceState
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
 import uniffi.libreomi.Core
@@ -39,6 +39,18 @@ import uniffi.libreomi.Source
 import uniffi.libreomi.State
 import uniffi.libreomi.Topic
 
+/** 녹음이 기기에서 쓰는 것. */
+interface Wearable {
+    val state: StateFlow<DeviceState>
+
+    /** 저장한 기기를 기다린다. */
+    fun resume()
+
+    /** 오디오를 켜고 끈다. 연결이 없으면 false. */
+    suspend fun setStreaming(on: Boolean): Boolean
+    suspend fun vibrate(level: Haptic)
+}
+
 /**
  * 서비스, 입력, 코어의 세션을 함께 켜고 끈다. 사용자 조작, 연결 변화, 코어의 사건을 한 줄로 세워 차례로
  * 처리하므로 시작하는 중에 끊기거나 멈추는 중에 다시 붙어도 순서가 섞이지 않는다.
@@ -47,7 +59,7 @@ class Recorder(
     private val context: Context,
     private val core: Core,
     private val data: AppData,
-    private val device: BleController,
+    private val device: Wearable,
     private val notifications: Notifications,
     private val foreground: StateFlow<Boolean>,
     private val scope: CoroutineScope,
@@ -58,6 +70,10 @@ class Recorder(
 
     private val currentProblem = MutableStateFlow<SessionProblem?>(null)
     override val problem: StateFlow<SessionProblem?> = currentProblem.asStateFlow()
+
+    // 저장에 실패해도 이 프로세스에서는 꺼진 채로 있는다.
+    private val currentPaused = MutableStateFlow(data.settings.value.recordingPaused)
+    override val paused: StateFlow<Boolean> = currentPaused.asStateFlow()
 
     private val inbox = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val microphone = Microphone(scope, core::onMicPcm)
@@ -79,12 +95,29 @@ class Recorder(
         scope.launch { data.events.collect(::onEvent) }
         scope.launch { device.state.collect { state -> post { linkChanged(state.link) } } }
         scope.launch {
-            foreground.collect { visible -> if (visible) post { if (startWhenVisible) begin(Source.OMI) } }
+            foreground.collect { visible -> if (visible) post { if (startWhenVisible) beginUnlessPaused() } }
         }
     }
 
-    override fun start(source: Source) = post { begin(source) }
-    override fun stop() = post { end() }
+    override fun start(source: Source) = post {
+        setPaused(false)
+        begin(source)
+    }
+
+    override fun stop() = post { turnOff() }
+    override fun leave() = post { end() }
+
+    override suspend fun switch(on: Boolean) {
+        val done = CompletableDeferred<Unit>()
+        post {
+            try {
+                if (on) turnOn() else turnOff()
+            } finally {
+                done.complete(Unit)
+            }
+        }
+        done.await()
+    }
 
     override fun saveNow() {
         scope.launch {
@@ -104,7 +137,42 @@ class Recorder(
         inbox.trySend(task)
     }
 
+    // --- 일시 중지 ---
+
+    private suspend fun turnOff() {
+        // 저절로 켤 기기가 없으면 멈추는 것으로 끝난다.
+        if (data.settings.value.savedDeviceId.isNotEmpty()) setPaused(true)
+        end()
+    }
+
+    private suspend fun turnOn() {
+        setPaused(false)
+        if (running != null) return
+        if (device.state.value.link == DeviceLink.CONNECTED || data.settings.value.savedDeviceId.isEmpty()) return begin(Source.OMI)
+        // 앱이 뒤에 있으면 서비스가 있어야 기기를 기다릴 수 있다. 막히면 앱이 열릴 때 기다린다.
+        currentProblem.value = null
+        if (hold(Source.OMI)) waitForDevice()
+        device.resume()
+    }
+
+    private suspend fun setPaused(on: Boolean) {
+        if (currentPaused.value == on) return
+        currentPaused.value = on
+        try {
+            data.updateSettings { copy(recordingPaused = on) }
+        } catch (e: CoreException) {
+            Log.e(AndroidLog.TAG, "task=session.pause result=failed error=${e.javaClass.simpleName}")
+            currentProblem.value = SessionProblem.Storage
+        }
+        Log.i(AndroidLog.TAG, "task=session.pause result=ok paused=$on")
+    }
+
     // --- 시작과 정지 ---
+
+    /** 기기가 붙거나 버튼을 눌러 시작한다. 사용자가 꺼 두었으면 하지 않는다. */
+    private suspend fun beginUnlessPaused() {
+        if (!currentPaused.value) begin(Source.OMI)
+    }
 
     private suspend fun begin(source: Source) {
         if (running != null) return
@@ -116,17 +184,7 @@ class Recorder(
         if (source == Source.OMI && wearable.link != DeviceLink.CONNECTED) return fail(SessionProblem.NotConnected)
         if (source == Source.PHONE_MIC && !microphoneAllowed()) return fail(SessionProblem.MicrophonePermission)
 
-        // 소리를 받기 전에 서비스가 떠 있어야 한다. 유예 중인 서비스는 유형이 바뀐다.
-        grace?.cancel()
-        grace = null
-        if (!RecordingService.start(context, source)) {
-            RecordingService.stop(context)
-            currentProblem.value = SessionProblem.ServiceBlocked
-            // 서비스 없이 시작하면 Android가 곧 프로세스를 얼려 녹음하는 것처럼만 보인다.
-            startWhenVisible = source == Source.OMI
-            if (startWhenVisible && !foreground.value) notifications.tapToRecord()
-            return
-        }
+        if (!hold(source)) return
         try {
             data.io { start(source, wearable.info?.codec?.toUByte()) }
         } catch (e: CoreException) {
@@ -150,6 +208,30 @@ class Recorder(
             fail(if (source == Source.PHONE_MIC) SessionProblem.MicrophoneFailed else SessionProblem.NotConnected)
         }
         Log.i(AndroidLog.TAG, "task=session.start result=${if (receiving) "ok" else "failed"} source=$source")
+    }
+
+    /** 소리를 받기 전에 서비스가 떠 있어야 한다. 유예 중인 서비스는 유형이 바뀐다. */
+    private suspend fun hold(source: Source): Boolean {
+        grace?.cancel()
+        grace = null
+        if (RecordingService.start(context, source)) return true
+        RecordingService.stop(context)
+        currentProblem.value = SessionProblem.ServiceBlocked
+        // 서비스 없이 시작하면 Android가 곧 프로세스를 얼려 녹음하는 것처럼만 보인다.
+        startWhenVisible = source == Source.OMI
+        if (startWhenVisible && !foreground.value) notifications.tapToRecord()
+        return false
+    }
+
+    /** 떠 있는 서비스를 남겨 둔 채 기기를 기다린다. */
+    private fun waitForDevice() {
+        notifications.updateSession(
+            notifications.session(Source.OMI, waitingForDevice = true, since = System.currentTimeMillis()),
+        )
+        grace = scope.launch {
+            delay(GRACE_MS)
+            post { if (running == null && grace != null) stopService() }
+        }
     }
 
     /** [keepService]면 끊긴 기기를 기다리며 서비스를 남긴다. */
@@ -196,21 +278,11 @@ class Recorder(
         link = next
         when {
             next == last -> Unit
-            next == DeviceLink.CONNECTED -> begin(Source.OMI)
+            next == DeviceLink.CONNECTED -> beginUnlessPaused()
             last == DeviceLink.CONNECTED && running == Source.OMI -> {
                 val returning = next == DeviceLink.RECONNECTING
-                if (returning) {
-                    notifications.updateSession(
-                        notifications.session(Source.OMI, waitingForDevice = true, since = System.currentTimeMillis()),
-                    )
-                }
+                if (returning) waitForDevice()
                 end(keepService = returning)
-                if (returning) {
-                    grace = scope.launch {
-                        delay(GRACE_MS)
-                        post { if (running == null && grace != null) stopService() }
-                    }
-                }
             }
             // 기다리던 기기를 사용자가 끊었다.
             next == DeviceLink.DISCONNECTED && running == null -> stopService()
@@ -223,7 +295,7 @@ class Recorder(
         when (event) {
             is Event.Haptic -> scope.launch { vibrate(event.level) }
             is Event.Notice -> notifications.notice(event.notice)
-            is Event.StartRequested -> post { begin(Source.OMI) }
+            is Event.StartRequested -> post { if (currentPaused.value) notifications.pausedTap() else begin(Source.OMI) }
             is Event.StartFailed -> post { startFailed(event.failure) }
             is Event.TranscriberFailed -> currentProblem.value = SessionProblem.Transcriber(event.failure)
             is Event.StorageFailed -> {

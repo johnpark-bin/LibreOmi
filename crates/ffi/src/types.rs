@@ -235,6 +235,7 @@ pub struct Settings {
     pub vault_folder: String,
     pub saved_device_id: String,
     pub saved_device_name: String,
+    pub recording_paused: bool,
     pub app_language: String,
     pub notify_battery: bool,
     pub notify_task_reminders: bool,

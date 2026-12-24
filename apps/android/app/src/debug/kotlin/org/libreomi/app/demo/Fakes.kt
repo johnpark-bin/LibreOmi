@@ -144,6 +144,7 @@ object DemoDevice : DeviceController {
 object DemoSession : SessionController {
     override val snapshot = MutableStateFlow<SessionSnapshot?>(null)
     override val problem = MutableStateFlow<SessionProblem?>(null)
+    override val paused = MutableStateFlow(false)
     private var work: Job? = null
 
     private val lines = listOf(
@@ -157,6 +158,7 @@ object DemoSession : SessionController {
 
     override fun start(source: Source) {
         problem.value = null
+        paused.value = false
         if (Demo.fail) {
             problem.value = SessionProblem.Start(Failure(FailureKind.NOT_CONFIGURED, "key"))
             return
@@ -180,7 +182,15 @@ object DemoSession : SessionController {
         }
     }
 
+    override suspend fun switch(on: Boolean) {
+        paused.value = !on
+        if (on && DemoDevice.state.value.link == DeviceLink.CONNECTED) start(Source.OMI)
+    }
+
+    override fun leave() = stop()
+
     override fun stop() {
+        paused.value = DemoDevice.state.value.id.isNotEmpty()
         work?.cancel()
         snapshot.update { it?.copy(state = State.STOPPING) }
         Demo.scope.launch {

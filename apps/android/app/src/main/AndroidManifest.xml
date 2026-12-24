@@ -64,6 +64,10 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <receiver
+            android:name=".session.RecordingSwitch"
+            android:exported="false" />
+
+        <receiver
             android:name=".platform.ReminderReceiver"
             android:exported="false">
             <intent-filter>

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import org.libreomi.app.AppData
 import org.libreomi.app.R
 import org.libreomi.app.device.BatteryAlert
+import org.libreomi.app.session.RecordingSwitch
 import uniffi.libreomi.Notice
 import uniffi.libreomi.Source
 import uniffi.libreomi.Task
@@ -56,6 +57,22 @@ class Notifications(private val context: Context, private val data: AppData) {
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .build()
+
+    /** 사용자가 녹음을 꺼 둔 동안 떠 있는 알림. */
+    fun paused() = manager.notify(
+        PAUSED_ID,
+        builder(SESSION, text(R.string.notify_paused), text(R.string.paused_hint))
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .addAction(0, text(R.string.paused_turn_on), RecordingSwitch.intent(context, on = true))
+            .build(),
+    )
+
+    fun clearPaused() = manager.cancel(PAUSED_ID)
+
+    /** 꺼 둔 동안 기기의 버튼을 눌렀다. */
+    fun pausedTap() = post("notice", builder(DEVICE, text(R.string.notify_paused_tap)).setTimeoutAfter(NOTICE_MS))
 
     /** SD 녹음을 옮기는 동안 떠 있는 알림. */
     fun sync(progress: Float): Notification = builder(SESSION, text(R.string.notify_sync))
@@ -155,6 +172,7 @@ class Notifications(private val context: Context, private val data: AppData) {
     companion object {
         const val SESSION_ID = 1
         const val SYNC_ID = 2
+        private const val PAUSED_ID = 3
 
         private const val SESSION = "session"
         private const val ANSWERS = "ai_responses"
