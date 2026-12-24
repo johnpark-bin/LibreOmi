@@ -17,6 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -27,6 +28,7 @@ use crate::{
     backup::{self, BackupError, ImportMode, ImportReport},
     device::DeviceStatus,
     model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
+    path_rule::{self, PathRuleError, PathRuleKind},
     platform::{OnDevice, SecretStore, VaultFolder},
     protocol::{Codec, parse_audio, parse_button, parse_storage_list},
     ring::{self, Ring},
@@ -351,13 +353,18 @@ impl Engine {
             for recording in &recordings {
                 s.delete_recording(&recording.id)?;
             }
+            let conversation = s.conversation(id)?;
             s.delete_conversation(id)?;
+            if let Some(c) = conversation {
+                vault::refresh_day(s, c.created_at, &TimeZone::system(), now_ms())?;
+            }
             Ok(recordings)
         })?;
         for recording in recordings {
             remove_file(&self.shared.recordings.join(&recording.path));
         }
-        self.shared.changed(&[Topic::Conversations, Topic::Jobs]);
+        self.shared.changed(&[Topic::Conversations]);
+        self.jobs_changed();
         Ok(())
     }
 
@@ -432,8 +439,16 @@ impl Engine {
     }
 
     /// 저장하고, 멈춘 작업을 새 설정으로 다시 하게 한다.
-    /// Markdown 폴더가 바뀌었으면 새 폴더에 전부 쓴다.
-    pub fn save_settings(&self, settings: &Settings) -> store::Result<()> {
+    /// Markdown 폴더가 바뀌었으면 새 폴더에 전부 쓰고, 경로 규칙이 바뀌었으면 옮긴다. 잘못된 규칙이면
+    /// 아무것도 저장하지 않는다.
+    pub fn save_settings(&self, settings: &Settings) -> Result<(), EngineError> {
+        for (kind, rule) in [
+            (PathRuleKind::Conversation, &settings.note_path_rule),
+            (PathRuleKind::Daily, &settings.daily_path_rule),
+        ] {
+            preview_path_rule(kind, rule, "")
+                .map_err(|e| BackendError::Permanent(e.to_string()))?;
+        }
         let mut store = self.shared.store();
         let old = Settings::load(&store)?;
         store.transaction(|s| {
@@ -449,6 +464,15 @@ impl Engine {
             };
             if processing(&old) != processing(settings) {
                 s.release_jobs(now_ms())?;
+            }
+            // 폴더가 바뀌었으면 아래에서 모두 다시 등록한다.
+            let daily = settings.daily_notes
+                && (!old.daily_notes || old.daily_path_rule != settings.daily_path_rule);
+            if !settings.vault_folder.is_empty()
+                && old.vault_folder == settings.vault_folder
+                && (daily || old.note_path_rule != settings.note_path_rule)
+            {
+                vault::queue_all(s, now_ms())?;
             }
             Ok(())
         })?;
@@ -553,6 +577,16 @@ impl Drop for Engine {
     }
 }
 
+/// 틀을 검사하고 지금 시작한 대화가 놓일 경로를 돌려준다. `title`은 예시에 쓸 제목이다.
+pub fn preview_path_rule(
+    kind: PathRuleKind,
+    rule: &str,
+    title: &str,
+) -> Result<String, PathRuleError> {
+    let at = jiff::ZonedDateTime::now().datetime();
+    Ok(path_rule::expand(kind, rule, at, title, Some(Source::Omi))? + ".md")
+}
+
 fn snapshot(session: &Session, partial: &str, packet_gaps: u64) -> Snapshot {
     Snapshot {
         state: session.state(),
@@ -603,6 +637,12 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
             store.put_job(TRANSCRIBE, &recording.id, "", now_ms())?;
         }
     }
+    // 노트를 쓰다가 앱이 죽었고 그 작업은 대화와 함께 지워졌을 수 있다. 잘린 파일을 되돌린다.
+    for target in store.unfinished_vault_writes()? {
+        if !jobs.iter().any(|j| j.kind == NOTE && j.target == target) {
+            store.put_job(NOTE, &target, "", now_ms())?;
+        }
+    }
     // 기록이 없는 파일은 받다 만 SD 전송이다. 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고,
     // 나머지는 원본이 기기에 있으니 지운다.
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
@@ -641,7 +681,9 @@ fn merge_conversation(
         return Ok(());
     }
     let now = now_ms();
-    let mut conversation = store.conversation(id)?.unwrap_or_else(|| Conversation {
+    let old = store.conversation(id)?;
+    let old_start = old.as_ref().map(|c| c.created_at);
+    let mut conversation = old.unwrap_or_else(|| Conversation {
         id: id.into(),
         created_at: i64::MAX,
         title: String::new(),
@@ -650,6 +692,7 @@ fn merge_conversation(
         source: Some(source),
         stt_backend: Some(stt),
         llm_backend: None,
+        topics: Vec::new(),
     });
     conversation.segments.extend(segments);
     conversation.segments.sort_by_key(|s| s.start_at);
@@ -666,6 +709,10 @@ fn merge_conversation(
     store.put_job(SUMMARIZE, id, "", now)?;
     if !Settings::load(store)?.vault_folder.is_empty() {
         store.put_job(NOTE, id, "", now)?;
+    }
+    // 늦게 온 녹음이 시작을 전날로 당겼으면 있던 날에서 빠진다. 새 날은 노트를 쓴 뒤에 등록된다.
+    if let Some(start) = old_start.filter(|start| *start != conversation.created_at) {
+        vault::refresh_day(store, start, &TimeZone::system(), now)?;
     }
     Ok(())
 }

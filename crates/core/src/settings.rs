@@ -76,6 +76,11 @@ pub struct Settings {
     pub on_device_llm_model: String,
     /// 고른 폴더를 플랫폼이 알아보는 값. 비어 있으면 Markdown을 쓰지 않는다.
     pub vault_folder: String,
+    /// 노트의 경로 틀. 비어 있으면 [`crate::path_rule::PathRuleKind::default_rule`]이다.
+    pub note_path_rule: String,
+    pub daily_path_rule: String,
+    /// 하루의 대화를 묶는 날짜 노트를 쓴다.
+    pub daily_notes: bool,
     pub saved_device_id: String,
     pub saved_device_name: String,
     /// 사용자가 녹음을 껐다. 다시 켤 때까지 기기가 붙어도 녹음하지 않는다.
@@ -111,6 +116,9 @@ impl Default for Settings {
             on_device_stt_model: String::new(),
             on_device_llm_model: String::new(),
             vault_folder: String::new(),
+            note_path_rule: String::new(),
+            daily_path_rule: String::new(),
+            daily_notes: true,
             saved_device_id: String::new(),
             saved_device_name: String::new(),
             recording_paused: false,
@@ -234,6 +242,7 @@ mod tests {
         let old = Settings::load(&store).unwrap();
         assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
         assert!(!old.recording_paused);
+        assert!(old.daily_notes && old.note_path_rule.is_empty());
     }
 
     #[test]

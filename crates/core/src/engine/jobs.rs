@@ -27,6 +27,8 @@ use crate::{
 const FIRST_RETRY_MS: i64 = 60_000;
 const MAX_RETRY_MS: i64 = 30 * 60_000;
 const MAX_ATTEMPTS: u32 = 10;
+/// 요약할 때 보여 줄 주제의 수. 글자 수는 `insights`가 다시 줄인다.
+const KNOWN_TOPICS: u32 = 50;
 /// 앱이 이 문장을 보고 안내를 고른다.
 const NO_SPEECH: &str = "no speech was recognized";
 /// 기다릴 작업이 없을 때도 이만큼마다 다시 본다. 폰이 잠들면 타이머가 늦을 수 있다.
@@ -232,11 +234,12 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
 }
 
 fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
-    let (conversation, settings) = {
+    let (conversation, settings, topics) = {
         let store = shared.store();
         (
             store.conversation(&job.target).map_err(|e| storage(&e))?,
             Settings::load(&store).map_err(|e| storage(&e))?,
+            store.used_topics(KNOWN_TOPICS).map_err(|e| storage(&e))?,
         )
     };
     let Some(conversation) = conversation else {
@@ -246,6 +249,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let (usage, result) = insights::summarize(
         llm.as_ref(),
         &conversation.segments,
+        &topics,
         conversation.created_at,
         &TimeZone::system(),
         &shared.shutdown,
@@ -280,6 +284,7 @@ fn apply(
         return Ok(());
     }
     store.update_insights(id, &insights.title, &insights.summary, llm)?;
+    store.set_topics(id, &insights.topics)?;
     let now = now_ms();
     for content in &insights.memories {
         if !store.has_similar_memory(content)? {
@@ -313,47 +318,48 @@ fn apply(
 }
 
 fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
-    let (folder, korean) = {
+    let (settings, conversation) = {
         let store = shared.store();
-        let conversation = store.conversation(&job.target).map_err(|e| storage(&e))?;
         (
-            Settings::load(&store)
-                .map_err(|e| storage(&e))?
-                .vault_folder,
-            conversation.is_some_and(|c| c.segments.iter().any(|s| has_hangul(&s.text))),
+            Settings::load(&store).map_err(|e| storage(&e))?,
+            store.conversation(&job.target).map_err(|e| storage(&e))?,
         )
     };
-    if folder.is_empty() {
+    if settings.vault_folder.is_empty() {
         return Ok(Outcome::Finish);
     }
-    // 앱 언어가 아니라 대화의 언어를 따른다. 언어 설정을 바꿔도 노트가 모두 바뀌지 않는다.
-    let language = if korean {
-        NoteLanguage::Korean
+    let (folder, tz) = (shared.platform.vault.as_ref(), TimeZone::system());
+    let outcome = if let Some(date) = vault::day_of(&job.target) {
+        vault::write_day(&shared.store, folder, date, &tz)
     } else {
-        NoteLanguage::English
+        let language = conversation
+            .as_ref()
+            .map_or(NoteLanguage::English, vault::language_of);
+        vault::write_note(&shared.store, folder, &job.target, &tz, language)
     };
-    let outcome = vault::write_note(
-        &shared.store,
-        shared.platform.vault.as_ref(),
-        &job.target,
-        &TimeZone::system(),
-        language,
-    );
+    if let (Some(c), Ok(_)) = (conversation, &outcome) {
+        // 링크할 경로가 정해졌다. 먼저 등록된 노트들이 끝난 뒤에 한 번만 쓰인다.
+        vault::queue_day(&shared.store(), c.created_at, &tz, now_ms()).map_err(|e| storage(&e))?;
+    }
+    // 앱이 이 문장들로 안내를 고른다(`Texts.kt`).
     match outcome {
         Ok(NoteOutcome::ExternallyModified) => Err(BackendError::Permanent(
             "note was edited outside the app".into(),
+        )),
+        Ok(NoteOutcome::NoMarkers) => Err(BackendError::Permanent(
+            "daily note has no usable markers".into(),
+        )),
+        Ok(NoteOutcome::NotMoved) => Err(BackendError::Permanent(
+            "daily note was updated but not moved to the new path".into(),
         )),
         Ok(_) => Ok(Outcome::Finish),
         Err(VaultError::Platform(PlatformError::AccessLost(_))) => {
             Err(BackendError::NotConfigured("vault folder"))
         }
         Err(VaultError::Platform(PlatformError::Failed(e))) => Err(BackendError::Retryable(e)),
+        Err(VaultError::PathRule(_)) => Err(BackendError::NotConfigured("note path rule")),
         Err(VaultError::Store(e)) => Err(storage(&e)),
     }
-}
-
-fn has_hangul(text: &str) -> bool {
-    text.chars().any(|c| ('가'..='힣').contains(&c))
 }
 
 /// 질문에 답하고 채팅에 남긴다. 질문은 부르기 전에 저장돼 있다.

@@ -89,6 +89,18 @@ CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     "
 ALTER TABLE conversations ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
 ",
+    // `topics`는 JSON 문자열 배열이고 없으면 NULL이다. `vault_writes`는 노트마다 마지막으로 시작한
+    // 쓰기다. 쓰고 나서 `vault_notes`에 남기기 전에 멈춘 것을 여기서 알아본다. `body`는 쓰는 동안만 있다.
+    "
+ALTER TABLE conversations ADD COLUMN topics TEXT;
+CREATE TABLE vault_writes (
+    target TEXT PRIMARY KEY NOT NULL,
+    path TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    base TEXT NOT NULL,
+    body BLOB
+);
+",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +138,16 @@ pub struct VaultNote {
     pub hash: String,
     /// 사용자가 지웠어도 다음에 쓸 때 다시 만든다.
     pub recreate: bool,
+}
+
+/// 노트마다 마지막으로 시작한 쓰기. `base`는 그때의 규칙과 제목이 정한 경로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultWrite {
+    pub path: String,
+    pub hash: String,
+    pub base: String,
+    /// 파일에 쓰려던 전체. 다 쓰고 기록하면 지운다. 남아 있으면 쓰다가 멈췄다.
+    pub body: Option<Vec<u8>>,
 }
 
 /// 아직 전사하지 않은 오디오 파일. 전사가 끝나면 `conversation_id`의 대화에 합친다.
@@ -187,11 +209,11 @@ impl Store {
         self.conn
             .prepare_cached(
                 "INSERT INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     duration_ms, source, stt_backend, llm_backend, topics)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (id) DO UPDATE SET created_at = ?2, title = ?3, summary = ?4,
                      transcript = ?5, duration_ms = ?6, source = ?7, stt_backend = ?8,
-                     llm_backend = ?9",
+                     llm_backend = ?9, topics = ?10",
             )?
             .execute(params![
                 c.id,
@@ -203,6 +225,7 @@ impl Store {
                 c.source.map(Source::as_str),
                 c.stt_backend.map(Backend::as_str),
                 c.llm_backend.map(Backend::as_str),
+                topics_json(&c.topics)?,
             ])?;
         Ok(())
     }
@@ -240,12 +263,14 @@ impl Store {
             .conn
             .prepare_cached(
                 "SELECT id, created_at, title, summary, transcript, source, stt_backend,
-                     llm_backend FROM conversations WHERE id = ?1",
+                     llm_backend, topics FROM conversations WHERE id = ?1",
             )?
             .query_row([id], |r| {
                 let transcript: String = r.get(4)?;
+                let topics: Option<String> = r.get(8)?;
                 Ok((
                     transcript,
+                    topics,
                     Conversation {
                         id: r.get(0)?,
                         created_at: r.get(1)?,
@@ -255,15 +280,19 @@ impl Store {
                         source: text_enum(r, 5, Source::parse)?,
                         stt_backend: text_enum(r, 6, Backend::parse)?,
                         llm_backend: text_enum(r, 7, Backend::parse)?,
+                        topics: Vec::new(),
                     },
                 ))
             })
             .optional()?;
-        let Some((transcript, mut conversation)) = found else {
+        let Some((transcript, topics, mut conversation)) = found else {
             return Ok(None);
         };
         if !transcript.is_empty() {
             conversation.segments = serde_json::from_str(&transcript)?;
+        }
+        if let Some(topics) = topics {
+            conversation.topics = serde_json::from_str(&topics)?;
         }
         Ok(Some(conversation))
     }
@@ -283,6 +312,27 @@ impl Store {
             params![id, title, summary, llm_backend.as_str()],
         )?;
         Ok(())
+    }
+
+    /// 빈 결과로 있던 주제를 지우지 않는다.
+    pub fn set_topics(&self, id: &str, topics: &[String]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET topics = ifnull(?2, topics) WHERE id = ?1",
+            params![id, topics_json(topics)?],
+        )?;
+        Ok(())
+    }
+
+    /// 최근 대화 200건이 쓴 주제를 자주 쓴 것부터.
+    pub fn used_topics(&self, limit: u32) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT value FROM (SELECT topics, created_at FROM conversations
+                 WHERE topics IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 200),
+                 json_each(topics)
+             GROUP BY value ORDER BY COUNT(*) DESC, MAX(created_at) DESC, value LIMIT ?1",
+            [limit],
+            |r| r.get(0),
+        )
     }
 
     /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
@@ -309,6 +359,16 @@ impl Store {
         self.rows(
             "SELECT id FROM conversations ORDER BY created_at, id",
             [],
+            |r| r.get(0),
+        )
+    }
+
+    /// `from` 이상 `until` 미만에 시작한 대화를 시간순으로.
+    pub fn conversation_ids_between(&self, from: i64, until: i64) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT id FROM conversations WHERE created_at >= ?1 AND created_at < ?2
+             ORDER BY created_at, id",
+            [from, until],
             |r| r.get(0),
         )
     }
@@ -748,8 +808,64 @@ impl Store {
 
     /// 폴더를 바꾸면 이전 폴더의 기록은 의미가 없다.
     pub fn clear_vault_notes(&self) -> Result<()> {
-        self.conn.execute("DELETE FROM vault_notes", [])?;
+        self.conn
+            .execute_batch("DELETE FROM vault_notes; DELETE FROM vault_writes;")?;
         Ok(())
+    }
+
+    pub fn vault_write(&self, target: &str) -> Result<Option<VaultWrite>> {
+        Ok(self
+            .rows(
+                "SELECT path, hash, base, body FROM vault_writes WHERE target = ?1",
+                [target],
+                |r| {
+                    Ok(VaultWrite {
+                        path: r.get(0)?,
+                        hash: r.get(1)?,
+                        base: r.get(2)?,
+                        body: r.get(3)?,
+                    })
+                },
+            )?
+            .pop())
+    }
+
+    pub fn save_vault_write(&self, target: &str, w: &VaultWrite) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO vault_writes (target, path, hash, base, body)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![target, w.path, w.hash, w.base, w.body],
+        )?;
+        Ok(())
+    }
+
+    /// 파일을 다 썼다.
+    pub fn finish_vault_write(&self, note: &VaultNote) -> Result<()> {
+        self.save_vault_note(note)?;
+        self.conn.execute(
+            "UPDATE vault_writes SET body = NULL WHERE target = ?1",
+            [&note.conversation_id],
+        )?;
+        Ok(())
+    }
+
+    /// 쓰다가 멈춘 노트들.
+    pub fn unfinished_vault_writes(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT target FROM vault_writes WHERE body IS NOT NULL ORDER BY target",
+            [],
+            |r| r.get(0),
+        )
+    }
+
+    /// 날짜 노트의 기록은 대화 ID 자리에 `day:YYYY-MM-DD`를 쓴다.
+    pub fn vault_day_ids(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT conversation_id FROM vault_notes WHERE conversation_id LIKE 'day:%'
+             ORDER BY conversation_id",
+            [],
+            |r| r.get(0),
+        )
     }
 
     pub fn recreate_vault_notes(&self) -> Result<()> {
@@ -786,6 +902,13 @@ impl Store {
         let rows = statement.query_map(params, read)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+pub(crate) fn topics_json(topics: &[String]) -> Result<Option<String>> {
+    if topics.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_string(topics)?))
 }
 
 /// 모르는 값은 버리지 않고 `None`으로 읽는다. 화면에 "알 수 없음"으로 보이면 충분하다.
@@ -870,6 +993,7 @@ mod tests {
             source: Some(Source::Omi),
             stt_backend: Some(Backend::Cloud),
             llm_backend: None,
+            topics: vec![],
         }
     }
 
@@ -921,6 +1045,51 @@ mod tests {
             .unwrap();
         drop(again);
         assert!(matches!(Store::open(&path), Err(StoreError::TooNew(_))));
+    }
+
+    /// 스키마 2의 파일을 연다. 있던 대화와 노트 기록은 그대로다.
+    #[test]
+    fn a_version_two_file_is_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let old = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..2] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO conversations (id, created_at, title, summary, transcript, duration_ms)
+                 VALUES ('c1', 1, '제목', '요약', '[]', 0);
+             INSERT INTO vault_notes (conversation_id, path, hash) VALUES ('c1', 'a.md', '1');
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        drop(old);
+        let s = Store::open(&path).unwrap();
+        let c = s.conversation("c1").unwrap().unwrap();
+        assert_eq!((c.title.as_str(), c.topics.len()), ("제목", 0));
+        assert_eq!(s.vault_note("c1").unwrap().unwrap().path, "a.md");
+        s.set_topics("c1", &["여행".into()]).unwrap();
+        assert_eq!(s.conversation("c1").unwrap().unwrap().topics, ["여행"]);
+    }
+
+    #[test]
+    fn topics_survive_empty_results_and_are_listed_by_use() {
+        let s = store();
+        for (id, at, topics) in [
+            ("c1", 1, vec!["여행", "일정"]),
+            ("c2", 2, vec!["책"]),
+            ("c3", 3, vec!["일정"]),
+            ("c4", 4, vec![]),
+        ] {
+            s.save_conversation(&Conversation {
+                topics: topics.into_iter().map(Into::into).collect(),
+                ..conversation(id, at)
+            })
+            .unwrap();
+        }
+        s.set_topics("c1", &[]).unwrap();
+        assert_eq!(s.used_topics(10).unwrap(), ["일정", "책", "여행"]);
+        assert_eq!(s.used_topics(1).unwrap(), ["일정"]);
     }
 
     #[test]

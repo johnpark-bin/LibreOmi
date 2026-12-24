@@ -5,8 +5,8 @@ use rusqlite::{params, types::Value as Sql};
 use serde_json::{Map, Value};
 
 use crate::{
-    model::{Segment, duration_ms, notification_id_for},
-    store::{Store, StoreError},
+    model::{Segment, clean_topics, duration_ms, notification_id_for},
+    store::{Store, StoreError, topics_json},
 };
 
 pub const FORMAT_VERSION: i64 = 1;
@@ -61,7 +61,8 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
     for (table, columns, order) in [
         (
             "conversations",
-            "id, created_at, title, summary, transcript, source, stt_backend, llm_backend",
+            "id, created_at, title, summary, transcript, source, stt_backend, llm_backend,
+             topics",
             "created_at, id",
         ),
         (
@@ -89,9 +90,14 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
             for (i, name) in names.iter().enumerate() {
                 let value = match r.get::<_, Sql>(i)? {
                     Sql::Integer(n) => n.into(),
+                    Sql::Text(t) if name == "topics" => {
+                        serde_json::from_str(&t).unwrap_or_default()
+                    }
                     Sql::Text(t) => Value::String(t),
                     // v1에 없던 열은 값이 있을 때만 쓴다.
-                    _ if matches!(&**name, "source" | "stt_backend" | "llm_backend") => continue,
+                    _ if matches!(&**name, "source" | "stt_backend" | "llm_backend" | "topics") => {
+                        continue;
+                    }
                     _ => Value::Null,
                 };
                 row.insert(name.clone(), value);
@@ -256,10 +262,12 @@ fn write_row(
                 serde_json::from_str(&transcript)
                     .map_err(|e| RowError::Invalid(format!("unreadable transcript: {e}")))?
             };
+            let topics = row.get("topics").and_then(Value::as_array);
+            let topics = clean_topics(topics.into_iter().flatten().filter_map(Value::as_str));
             store.conn.execute(
                 "INSERT OR REPLACE INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     duration_ms, source, stt_backend, llm_backend, topics)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     id,
                     created_at,
@@ -270,6 +278,7 @@ fn write_row(
                     text("source"),
                     text("stt_backend"),
                     text("llm_backend"),
+                    topics_json(&topics).map_err(RowError::Store)?,
                 ],
             )?;
         }
@@ -391,6 +400,26 @@ mod tests {
         assert_eq!(out["conversations"][0]["source"], "omi");
         assert_eq!(out["conversations"][0]["stt_backend"], "server");
         assert!(out["conversations"][1].get("source").is_none());
+    }
+
+    #[test]
+    fn topics_are_optional_and_bad_ones_do_not_drop_the_row() {
+        let mut s = store();
+        let text = document(json!({"conversations": [
+            {"id": "a", "created_at": 1, "topics": ["여행", 3, " "]},
+            {"id": "b", "created_at": 2, "topics": "여행"},
+            {"id": "c", "created_at": 3},
+        ]}));
+        let report = import(&mut s, &text, ImportMode::Merge).unwrap();
+        assert_eq!((report.inserted, report.skipped), (3, 0));
+        let out = tables(&export(&s, 0).unwrap());
+        assert_eq!(out["conversations"][0]["topics"], json!(["여행"]));
+        for row in [1, 2] {
+            assert!(out["conversations"][row].get("topics").is_none());
+        }
+        let mut again = store();
+        import(&mut again, &export(&s, 0).unwrap(), ImportMode::Merge).unwrap();
+        assert_eq!(again.conversation("a").unwrap().unwrap().topics, ["여행"]);
     }
 
     #[test]

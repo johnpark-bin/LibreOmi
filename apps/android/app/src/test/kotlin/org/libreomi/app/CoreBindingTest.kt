@@ -16,12 +16,15 @@ import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.Event
 import uniffi.libreomi.EventListener
+import uniffi.libreomi.FailureKind
 import uniffi.libreomi.InferenceFailure
 import uniffi.libreomi.LocalLlmReply
 import uniffi.libreomi.LocalLlmRequest
 import uniffi.libreomi.LogLevel
 import uniffi.libreomi.LogSink
 import uniffi.libreomi.OnDevice
+import uniffi.libreomi.PathRuleException
+import uniffi.libreomi.PathRuleKind
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.SecretStore
 import uniffi.libreomi.Source
@@ -29,6 +32,8 @@ import uniffi.libreomi.State
 import uniffi.libreomi.SttSinkHandle
 import uniffi.libreomi.SttStream
 import uniffi.libreomi.VaultFolder
+import uniffi.libreomi.defaultPathRule
+import uniffi.libreomi.previewPathRule
 
 /** 코어를 JVM에서 불러 픽스처 세션 하나를 끝까지 처리한다. */
 class CoreBindingTest {
@@ -113,7 +118,7 @@ class CoreBindingTest {
 
     @Test
     fun `픽스처 세션이 요약된 대화와 노트가 된다`() {
-        core.saveSettings(core.settings().copy(vaultFolder = "test", llm = Backend.ON_DEVICE))
+        core.saveSettings(core.settings().copy(vaultFolder = "test", llm = Backend.ON_DEVICE, dailyNotes = false))
         core.start(Source.OMI, 20u)
         waitFor("listening") { core.session().state == State.LISTENING }
         val fixture = File(System.getProperty("libreomi.fixtures")!!, "opus_tone.jsonl")
@@ -130,6 +135,25 @@ class CoreBindingTest {
         assertEquals("조각", core.conversation(id)!!.segments.first().text)
         assertTrue(notes.keys.single().endsWith("픽스처.md"))
         assertEquals(0uL, core.session().packetGaps)
+
+        // 날짜 노트를 켜면 있던 대화로 만든다.
+        core.saveSettings(core.settings().copy(dailyNotes = true))
+        waitFor("daily") { core.jobs().isEmpty() }
+        val daily = notes.entries.single { it.key.startsWith("Daily/") }
+        assertTrue(daily.value.decodeToString().contains("|픽스처]]"))
+    }
+
+    @Test
+    fun `경로 틀의 예시와 이유가 넘어온다`() {
+        val kind = PathRuleKind.CONVERSATION
+        assertEquals("노트/회의.md", previewPathRule(kind, "노트/{title}", "회의"))
+        assertEquals(previewPathRule(kind, "", "회의"), previewPathRule(kind, defaultPathRule(kind), "회의"))
+        val error = assertThrows(PathRuleException.UnknownToken::class.java) { previewPathRule(kind, "{hour}", "") }
+        assertEquals("{hour}", error.token)
+        val bad = core.settings().copy(dailyPathRule = "{year}")
+        val refused = assertThrows(CoreException.Backend::class.java) { core.saveSettings(bad) }
+        assertEquals(FailureKind.PERMANENT, refused.kind)
+        assertEquals("", core.settings().dailyPathRule)
     }
 
     @Test

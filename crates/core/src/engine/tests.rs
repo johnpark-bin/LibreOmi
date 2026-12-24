@@ -180,10 +180,11 @@ fn open(dir: &Path, fake: &Arc<Fake>, events: &Arc<Mutex<Vec<Event>>>) -> Engine
     Engine::open(&dir.join("app"), platform).unwrap()
 }
 
-/// 요약까지 대역이 맡는 구성.
+/// 요약까지 대역이 맡는 구성. 날짜 노트를 끄면 예전과 똑같이 대화 노트만 쓴다.
 fn on_device() -> Settings {
     Settings {
         llm: Backend::OnDevice,
+        daily_notes: false,
         ..Settings::default()
     }
 }
@@ -883,4 +884,152 @@ fn testing_the_llm_sends_one_question_with_the_saved_settings() {
         Err(EngineError::Backend(BackendError::Permanent(_)))
     ));
     assert_eq!(server.lines().len(), 2);
+}
+
+#[test]
+fn daily_notes_follow_late_recordings_deletions_and_new_rules() {
+    const DAY: i64 = 24 * 3_600_000;
+    let rig = Rig::new();
+    let mut settings = Settings {
+        vault_folder: "v".into(),
+        daily_notes: true,
+        ..on_device()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    let tz = TimeZone::system();
+    let date = |at: i64| vault::day_of(&vault::day_target(at, &tz)).unwrap();
+    let merge = |id: &str, at: i64| {
+        let segments = vec![segment(id, at)];
+        rig.engine
+            .with_store(|s| {
+                s.transaction(|s| {
+                    merge_conversation(s, id, segments, Source::Sdcard, Backend::OnDevice)
+                })
+            })
+            .unwrap();
+        rig.engine.shared.wake();
+        rig.wait_jobs_done();
+    };
+    let vault = rig.dir.path().join("vault");
+    let daily = |root: &str, at: i64| {
+        let name = date(at).strftime("%Y-%m-%d.md").to_string();
+        let found = walk(&vault.join(root));
+        let path = found.iter().find(|p| p.ends_with(&name))?;
+        Some(fs::read_to_string(path).unwrap())
+    };
+
+    // 며칠 전의 녹음이 오늘 것보다 늦게 온다.
+    let (now, past) = (now_ms(), now_ms() - 5 * DAY);
+    merge("today", now);
+    merge("late", past);
+    let link = "|제목]] · SD card\n    - 요약";
+    assert!(daily("Daily", now).unwrap().contains(link));
+    assert!(daily("Daily", past).unwrap().contains(link));
+
+    // 시작이 이틀 앞당겨지면 있던 날에서 빠진다.
+    merge("late", past - 2 * DAY);
+    assert!(daily("Daily", past - 2 * DAY).unwrap().contains(link));
+    assert!(!daily("Daily", past).unwrap().contains("제목"));
+
+    // 잘못된 규칙은 다른 설정까지 저장하지 않는다.
+    let bad = Settings {
+        note_path_rule: "../{title}".into(),
+        app_language: "ko".into(),
+        ..settings.clone()
+    };
+    assert!(matches!(
+        rig.engine.save_settings(&bad),
+        Err(EngineError::Backend(BackendError::Permanent(_)))
+    ));
+    assert_eq!(rig.engine.settings().unwrap(), settings);
+
+    settings.note_path_rule = "Talks/{year}-{month}-{day} {time} {title}".into();
+    settings.daily_path_rule = "Days/{year}-{month}-{day}".into();
+    rig.engine.save_settings(&settings).unwrap();
+    rig.wait_jobs_done();
+    assert!(walk(&vault.join("Daily")).is_empty());
+    assert!(walk(&vault.join("Conversations")).is_empty());
+    assert_eq!(walk(&vault.join("Talks")).len(), 2);
+    assert_eq!(walk(&vault.join("Days")).len(), 3);
+
+    rig.engine.delete_conversation("late").unwrap();
+    rig.wait_jobs_done();
+    let empty = daily("Days", past - 2 * DAY).unwrap();
+    assert!(empty.contains("No conversations left"), "{empty}");
+
+    // 끄면 날짜 노트는 그대로 남고 더 쓰지 않는다.
+    settings.daily_notes = false;
+    rig.engine.save_settings(&settings).unwrap();
+    let before = daily("Days", now);
+    merge("more", now + 1);
+    assert_eq!(daily("Days", now), before);
+    // 다시 켜면 있던 대화까지 넣는다.
+    settings.daily_notes = true;
+    rig.engine.save_settings(&settings).unwrap();
+    rig.wait_jobs_done();
+    assert_ne!(daily("Days", now), before);
+}
+
+/// 쓰다가 앱이 죽었고 다음 실행 전에 대화까지 지워졌다.
+#[test]
+fn a_note_cut_off_by_a_crash_is_restored_at_the_next_start() {
+    let mut rig = Rig::new();
+    let settings = Settings {
+        vault_folder: "v".into(),
+        ..on_device()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    let write = store::VaultWrite {
+        path: "a.md".into(),
+        hash: String::new(),
+        base: "a".into(),
+        body: Some("앱의 글\n내 글".into()),
+    };
+    rig.engine
+        .with_store(|s| s.save_vault_write("gone", &write))
+        .unwrap();
+    let vault = rig.dir.path().join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(vault.join("a.md"), "앱").unwrap();
+    rig.restart();
+    rig.wait_jobs_done();
+    let text = fs::read_to_string(vault.join("a.md")).unwrap();
+    assert_eq!(text, "앱의 글\n내 글");
+}
+
+/// `Texts.kt`가 이 문장으로 안내를 고른다.
+#[test]
+fn daily_note_conflicts_are_held_with_a_fixed_reason() {
+    let rig = Rig::new();
+    let mut settings = Settings {
+        vault_folder: "v".into(),
+        daily_notes: true,
+        ..on_device()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    let at = now_ms();
+    let segments = vec![segment("a", at)];
+    rig.engine
+        .with_store(|s| merge_conversation(s, "a", segments, Source::Omi, Backend::OnDevice))
+        .unwrap();
+    rig.engine.shared.wake();
+    rig.wait_jobs_done();
+    let held = |reason: &str| {
+        rig.wait(reason, |r| {
+            let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+            jobs.len() == 1 && jobs[0].held && jobs[0].last_error.as_deref() == Some(reason)
+        });
+    };
+    let daily = walk(&rig.dir.path().join("vault/Daily")).remove(0);
+    let text = fs::read_to_string(&daily).unwrap();
+    fs::write(&daily, text.clone() + "내 글").unwrap();
+    settings.daily_path_rule = "Days/{year}-{month}-{day}".into();
+    rig.engine.save_settings(&settings).unwrap();
+    held("daily note was updated but not moved to the new path");
+    fs::write(&daily, text.replace("%% libreomi:end %%", "")).unwrap();
+    rig.engine.retry_jobs().unwrap();
+    held("daily note has no usable markers");
+    fs::write(&daily, text.replace("제목", "고친 제목")).unwrap();
+    rig.engine.retry_jobs().unwrap();
+    held("note was edited outside the app");
 }

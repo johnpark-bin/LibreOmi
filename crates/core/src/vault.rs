@@ -1,22 +1,27 @@
 //! Markdown 노트 렌더링과 쓰기 규칙. 스펙: docs/specs/markdown-vault.md.
 
+mod daily;
+
 use std::sync::Mutex;
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use serde_json::json;
 
 use crate::{
-    model::{Conversation, Memory, Source, Task, duration_ms},
+    model::{Conversation, Memory, Source, Task, duration_ms, one_line, topic_tag},
+    path_rule::{PathRuleError, PathRuleKind, expand},
     platform::{PlatformError, VaultFolder},
-    store::{Store, StoreError, VaultNote},
+    settings::Settings,
+    store::{Store, StoreError, VaultNote, VaultWrite},
 };
+use daily::day_link;
+pub use daily::{day_of, day_target, queue_day, refresh_day, write_day};
 
-/// 대기열에서 노트 쓰기를 가리키는 종류. 대상은 대화 ID다.
+/// 대기열에서 노트 쓰기를 가리키는 종류. 대상은 대화 ID이거나 [`day_target`]이다.
 pub const JOB_KIND: &str = "note";
 
 /// 폴더를 바꾼 횟수. 쓰던 도중에 폴더가 바뀌었는지 알아낸다.
 const EPOCH_KEY: &str = "vault_epoch";
-
-const TITLE_MAX_BYTES: usize = 120;
 
 /// 노트의 절 제목에 쓰는 언어.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +37,12 @@ pub enum NoteOutcome {
     Unchanged,
     /// 밖에서 고쳤거나 앱이 썼는지 알 수 없는 내용이다. 건드리지 않았다.
     ExternallyModified,
+    /// 날짜 노트의 자리에 있는 파일에 표식이 없거나 짝이 맞지 않는다. 건드리지 않았다.
+    NoMarkers,
     /// 사용자가 노트를 지웠다. 다시 만들지 않았다.
     DeletedByUser,
+    /// 날짜 노트에 사용자의 글이 있거나 새 자리가 차 있어 옛 자리에 두고 고쳤다.
+    NotMoved,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,6 +51,8 @@ pub enum VaultError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Platform(#[from] PlatformError),
+    #[error(transparent)]
+    PathRule(#[from] PathRuleError),
 }
 
 /// 대화 하나의 노트를 최신 내용으로 맞춘다. 폴더를 읽고 쓰는 동안에는 저장소를 잠그지 않는다.
@@ -53,19 +64,37 @@ pub fn write_note(
     tz: &TimeZone,
     language: NoteLanguage,
 ) -> Result<NoteOutcome, VaultError> {
-    let (note, base, record, epoch) = {
+    // 대화가 지워졌어도 쓰다 만 파일은 되돌린다.
+    let epoch = store.lock().unwrap().get::<u64>(EPOCH_KEY)?;
+    let hash = |bytes: &[u8]| Some(fingerprint(bytes));
+    let (record, resumed) = recover(store, folder, conversation_id, epoch, hash, |_| true)?;
+    let (note, base, last) = {
         let store = store.lock().unwrap();
         let Some(conversation) = store.conversation(conversation_id)? else {
             // 기다리는 사이 지워진 대화다. 노트는 그대로 둔다.
             return Ok(NoteOutcome::Unchanged);
         };
+        let settings = Settings::load(&store)?;
         let memories = store.memories_from(conversation_id)?;
         let tasks = store.tasks_from(conversation_id)?;
+        let day = if settings.daily_notes {
+            let date = local(conversation.created_at, tz).date();
+            Some(day_link(&settings, date)?)
+        } else {
+            None
+        };
+        let note = render(
+            &conversation,
+            &memories,
+            &tasks,
+            tz,
+            language,
+            day.as_deref(),
+        );
         (
-            render(&conversation, &memories, &tasks, tz, language).into_bytes(),
-            base_path(&conversation, tz),
-            store.vault_note(conversation_id)?,
-            store.get::<u64>(EPOCH_KEY)?,
+            note.into_bytes(),
+            base_path(&settings.note_path_rule, &conversation, tz)?,
+            store.vault_write(conversation_id)?,
         )
     };
 
@@ -81,7 +110,7 @@ pub fn write_note(
     }
     let recreate = record.as_ref().is_some_and(|r| r.recreate);
     let (path, current) = match &record {
-        Some(r) if follows(&r.path, &base) && (old.is_some() || recreate) => {
+        Some(r) if stays(r, last.as_ref(), &base) && (old.is_some() || recreate) => {
             (r.path.clone(), old.clone())
         }
         _ => {
@@ -102,8 +131,25 @@ pub fn write_note(
         _ => {}
     }
 
-    let mut outcome = NoteOutcome::Unchanged;
-    if current.as_ref() != Some(&note) {
+    let changed = current.as_ref() != Some(&note);
+    let write = VaultWrite {
+        path: path.clone(),
+        hash: fingerprint(&note),
+        base,
+        body: changed.then(|| note.clone()),
+    };
+    if !commit(store, epoch, |s| {
+        s.save_vault_write(conversation_id, &write)
+    })? {
+        // 폴더가 바뀌면서 새 작업이 등록됐다.
+        return Ok(NoteOutcome::Unchanged);
+    }
+    let mut outcome = if resumed {
+        NoteOutcome::Written
+    } else {
+        NoteOutcome::Unchanged
+    };
+    if changed {
         folder.write(&path, &note)?;
         outcome = NoteOutcome::Written;
     }
@@ -116,17 +162,91 @@ pub fn write_note(
         outcome = NoteOutcome::Written;
     }
 
-    let store = store.lock().unwrap();
-    // 그사이 폴더가 바뀌었으면 옛 폴더의 기록을 남기지 않는다. 새 폴더에서 지운 노트로 보인다.
-    if store.get::<u64>(EPOCH_KEY)? == epoch {
-        store.save_vault_note(&VaultNote {
-            conversation_id: conversation_id.into(),
-            path,
-            hash: fingerprint(&note),
-            recreate: false,
-        })?;
-    }
+    let note = VaultNote {
+        conversation_id: conversation_id.into(),
+        path,
+        hash: write.hash,
+        recreate: false,
+    };
+    commit(store, epoch, |s| s.finish_vault_write(&note))?;
     Ok(outcome)
+}
+
+/// 그사이 폴더가 바뀌었으면 옛 폴더의 기록을 남기지 않는다. 새 폴더에서 지운 노트로 보인다.
+fn commit(
+    store: &Mutex<Store>,
+    epoch: Option<u64>,
+    save: impl FnOnce(&Store) -> Result<(), StoreError>,
+) -> Result<bool, VaultError> {
+    let store = store.lock().unwrap();
+    let same = store.get::<u64>(EPOCH_KEY)? == epoch;
+    if same {
+        save(&store)?;
+    }
+    Ok(same)
+}
+
+/// 지난번에 쓰다가 또는 기록하기 전에 멈췄으면 마저 한다. 이것이 없으면 잘린 파일과 함께 사용자의
+/// 글을 잃고, 그 뒤에 내용이나 규칙이 또 바뀌었을 때 자기가 쓴 파일을 남의 것으로 본다.
+/// `untouched`는 파일을 지워도 사용자의 글을 잃지 않는지 본다. 기록과 함께 파일을 바꿨는지를 준다.
+fn recover(
+    store: &Mutex<Store>,
+    folder: &dyn VaultFolder,
+    id: &str,
+    epoch: Option<u64>,
+    hash: impl Fn(&[u8]) -> Option<String>,
+    untouched: impl Fn(&[u8]) -> bool,
+) -> Result<(Option<VaultNote>, bool), VaultError> {
+    let (record, last) = {
+        let store = store.lock().unwrap();
+        (store.vault_note(id)?, store.vault_write(id)?)
+    };
+    let unfinished = |w: &VaultWrite| {
+        let recorded = |r: &VaultNote| r.path == w.path && r.hash == w.hash;
+        w.body.is_some() || !record.as_ref().is_some_and(recorded)
+    };
+    let Some(last) = last.filter(unfinished) else {
+        return Ok((record, false));
+    };
+    let Some(mut written) = folder.read(&last.path)? else {
+        return Ok((record, false));
+    };
+    let mut changed = false;
+    // 저장소는 파일을 비운 뒤 앞에서부터 쓴다. 쓰려던 것의 앞부분뿐이면 잘린 것이고 더해진 글은 없다.
+    // 해시보다 먼저 본다. 날짜 노트는 구간이 온전해도 그 뒤가 잘렸을 수 있다.
+    if let Some(body) = last.body
+        && written.len() < body.len()
+        && body.starts_with(&written)
+    {
+        folder.write(&last.path, &body)?;
+        written = body;
+        changed = true;
+    }
+    if hash(&written).as_ref() != Some(&last.hash) {
+        return Ok((record, false));
+    }
+    if let Some(r) = &record
+        && r.path != last.path
+        && let Some(old) = folder.read(&r.path)?
+    {
+        if hash(&old).as_ref() != Some(&r.hash) || !untouched(&old) {
+            // 그사이 옛 파일을 밖에서 고쳤다. 그쪽을 남긴다.
+            if untouched(&written) {
+                folder.delete(&last.path)?;
+            }
+            return Ok((record, changed));
+        }
+        folder.delete(&r.path)?;
+        changed = true;
+    }
+    let note = VaultNote {
+        conversation_id: id.into(),
+        path: last.path,
+        hash: last.hash,
+        recreate: record.is_some_and(|r| r.recreate),
+    };
+    commit(store, epoch, |s| s.finish_vault_write(&note))?;
+    Ok((Some(note), changed))
 }
 
 /// 모든 대화의 노트 쓰기를 등록한다. 사용자가 지운 노트도 다시 만든다.
@@ -140,11 +260,20 @@ pub fn prepare_export(store: &mut Store, folder_changed: bool, now: i64) -> Resu
         } else {
             store.recreate_vault_notes()?;
         }
-        for id in store.conversation_ids()? {
-            store.put_job(JOB_KIND, &id, "", now)?;
-        }
-        Ok(())
+        queue_all(store, now)
     })
+}
+
+/// 경로 규칙을 바꾸거나 날짜 노트를 켰다. 지운 노트는 만들지 않는다. 트랜잭션 안에서 부른다.
+pub fn queue_all(store: &Store, now: i64) -> Result<(), StoreError> {
+    for id in store.conversation_ids()? {
+        store.put_job(JOB_KIND, &id, "", now)?;
+    }
+    // 대화가 남지 않은 날의 노트도 옮긴다.
+    for id in store.vault_day_ids()? {
+        store.put_job(JOB_KIND, &id, "", now)?;
+    }
+    Ok(())
 }
 
 /// 비어 있거나 이 대화의 노트가 이미 있는 첫 경로와 그 내용.
@@ -178,8 +307,15 @@ fn find_path(
     unreachable!("빈 번호가 없을 만큼 노트가 많을 수 없다")
 }
 
+/// 규칙과 제목이 그대로면 번호가 붙은 자리에 둔다. 기록이 없는 예전 노트는 경로로 짐작한다.
+fn stays(record: &VaultNote, last: Option<&VaultWrite>, base: &str) -> bool {
+    match last {
+        Some(w) if w.path == record.path => w.base == base,
+        _ => follows(&record.path, base),
+    }
+}
+
 /// 충돌 번호가 붙은 경로도 같은 제목의 것이다.
-// ponytail: 제목 `회의 2`가 `회의`로 바뀌면 옛 경로에 남는다. 링크가 유지되니 해가 없다.
 fn follows(path: &str, base: &str) -> bool {
     path.strip_prefix(base)
         .and_then(|rest| rest.strip_suffix(".md"))
@@ -219,20 +355,25 @@ fn local(ms: i64, tz: &TimeZone) -> ZonedDateTime {
 }
 
 /// 확장자와 충돌 번호를 뺀 경로.
-fn base_path(c: &Conversation, tz: &TimeZone) -> String {
-    let spaced = c.title.replace(
-        |ch: char| ch.is_control() || "\\/:*?\"<>|#^[]".contains(ch),
-        " ",
-    );
-    let words = one_line(&spaced);
-    let edge = |ch: char| ch == ' ' || ch == '.';
-    let title = words.trim_matches(edge);
-    let title = title[..title.floor_char_boundary(TITLE_MAX_BYTES)].trim_end_matches(edge);
-    let title = if title.is_empty() { "Untitled" } else { title };
-    format!(
-        "Conversations/{} {title}",
-        local(c.created_at, tz).strftime("%Y/%m/%Y-%m-%d %H%M")
-    )
+fn base_path(rule: &str, c: &Conversation, tz: &TimeZone) -> Result<String, PathRuleError> {
+    let at = local(c.created_at, tz).datetime();
+    expand(PathRuleKind::Conversation, rule, at, &c.title, c.source)
+}
+
+/// 앱 언어가 아니라 대화의 언어를 따른다. 언어 설정을 바꿔도 노트가 모두 바뀌지 않는다.
+pub fn language_of(c: &Conversation) -> NoteLanguage {
+    let mut chars = c.segments.iter().flat_map(|s| s.text.chars());
+    if chars.any(|c| ('가'..='힣').contains(&c)) {
+        NoteLanguage::Korean
+    } else {
+        NoteLanguage::English
+    }
+}
+
+fn due_mark(task: &Task, tz: &TimeZone) -> String {
+    task.due_date.map_or(String::new(), |due| {
+        local(due, tz).strftime(" 📅 %Y-%m-%d").to_string()
+    })
 }
 
 /// 같은 입력은 항상 같은 바이트다.
@@ -242,6 +383,7 @@ pub fn render(
     tasks: &[Task],
     tz: &TimeZone,
     language: NoteLanguage,
+    day: Option<&str>,
 ) -> String {
     let [summary, todo, memory, transcript, speaker] = match language {
         NoteLanguage::Korean => ["요약", "할 일", "메모리", "전사문", "화자"],
@@ -254,7 +396,7 @@ pub fn render(
     let seconds = duration_ms(&c.segments) / 1_000;
     let mut front = vec![
         // JSON 문자열은 그대로 YAML 문자열이다.
-        format!("id: {}", serde_json::Value::from(c.id.as_str())),
+        format!("id: {}", json!(c.id)),
         // Obsidian의 날짜 속성은 시간대 표기를 받지 않는다.
         local(c.created_at, tz)
             .strftime("created: %Y-%m-%dT%H:%M:%S")
@@ -277,7 +419,18 @@ pub fn render(
     if !backends.is_empty() {
         front.push(format!("backend:{}", backends.concat()));
     }
-    front.push("tags:\n  - libreomi".into());
+    if !c.topics.is_empty() {
+        let items = c.topics.iter().map(|t| format!("\n  - {}", json!(t)));
+        front.push(format!("topics:{}", items.collect::<String>()));
+    }
+    if let Some(day) = day {
+        front.push(format!("day: {}", json!(day)));
+    }
+    let tags = c
+        .topics
+        .iter()
+        .map(|t| format!("\n  - topic/{}", topic_tag(t)));
+    front.push(format!("tags:\n  - libreomi{}", tags.collect::<String>()));
     let mut blocks = vec![format!("---\n{}\n---", front.join("\n"))];
 
     let title = escape(&c.title);
@@ -300,10 +453,7 @@ pub fn render(
             .iter()
             .map(|t| {
                 let mark = if t.is_completed { 'x' } else { ' ' };
-                let mut line = format!("- [{mark}] {}", escape(&t.title));
-                if let Some(due) = t.due_date {
-                    line += &local(due, tz).strftime(" 📅 %Y-%m-%d").to_string();
-                }
+                let mut line = format!("- [{mark}] {}{}", escape(&t.title), due_mark(t, tz));
                 let description = escape(t.description.as_deref().unwrap_or_default());
                 if !description.is_empty() {
                     line += &format!("\n    - {description}");
@@ -338,10 +488,6 @@ pub fn render(
             .collect(),
     );
     blocks.join("\n\n") + "\n"
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 한 줄짜리 일반 글자로 보이게 한다. 태그, 링크, 주석처럼 Obsidian이 더한 문법도 막는다.
@@ -380,26 +526,43 @@ mod tests {
         platform::PlatformResult,
     };
 
-    const AT: i64 = 1_782_000_000_000; // 2026-06-21 09:00 KST
+    pub(super) const AT: i64 = 1_782_000_000_000; // 2026-06-21 09:00 KST
 
-    struct Dir {
+    fn base_path(c: &Conversation, tz: &TimeZone) -> String {
+        super::base_path("", c, tz).unwrap()
+    }
+
+    fn render(
+        c: &Conversation,
+        memories: &[Memory],
+        tasks: &[Task],
+        tz: &TimeZone,
+        language: NoteLanguage,
+    ) -> String {
+        super::render(c, memories, tasks, tz, language, None)
+    }
+
+    pub(super) struct Dir {
         root: tempfile::TempDir,
-        writes: AtomicU32,
+        pub(super) writes: AtomicU32,
         fail_write: AtomicBool,
-        fail_delete: AtomicBool,
+        pub(super) fail_delete: AtomicBool,
+        /// 다음 쓰기가 이만큼만 남기고 끊긴다. 앱이 죽은 것과 같은 상태다.
+        pub(super) cut: AtomicUsize,
     }
 
     impl Dir {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             Self {
                 root: tempfile::tempdir().unwrap(),
                 writes: AtomicU32::new(0),
                 fail_write: AtomicBool::new(false),
                 fail_delete: AtomicBool::new(false),
+                cut: AtomicUsize::new(usize::MAX),
             }
         }
 
-        fn files(&self) -> Vec<String> {
+        pub(super) fn files(&self) -> Vec<String> {
             fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
                 for entry in fs::read_dir(dir).unwrap() {
                     let path = entry.unwrap().path();
@@ -417,7 +580,7 @@ mod tests {
             out
         }
 
-        fn text(&self, path: &str) -> String {
+        pub(super) fn text(&self, path: &str) -> String {
             String::from_utf8(self.read(path).unwrap().unwrap()).unwrap()
         }
     }
@@ -441,7 +604,12 @@ mod tests {
             self.writes.fetch_add(1, Ordering::Relaxed);
             let path = self.root.path().join(path);
             fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
-            fs::write(path, bytes).map_err(failed)
+            let cut = self.cut.swap(usize::MAX, Ordering::Relaxed);
+            fs::write(path, &bytes[..cut.min(bytes.len())]).map_err(failed)?;
+            if cut < bytes.len() {
+                return Err(PlatformError::Failed("killed".into()));
+            }
+            Ok(())
         }
         fn delete(&self, path: &str) -> PlatformResult<()> {
             if self.fail_delete.load(Ordering::Relaxed) {
@@ -451,11 +619,11 @@ mod tests {
         }
     }
 
-    fn seoul() -> TimeZone {
+    pub(super) fn seoul() -> TimeZone {
         TimeZone::fixed(jiff::tz::offset(9))
     }
 
-    fn conversation(id: &str, title: &str) -> Conversation {
+    pub(super) fn conversation(id: &str, title: &str) -> Conversation {
         Conversation {
             id: id.into(),
             created_at: AT,
@@ -473,10 +641,11 @@ mod tests {
             source: Some(Source::Omi),
             stt_backend: Some(Backend::OnDevice),
             llm_backend: Some(Backend::Cloud),
+            topics: vec![],
         }
     }
 
-    fn store(conversations: &[Conversation]) -> Mutex<Store> {
+    pub(super) fn store(conversations: &[Conversation]) -> Mutex<Store> {
         let store = Store::open_in_memory().unwrap();
         for c in conversations {
             store.save_conversation(c).unwrap();
@@ -484,11 +653,11 @@ mod tests {
         Mutex::new(store)
     }
 
-    fn save(store: &Mutex<Store>, c: &Conversation) {
+    pub(super) fn save(store: &Mutex<Store>, c: &Conversation) {
         store.lock().unwrap().save_conversation(c).unwrap();
     }
 
-    fn export(store: &Mutex<Store>, folder_changed: bool) {
+    pub(super) fn export(store: &Mutex<Store>, folder_changed: bool) {
         prepare_export(&mut store.lock().unwrap(), folder_changed, 5).unwrap();
     }
 
@@ -508,7 +677,7 @@ mod tests {
         format!("Conversations/2026/06/2026-06-21 0900 {name}.md")
     }
 
-    fn task(title: &str) -> Task {
+    pub(super) fn task(title: &str) -> Task {
         Task {
             id: title.into(),
             title: title.into(),
@@ -521,7 +690,7 @@ mod tests {
         }
     }
 
-    fn memory(content: &str) -> Memory {
+    pub(super) fn memory(content: &str) -> Memory {
         Memory {
             id: content.into(),
             content: content.into(),
@@ -562,6 +731,22 @@ mod tests {
             assert!(english.contains(heading), "{heading}");
         }
         assert!(english.contains("**Speaker 2:**"));
+    }
+
+    #[test]
+    fn topics_become_properties_and_tags() {
+        let c = Conversation {
+            topics: vec!["부엌 공사".into(), "yes: \"no\"".into()],
+            ..conversation("a", "x")
+        };
+        let note = render(&c, &[], &[], &seoul(), NoteLanguage::Korean);
+        assert!(
+            note.contains(
+                "topics:\n  - \"부엌 공사\"\n  - \"yes: \\\"no\\\"\"\n\
+                 tags:\n  - libreomi\n  - topic/부엌-공사\n  - topic/yes-no\n---"
+            ),
+            "{note}"
+        );
     }
 
     #[test]
@@ -832,5 +1017,184 @@ mod tests {
         try_write(&s, &SwitchDuringWrite(Dir::new(), &s), "a").unwrap();
         assert_eq!(s.lock().unwrap().vault_note("a").unwrap(), None);
         assert_eq!(write(&s, &Dir::new(), "a"), NoteOutcome::Written);
+    }
+
+    pub(super) fn rules(store: &Mutex<Store>, note: &str, daily: &str) {
+        let store = store.lock().unwrap();
+        let settings = Settings {
+            note_path_rule: note.into(),
+            daily_path_rule: daily.into(),
+            ..Settings::load(&store).unwrap()
+        };
+        settings.save(&store).unwrap();
+    }
+
+    #[test]
+    fn a_new_rule_moves_only_what_the_app_wrote() {
+        let ids = ["a", "b", "c", "d"];
+        let s = store(&ids.map(|id| conversation(id, id)));
+        let dir = Dir::new();
+        for id in ids {
+            write(&s, &dir, id);
+        }
+        let edited = dir.text(&path("b")) + "내 메모\n";
+        dir.write(&path("b"), edited.as_bytes()).unwrap();
+        dir.delete(&path("c")).unwrap();
+        dir.write("Notes/d.md", b"mine").unwrap();
+        rules(&s, "Notes/{title}", "");
+        let expected = [
+            NoteOutcome::Written,
+            NoteOutcome::ExternallyModified,
+            NoteOutcome::DeletedByUser,
+            NoteOutcome::Written,
+        ];
+        assert_eq!(ids.map(|id| write(&s, &dir, id)), expected);
+        let files = [
+            path("b"),
+            "Notes/a.md".into(),
+            "Notes/d 2.md".into(),
+            "Notes/d.md".into(),
+        ];
+        assert_eq!(dir.files(), files);
+        assert_eq!(dir.text(&path("b")), edited);
+        assert_eq!(dir.text("Notes/d.md"), "mine");
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::Unchanged);
+    }
+
+    /// 옮기다 멈춘 사이에 규칙과 내용이 또 바뀌어도 사본이 남지 않는다.
+    #[test]
+    fn a_move_interrupted_between_two_rules_leaves_one_file() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        write(&s, &dir, "a");
+        rules(&s, "B/{title}", "");
+        dir.fail_delete.store(true, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        assert_eq!(dir.files(), ["B/회의.md".to_owned(), path("회의")]);
+        dir.fail_delete.store(false, Ordering::Relaxed);
+        rules(&s, "C/{title}", "");
+        save(&s, &conversation("a", "새 회의"));
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+        assert_eq!(dir.files(), ["C/새 회의.md"]);
+
+        // 같은 규칙으로 다시 해도 마저 옮긴다. 내용이 같아 해시만으로는 구별되지 않는 경우다.
+        rules(&s, "D/{title}", "");
+        dir.fail_delete.store(true, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        dir.fail_delete.store(false, Ordering::Relaxed);
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+        assert_eq!(dir.files(), ["D/새 회의.md"]);
+    }
+
+    #[test]
+    fn an_edit_during_an_interrupted_move_wins() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        write(&s, &dir, "a");
+        rules(&s, "B/{title}", "");
+        dir.fail_delete.store(true, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        dir.fail_delete.store(false, Ordering::Relaxed);
+        dir.write(&path("회의"), b"edited").unwrap();
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::ExternallyModified);
+        assert_eq!(dir.files(), [path("회의")]);
+    }
+
+    /// 새 규칙의 경로가 옛 경로에서 끝의 숫자만 뺀 모양이어도 충돌 번호로 보지 않는다.
+    #[test]
+    fn digits_from_the_old_rule_are_not_a_collision_number() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        rules(&s, "N/{title} {year}", "");
+        write(&s, &dir, "a");
+        rules(&s, "N/{title}", "");
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+        assert_eq!(dir.files(), ["N/회의.md"]);
+    }
+
+    /// 예전 판이 남긴 기록(`vault_writes` 없음)으로 새 판이 이어 쓴다.
+    #[test]
+    fn notes_from_the_previous_version_stay_where_they_are() {
+        let c = conversation("a", "회의");
+        let (s, dir) = (store(std::slice::from_ref(&c)), Dir::new());
+        let old = render(&c, &[], &[], &seoul(), NoteLanguage::Korean);
+        let numbered = path("회의 2");
+        dir.write(&numbered, old.as_bytes()).unwrap();
+        s.lock()
+            .unwrap()
+            .save_vault_note(&VaultNote {
+                conversation_id: "a".into(),
+                path: numbered.clone(),
+                hash: fingerprint(old.as_bytes()),
+                recreate: false,
+            })
+            .unwrap();
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+        assert_eq!(dir.files(), [numbered.as_str()]);
+        assert!(dir.text(&numbered).contains("\nday: \"[[2026-06-21]]\"\n"));
+        s.lock()
+            .unwrap()
+            .put("settings", &json!({"daily_notes": false}))
+            .unwrap();
+        write(&s, &dir, "a");
+        assert_eq!(dir.text(&numbered), old);
+    }
+
+    /// 쓰다 죽어 잘린 노트를 사용자의 수정으로 보지 않는다.
+    #[test]
+    fn a_note_cut_off_mid_write_is_restored() {
+        for cut in [0, 1, 40, 200] {
+            let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+            // 처음 쓰다 끊겼다.
+            dir.cut.store(cut, Ordering::Relaxed);
+            assert!(try_write(&s, &dir, "a").is_err());
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert_eq!(dir.files(), [path("회의")]);
+            // 덮어쓰다 끊긴 뒤 내용이 또 바뀐다.
+            for summary in ["둘째 요약", "셋째 요약"] {
+                let mut c = conversation("a", "회의");
+                c.summary = summary.into();
+                save(&s, &c);
+                if summary == "둘째 요약" {
+                    dir.cut.store(cut, Ordering::Relaxed);
+                    assert!(try_write(&s, &dir, "a").is_err());
+                }
+            }
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert!(dir.text(&path("회의")).contains("셋째 요약"));
+            // 새 자리에 쓰다 끊긴 뒤 규칙이 또 바뀐다.
+            rules(&s, "B/{title}", "");
+            dir.cut.store(cut, Ordering::Relaxed);
+            assert!(try_write(&s, &dir, "a").is_err());
+            rules(&s, "C/{title}", "");
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert_eq!(dir.files(), ["C/회의.md"]);
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Unchanged);
+        }
+    }
+
+    #[test]
+    fn a_cut_off_note_the_user_then_edited_is_a_conflict() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        dir.cut.store(40, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        let edited = dir.text(&path("회의")) + "내 메모";
+        dir.write(&path("회의"), edited.as_bytes()).unwrap();
+        write(&s, &dir, "a");
+        assert_eq!(dir.text(&path("회의")), edited);
+
+        // 끝까지 쓴 노트를 비운 것은 사용자가 한 일이다.
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        write(&s, &dir, "a");
+        dir.write(&path("회의"), b"").unwrap();
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::ExternallyModified);
+        assert_eq!(dir.text(&path("회의")), "");
+    }
+
+    #[test]
+    fn a_cut_off_note_is_restored_even_if_its_conversation_is_gone() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        dir.cut.store(40, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        s.lock().unwrap().delete_conversation("a").unwrap();
+        write(&s, &dir, "a");
+        assert!(dir.text(&path("회의")).ends_with("안녕하세요\n"));
     }
 }

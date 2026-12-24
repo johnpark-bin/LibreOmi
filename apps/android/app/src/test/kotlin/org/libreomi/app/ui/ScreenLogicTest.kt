@@ -27,7 +27,7 @@ class ScreenLogicTest {
         stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "",
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
-        vaultFolder = "", savedDeviceId = "", savedDeviceName = "", recordingPaused = false, appLanguage = "",
+        vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,
         captureBleSession = false, rationaleShown = false, batteryPromptShown = false, llmPrices = emptyMap(),
     )
@@ -138,6 +138,13 @@ class ScreenLogicTest {
         assertNull(job("a", null).problem())
         assertEquals(R.string.failure_no_folder, job("a", "not configured: vault folder", true).problem()?.text)
         assertEquals(R.string.queue_note_edited, job("a", "note was edited outside the app", true).problem()?.text)
+        for ((error, text) in listOf(
+            "daily note has no usable markers" to R.string.queue_daily_markers,
+            "daily note was updated but not moved to the new path" to R.string.queue_daily_not_moved,
+            "not configured: note path rule" to R.string.failure_path_rule,
+        )) {
+            assertEquals(text, job("a", error, true).problem()?.text)
+        }
         assertEquals(Problem(R.string.queue_held_reason, "x"), job("a", "x", true).problem())
         assertEquals(Problem(R.string.queue_retry_reason, "x"), job("a", "x").problem())
     }
@@ -181,7 +188,7 @@ class ScreenLogicTest {
         val day = 86_400_000L
         val now = 100 * day
         fun conversation(at: Long, vararg segments: Segment) =
-            Conversation("$at", at, "", "", segments.toList(), null, null, null)
+            Conversation("$at", at, "", "", segments.toList(), null, null, null, emptyList())
         val totals = totals(
             sequenceOf(
                 conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null)),
