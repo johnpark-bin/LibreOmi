@@ -11,11 +11,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.libreomi.app.R
@@ -69,7 +63,7 @@ fun ProcessingScreen() {
                 }
             }
         }
-        for (gap in gaps) NoticeCard(Icons.Default.Warning, stringResource(gap.text))
+        for (gap in gaps) NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(gap.text))
         val backends = Backend.entries.map { it to stringResource(it.label()) }
         Section(R.string.processing_stages) {
             ChoiceLine(stringResource(R.string.processing_stt), settings.stt, backends) { save { copy(stt = it) } }
@@ -105,7 +99,7 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
             it.id to if (ready) it.name else stringResource(R.string.models_not_downloaded, it.name)
         }
         val chosen = models.models.chosen(kind, id)
-        if (chosen != null) ChoiceLine(stringResource(title), chosen.id, options, onPick)
+        if (chosen != null) ChoiceLine(stringResource(title), chosen.id, options, onPick = onPick)
     }
     Section(R.string.backend_on_device) {
         if (settings.stt == Backend.ON_DEVICE) {
@@ -149,7 +143,7 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
             ),
         ) { save { copy(cloudLlm = it, cloudLlmModel = "") } }
         if (settings.cloudLlm == CloudLlm.CUSTOM) {
-            FlowRow(Modifier.padding(horizontal = 8.dp)) {
+            FlowRow(Modifier.padding(horizontal = Space.s)) {
                 for ((name, url) in PRESETS) {
                     TextButton({ save { copy(customLlmUrl = url) } }) { Text(name) }
                 }
@@ -166,14 +160,14 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
         }
         val key = settings.cloudLlm.secret()
         if (settings.stt == Backend.CLOUD && settings.cloudStt.secret() == key) {
-            Hint(stringResource(R.string.secret_shared), Modifier.padding(16.dp))
+            Hint(stringResource(R.string.secret_shared), Modifier.padding(Space.l))
         } else {
             SecretField(key, key in secrets, optional = settings.cloudLlm == CloudLlm.CUSTOM)
         }
         val inputs = listOf(settings.cloudLlm, settings.cloudLlmModel, settings.customLlmUrl, settings.customLlmModel, secrets)
         val complete = gaps(settings.copy(stt = Backend.ON_DEVICE), secrets) { true }.isEmpty()
         ConnectionTest(complete, inputs, { testLlm() }, R.string.llm_test_hint) {
-            NoticeCard(Icons.Default.CheckCircle, stringResource(R.string.llm_test_ok), OkColor)
+            NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.llm_test_ok), MaterialTheme.colorScheme.ok)
         }
     }
 
@@ -194,9 +188,9 @@ private fun ServerSection(settings: Settings, secrets: Set<SecretKey>, save: (Se
         SecretField(SecretKey.SERVER_TOKEN, hasToken)
         ConnectionTest(hasToken && settings.serverUrl.isNotBlank(), listOf(settings.serverUrl, secrets), { testServer() }) { info ->
             NoticeCard(
-                Icons.Default.CheckCircle,
+                R.drawable.ic_circle_check,
                 stringResource(R.string.server_ok, info.name, info.version),
-                OkColor,
+                MaterialTheme.colorScheme.ok,
                 listOf(
                     stringResource(R.string.server_stt, info.stt.describe()),
                     stringResource(R.string.server_llm, info.llm.describe()),
@@ -219,7 +213,7 @@ private fun <T> ConnectionTest(
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
     var result by remember(inputs) { mutableStateOf<Result<T>?>(null) }
-    Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
         SideButton(R.string.server_test, Modifier.fillMaxWidth(), !testing && enabled) {
             scope.launch {
                 testing = true
@@ -237,7 +231,7 @@ private fun <T> ConnectionTest(
         if (testing) LinearProgressIndicator(Modifier.fillMaxWidth())
         result?.onSuccess { success(it) }?.onFailure {
             val problem = (it as CoreException).problem()
-            NoticeCard(Icons.Default.Warning, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
+            NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
         }
     }
 }
@@ -249,7 +243,7 @@ private fun ModelPicker(settings: Settings, secrets: Set<SecretKey>, onPick: (St
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var models by remember(settings.customLlmUrl, secrets) { mutableStateOf<List<String>?>(null) }
-    Column(Modifier.padding(horizontal = 8.dp)) {
+    Column(Modifier.padding(horizontal = Space.s)) {
         TextAction(R.string.processing_models_load, enabled = !loading && settings.customLlmUrl.isNotBlank()) {
             scope.launch {
                 loading = true
@@ -263,7 +257,7 @@ private fun ModelPicker(settings: Settings, secrets: Set<SecretKey>, onPick: (St
                 }
             }
         }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.s))
     }
     models?.let { found ->
         val close = { models = null }
@@ -304,7 +298,7 @@ fun SettingField(label: Int, saved: String, url: Boolean = false, hint: Int? = n
         UrlCheck.INSECURE -> R.string.url_insecure
         else -> hint
     }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         OutlinedTextField(
             draft,
             { draft = it },
@@ -333,7 +327,7 @@ fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false) {
     var visible by remember(key) { mutableStateOf(false) }
     var removing by remember(key) { mutableStateOf(false) }
     val name = stringResource(if (key == SecretKey.SERVER_TOKEN) R.string.server_token else R.string.field_api_key)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         OutlinedSecureTextField(
             draft,
             Modifier.fillMaxWidth(),
@@ -351,7 +345,7 @@ fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false) {
             },
             textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailingIcon = {
-                val icon = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility
+                val icon = if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye
                 IconAction(icon, if (visible) R.string.secret_hide else R.string.secret_show) { visible = !visible }
             },
         )

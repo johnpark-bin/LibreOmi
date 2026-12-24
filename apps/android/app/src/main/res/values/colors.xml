@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#313131</color>
-    <color name="background">#0A0A0A</color>
+    <!-- Theme.kt의 surface와 같아야 한다. -->
+    <color name="background">#FCF8FF</color>
 </resources>

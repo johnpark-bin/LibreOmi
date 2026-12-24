@@ -6,7 +6,7 @@
             android:name=".debug.DebugReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
-        <!-- 기기와 모델 없이 화면을 확인한다. docs/11-ui-guide.md §5. -->
+        <!-- 기기와 모델 없이 화면을 확인한다. docs/11-ui-guide.md §9. -->
         <activity
             android:name=".demo.DemoActivity"
             android:exported="true"

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 모든 아이콘의 선 굵기. Lucide의 기본값이다. -->
+    <item name="icon_stroke" type="dimen" format="float">2</item>
+</resources>

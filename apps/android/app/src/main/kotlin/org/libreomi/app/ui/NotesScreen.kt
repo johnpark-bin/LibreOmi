@@ -8,11 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,7 +18,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,21 +63,21 @@ fun NotesScreen() {
     CardScreen(stringResource(R.string.notes_title)) {
         Hint(stringResource(R.string.notes_about))
         if (folder.isEmpty()) {
-            NoticeCard(Icons.Default.Info, stringResource(R.string.notes_off))
+            NoticeCard(R.drawable.ic_info, stringResource(R.string.notes_off), MaterialTheme.colorScheme.primary)
             MainButton(R.string.notes_pick, Modifier.fillMaxWidth(), onClick = pick)
             return@CardScreen
         }
         val shown = name
         if (shown != null && shown.getOrNull() == null) {
             NoticeCard(
-                Icons.Default.Warning,
+                R.drawable.ic_triangle_exclamation_point,
                 stringResource(R.string.failure_no_folder),
                 MaterialTheme.colorScheme.error,
                 stringResource(R.string.notes_lost_hint),
             )
         }
         AppCard {
-            Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
                 Text(stringResource(R.string.notes_folder), style = MaterialTheme.typography.titleMedium)
                 Hint(shown?.getOrNull() ?: stringResource(if (shown == null) R.string.common_loading else R.string.common_unknown))
                 SideButton(R.string.notes_change, Modifier.fillMaxWidth(), onClick = pick)
@@ -115,7 +109,7 @@ private fun NoteStatus(jobs: List<Job>) {
             // 이유가 여럿이면 종류마다 한 줄씩 보인다.
             val reasons = failed.mapNotNull { it.problem() }.distinct().map { stringResource(it.text) }.distinct()
             NoticeCard(
-                Icons.Default.Warning,
+                R.drawable.ic_triangle_exclamation_point,
                 stringResource(R.string.notes_failed, failed.size),
                 detail = reasons.joinToString("\n"),
             ) {
@@ -124,10 +118,10 @@ private fun NoteStatus(jobs: List<Job>) {
             }
         }
         jobs.isNotEmpty() -> NoticeCard(
-            Icons.Default.HourglassTop,
+            R.drawable.ic_hourglass,
             stringResource(R.string.notes_writing, jobs.size),
             MaterialTheme.colorScheme.primary,
         )
-        else -> NoticeCard(Icons.Default.CheckCircle, stringResource(R.string.notes_ok), OkColor)
+        else -> NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.notes_ok), MaterialTheme.colorScheme.ok)
     }
 }

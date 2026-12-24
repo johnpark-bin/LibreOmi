@@ -96,6 +96,7 @@
     <string name="live_phone_hint">휴대폰에 있는 마이크로 녹음합니다.</string>
     <string name="live_battery">Omi 배터리 %1$d%%</string>
     <string name="live_battery_low">Omi 배터리 부족, %1$d%%</string>
+    <string name="live_idle">듣고 있지 않음</string>
     <string name="live_starting">준비하는 중…</string>
     <string name="live_starting_hint">전사기를 준비하는 데 시간이 조금 걸릴 수 있습니다.</string>
     <string name="live_stopping">마무리하는 중…</string>

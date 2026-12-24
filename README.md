@@ -108,7 +108,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 브랜치·PR·릴리스·기기 스모크 체크리스트 |
 | [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북(소유자용) |
 | [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
-| [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 화면 구성, 상태 표시, 확인 항목 |
+| [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 색, 글자, 움직임, 아이콘, 화면 구성, 확인 항목 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 네이티브 재작성 계획, 작업 목록과 상태 |
 | [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 조사, 선정, 측정 |
 | [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
@@ -137,3 +137,6 @@ MIT 라이선스이며 업스트림 저작권 고지를 유지합니다([`LICENS
 `98b912f4e46f03bcad818646b51c8f10f35563fe` 기준으로 가져왔습니다. 업스트림 히스토리는
 가져오지 않았고, 위 커밋 해시가 출처 기록입니다. 이후 패키지명은 `libreomi`,
 Android application id는 `org.libreomi.app`으로 바뀌었습니다.
+
+새 Android 앱의 아이콘은 [Lucide](https://lucide.dev)입니다. ISC 라이선스이고 Feather에서 온 것은 MIT입니다. 고지는
+[`lucide.txt`](apps/android/app/src/main/assets/licenses/lucide.txt)에 있고 APK에도 들어갑니다.

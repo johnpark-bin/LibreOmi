@@ -2,6 +2,7 @@ package org.libreomi.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,8 +26,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 import java.time.Duration
 import java.util.Locale
@@ -98,8 +97,8 @@ fun StatsScreen() {
         Column(Modifier.padding(padding)) {
             LoadContent(totals) { all ->
                 Column(
-                    Modifier.imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l),
+                    verticalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
                     TotalsCards(all)
                     usage.valueOrNull()?.let { (settings, report) -> UsageCards(settings, report) { resetting = true } }
@@ -148,7 +147,7 @@ private fun UsageCards(settings: Settings, report: UsageReport, onReset: () -> U
     val empty = report.stt.isEmpty() && report.llm.isEmpty()
     Section(R.string.stats_usage) {
         Fact(R.string.stats_cost, money(report.cost))
-        if (empty) Hint(stringResource(R.string.stats_no_usage), Modifier.padding(16.dp))
+        if (empty) Hint(stringResource(R.string.stats_no_usage), Modifier.padding(Space.l))
         for (stt in report.stt) {
             Line(stt.model, stringResource(R.string.stats_minutes, String.format(Locale.ROOT, "%.1f", stt.seconds / 60)))
         }
@@ -160,12 +159,12 @@ private fun UsageCards(settings: Settings, report: UsageReport, onReset: () -> U
         }
         Hint(
             stringResource(if (report.cost == null) R.string.stats_cost_unknown else R.string.stats_cost_hint),
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = Space.l, vertical = Space.s),
         )
-        if (!empty) Row(Modifier.padding(horizontal = 4.dp)) { TextAction(R.string.stats_reset, danger = true, onClick = onReset) }
+        if (!empty) Row(Modifier.padding(horizontal = Space.xs)) { TextAction(R.string.stats_reset, danger = true, onClick = onReset) }
     }
     Section(R.string.stats_prices) {
-        Hint(stringResource(R.string.stats_prices_hint), Modifier.padding(16.dp))
+        Hint(stringResource(R.string.stats_prices_hint), Modifier.padding(Space.l))
         for (model in (report.llm.map { it.model } + settings.llmPrices.keys).distinct().sorted()) {
             val price = settings.llmPrices[model]
             Line(
@@ -175,7 +174,7 @@ private fun UsageCards(settings: Settings, report: UsageReport, onReset: () -> U
                 onClick = { pricing = model },
             )
         }
-        Row(Modifier.padding(horizontal = 4.dp)) {
+        Row(Modifier.padding(horizontal = Space.xs)) {
             TextAction(R.string.stats_price_add) { pricing = "" }
             if (settings.llmPrices.isNotEmpty()) {
                 TextAction(R.string.stats_prices_reset) {
@@ -194,14 +193,15 @@ fun money(dollars: Double?): String = when {
     else -> String.format(Locale.ROOT, "$%.2f", dollars)
 }
 
+/** 글자가 커서 한 줄에 못 들어가면 값을 다음 줄로 내린다. */
 @Composable
-private fun Fact(label: Int, value: String) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
-    horizontalArrangement = Arrangement.spacedBy(16.dp),
-    verticalAlignment = Alignment.CenterVertically,
+private fun Fact(label: Int, value: String) = FlowRow(
+    Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m).semantics(mergeDescendants = true) {},
+    horizontalArrangement = Arrangement.SpaceBetween,
+    itemVerticalAlignment = Alignment.CenterVertically,
 ) {
-    Hint(stringResource(label), Modifier.weight(1f))
-    Text(value, Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.titleMedium)
+    Hint(stringResource(label), Modifier.padding(end = Space.l))
+    Text(value, style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
@@ -215,7 +215,7 @@ private fun PriceDialog(name: String, old: LlmPrice?, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.stats_price_edit)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
                 OutlinedTextField(
                     model,
                     { model = it },

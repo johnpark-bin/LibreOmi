@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -18,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import org.libreomi.app.R
 import org.libreomi.app.platform.isBatteryUnrestricted
 
@@ -34,10 +35,10 @@ fun PrivacyScreen(onContinue: (() -> Unit)? = null) {
         return
     }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.safeDrawingPadding()) {
+        Column(Modifier.safeDrawingPadding().wrapContentWidth().widthIn(max = Sizes.content)) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Space.l),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 Text(
                     stringResource(R.string.privacy_title),
@@ -46,7 +47,7 @@ fun PrivacyScreen(onContinue: (() -> Unit)? = null) {
                 )
                 Notice()
             }
-            MainButton(R.string.common_continue, Modifier.fillMaxWidth().padding(16.dp), onClick = onContinue)
+            MainButton(R.string.common_continue, Modifier.fillMaxWidth().padding(Space.l), onClick = onContinue)
         }
     }
 }
@@ -59,7 +60,7 @@ private fun Notice() {
         R.string.privacy_stores to R.string.privacy_stores_body,
         R.string.privacy_control to R.string.privacy_control_body,
     )) {
-        Section(title) { Text(stringResource(body), Modifier.padding(16.dp)) }
+        Section(title) { Text(stringResource(body), Modifier.padding(Space.l)) }
     }
     Permissions()
     Hint(stringResource(R.string.privacy_note))

@@ -13,18 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -43,7 +32,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -137,22 +125,22 @@ fun HistoryScreen() {
         selected?.let { stringResource(R.string.history_selected, it.size) } ?: stringResource(R.string.tab_history),
         canGoBack = false,
         navigation = if (selecting) {
-            { IconAction(Icons.Default.Close, R.string.common_cancel) { model.selected.value = null } }
+            { IconAction(R.drawable.ic_x, R.string.common_cancel) { model.selected.value = null } }
         } else {
             null
         },
         actions = {
             if (selecting) {
-                IconAction(Icons.Default.SelectAll, R.string.history_select_all) { ui.act.run { model.selectAll() } }
-                IconAction(Icons.Default.Delete, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
+                IconAction(R.drawable.ic_copy_check, R.string.history_select_all) { ui.act.run { model.selectAll() } }
+                IconAction(R.drawable.ic_trash, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
                     deleting = true
                 }
             } else {
-                IconAction(Icons.Default.Search, R.string.common_search) {
+                IconAction(R.drawable.ic_search, R.string.common_search) {
                     if (searching) stopSearching() else searching = true
                 }
-                IconAction(Icons.Default.Checklist, R.string.history_select) { model.selected.value = emptySet() }
-                IconAction(Icons.AutoMirrored.Filled.Chat, R.string.chat_title) { ui.go(Routes.CHAT) }
+                IconAction(R.drawable.ic_list_checks, R.string.history_select) { model.selected.value = emptySet() }
+                IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
             }
         },
     ) { padding ->
@@ -163,12 +151,12 @@ fun HistoryScreen() {
                 when {
                     page.items.isNotEmpty() -> ConversationList(page, model, selected)
                     page.query.isNotEmpty() -> Placeholder(
-                        Icons.Default.SearchOff,
+                        R.drawable.ic_search_x,
                         stringResource(R.string.history_no_results, page.query),
                         stringResource(R.string.history_no_results_hint),
                     )
                     else -> Placeholder(
-                        Icons.Default.History,
+                        R.drawable.ic_rotate_ccw_clock,
                         stringResource(R.string.history_empty),
                         stringResource(R.string.history_empty_hint),
                     ) { MainButton(R.string.history_go_live) { ui.go(Routes.LIVE) } }
@@ -190,10 +178,10 @@ fun HistoryScreen() {
 private fun SearchField(query: String, onChange: (String) -> Unit, onClose: () -> Unit) = OutlinedTextField(
     query,
     onChange,
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
     label = { Text(stringResource(R.string.history_search_hint)) },
-    leadingIcon = { Icon(Icons.Default.Search, null) },
-    trailingIcon = { IconAction(Icons.Default.Close, R.string.history_search_close, onClick = onClose) },
+    leadingIcon = { AppIcon(R.drawable.ic_search, null) },
+    trailingIcon = { IconAction(R.drawable.ic_x, R.string.history_search_close, onClick = onClose) },
     singleLine = true,
     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
 )
@@ -204,8 +192,8 @@ private fun HeldJobsCard() {
     val ui = LocalUi.current
     val held = rememberJobs().valueOrNull().orEmpty().count { it.held }
     if (held == 0) return
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        NoticeCard(Icons.Default.Warning, stringResource(R.string.queue_held_count, held)) {
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) {
+        NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(R.string.queue_held_count, held)) {
             TextAction(R.string.common_view) { ui.go(Routes.QUEUE) }
         }
     }
@@ -226,8 +214,8 @@ private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: S
     LazyColumn(
         Modifier.fillMaxSize(),
         state,
-        PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        PaddingValues(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         items(page.items, key = { it.id }) { conversation ->
             val open = { ui.go(Routes.conversation(conversation.id)) }
@@ -265,12 +253,12 @@ private fun ConversationCard(
                 onLongClickLabel = stringResource(R.string.history_select),
                 onLongClick = onLongClick,
                 onClick = onClick,
-            ).semantics { if (checked != null) selected = checked }.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ).semantics { if (checked != null) selected = checked }.fillMaxWidth().padding(Space.l),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (checked != null) Checkbox(checked, null)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(
                     conversation.title.ifBlank { stringResource(R.string.untitled) },
                     style = MaterialTheme.typography.titleMedium,

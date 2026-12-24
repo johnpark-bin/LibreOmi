@@ -3,6 +3,8 @@ package org.libreomi.app.ui
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -46,7 +48,7 @@ import uniffi.libreomi.SecretKey
 
 /**
  * 진짜 코어와 저장소, 대역 기기로 주요 흐름을 움직인다. 앱의 기록을 지어낸 자료로 바꾸므로
- * 에뮬레이터에서만 돌린다. 실행 방법은 docs/11-ui-guide.md §5에 있다.
+ * 에뮬레이터에서만 돌린다. 실행 방법은 docs/11-ui-guide.md §9에 있다.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -126,6 +128,24 @@ class ScreensTest {
         tap("Stop listening")
         waitFor(hasText("Start listening"))
         compose.onNodeWithText("Disconnect").performClick()
+        waitFor(hasText("Ready when you are"))
+    }
+
+    /** 넓은 창은 하단 탭 대신 옆 레일을 쓴다. 눕혀도 듣기가 이어지고 상태가 보인다. */
+    @Test
+    fun aWideWindowKeepsTheTabsAndTheRecordingState() {
+        open()
+        tap("Record with this phone")
+        waitFor(hasText("Listening"))
+        scenario?.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.waitUntil(10_000) { app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        waitFor(hasText("Sounds good. Let's meet at ten in the morning."))
+        compose.onNodeWithText("Listening").assertIsDisplayed()
+        // 레일은 화면보다 앞에 온다.
+        compose.onAllNodesWithText("Tasks").onFirst().performClick()
+        waitFor(hasContentDescription("Add task"))
+        compose.onAllNodesWithText("Live").onFirst().performClick()
+        tap("Stop listening")
         waitFor(hasText("Ready when you are"))
     }
 

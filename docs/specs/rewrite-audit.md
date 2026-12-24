@@ -608,7 +608,7 @@
 | KB-A10–A12 | 반영됨 | `ui/LibreOmiApp.kt:TabBar`, `ui/LiveScreen.kt:LiveScreen`, `ui/LiveScreen.kt:OmiCard` |
 | KB-A13, KB-A60 | 반영됨 | `ui/Permissions.kt:Need`, `ui/Permissions.kt:grantOf` |
 | KB-A14, KB-A30, KB-A61, DF-A15 | 반영됨 | `ui/Permissions.kt:rememberBatteryPrompt`, `ui/BatteryScreen.kt:Vendor` |
-| KB-A15, KB-A17 | 의도적으로 바꿈 | 저절로 다시 읽어 당겨서 새로고침이 없다. `ui/HistoryScreen.kt:HistoryModel`, `ui/MemoriesScreen.kt:MemoriesScreen` ([`11`](../11-ui-guide.md) §5) |
+| KB-A15, KB-A17 | 의도적으로 바꿈 | 저절로 다시 읽어 당겨서 새로고침이 없다. `ui/HistoryScreen.kt:HistoryModel`, `ui/MemoriesScreen.kt:MemoriesScreen` ([`11`](../11-ui-guide.md) §8) |
 | KB-A16 | 반영됨 | 조각을 메모리로 넣으며 원본 대화 ID를 저장한다. `lib.rs:save_memory`, `ui/ConversationScreen.kt:Details` |
 | KB-A18 | 반영됨 | `ui/TasksScreen.kt:TasksScreen`, `ui/Texts.kt:due` |
 | KB-A19, DF-A02 | 반영됨 | `ui/ChatScreen.kt:ChatScreen`, `ui/LibreOmiApp.kt:CHAT` |
@@ -616,7 +616,7 @@
 | KB-A22 | 반영됨 | `ui/DeviceScreen.kt:LevelSlider`, `ui/DeviceScreen.kt:AudioTestScreen` |
 | KB-A23, KB-A24 | 반영됨 | `ui/BatteryScreen.kt:BatteryScreen`, `ui/PrivacyScreen.kt:PrivacyScreen` |
 | KB-A25 | 의도적으로 바꿈 | 받은 파일은 처리 대기열에서 하나씩 지운다. 모두 삭제는 두지 않았다. 남은 시간과 기기 저장소 비우기(확인받음)가 있다. 실기기에서 비우는 것은 확인하지 않았다. `ui/DeviceScreen.kt:SdCardScreen`, `ui/QueueScreen.kt:JobCard`, `device/SdSync.kt:clear`, `engine/mod.rs:delete_recording` |
-| KB-A26, KB-A27 | 의도적으로 바꿈 | 처리 구성을 단계마다 고르고 글 설정은 저장을 눌러야 반영한다. `ui/SettingsScreen.kt:SettingsScreen`, `ui/ProcessingScreen.kt:ProcessingScreen` ([`11`](../11-ui-guide.md) §5) |
+| KB-A26, KB-A27 | 의도적으로 바꿈 | 처리 구성을 단계마다 고르고 글 설정은 저장을 눌러야 반영한다. `ui/SettingsScreen.kt:SettingsScreen`, `ui/ProcessingScreen.kt:ProcessingScreen` ([`11`](../11-ui-guide.md) §8) |
 | KB-A29 | 의도적으로 바꿈 | 배터리 스위치 둘을 하나로 합쳤다. `ui/SettingsScreen.kt:NotificationSection` |
 | KB-A31, DF-A22 | 의도적으로 바꿈 | 공유 대신 고른 곳에 바로 써서 평문 사본이 남지 않는다. `ui/Backup.kt:BackupModel` |
 | KB-A32 | 반영됨 | `ui/SettingsScreen.kt:SettingsScreen`, `ui/DeviceScreen.kt:DeviceScreen` |

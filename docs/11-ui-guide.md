@@ -1,90 +1,163 @@
 # 11 — UI 가이드
 
-현재 화면에서 반복되는 패턴을 정리한 기준이다. 화면을 바꾸기 전에 이 문서와 가장 비슷한 화면을
-먼저 확인한다. 새 기준이나 예외가 필요하면 이유와 적용 범위를 여기에 함께 적는다.
+새 Android 앱(`apps/android`, Kotlin과 Compose)의 화면 기준이다. 화면을 바꾸기 전에 읽고, 새 기준이나
+예외가 필요하면 이유와 범위를 여기에 함께 적는다. 곧 없앨 Flutter 앱의 기준은 §10에만 있다.
 
-§1–§3은 Flutter 앱과 새 Android 앱(`apps/android`)에 함께 적용한다. 위젯과 파일 이름은 Flutter 기준으로
-적었고, 새 앱에서 대신 쓰는 것과 화면 목록은 §5에 있다.
+기준은 Material 3 Expressive다. 유행하는 모양과 읽기 쉬움이 부딪치면 읽기 쉬움과 접근성을 따른다.
 
-## 1. 공통 기준
+### 근거
 
-- **테마**: 다크 테마만 쓴다. 색, 모서리, 버튼 모양은 `lib/main.dart`의 `darkTheme`에서 가져온다.
-  화면에 같은 값을 다시 적지 않는다.
-- **이동**: 최상위 화면은 하단 탭 다섯 개(실시간, 기록, 메모리, 태스크, 설정)다. 하위 화면은 앱바가
-  있는 새 화면으로 연다.
-- **문구**: `lib/l10n/*.arb`만 쓴다. `취소`, `닫기`, `추가`처럼 여러 화면에 쓰는 문구는 `common_*`
-  키를 재사용하고, 같은 동작은 같은 단어로 부른다.
-- **버튼**: 화면의 주 동작은 `ElevatedButton`, 보조 동작은 `OutlinedButton`, 대화상자 동작은
-  `TextButton`을 쓴다. 아이콘만 있는 버튼에는 `tooltip`을 넣는다.
-- **묶음**: 관련 항목은 `Card`로 묶고 켜고 끄는 설정은 `SwitchListTile`을 쓴다.
+2026-12-24에 확인했다.
 
-## 2. 상태 표시
-
-| 상태 | 방식 |
+| 확인한 것 | 출처 |
 |------|------|
-| 비어 있음 | 가운데에 아이콘, 제목, 다음 행동 안내 (`tasks_page.dart`의 `_buildEmptyState`) |
-| 진행 중 | 진행률을 알면 `LinearProgressIndicator`, 모르면 `CircularProgressIndicator`. 같은 동작의 버튼은 비활성화 |
-| 일시적인 결과 | `SnackBar`. 이어서 할 일이 있으면 `SnackBarAction` |
-| 계속 남는 오류 | 해당 카드 안에 이유와 `다시 시도` |
-| 되돌릴 수 없는 삭제 | `AlertDialog`로 확인. 왼쪽 `취소`, 오른쪽 빨간색 삭제 동작 |
+| `material3` 1.5.0 안정판은 2026-11-18에 나왔고, 이 앱이 쓰는 Compose BOM 2026.12.00이 그 버전을 가리킨다 | [릴리스 노트](https://developer.android.com/jetpack/androidx/releases/compose-material3), [BOM](https://developer.android.com/jetpack/compose/bom/bom-mapping) |
+| Expressive는 Material 3을 넓힌 것이고 Compose가 지원한다. 색 역할은 짝(`primary`와 `onPrimary`)으로 쓴다 | [Material 3 in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3) |
+| `MaterialExpressiveTheme`의 움직임 기본값은 Expressive다 | [Motion theming](https://m3.material.io/blog/m3-expressive-motion-theming) |
+| 누르는 영역은 48dp 이상 | [접근성 기본값](https://developer.android.com/develop/ui/compose/accessibility/api-defaults) |
+| 너비 600dp부터 medium, 840dp부터 expanded | [Window size class](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes) |
 
-색만으로 상태를 구분하지 말고 문구나 아이콘을 함께 쓴다.
+`LoadingIndicator`와 `MaterialShapes`는 1.5.0에서도 실험 API라 쓰지 않는다. 옵트인은 툴팁, 상단 막대의
+스크롤, 날짜·시각 고르기처럼 대신할 안정 API가 없는 곳에만 두고, 되도록 `Common.kt`의 공통 부품 안에 가둔다.
 
-## 3. 바꾼 화면 확인
+## 1. 먼저 지킬 것
 
-1. 비슷한 기존 화면과 나란히 놓고 배치, 용어, 상태 표시를 비교한다.
-2. 비어 있음, 진행 중, 성공, 실패 상태의 주요 흐름을 직접 조작한다.
-3. 영어와 한국어, 큰 글꼴, 작은 화면에서 잘림을 확인한다.
-4. 주 입력은 터치다. 입력란이 키보드에 가리지 않는지, 뒤로 가기가 대화상자와 화면을 차례로 닫는지
-   본다. 외장 키보드와 마우스는 Flutter 기본 동작을 유지한다. 제스처를 직접 처리하는 위젯을
-   추가했다면 Tab 이동, 포커스 표시, 클릭도 확인한다.
-5. 화면 테스트를 `test/pages/`에 추가하거나 고친다.
+1. **실시간 화면이 중심이다.** 녹음 중인지와 무엇이 듣고 있는지(Omi, 휴대폰 마이크)가 전사문을 아무리
+   내려도 화면 위에 남는다. 빨간 마이크 표시는 소리를 받고 있을 때만 나온다. 전사가 끊겨도 녹음이
+   이어지면 빨간 표시를 남기고 카드만 경고 색으로 바꾼다.
+2. 한 화면의 주 동작은 하나다. 나머지는 보조 버튼이나 글 버튼으로 둔다.
+3. 색만으로 상태를 나누지 않는다. 문구나 아이콘을 함께 쓴다.
+4. 화면에 색, 모서리, 간격, 크기 값을 적지 않는다. `Theme.kt`의 이름을 쓴다.
 
-## 4. 기준과 다른 Flutter 화면
+## 2. 색
 
-다음에 해당 화면을 고칠 때 맞춘다. 새 Android 앱은 모두 기준대로 만들었다.
+- 라이트와 다크를 모두 지원하고 시스템 설정을 따른다. 밝은 곳에서는 어두운 화면의 전사문이 읽기 어렵다.
+  앱 안에 따로 고르는 설정은 두지 않는다.
+- 배경화면에서 색을 뽑는 동적 색은 쓰지 않는다. 녹음, 정상, 경고, 화자를 색과 함께 구분하는데, 바탕이
+  기기마다 바뀌면 대비를 미리 확인할 수 없고 녹음 표시가 묻힐 수 있다.
+- 바탕과 글자는 짝을 맞춘다. `primaryContainer` 위에는 `onPrimaryContainer`만 쓴다.
+- Material에 없는 상태 색은 `colorScheme.ok`, `warn`, `recording`이다. `recording`은 녹음 표시와 듣기 중지
+  버튼에만, `error`는 실패와 삭제에만 쓴다.
+- 글자는 4.5:1, 뜻이 있는 도형은 3:1 이상이다. 색을 더하거나 바꾸면 `ThemeTest`에 짝을 넣는다.
+- `res/values*/colors.xml`의 `background`는 `surface`와 같게 둔다. 앱을 열 때 색이 번쩍이지 않는다.
 
-- `models_page.dart`의 삭제 확인 버튼은 빨간색이 아니다.
-- 목록을 밀어서 지우는 동작(`conversations`, `memories`, `tasks`)은 확인이나 실행 취소가 없다.
-- `SnackBar`의 성공·실패 배경색은 `sdcard_sync_page.dart`에서만 쓴다.
-- 여러 화면이 테마 색을 상수로 다시 적고 있다.
+## 3. 글자
 
-## 5. 새 Android 앱
+| 쓰는 곳 | 스타일 |
+|------|------|
+| 탭 화면의 제목, 대화의 제목 | `headlineSmall` |
+| 하위 화면의 제목, 실시간 상태, 빈 화면의 제목 | `titleLarge` |
+| 카드의 제목 | `titleMedium` |
+| 묶음의 제목 | `titleSmall`(`Heading`) |
+| 본문과 전사문 | `bodyLarge`(기본) |
+| 설명과 날짜 | `bodyMedium`(`Hint`) |
+| 버튼 | `labelLarge` |
+
+- 크기를 `sp`로 직접 적지 않는다. 글자 크기 200%에서 내용이 잘리지 않고 아래로 늘어나야 한다.
+- 한 줄을 지켜야 하는 상단 제목과 탭 이름만 `CappedText`로 1.3배까지 키운다.
+- 한국어는 낱말 단위로 줄을 바꾼다(`Theme.kt`의 `words`). 글자 스타일을 새로 쓰면 여기에도 넣는다.
+- 사용자가 만든 글을 줄이는 곳은 기록 목록의 요약(두 줄)뿐이다. 전체는 상세에서 보인다.
+
+## 4. 모양과 간격
+
+- 간격은 `Space`의 `hair` 2, `xs` 4, `s` 8, `m` 12, `l` 16, `xl` 32dp만 쓴다. 화면 가장자리와 카드 안은 `l`,
+  카드 사이는 `m`이다.
+- 카드와 묶음의 바깥은 `shapes.large`(24dp), 묶음 안에서 나뉜 줄은 `InnerCorner`(4dp), 버튼은 알약 모양이다.
+- 묶음(`Section`)은 바로 아래의 것마다 바탕을 나눈다. 구분선이나 카드 안의 카드를 넣지 않는다.
+- 카드에 테두리와 그림자를 넣지 않는다. 바탕색의 차이로 나눈다.
+
+## 5. 움직임
+
+- 부품의 기본 움직임을 쓴다. 직접 만들 때는 `MaterialTheme.motionScheme`의 값을 쓴다.
+- 화면 전환은 짧게 겹쳐 사라지게만 한다.
+- 되풀이되는 움직임은 진행 표시와 녹음 표시에만 둔다.
+- 시스템의 `애니메이션 삭제`를 켜면 Compose가 움직임을 건너뛴다. 멈춘 모습만으로도 뜻이 통해야 한다.
+  `Handler`나 `delay`로 움직임을 만들지 않는다.
+
+## 6. 화면 구조
+
+- **이동**: 최상위는 탭 다섯 개(실시간, 기록, 메모리, 태스크, 설정)다. 나머지는 뒤로 가기가 있는 새 화면이다.
+- **edge-to-edge**: `Screen`이 시스템 막대와 카메라 구멍을 피한다. 화면에서 인셋을 따로 더하지 않는다. 입력란이
+  있는 화면은 `CardScreen`을 쓰거나 `imePadding`을 넣는다.
+- **넓은 창**(600dp 이상: 가로로 든 폰, 펼친 폴더블, 태블릿): 하단 탭 대신 옆 레일을 쓰고, 내용은 640dp까지만
+  넓어져 가운데에 온다. 방향이나 기기 종류로 나누지 않고 창 너비만 본다(`isWideWindow`). 목록과 상세를
+  나란히 놓는 화면은 아직 없다.
+- **누르는 영역**: 48dp 이상이다. 줄은 전체가 눌린다. 밀기나 길게 누르기로만 할 수 있는 일은 없게 한다.
+- **아래에 붙는 주 동작**은 `Screen`의 `bottom`에 넣는다. 그래야 스낵바가 가리지 않는다.
+
+### TalkBack
+
+- 아이콘만 있는 버튼은 `IconAction`을 쓴다. 이름을 TalkBack이 읽고, 길게 누르면 보인다. 옆에 같은 뜻의 글이
+  있는 아이콘은 설명을 `null`로 둔다.
+- 화면과 묶음의 제목은 `heading()`이다.
+- 저절로 바뀌는 상태(녹음, 연결, 답변 대기)는 `liveRegion = Polite`다. 전사문은 조각마다 읽으면 방해가 되므로
+  넣지 않는다.
+
+## 7. 아이콘
+
+1. [Lucide](https://lucide.dev/icons)에서 먼저 찾는다. 없으면 Material Symbols, 그것도 없으면 24×24, 선 굵기 2,
+   둥근 끝으로 직접 그린다. Lucide가 아닌 것은 파일 첫머리에 출처와 이유를 적는다.
+2. 라이브러리를 넣지 않고 쓰는 것만 `res/drawable/ic_<이름>.xml`로 둔다. 다음 명령이 고정한 버전에서 받아 바꾼다.
+   왼쪽과 오른쪽의 뜻이 있으면(뒤로, 다음, 보내기) `--mirror`를 붙여 RTL에서 뒤집는다.
+
+   ```bash
+   python3 scripts/lucide_icon.py trash
+   python3 scripts/lucide_icon.py --mirror arrow-left
+   ```
+
+3. 화면에서는 `AppIcon(R.drawable.ic_trash, …)`으로 쓴다. 기본은 24dp이고 다른 크기는 `Sizes`에 있다. 선 굵기는
+   `res/values/dimens.xml`의 `icon_stroke` 하나로 정한다. 받은 파일을 손으로 고치지 않는다.
+4. 같은 뜻에는 같은 아이콘을 쓴다. 쓰지 않게 된 파일은 지운다.
+5. 버전을 올릴 때는 스크립트의 `VERSION`과 `COMMIT`을 바꾸고 모두 다시 받는다. 이름이 바뀌는 일이 있다(1.96.0의
+   `rotate-ccw-clock`은 예전 `history`다). `assets/licenses/lucide.txt`도 그 버전의 `LICENSE`로 바꾼다.
+
+상태 표시줄의 알림은 `ic_mic`를 쓴다. 런처 아이콘은 소유자가 정하며 이 규칙을 따르지 않는다.
+
+## 8. 부품, 상태, 문구
 
 코드는 `apps/android/app/src/main/kotlin/org/libreomi/app/ui/`에 있다. 화면은 `Services`(데이터, 기기, 녹음,
 모델, 노트 폴더)만 쓰고 코어나 BLE를 직접 부르지 않는다.
 
-### 공통 부품
-
-| 기준 | 새 앱 |
+| 쓰임 | 부품 |
 |------|------|
-| 테마 | `Theme.kt`. 화면에 색을 다시 적지 않는다 |
-| 문구 | `res/values/strings.xml`과 `res/values-ko/strings.xml`에 함께. 여러 화면에 쓰는 것은 `common_*` |
-| 실패 문구 | `Texts.kt`의 `problem()`과 `text()`. 새 실패 종류는 여기에 문구를 붙인다 |
-| 주 동작, 보조 동작, 대화상자 동작 | `MainButton`, `SideButton`, `TextAction`. 아이콘만 있으면 `IconAction`(설명이 TalkBack과 툴팁에 쓰인다) |
-| 묶음, 켜고 끄기, 고르기 | `Section`, `SwitchLine`, `ChoiceLine` |
-| 비어 있음, 계속 남는 문제 | `Placeholder`, `NoticeCard` |
-| 삭제 확인 | `ConfirmDialog`. 밀어서 지울 때도 묻는다(`SwipeToDelete`) |
+| 화면의 틀 | `Screen`, 카드가 쌓이면 `CardScreen` |
+| 주 동작, 보조 동작, 대화상자와 카드 안의 동작 | `MainButton`, `SideButton`, `TextAction` |
+| 묶음, 한 줄, 켜고 끄기, 고르기 | `Section`, `Line`, `SwitchLine`, `ChoiceLine` |
 | 읽기와 실패 | `rememberLoad`와 `LoadContent`. 자료가 바뀌면 저절로 다시 읽으므로 당겨서 새로고침은 없다 |
 | 사용자가 시킨 일 | `ui.act.run`. 화면을 떠나도 끝까지 하고 실패를 스낵바로 알린다 |
 
-- 화면 아래에 붙는 주 동작은 `Screen`의 `bottom`에 넣는다. 그래야 스낵바가 가리지 않는다.
+| 상태 | 방식 |
+|------|------|
+| 비어 있음 | `Placeholder`: 아이콘, 제목, 다음 행동 |
+| 진행 중 | 진행률을 알면 막대와 숫자, 모르면 원이나 흐르는 막대. 같은 동작의 버튼은 끈다 |
+| 일시적인 결과 | 스낵바. 이어서 할 일이 있으면 동작을 붙인다 |
+| 계속 남는 문제 | `NoticeCard`: 이유와 다음 행동 |
+| 되돌릴 수 없는 삭제 | `ConfirmDialog`: 왼쪽 `취소`, 오른쪽 빨간 동작. 밀어서 지울 때도 묻는다(`SwipeToDelete`) |
+
+- 문구는 `res/values/strings.xml`과 `res/values-ko/strings.xml`에 함께 넣는다. 여러 화면에 쓰는 것은 `common_*`이고,
+  같은 동작은 같은 단어로 부른다. 새 실패 종류는 `Texts.kt`의 `problem()`에 문구를 붙인다.
+- 버튼은 할 일을 동사로 적는다(`듣기 시작`). 문제는 무슨 일인지, 자료는 안전한지, 무엇을 하면 되는지 순서로 적는다.
 - 글 설정과 키는 저장 버튼을 눌러야 반영한다. 키와 토큰은 저장한 뒤 다시 보여 주지 않고, 입력 중인 값도
   화면 상태 저장(`rememberSaveable`)에 넣지 않는다.
-- 하단 탭 이름은 글자 크기를 1.3배까지만 키운다. 다섯 개가 한 줄에 들어가야 하기 때문이다.
 
 ### 화면
 
 | 여는 곳 | 화면 |
 |------|------|
 | 첫 실행 | 개인정보와 권한. 설정과 실시간 탭에서 다시 열 수 있다 |
-| 하단 탭 | 실시간, 기록, 메모리, 태스크, 설정 |
+| 탭 | 실시간, 기록, 메모리, 태스크, 설정 |
 | 기록 | 대화 상세(제목·요약 수정, 다시 요약, 삭제, 조각을 메모리로 추가) |
-| 실시간과 기록의 앱바 | 질문하기 |
+| 실시간과 기록의 상단 막대 | 질문하기 |
 | 실시간, 설정 | 기기 설정 → SD 카드 동기화, 오디오 시험 |
 | 설정 | 처리 구성, 온디바이스 모델, 처리 대기열, Markdown 노트, 백업, 통계와 단가, 배터리 안내 |
 
-### 확인
+## 9. 확인
+
+1. 비어 있음, 진행 중, 성공, 실패를 직접 눌러 본다.
+2. 영어와 한국어, 글자 크기 100%와 200%, 라이트와 다크, 세로와 가로에서 잘림, 겹침, 낮은 대비를 본다.
+3. 입력란이 키보드에 가리지 않고, 뒤로 가기가 대화상자와 화면을 차례로 닫는지 본다.
+4. 애니메이션을 끄고 녹음 표시가 남는지, 방향이 있는 아이콘이 RTL에서 뒤집히는지 본다.
+5. 화면 로직은 `src/test`의 `ScreenLogicTest`, 색은 `ThemeTest`, 주요 흐름은 `src/androidTest`의 `ScreensTest`에 더한다.
 
 `src/debug`의 `DemoActivity`는 기기, 녹음, 모델을 대역으로 바꾼 앱이다. 데이터와 설정은 진짜 코어를 쓰며
 release에는 들어가지 않는다. `seed`는 **앱의 기록을 모두 지우고** 지어낸 자료를 넣으므로 에뮬레이터에서만 쓴다.
@@ -92,10 +165,12 @@ release에는 들어가지 않는다. `seed`는 **앱의 기록을 모두 지우
 ```bash
 adb shell am start -n org.libreomi.app.next/org.libreomi.app.demo.DemoActivity --ez seed true
 adb shell am start -n org.libreomi.app.next/org.libreomi.app.demo.DemoActivity --ez fail true   # 대역이 실패한다
-adb shell settings put system font_scale 2.0                                                    # 끝나면 1.0
+adb shell settings put system font_scale 2.0                # 끝나면 1.0
+adb shell cmd uimode night yes                              # 끝나면 no
+adb shell settings put global animator_duration_scale 0     # 끝나면 1
+adb shell settings put global debug.force_rtl 1             # 앱을 다시 연다. 끝나면 0
 ```
 
-화면 로직은 `src/test`의 `ScreenLogicTest`, 주요 흐름은 `src/androidTest`의 `ScreensTest`에 더한다.
 `ScreensTest`도 앱의 기록을 바꾸고 끝나면 앱을 지우므로 `ANDROID_SERIAL`로 에뮬레이터를 정해 돌린다.
 
 ```bash
@@ -103,3 +178,9 @@ ANDROID_HOME="$HOME/Library/Android/sdk" ANDROID_SERIAL=emulator-5554 mise exec 
   apps/android/gradlew -p apps/android connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.libreomi.app.ui.ScreensTest
 ```
+
+## 10. Flutter 앱
+
+RW-41에서 없앨 때까지 고장만 고치고 모양은 새 기준에 맞추지 않는다. 다크 테마만 쓰고 색은 `lib/main.dart`의
+`darkTheme`에서 가져온다. 문구는 `lib/l10n/*.arb`에 영어와 한국어를 함께 넣는다. §1과 §8의 상태 표시, 삭제 확인은
+똑같이 지키고, 화면을 고치면 `test/pages/`에 테스트를 넣는다.

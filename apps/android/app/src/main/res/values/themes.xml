@@ -1,6 +1,8 @@
 <resources>
+    <style name="Base.Theme.LibreOmi" parent="@android:style/Theme.Material.Light.NoActionBar" />
+
     <!-- Compose가 첫 화면을 그리기 전에도 같은 배경을 보인다. -->
-    <style name="Theme.LibreOmi" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="Theme.LibreOmi" parent="Base.Theme.LibreOmi">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorBackground">@color/background</item>
     </style>

@@ -4,8 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,34 +16,38 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -51,19 +56,38 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,7 +95,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -182,7 +206,7 @@ fun <T> LoadContent(model: LoadModel<T>, content: @Composable (T) -> Unit) {
     when (val now = load) {
         Load.Loading -> Busy()
         is Load.Failed -> Placeholder(
-            icon = Icons.Default.ErrorOutline,
+            icon = R.drawable.ic_circle_exclamation_point,
             title = stringResource(R.string.common_load_failed),
             body = LocalResources.current.run(now.problem.toText()),
         ) { MainButton(R.string.common_retry) { model.retry() } }
@@ -200,20 +224,53 @@ fun Busy(modifier: Modifier = Modifier) {
 
 /** 비어 있음과 읽기 실패: 아이콘, 제목, 다음 행동. */
 @Composable
-fun Placeholder(icon: ImageVector, title: String, body: String, action: (@Composable () -> Unit)? = null) {
+fun Placeholder(@DrawableRes icon: Int, title: String, body: String, action: (@Composable () -> Unit)? = null) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.m, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        HeroIcon(icon)
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         action?.invoke()
     }
 }
 
+// --- 아이콘 -------------------------------------------------------------------
+
+/** 앱의 모든 아이콘. Lucide를 옮긴 `R.drawable.ic_*`를 쓴다. */
+@Composable
+fun AppIcon(
+    @DrawableRes icon: Int,
+    description: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current,
+) = Icon(painterResource(icon), description, modifier.size(Sizes.icon), tint)
+
+/** 바탕이 있는 큰 아이콘. 옆에 늘 글이 있으므로 읽지 않는다. */
+@Composable
+fun HeroIcon(
+    @DrawableRes icon: Int,
+    container: Color = MaterialTheme.colorScheme.secondaryContainer,
+    content: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+) = Box(Modifier.size(Sizes.hero).background(container, CircleShape), contentAlignment = Alignment.Center) {
+    AppIcon(icon, null, Modifier.size(Sizes.iconLarge), content)
+}
+
 // --- 틀 -----------------------------------------------------------------------
+
+/** 창이 넓으면 하단 탭 대신 옆 레일을 쓰고 단추를 나란히 놓는다. */
+@Composable
+fun isWideWindow(): Boolean = LocalWindowInfo.current.containerDpSize.width >= Sizes.wideWindow
+
+/** 자리가 정해진 막대의 글자. 한 줄을 지킬 만큼만 커진다. */
+@Composable
+fun CappedText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val capped = Density(density.density, density.fontScale.coerceAtMost(1.3f))
+    CompositionLocalProvider(LocalDensity provides capped, content = content)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -229,24 +286,52 @@ fun Screen(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val ui = LocalUi.current
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Scaffold(
+        Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            TopAppBar(
+                title = {
+                    CappedText {
+                        Text(
+                            title,
+                            Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.run { if (canGoBack) titleLarge else headlineSmall },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
                 navigationIcon = {
                     when {
                         navigation != null -> navigation()
-                        canGoBack -> IconAction(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, onClick = ui.back)
+                        canGoBack -> IconAction(R.drawable.ic_arrow_left, R.string.common_back, onClick = ui.back)
                     }
                 },
                 actions = actions,
+                windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                scrollBehavior = scroll,
             )
         },
-        bottomBar = { bottom?.let { Box(Modifier.navigationBarsPadding().imePadding()) { it() } } },
+        bottomBar = {
+            bottom?.let {
+                Box(
+                    Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .imePadding(),
+                    contentAlignment = Alignment.Center,
+                ) { Box(Modifier.widthIn(max = Sizes.content)) { it() } }
+            }
+        },
         snackbarHost = { SnackbarHost(ui.snackbar, if (bottom == null) Modifier.imePadding() else Modifier) },
         floatingActionButton = floating,
-        content = content,
-    )
+        contentWindowInsets = insets,
+    ) { padding ->
+        // 넓은 창에서는 내용을 가운데에 모은다.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = Sizes.content).fillMaxSize()) { content(padding) }
+        }
+    }
 }
 
 /** 카드가 세로로 쌓이는 화면. */
@@ -255,33 +340,66 @@ fun CardScreen(title: String, canGoBack: Boolean = true, content: @Composable Co
     Screen(title, canGoBack) { padding ->
         Column(
             Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = Space.l, vertical = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
             content = content,
         )
     }
 
 @Composable
-fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Card(
+fun AppCard(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer,
+    content: @Composable ColumnScope.() -> Unit,
+) = Card(
     modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f)),
+    MaterialTheme.shapes.large,
+    CardDefaults.cardColors(containerColor = color, contentColor = contentColorFor(color).takeOrElse { LocalContentColor.current }),
     content = content,
 )
 
-/** 제목이 있는 카드. 설정의 절처럼 줄을 담는다. */
+/** 제목이 있는 묶음. 안에 든 것마다 바탕을 나누므로 줄 사이에 선을 긋지 않는다. */
 @Composable
-fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+fun Section(@StringRes title: Int, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Heading(title)
-        AppCard(content = content)
+        Segments(content)
+    }
+}
+
+/** 바로 아래의 것들을 세로로 쌓고 하나씩 바탕을 그린다. 묶음의 바깥 모서리만 둥글다. */
+@Composable
+private fun Segments(content: @Composable () -> Unit) {
+    val color = MaterialTheme.colorScheme.surfaceContainer
+    var rows by remember { mutableStateOf(emptyList<IntRange>()) }
+    Layout(
+        content,
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).drawBehind {
+            val corner = CornerRadius(InnerCorner.toPx())
+            for (row in rows) {
+                drawRoundRect(color, Offset(0f, row.first.toFloat()), Size(size.width, (row.last - row.first).toFloat()), corner)
+            }
+        },
+    ) { measurables, constraints ->
+        val placed = measurables.map { it.measure(constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)) }
+        var y = 0
+        val spans = placed.filter { it.height > 0 }.map { child ->
+            (y..y + child.height).also { y += child.height + Space.hair.roundToPx() }
+        }
+        layout(constraints.maxWidth, spans.lastOrNull()?.last ?: 0) {
+            rows = spans
+            placed.filter { it.height > 0 }.forEachIndexed { index, child -> child.placeRelative(0, spans[index].first) }
+        }
     }
 }
 
 @Composable
-fun Heading(@StringRes title: Int, modifier: Modifier = Modifier) = Text(
-    stringResource(title),
-    modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
+fun Heading(@StringRes title: Int, modifier: Modifier = Modifier) = Heading(stringResource(title), modifier)
+
+@Composable
+fun Heading(title: String, modifier: Modifier = Modifier) = Text(
+    title,
+    modifier.padding(start = Space.xs, top = Space.s).semantics { heading() },
     color = MaterialTheme.colorScheme.primary,
     style = MaterialTheme.typography.titleSmall,
 )
@@ -289,17 +407,17 @@ fun Heading(@StringRes title: Int, modifier: Modifier = Modifier) = Text(
 /** 이유와 다음 행동이 있는 카드. */
 @Composable
 fun NoticeCard(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     text: String,
-    tint: Color = WarnColor,
+    tint: Color = MaterialTheme.colorScheme.warn,
     detail: String? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) = AppCard {
     Row(
-        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (actions == null) 12.dp else 0.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.padding(start = Space.l, end = Space.l, top = Space.m, bottom = if (actions == null) Space.m else Space.hair),
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Icon(icon, null, tint = tint)
+        AppIcon(icon, null, tint = tint)
         Column {
             Text(text)
             if (!detail.isNullOrBlank()) Hint(detail)
@@ -311,7 +429,7 @@ fun NoticeCard(
 /** 카드 아래 오른쪽에 붙는 글 버튼. 글자가 커지면 다음 줄로 넘어간다. */
 @Composable
 fun Actions(content: @Composable RowScope.() -> Unit) =
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.End) { content() }
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.s), Arrangement.End) { content() }
 
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
@@ -324,14 +442,16 @@ fun Hint(text: String, modifier: Modifier = Modifier, color: Color = MaterialThe
 fun Line(
     title: String,
     subtitle: String? = null,
+    @DrawableRes icon: Int? = null,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val click = if (onClick == null) Modifier else Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
-    LineBody(title, subtitle, enabled, click, null, trailing ?: {
+    val leading = icon?.let { @Composable { AppIcon(it, null, tint = MaterialTheme.colorScheme.primary) } }
+    LineBody(title, subtitle, enabled, click, leading, trailing ?: {
         if (onClick != null) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            AppIcon(R.drawable.ic_chevron_right, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     })
 }
@@ -361,8 +481,8 @@ private fun LineBody(
     leading: (@Composable () -> Unit)?,
     trailing: @Composable () -> Unit,
 ) = Row(
-    modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    modifier.fillMaxWidth().heightIn(min = Sizes.line).padding(horizontal = Space.l, vertical = Space.m),
+    horizontalArrangement = Arrangement.spacedBy(Space.l),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     leading?.invoke()
@@ -376,9 +496,15 @@ private fun LineBody(
 
 /** 지금 값을 보이고, 누르면 고르는 대화상자를 연다. */
 @Composable
-fun <T> ChoiceLine(title: String, value: T, options: List<Pair<T, String>>, onPick: (T) -> Unit) {
+fun <T> ChoiceLine(
+    title: String,
+    value: T,
+    options: List<Pair<T, String>>,
+    @DrawableRes icon: Int? = null,
+    onPick: (T) -> Unit,
+) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Line(title, options.find { it.first == value }?.second, onClick = { open = true })
+    Line(title, options.find { it.first == value }?.second, icon, onClick = { open = true })
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -400,41 +526,37 @@ fun <T> ChoiceLine(title: String, value: T, options: List<Pair<T, String>>, onPi
 
 // --- 버튼과 대화상자 ----------------------------------------------------------
 
+/** 화면의 주 동작. 누르면 모서리가 눌린다. */
 @Composable
 fun MainButton(@StringRes label: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(
-        onClick,
-        modifier.heightIn(min = 48.dp),
-        enabled,
-        MaterialTheme.shapes.small,
-        ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-    ) { Text(stringResource(label), textAlign = TextAlign.Center) }
+    Button(onClick, ButtonDefaults.shapes(), modifier.heightIn(min = Sizes.touch), enabled) { ButtonLabel(label) }
 
 @Composable
 fun SideButton(@StringRes label: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
-    OutlinedButton(
-        onClick,
-        modifier.heightIn(min = 48.dp),
-        enabled,
-        MaterialTheme.shapes.small,
-        ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.run { if (enabled) outline else outlineVariant }),
-    ) { Text(stringResource(label), textAlign = TextAlign.Center) }
+    FilledTonalButton(onClick, ButtonDefaults.shapes(), modifier.heightIn(min = Sizes.touch), enabled) { ButtonLabel(label) }
+
+@Composable
+fun ButtonLabel(@StringRes label: Int) = Text(stringResource(label), textAlign = TextAlign.Center)
 
 @Composable
 fun TextAction(@StringRes label: Int, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    TextButton(onClick, Modifier.heightIn(min = 48.dp), enabled, colors = ButtonDefaults.textButtonColors(contentColor = color)) {
+    TextButton(onClick, Modifier.heightIn(min = Sizes.touch), enabled, colors = ButtonDefaults.textButtonColors(contentColor = color)) {
         Text(stringResource(label), textAlign = TextAlign.Center)
     }
 }
 
+/** 아이콘만 있는 버튼. 설명은 TalkBack이 읽고, 길게 누르면 보인다. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IconAction(icon: ImageVector, @StringRes label: Int, enabled: Boolean = true, onClick: () -> Unit) =
-    IconButton(onClick, enabled = enabled) { Icon(icon, stringResource(label)) }
+fun IconAction(@DrawableRes icon: Int, @StringRes label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    val name = stringResource(label)
+    TooltipBox(
+        TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(name) } },
+        state = rememberTooltipState(),
+    ) { IconButton(onClick, enabled = enabled) { AppIcon(icon, name) } }
+}
 
 /** 왼쪽 취소, 오른쪽 실행. 되돌릴 수 없는 일이면 실행을 빨갛게 보인다. */
 @Composable
@@ -471,8 +593,8 @@ fun SwipeToDelete(onSwiped: () -> Unit, content: @Composable () -> Unit) {
             scope.launch { state.reset() }
         },
         backgroundContent = {
-            Box(Modifier.fillMaxSize().padding(end = 24.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+            Box(Modifier.fillMaxSize().padding(end = Space.xl), contentAlignment = Alignment.CenterEnd) {
+                AppIcon(R.drawable.ic_trash, null, tint = MaterialTheme.colorScheme.error)
             }
         },
     ) { content() }

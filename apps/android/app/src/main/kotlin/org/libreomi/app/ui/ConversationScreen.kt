@@ -9,13 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,7 +25,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import org.libreomi.app.R
 import uniffi.libreomi.Conversation
 import uniffi.libreomi.Job
@@ -58,8 +50,8 @@ fun ConversationScreen(id: String) {
         stringResource(R.string.conversation_title),
         actions = {
             if (conversation != null) {
-                IconAction(Icons.Default.Edit, R.string.conversation_edit) { dialog = "edit" }
-                IconAction(Icons.Default.MoreVert, R.string.common_more) { menu = true }
+                IconAction(R.drawable.ic_pencil, R.string.conversation_edit) { dialog = "edit" }
+                IconAction(R.drawable.ic_ellipsis_vertical, R.string.common_more) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
                         { Text(stringResource(R.string.conversation_reprocess)) },
@@ -83,7 +75,7 @@ fun ConversationScreen(id: String) {
             LoadContent(model) { (value, jobs) ->
                 if (value == null) {
                     Placeholder(
-                        Icons.Default.SearchOff,
+                        R.drawable.ic_search_x,
                         stringResource(R.string.conversation_missing),
                         stringResource(R.string.conversation_missing_hint),
                     )
@@ -123,11 +115,11 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
     var remembering by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(
                     conversation.title.ifBlank { stringResource(R.string.untitled) },
                     Modifier.semantics { heading() },
@@ -163,7 +155,7 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
             val segment = conversation.segments[index]
             SelectionContainer {
                 SegmentRow(segment) {
-                    IconAction(Icons.Default.BookmarkAdd, R.string.conversation_remember) { remembering = segment.text }
+                    IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) { remembering = segment.text }
                 }
             }
         }
@@ -180,9 +172,9 @@ private fun JobNotice(job: Job) {
     val ui = LocalUi.current
     val problem = job.problem()
     if (problem == null) {
-        NoticeCard(Icons.Default.HourglassTop, stringResource(job.label()), MaterialTheme.colorScheme.primary)
+        NoticeCard(R.drawable.ic_hourglass, stringResource(job.label()), MaterialTheme.colorScheme.primary)
     } else {
-        NoticeCard(Icons.Default.Warning, stringResource(problem.text), detail = problem.detail) {
+        NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(problem.text), detail = problem.detail) {
             TextAction(R.string.common_retry) { ui.act.run { ui.data.io { retryJobs() } } }
         }
     }
@@ -197,7 +189,7 @@ private fun EditDialog(conversation: Conversation, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.conversation_edit)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
                 OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.field_title)) })
                 OutlinedTextField(
                     summary,

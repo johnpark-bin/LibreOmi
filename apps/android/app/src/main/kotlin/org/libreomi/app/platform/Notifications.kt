@@ -116,7 +116,7 @@ class Notifications(private val context: Context, private val data: AppData) {
 
     private fun builder(channel: String, title: String, body: String? = null) =
         NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_mic)
             .setColor(COLOR)
             .setContentTitle(title)
             .setContentText(body)
@@ -152,6 +152,6 @@ class Notifications(private val context: Context, private val data: AppData) {
         private const val THINKING = "thinking"
         private const val RECORDING = "recording"
         private const val NOTICE_MS = 10_000L
-        private const val COLOR = 0xFF9D50DD.toInt()
+        private const val COLOR = 0xFF6C5CE7.toInt()
     }
 }

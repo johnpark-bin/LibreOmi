@@ -1,49 +1,45 @@
 package org.libreomi.app.ui
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -51,8 +47,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
@@ -78,33 +75,36 @@ fun LiveScreen() {
     Screen(
         stringResource(R.string.app_name),
         canGoBack = false,
-        navigation = { device.battery?.let { BatteryBadge(it) } },
         actions = {
-            IconAction(Icons.AutoMirrored.Filled.Chat, R.string.chat_title) { ui.go(Routes.CHAT) }
-            IconAction(Icons.Default.PrivacyTip, R.string.privacy_title) { ui.go(Routes.PRIVACY) }
+            device.battery?.let { BatteryBadge(it) }
+            IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
+            IconAction(R.drawable.ic_shield_check, R.string.privacy_title) { ui.go(Routes.PRIVACY) }
         },
         // 기기가 없으면 카드가 할 일을 안내한다.
         bottom = if (session != null || device.link == DeviceLink.CONNECTED) ({ Controls(session) }) else null,
     ) { padding ->
         val list = rememberLazyListState()
-        FollowNewSegments(list, session)
+        FollowNewSegments(list, session, problem)
         // 목록은 위에 끼어든 카드를 가린 채 자리를 지킨다. 새 문제와 빠진 구성은 보여야 한다.
         LaunchedEffect(problem) { if (problem != null) list.scrollToItem(0) }
         LaunchedEffect(gaps.isNotEmpty()) { if (session == null) list.scrollToItem(0) }
-        LazyColumn(
-            Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp),
-            list,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            Modifier.padding(padding).fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            problem?.let { item("problem") { ProblemCard(it) } }
-            // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
-            if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
-            if (session != null) {
-                session(session)
-            } else {
-                idle(device, scan)
+            // 목록과 함께 밀려 올라가지 않는다. 듣고 있는지는 늘 보여야 한다.
+            if (session != null || device.link == DeviceLink.CONNECTED) StatusCard(session)
+            LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                problem?.let { item("problem") { ProblemCard(it) } }
+                // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
+                if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
+                if (session != null) {
+                    session(session)
+                } else {
+                    idle(device, scan)
+                }
+                item("end") { Spacer(Modifier.size(Space.hair)) }
             }
-            item("end") { Box(Modifier.size(1.dp)) }
         }
     }
 }
@@ -114,28 +114,33 @@ private fun BatteryBadge(percent: Int) {
     val low = percent <= 20
     val label = stringResource(if (low) R.string.live_battery_low else R.string.live_battery, percent)
     Row(
-        Modifier.padding(start = 12.dp).semantics(mergeDescendants = true) { contentDescription = label },
+        Modifier.padding(end = Space.xs).semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (low) MaterialTheme.colorScheme.error else OkColor
-        Icon(if (low) Icons.Default.BatteryAlert else Icons.Default.BatteryFull, null, Modifier.size(20.dp), tint)
+        val tint = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.ok
+        AppIcon(if (low) R.drawable.ic_battery_low else R.drawable.ic_battery_full, null, Modifier.size(Sizes.iconSmall), tint)
         Text(stringResource(R.string.percent, percent), style = MaterialTheme.typography.labelMedium)
     }
 }
 
-/** 맨 아래를 보고 있을 때만 새 조각을 따라간다. 위로 올려 읽는 중이면 그대로 둔다. */
+/**
+ * 새 조각을 따라간다. 위로 올려 읽거나 새 문제를 보이는 중이면 그대로 두고, 맨 아래로 내리면 다시 따라간다.
+ * 화면을 눕혀 목록이 짧아진 것은 올린 것으로 치지 않는다.
+ */
 @Composable
-private fun FollowNewSegments(list: LazyListState, session: SessionSnapshot?) {
-    val nearEnd by remember(list) {
-        derivedStateOf {
+private fun FollowNewSegments(list: LazyListState, session: SessionSnapshot?, problem: SessionProblem?) {
+    var following by remember(session == null) { mutableStateOf(true) }
+    LaunchedEffect(list, session == null) {
+        snapshotFlow { list.isScrollInProgress }.drop(1).filter { !it }.collect {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            last >= list.layoutInfo.totalItemsCount - 3
+            following = last >= list.layoutInfo.totalItemsCount - 3
         }
     }
+    LaunchedEffect(problem) { if (problem != null) following = false }
     val count = session?.segments?.size ?: 0
     LaunchedEffect(count, session?.partial) {
         val last = list.layoutInfo.totalItemsCount - 1
-        if (count > 0 && nearEnd && !list.isScrollInProgress && last >= 0) list.animateScrollToItem(last)
+        if (count > 0 && following && !list.isScrollInProgress && last >= 0) list.animateScrollToItem(last)
     }
 }
 
@@ -148,7 +153,7 @@ private fun ProblemCard(problem: SessionProblem) {
     val shown = problem.problem()
     val failure = (problem as? SessionProblem.Start)?.failure ?: (problem as? SessionProblem.Transcriber)?.failure
     NoticeCard(
-        Icons.Default.Warning,
+        R.drawable.ic_triangle_exclamation_point,
         stringResource(shown.text),
         MaterialTheme.colorScheme.error,
         listOfNotNull(
@@ -172,7 +177,7 @@ private fun GapsCard(gaps: List<Gap>) {
     val lines = gaps.map { stringResource(it.text) }
     // 전사를 못 하는 것과 요약만 못 하는 것은 다르다.
     val title = if (gaps.any { it.blocksSpeech }) R.string.live_gap_speech else R.string.live_gap_summary
-    NoticeCard(Icons.Default.Warning, stringResource(title), detail = lines.joinToString("\n")) {
+    NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(title), detail = lines.joinToString("\n")) {
         TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
     }
 }
@@ -182,7 +187,7 @@ private fun GapsCard(gaps: List<Gap>) {
 private fun LazyListScope.idle(device: DeviceState, scan: ScanState) {
     if (device.link != DeviceLink.CONNECTED) {
         item("intro") {
-            Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(stringResource(R.string.live_start_title), style = MaterialTheme.typography.titleLarge)
                 Hint(stringResource(R.string.live_start_body))
             }
@@ -217,7 +222,7 @@ private fun OmiCard(device: DeviceState, scan: ScanState) {
         rememberBatteryPrompt { controller.connect(device.id, device.name) },
     )
     AppCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Text(
                 device.name.ifBlank { stringResource(R.string.device_omi) },
                 style = MaterialTheme.typography.titleMedium,
@@ -246,7 +251,7 @@ private fun OmiCard(device: DeviceState, scan: ScanState) {
             ) {
                 Hint(stringResource(R.string.device_scan_empty))
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 when (device.link) {
                     DeviceLink.CONNECTED -> {
                         SideButton(R.string.device_settings) { ui.go(Routes.DEVICE) }
@@ -273,7 +278,7 @@ private fun OmiCard(device: DeviceState, scan: ScanState) {
 @Composable
 private fun PhoneMicCard() = AppCard {
     val start = rememberStartListening(Source.PHONE_MIC)
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Text(stringResource(R.string.source_phone), style = MaterialTheme.typography.titleMedium)
         Hint(stringResource(R.string.live_phone_hint))
         SideButton(R.string.live_phone_start, onClick = start)
@@ -283,15 +288,14 @@ private fun PhoneMicCard() = AppCard {
 // --- 듣는 중 ------------------------------------------------------------------
 
 private fun LazyListScope.session(session: SessionSnapshot) {
-    item("status") { StatusCard(session) }
     if (session.segments.isEmpty() && session.partial.isEmpty()) {
         item("waiting") {
             Column(
-                Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().padding(vertical = Space.xl),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(Icons.Default.Mic, null, Modifier.size(48.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                HeroIcon(R.drawable.ic_audio_lines)
                 Hint(stringResource(R.string.live_waiting))
             }
         }
@@ -300,7 +304,7 @@ private fun LazyListScope.session(session: SessionSnapshot) {
     item("count") {
         FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Heading(R.string.live_current)
-            Hint(stringResource(R.string.live_segments, session.segments.size), Modifier.padding(top = 8.dp))
+            Hint(stringResource(R.string.live_segments, session.segments.size), Modifier.padding(top = Space.s))
         }
     }
     items(session.segments.size) { SegmentRow(session.segments[it]) }
@@ -309,7 +313,7 @@ private fun LazyListScope.session(session: SessionSnapshot) {
             val label = stringResource(R.string.live_partial, session.partial)
             Text(
                 session.partial,
-                Modifier.padding(start = 44.dp).semantics { contentDescription = label },
+                Modifier.padding(start = Sizes.badge + Space.m).semantics { contentDescription = label },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontStyle = FontStyle.Italic,
             )
@@ -317,51 +321,88 @@ private fun LazyListScope.session(session: SessionSnapshot) {
     }
 }
 
+/** 듣고 있는지, 무엇이 듣는지. 화면에서 가장 먼저 읽혀야 한다. */
 @Composable
-private fun StatusCard(session: SessionSnapshot) {
-    val preparing = session.state == State.STARTING || session.state == State.STOPPING
+private fun StatusCard(session: SessionSnapshot?) {
+    val scheme = MaterialTheme.colorScheme
+    val preparing = session?.state == State.STARTING || session?.state == State.STOPPING
     val (title, hint) = when {
+        session == null -> R.string.live_idle to null
         session.state == State.STARTING -> R.string.live_starting to R.string.live_starting_hint
         session.state == State.STOPPING -> R.string.live_stopping to R.string.live_stopping_hint
         session.link == Link.DOWN -> R.string.live_down to R.string.live_down_hint
         session.link == Link.CONNECTING -> R.string.live_connecting to R.string.live_down_hint
         else -> R.string.live_listening to R.string.live_listening_hint
     }
-    AppCard {
+    val offline = session != null && !preparing && session.link != Link.READY
+    val live = session != null && !preparing && !offline
+    val (container, content) = when {
+        live -> scheme.primaryContainer to scheme.onPrimaryContainer
+        offline -> scheme.warnContainer to scheme.onWarnContainer
+        else -> scheme.surfaceContainerHigh to scheme.onSurface
+    }
+    AppCard(color = container) {
         Row(
-            Modifier.padding(16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.padding(Space.l).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.spacedBy(Space.l),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            when {
-                preparing -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                session.link != Link.READY -> Icon(Icons.Default.CloudOff, null, tint = WarnColor)
-                else -> Icon(Icons.Default.Mic, null, tint = OkColor)
+            Box(Modifier.size(Sizes.touch), contentAlignment = Alignment.Center) {
+                when {
+                    preparing -> CircularProgressIndicator(Modifier.size(Sizes.iconLarge))
+                    session == null -> AppIcon(R.drawable.ic_mic_off, null)
+                    // 전사가 끊겨도 녹음은 이어지므로 녹음 표시는 그대로 둔다.
+                    else -> RecordingBadge()
+                }
             }
-            Column {
-                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-                Hint(stringResource(session.source.label()))
-                Hint(stringResource(hint))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(title), color = content, style = MaterialTheme.typography.titleLarge)
+                if (session != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                        val source = if (session.source == Source.PHONE_MIC) R.drawable.ic_smartphone else R.drawable.ic_bluetooth
+                        AppIcon(source, null, Modifier.size(Sizes.iconSmall), content)
+                        Text(stringResource(session.source.label()), color = content, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                // 잘 듣고 있고 전사문이 나오면 자리를 전사문에 내준다.
+                if (hint != null && (!live || session.segments.isEmpty())) Hint(stringResource(hint), color = content)
             }
         }
     }
 }
 
+/** 녹음 중이라는 표시. 시스템에서 애니메이션을 끄면 원만 남는다. */
+@Composable
+private fun RecordingBadge() {
+    val color = MaterialTheme.colorScheme.recording
+    val pulse by rememberInfiniteTransition().animateFloat(0f, 1f, infiniteRepeatable(tween(PULSE_MS)))
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawCircle(color, size.minDimension / 2 * (0.8f + 0.4f * pulse), alpha = 0.4f * (1 - pulse))
+            drawCircle(color, size.minDimension / 2 * 0.85f)
+        },
+        contentAlignment = Alignment.Center,
+    ) { AppIcon(R.drawable.ic_mic, null, tint = MaterialTheme.colorScheme.onRecording) }
+}
+
+private const val PULSE_MS = 1_600
+
 @Composable
 fun SegmentRow(segment: Segment, trailing: @Composable () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Modifier.fillMaxWidth().padding(vertical = Space.xs),
+    horizontalArrangement = Arrangement.spacedBy(Space.m),
 ) {
     val speaker = segment.speakerId.toInt() + 1
     val label = stringResource(R.string.speaker, speaker)
     Box(
-        Modifier.size(32.dp).background(SpeakerColors[segment.speakerId.mod(SpeakerColors.size)], CircleShape)
+        Modifier.size(Sizes.badge).background(SpeakerColors[segment.speakerId.mod(SpeakerColors.size)], CircleShape)
             .semantics(mergeDescendants = true) { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         // 배지는 장식이라 글자 크기를 따라 커지지 않는다. 이름은 설명이 읽어 준다.
-        Text("$speaker", color = Color.Black, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text("$speaker", color = OnSpeaker, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
-    Text(segment.text, Modifier.weight(1f).padding(top = 4.dp))
+    Text(segment.text, Modifier.weight(1f).padding(top = Space.xs))
     trailing()
 }
 
@@ -371,35 +412,41 @@ private fun Controls(session: SessionSnapshot?) {
     val controller = ui.services.session
     if (session == null) {
         val start = rememberStartListening(Source.OMI)
-        ControlBar { BigButton(R.string.live_start, stop = false, enabled = true, onClick = start) }
+        ControlBar { BigButton(R.string.live_start, it, stop = false, enabled = true, onClick = start) }
         return
     }
     val stopping = session.state == State.STOPPING
     ControlBar {
-        // 조각을 따라 내려가면 위의 상태 카드가 보이지 않는다.
-        if (session.link == Link.DOWN && !stopping && session.segments.isNotEmpty()) Hint(stringResource(R.string.live_down), color = WarnColor)
         if (session.segments.isNotEmpty() || session.partial.isNotEmpty()) {
-            SideButton(R.string.live_save_now, Modifier.fillMaxWidth(), !stopping) { controller.saveNow() }
+            SideButton(R.string.live_save_now, it.heightIn(min = Sizes.mainButton), !stopping) { controller.saveNow() }
         }
-        BigButton(R.string.live_stop, stop = true, enabled = !stopping) { controller.stop() }
+        BigButton(R.string.live_stop, it, stop = true, enabled = !stopping) { controller.stop() }
+    }
+}
+
+/** 세로로 쌓고, 창이 넓으면 나란히 놓아 전사문의 자리를 지킨다. 버튼에는 받은 `Modifier`를 준다. */
+@Composable
+private fun ControlBar(content: @Composable (Modifier) -> Unit) {
+    val padding = Modifier.padding(horizontal = Space.l, vertical = Space.m)
+    val gap = Arrangement.spacedBy(Space.s)
+    if (isWideWindow()) {
+        Row(padding, gap) { content(Modifier.weight(1f)) }
+    } else {
+        Column(padding, gap) { content(Modifier.fillMaxWidth()) }
     }
 }
 
 @Composable
-private fun ControlBar(content: @Composable () -> Unit) =
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-
-@Composable
-private fun BigButton(label: Int, stop: Boolean, enabled: Boolean, onClick: () -> Unit) = Button(
+private fun BigButton(label: Int, modifier: Modifier, stop: Boolean, enabled: Boolean, onClick: () -> Unit) = Button(
     onClick,
-    Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    ButtonDefaults.shapes(),
+    modifier.heightIn(min = Sizes.mainButton),
     enabled,
-    MaterialTheme.shapes.small,
-    ButtonDefaults.buttonColors(
-        containerColor = MaterialTheme.colorScheme.run { if (stop) errorContainer else primaryContainer },
-        contentColor = MaterialTheme.colorScheme.run { if (stop) onErrorContainer else onPrimaryContainer },
-    ),
+    MaterialTheme.colorScheme.run {
+        if (stop) ButtonDefaults.buttonColors(recording, onRecording) else ButtonDefaults.buttonColors()
+    },
 ) {
-    Icon(if (stop) Icons.Default.Stop else Icons.Default.Mic, null, Modifier.padding(end = 8.dp))
-    Text(stringResource(label))
+    AppIcon(if (stop) R.drawable.ic_circle_stop else R.drawable.ic_mic, null)
+    Spacer(Modifier.width(Space.s))
+    ButtonLabel(label)
 }
