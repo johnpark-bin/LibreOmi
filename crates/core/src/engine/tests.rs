@@ -20,6 +20,8 @@ struct Fake {
     offline: AtomicBool,
     no_llm: AtomicBool,
     asked: AtomicBool,
+    /// 짧은 대화를 토막이라고 판정하고 아무것도 뽑지 않는다.
+    fragment: AtomicBool,
     /// 잡고 있는 동안 LLM이 답하지 않는다.
     llm_gate: Mutex<()>,
     /// 전사기가 오디오를 받기만 하고 조각을 내지 않는다.
@@ -102,7 +104,9 @@ impl LlmBackend for Arc<Fake> {
     fn complete(&self, request: &LlmRequest, _: &Cancel) -> BackendResult<LlmReply> {
         self.asked.store(true, Relaxed);
         drop(lock(&self.llm_gate));
-        let text = if request.json_schema.is_some() {
+        let text = if request.json_schema.is_some() && self.fragment.load(Relaxed) {
+            r#"{"title": "맞장구", "summary": "요약", "fragment": true}"#
+        } else if request.json_schema.is_some() {
             r#"{"title": "제목", "summary": "요약", "memories": ["차를 좋아함"],
                 "tasks": [{"title": "전화하기", "due_date": null}]}"#
         } else {
@@ -968,6 +972,72 @@ fn daily_notes_follow_late_recordings_deletions_and_new_rules() {
     rig.engine.save_settings(&settings).unwrap();
     rig.wait_jobs_done();
     assert_ne!(daily("Days", now), before);
+}
+
+#[test]
+fn a_fragment_gets_no_note_until_the_user_wants_it() {
+    let rig = Rig::new();
+    let settings = Settings {
+        vault_folder: "v".into(),
+        daily_notes: true,
+        ..on_device()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    rig.fake.fragment.store(true, Relaxed);
+    let now = now_ms();
+    let merge = |id: &str, text: &str| {
+        let segments = vec![segment(text, now)];
+        rig.engine
+            .with_store(|s| {
+                s.transaction(|s| {
+                    merge_conversation(s, id, segments, Source::Omi, Backend::OnDevice)
+                })
+            })
+            .unwrap();
+        rig.engine.shared.wake();
+    };
+    let vault = rig.dir.path().join("vault");
+    let notes = || walk(&vault.join("Conversations")).len();
+    let daily = || fs::read_to_string(&walk(&vault.join("Daily"))[0]).unwrap();
+    let fragment = |id: &str| {
+        let found = rig.engine.with_store(|s| s.conversation(id));
+        found.unwrap().unwrap().fragment
+    };
+
+    // 요약보다 노트 작업이 먼저 돌아도 노트를 쓰지 않는다.
+    let gate = lock(&rig.fake.llm_gate);
+    merge("a", "네");
+    rig.wait("note job", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.iter().all(|j| j.kind == SUMMARIZE)
+    });
+    drop(gate);
+    rig.wait_jobs_done();
+    assert!(fragment("a"));
+    assert_eq!(notes(), 0);
+    assert!(daily().contains("짧은 대화 1건"));
+    assert_eq!(texts(&rig.conversations()[0]), ["네"]);
+
+    rig.engine.set_fragment("a", false).unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(notes(), 1);
+    assert!(daily().contains("|맞장구]]"));
+    rig.engine.reprocess("a").unwrap();
+    rig.wait_jobs_done();
+    assert!(!fragment("a"));
+
+    // 말이 더해져 길어지면 다음 판정에서 풀린다.
+    merge("b", "응");
+    rig.wait_jobs_done();
+    assert!(fragment("b") && notes() == 1);
+    merge("b", &"가".repeat(101));
+    rig.wait_jobs_done();
+    assert!(!fragment("b") && notes() == 2);
+
+    // 요약할 수 없으면 판정 없이 쓴다.
+    rig.fake.no_llm.store(true, Relaxed);
+    merge("c", "음");
+    rig.wait("note without a summary", |_| notes() == 3);
 }
 
 /// 쓰다가 앱이 죽었고 다음 실행 전에 대화까지 지워졌다.

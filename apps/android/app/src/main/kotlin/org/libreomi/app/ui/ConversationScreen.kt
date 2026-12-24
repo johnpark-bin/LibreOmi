@@ -141,6 +141,7 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
             }
         }
         items(jobs.size) { JobNotice(jobs[it]) }
+        if (conversation.fragment) item { FragmentNotice(conversation.id) }
         item { Heading(R.string.conversation_summary) }
         item {
             if (conversation.summary.isBlank()) {
@@ -164,6 +165,19 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
         MemoryDialog(R.string.conversation_remember, text, { remembering = null }) { content ->
             saveMemory(null, content, conversation.id)
         }
+    }
+}
+
+@Composable
+private fun FragmentNotice(id: String) {
+    val ui = LocalUi.current
+    NoticeCard(
+        R.drawable.ic_info,
+        stringResource(R.string.fragment_label),
+        MaterialTheme.colorScheme.primary,
+        stringResource(R.string.fragment_body),
+    ) {
+        TextAction(R.string.fragment_keep) { ui.act.run(R.string.common_saved) { ui.data.io { setFragment(id, false) } } }
     }
 }
 

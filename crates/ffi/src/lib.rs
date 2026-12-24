@@ -250,6 +250,11 @@ impl Core {
             .edit_conversation(id, title.trim(), summary.trim())?)
     }
 
+    /// 토막 표시를 바꾸고 노트를 맞춘다. 거짓으로 바꾼 대화는 다시 요약해도 토막이 되지 않는다.
+    pub fn set_fragment(&self, id: &str, fragment: bool) -> Result<(), CoreError> {
+        Ok(self.engine.set_fragment(id, fragment)?)
+    }
+
     /// 지금 설정으로 다시 요약한다. 고친 제목과 요약도 새 결과로 바뀐다.
     pub fn reprocess_conversation(&self, id: &str) -> Result<(), CoreError> {
         Ok(self.engine.reprocess(id)?)

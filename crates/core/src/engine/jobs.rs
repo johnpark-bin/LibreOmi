@@ -16,7 +16,7 @@ use super::{
 use crate::{
     backend::{AudioFormat, BackendError, BackendResult, LlmMessage, LlmRequest, SttOptions},
     insights::{self, Insights, TokenUsage},
-    model::{Backend, Memory, Source, Task, new_id},
+    model::{Backend, Memory, Source, Task, is_short, new_id},
     platform::PlatformError,
     recording::RecordingFile,
     settings::{Settings, Usage},
@@ -98,9 +98,13 @@ pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
 fn begin(shared: &Shared, job: &Job) -> store::Result<()> {
     let attempts = job.attempts + 1;
     let at = now_ms() + retry_delay(attempts);
-    shared
-        .store()
-        .start_job(&job.id, attempts, at, attempts >= MAX_ATTEMPTS)
+    let held = attempts >= MAX_ATTEMPTS;
+    let store = shared.store();
+    store.start_job(&job.id, attempts, at, held)?;
+    if held {
+        note_without_summary(shared, &store, job)?;
+    }
+    Ok(())
 }
 
 fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
@@ -117,9 +121,13 @@ fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
             let attempts = job.attempts + 1;
             let held = !matches!(e, BackendError::Retryable(_)) || attempts >= MAX_ATTEMPTS;
             let at = now_ms() + retry_delay(attempts);
-            shared
-                .store()
-                .retry_job(&job.id, attempts, at, held, &e.to_string())
+            let store = shared.store();
+            let result = store.retry_job(&job.id, attempts, at, held, &e.to_string());
+            if held {
+                result.and_then(|()| note_without_summary(shared, &store, job))
+            } else {
+                result
+            }
         }
     };
     if let Err(e) = result {
@@ -128,6 +136,15 @@ fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
         std::thread::sleep(Duration::from_secs(1));
     }
     shared.changed(&[Topic::Jobs]);
+}
+
+/// 짧은 대화의 노트는 요약이 토막인지 정하기를 기다린다. 요약이 멈췄으면 판정 없이 쓴다.
+fn note_without_summary(shared: &Shared, store: &Store, job: &Job) -> store::Result<()> {
+    if job.kind == SUMMARIZE && !Settings::load(store)?.vault_folder.is_empty() {
+        store.put_job(NOTE, &job.target, "", now_ms())?;
+        shared.wake();
+    }
+    Ok(())
 }
 
 fn retry_delay(attempts: u32) -> i64 {
@@ -164,6 +181,7 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         let options = SttOptions {
             input: format,
             language: settings.speech_language.clone(),
+            terms: settings.terms.clone(),
         };
         let stt = providers::stt(shared, &settings)?;
         let segments = stt.transcribe(&file, &options, &shared.shutdown)?;
@@ -250,6 +268,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
         llm.as_ref(),
         &conversation.segments,
         &topics,
+        &settings.terms,
         conversation.created_at,
         &TimeZone::system(),
         &shared.shutdown,
@@ -263,13 +282,20 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
             if !s.has_job(&job.id)? {
                 return Ok(());
             }
-            apply(s, &job.target, &insights, settings.llm, &settings)
+            apply(s, &job.target, &insights, settings.llm, &settings)?;
+            // 함께 지우지 않으면 방금 등록한 노트가 이 요약을 더 기다린다.
+            s.finish_job(&job.id)
         })
         .map_err(|e| storage(&e))?;
     drop(store);
-    shared.changed(&[Topic::Conversations, Topic::Memories, Topic::Tasks]);
+    shared.changed(&[
+        Topic::Conversations,
+        Topic::Memories,
+        Topic::Tasks,
+        Topic::Jobs,
+    ]);
     shared.wake();
-    Ok(Outcome::Finish)
+    Ok(Outcome::Settled)
 }
 
 /// 결과를 한 번에 반영한다. 그사이 지워진 대화면 아무것도 만들지 않는다.
@@ -285,6 +311,9 @@ fn apply(
     }
     store.update_insights(id, &insights.title, &insights.summary, llm)?;
     store.set_topics(id, &insights.topics)?;
+    // 앞선 요약에서 나온 것이 있어도 뜻이 있는 대화다.
+    let kept = !store.memories_from(id)?.is_empty() || !store.tasks_from(id)?.is_empty();
+    store.judge_fragment(id, insights.fragment && !kept)?;
     let now = now_ms();
     for content in &insights.memories {
         if !store.has_similar_memory(content)? {
@@ -326,6 +355,16 @@ fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
         )
     };
     if settings.vault_folder.is_empty() {
+        return Ok(Outcome::Finish);
+    }
+    if let Some(c) = &conversation
+        && is_short(&c.segments)
+        && shared
+            .store()
+            .awaits_judgement(&c.id)
+            .map_err(|e| storage(&e))?
+    {
+        // 요약이 끝나거나 멈추면 다시 등록된다.
         return Ok(Outcome::Finish);
     }
     let (folder, tz) = (shared.platform.vault.as_ref(), TimeZone::system());
@@ -379,6 +418,7 @@ pub(super) fn answer(shared: &Shared, question: &str) {
             question,
             &memories,
             &recent,
+            &settings.terms,
             now_ms(),
             &TimeZone::system(),
             &shared.shutdown,

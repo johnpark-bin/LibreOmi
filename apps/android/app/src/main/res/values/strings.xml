@@ -365,6 +365,12 @@
     <string name="processing_models_empty">The service didn\'t list any models. Type the name instead.</string>
     <string name="llm_test_hint">Sends one short question with the saved settings. The service may charge for it.</string>
     <string name="llm_test_ok">The service answered. The key, address and model work.</string>
+    <string name="terms_title">Names and terms</string>
+    <string name="terms_field">One per line</string>
+    <string name="terms_hint">Used to spell names correctly in summaries and answers, and in transcripts by Deepgram and Gemini. Up to 100, 50 characters each. Put the important ones first.</string>
+    <string name="fragment_label">Short exchange</string>
+    <string name="fragment_body">There was little to summarize, so no Markdown note is written. The transcript is kept.</string>
+    <string name="fragment_keep">Treat as a conversation</string>
     <string name="processing_note">Changes apply from the next recording. Waiting items are processed with the new settings.</string>
     <string name="gap_stt_key">There is no API key for cloud transcription.</string>
     <string name="gap_llm_key">There is no API key for cloud summaries.</string>
@@ -637,7 +643,7 @@
     <string name="privacy_collects">What LibreOmi collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on. When it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on. When it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>

@@ -360,12 +360,12 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 - **남은 쟁점**: Discord는 `#announcements`의 2026-10-08부터 12-19까지만 읽었다. BasedHardware/omi의 2–8월 앱 변경에는 빠진 것이 있을 수 있다. 펌웨어를 3.0.23 이상으로 올리면 C-2에 따라 FX-11·12의 표시를 다시 본다.
 
 #### FX-50 · 승인된 업스트림 기능 이식
-- **상태**: 진행 중
+- **상태**: 완료
 - **선행**: FX-01, **소유자 선택**
 - **할 일**: 고른 항목마다 작업(FX-51부터)을 이 절에 더하고 각각 스펙, 구현, 테스트를 한다.
 - **완료 조건**: FAC-10. 더한 작업이 모두 `완료`거나 사유와 함께 닫혀 있다.
 - **검증**: 항목별 작업에 적는다.
-- **검증 근거**: —
+- **검증 근거**: FX-51, FX-52, FX-53, FX-54가 모두 `완료`다
 - **남은 쟁점**: —
 
 #### FX-51 · 시계 없이 저장된 기기 녹음의 유실 수정 (C-1)
@@ -388,23 +388,23 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 - **남은 쟁점**: 실제 Omi의 소리와 SD 전송으로 풀리는 것은 [`09-device-verification.md`](09-device-verification.md) §12.7로 남았다. 앱을 강제 종료하면 Android가 알람을 지우므로 앱을 다시 열 때 판정한다.
 
 #### FX-53 · 이름과 용어 목록 (UF-02)
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: FX-21 (같은 프롬프트를 고친다)
 - **할 일**: 사용자가 적은 이름과 용어를 요약에는 늘, 전사에는 지원하는 업체에만 넘긴다. 고지 문안을 고친다.
 - **완료 조건**: 목록이 요약 프롬프트와 Deepgram 요청에 들어가고, 비어 있으면 요청이 지금과 같다.
 - **검증**: 단위 테스트, `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: 한국어에서의 효과는 실제 키로 확인해야 한다.
+- **검증 근거**: `insights.rs`의 `terms_are_data_next_to_the_records_and_absent_when_empty`, `deepgram.rs`의 `terms_go_only_to_nova_3_within_its_limit`, `gemini.rs`의 파일·실시간 테스트, `settings.rs`의 `saved_terms_are_bounded_and_have_no_control_characters`, `ScreensTest`의 `termsAreCleanedAndShownAgain`. Deepgram과 Gemini의 인자는 2026-12-25에 공식 문서와 대조했다
+- **남은 쟁점**: 한국어 전사가 얼마나 나아지는지는 실제 키로 확인해야 한다. 자체 서버의 전사에는 용어를 넘길 자리가 없다.
 
 #### FX-54 · 토막 대화 가려내기 (UF-01)
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: FX-22 (날짜 노트에서의 자리)
 - **할 일**: 맞장구와 잡음뿐인 짧은 대화를 요약할 때 함께 판정한다. SQLite와 기록 화면에는 남기고, 대화 노트를
   쓰지 않으며 날짜 노트에는 한 줄로 접는다. 되돌릴 수 있어야 한다.
 - **완료 조건**: 판정이 틀려도 전사를 잃지 않고, 판정이 없는 대화는 지금처럼 동작한다.
 - **검증**: 코어의 단위 테스트, `ScreensTest`, 지어낸 한국어 대화로 모델 확인.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `insights.rs`의 `only_short_talk_with_nothing_kept_is_a_fragment`, `store.rs`의 `a_users_decision_beats_the_model`과 `a_version_three_file_is_upgraded`, `vault/daily.rs`와 `engine/tests.rs`의 토막 테스트, `ScreensTest`의 `aShortExchangeIsMarkedAndCanBeKept`. Claude Code의 haiku로 지어낸 한국어 대화 12건을 두 번씩 돌려 맞장구·잡음·인사만 토막으로 나왔다
+- **남은 쟁점**: 온디바이스 모델과 자체 서버의 실제 판정은 확인하지 않았다. 기준(100자, 5분)은 실제 기록으로 맞춰야 한다.
 
 ### 8.3 B — 기기 상태, 일시 중지, 위젯
 
@@ -602,3 +602,5 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 | 2026-12-25 | FX-23 | 노트 화면에 날짜 노트와 경로 규칙을 넣고 매뉴얼을 썼다 | [`manual/notes.md`](manual/notes.md) |
 | 2026-12-25 | FX-30, FX-31, FX-32 | MCP 서버의 코어와 바인딩을 마쳤다. 화면과 수명 관리는 FX-33에서 한다 | [`specs/mcp.md`](specs/mcp.md) |
 | 2026-12-25 | FX-33 | MCP 화면과 수명 관리, 고지, 매뉴얼을 마쳤다. 에뮬레이터에서 실제 클라이언트를 붙였다 | [`specs/mcp.md`](specs/mcp.md), [`manual/mcp.md`](manual/mcp.md) |
+| 2026-12-25 | FX-53 | 이름과 용어 목록을 요약, 질문, Deepgram과 Gemini의 전사에 넘기고 화면과 고지를 넣었다 | [`specs/processing-backends.md`](specs/processing-backends.md) 계약 12 |
+| 2026-12-25 | FX-54 | 짧은 토막은 노트를 쓰지 않고 기록 화면에 표시한다. 되돌릴 수 있다 | [`specs/markdown-vault.md`](specs/markdown-vault.md) "토막 대화" |

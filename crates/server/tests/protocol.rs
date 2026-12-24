@@ -881,6 +881,7 @@ mod core_client {
     const OPTIONS: SttOptions = SttOptions {
         input: AudioFormat::Pcm16,
         language: String::new(),
+        terms: Vec::new(),
     };
 
     fn client(s: &Server) -> Client {

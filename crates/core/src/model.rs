@@ -109,6 +109,18 @@ pub struct Conversation {
     pub llm_backend: Option<Backend>,
     /// [`clean_topics`]를 거친 1–3개. 요약하기 전이거나 모델이 내지 않았으면 비어 있다.
     pub topics: Vec<String>,
+    /// 맞장구와 잡음뿐이라 노트를 쓰지 않는 대화. [`crate::store::Store::save_conversation`]은 바꾸지 않는다.
+    pub fragment: bool,
+}
+
+const FRAGMENT_MAX_LETTERS: usize = 100;
+const FRAGMENT_MAX_MS: i64 = 5 * 60_000;
+
+/// 토막이라는 판정을 받아들일 만큼 짧은가. 모델이 틀려도 긴 대화의 노트는 빠지지 않는다.
+pub fn is_short(segments: &[Segment]) -> bool {
+    let chars = segments.iter().flat_map(|s| s.text.chars());
+    chars.filter(|c| c.is_alphanumeric()).count() <= FRAGMENT_MAX_LETTERS
+        && duration_ms(segments) <= FRAGMENT_MAX_MS
 }
 
 const MAX_TOPICS: usize = 3;
@@ -133,6 +145,21 @@ pub fn clean_topics<'a>(raw: impl IntoIterator<Item = &'a str>) -> Vec<String> {
         }
     }
     topics
+}
+
+pub const MAX_TERMS: usize = 100;
+pub const TERM_MAX_CHARS: usize = 50;
+
+/// 사용자가 적은 이름과 용어에서 쓸 수 있는 것만 적은 순서대로 남긴다. 자르면 다른 말이 되므로 긴 것은
+/// 버린다.
+pub fn clean_terms(raw: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    raw.iter()
+        .map(|term| one_line(&term.replace(char::is_control, " ")))
+        .filter(|term| !term.is_empty() && term.chars().count() <= TERM_MAX_CHARS)
+        .filter(|term| seen.insert(term.to_lowercase()))
+        .take(MAX_TERMS)
+        .collect()
 }
 
 /// `부엌 공사`를 `부엌-공사`로. Obsidian이 태그로 읽지 않는 글자를 줄표로 바꾼다. 숫자만 남아도
@@ -160,6 +187,7 @@ pub struct ConversationSummary {
     pub summary: String,
     pub duration_ms: i64,
     pub source: Option<Source>,
+    pub fragment: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

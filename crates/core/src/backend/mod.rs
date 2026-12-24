@@ -100,6 +100,8 @@ pub struct SttOptions {
     pub input: AudioFormat,
     /// BCP 47의 언어 부분(`ko`, `en`). 비어 있으면 자동 감지.
     pub language: String,
+    /// 자주 틀리는 이름과 용어. 지원이 확인된 모델에만 넘기고 나머지 백엔드는 무시한다.
+    pub terms: Vec<String>,
 }
 
 pub trait SttBackend: Send + Sync {

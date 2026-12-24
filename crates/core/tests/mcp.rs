@@ -68,6 +68,7 @@ fn server() -> Server {
             stt_backend: None,
             llm_backend: None,
             topics: vec![],
+            fragment: false,
         })
         .unwrap();
     let secrets = Arc::new(Secrets::default());

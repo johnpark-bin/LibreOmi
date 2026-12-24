@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::Backend,
+    model::{Backend, clean_terms},
     store::{Result, Store},
 };
 
@@ -64,6 +64,8 @@ pub struct Settings {
     pub llm: Backend,
     /// 말하는 언어(`ko`, `en`). 비어 있으면 자동 감지.
     pub speech_language: String,
+    /// 이름과 용어. 요약과 질문에, 그리고 지원하는 업체의 전사에 넘긴다. 저장할 때 [`clean_terms`]를 거친다.
+    pub terms: Vec<String>,
     pub cloud_stt: CloudStt,
     pub cloud_llm: CloudLlm,
     /// 비어 있으면 업체별 기본 모델.
@@ -108,6 +110,7 @@ impl Default for Settings {
             stt: Backend::OnDevice,
             llm: Backend::Cloud,
             speech_language: String::new(),
+            terms: Vec::new(),
             cloud_stt: CloudStt::Gemini,
             cloud_llm: CloudLlm::Gemini,
             cloud_stt_model: String::new(),
@@ -144,7 +147,14 @@ impl Settings {
     }
 
     pub fn save(&self, store: &Store) -> Result<()> {
-        store.put("settings", self)
+        let terms = clean_terms(&self.terms);
+        store.put(
+            "settings",
+            &Self {
+                terms,
+                ..self.clone()
+            },
+        )
     }
 }
 
@@ -246,6 +256,27 @@ mod tests {
         assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
         assert!(!old.recording_paused && !old.mcp_enabled);
         assert!(old.daily_notes && old.note_path_rule.is_empty());
+    }
+
+    #[test]
+    fn saved_terms_are_bounded_and_have_no_control_characters() {
+        let store = Store::open_in_memory().unwrap();
+        let long = "가".repeat(51);
+        let mut terms: Vec<String> = [" 민서\n\u{0}김 ", "C", "C++", "c", "", "\t", &long]
+            .map(str::to_owned)
+            .into();
+        let settings = |terms: &[String]| Settings {
+            terms: terms.to_vec(),
+            ..Settings::default()
+        };
+        settings(&terms).save(&store).unwrap();
+        let saved = Settings::load(&store).unwrap().terms;
+        assert_eq!(saved, ["민서 김", "C", "C++"]);
+
+        terms.extend((0..200).map(|n| format!("용어{n}")));
+        settings(&terms).save(&store).unwrap();
+        let saved = Settings::load(&store).unwrap().terms;
+        assert_eq!((saved.len(), saved[99].as_str()), (100, "용어96"));
     }
 
     #[test]

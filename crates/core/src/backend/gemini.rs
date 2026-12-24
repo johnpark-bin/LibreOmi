@@ -3,6 +3,7 @@
 //! <https://aistudio.google.com/docs/live-api/session-management>,
 //! <https://aistudio.google.com/api-reference/live>, <https://aistudio.google.com/docs/transcribe>,
 //! <https://aistudio.google.com/docs/files>, <https://aistudio.google.com/docs/interactions-overview>
+//! 용어 확인(2026-12-25): 앞의 live-transcribe와 transcribe의 "Custom vocabulary"
 
 use std::time::Duration;
 
@@ -94,7 +95,7 @@ impl Gemini {
     fn transcribe_all(
         &self,
         recording: &RecordingFile,
-        language: &str,
+        options: &SttOptions,
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
         let chunks = split(recording, self.max_chunk, cancel)?;
@@ -109,7 +110,7 @@ impl Gemini {
             let file = self.upload(body, self.request_timeout + length)?;
             let at = recording.started_at + samples_to_duration(done).as_millis() as i64;
             let result = self.wait_until_active(&file, cancel).and_then(|()| {
-                let reply = self.interact(&file, language, diarize, length)?;
+                let reply = self.interact(&file, options, diarize, length)?;
                 parse_file(&reply, at, length.as_millis() as i64)
             });
             // 두면 48시간 뒤에 지워진다. 실패해도 전사 결과는 그대로 쓴다.
@@ -192,7 +193,7 @@ impl Gemini {
     fn interact(
         &self,
         file: &Value,
-        language: &str,
+        options: &SttOptions,
         diarize: bool,
         length: Duration,
     ) -> BackendResult<Value> {
@@ -200,14 +201,16 @@ impl Gemini {
         if diarize {
             mode["diarization_mode"] = json!("speaker");
         }
+        let mut config = json!({"language_codes": language_codes(&options.language), "mode": mode});
+        if self.file_model == FILE_MODEL && !options.terms.is_empty() {
+            config["custom_vocabulary"] = json!(options.terms);
+        }
         let body = json!({
             "model": self.file_model,
             "input": [{"type": "audio", "uri": file["uri"], "mime_type": "audio/wav"}],
             // 기본값은 요청과 전사문을 55일 동안 저장한다.
             "store": false,
-            "generation_config": {
-                "transcription_config": {"language_codes": language_codes(language), "mode": mode},
-            },
+            "generation_config": {"transcription_config": config},
         });
         read_json(
             agent(self.request_timeout + length)
@@ -226,10 +229,15 @@ impl SttBackend for Gemini {
     ) -> BackendResult<Box<dyn LiveTranscriber>> {
         self.check()?;
         let request = live::request(&format!("{}{LIVE_PATH}?key={}", self.url, self.key), &[])?;
+        let mut config = json!({"languageCodes": language_codes(&options.language)});
+        // 1,000개까지 받는다. 확인하지 않은 모델에는 넘기지 않는다.
+        if self.live_model == LIVE_MODEL && !options.terms.is_empty() {
+            config["customVocabulary"] = json!(options.terms);
+        }
         let setup = json!({"setup": {
             "model": format!("models/{}", self.live_model),
             "generationConfig": {"responseModalities": ["TEXT"]},
-            "inputAudioTranscription": {"languageCodes": language_codes(&options.language)},
+            "inputAudioTranscription": config,
         }});
         let quiet = self.quiet;
         let protocol = move || Live {
@@ -257,11 +265,10 @@ impl SttBackend for Gemini {
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
         self.check()?;
-        let (this, recording, language) =
-            (self.clone(), recording.clone(), options.language.clone());
+        let (this, recording, options) = (self.clone(), recording.clone(), options.clone());
         let inner = cancel.clone();
         cancellable(cancel, move || {
-            this.transcribe_all(&recording, &language, &inner)
+            this.transcribe_all(&recording, &options, &inner)
         })
     }
 }
@@ -456,6 +463,7 @@ mod tests {
         SttOptions {
             input: AudioFormat::Opus,
             language: "ko".into(),
+            terms: Vec::new(),
         }
     }
 
@@ -540,6 +548,22 @@ mod tests {
         let config = &asked["generation_config"]["transcription_config"];
         assert_eq!(config["language_codes"], json!(["ko-KR"]));
         assert_eq!(config["mode"]["diarization_mode"], "speaker");
+        assert_eq!(config.get("custom_vocabulary"), None);
+
+        let options = SttOptions {
+            terms: vec!["민서".into()],
+            ..options()
+        };
+        let mut backend = gemini(&server.url);
+        for (n, expected) in [(8, json!(["민서"])), (13, Value::Null)] {
+            backend
+                .transcribe(&recording, &options, &Cancel::default())
+                .unwrap();
+            let asked = server.request(n).json();
+            let config = &asked["generation_config"]["transcription_config"];
+            assert_eq!(config["custom_vocabulary"], expected);
+            backend.file_model = "other".into();
+        }
     }
 
     #[test]
@@ -640,6 +664,10 @@ mod tests {
             |_, mut peer| {
                 let setup = next_json(&mut peer).unwrap();
                 assert_eq!(setup["setup"]["model"], "models/gemini-transcribe-live-1");
+                assert_eq!(
+                    setup["setup"]["inputAudioTranscription"],
+                    json!({"languageCodes": ["ko-KR"], "customVocabulary": ["민서"]})
+                );
                 send(&mut peer, json!({"setupComplete": {}}));
                 let audio = next_json(&mut peer).unwrap();
                 let data = audio["realtimeInput"]["audio"]["data"].as_str().unwrap();
@@ -655,7 +683,11 @@ mod tests {
             },
         );
         let (sink, rx) = events();
-        let mut live = gemini(&server.url).open_live(&options(), sink).unwrap();
+        let options = SttOptions {
+            terms: vec!["민서".into()],
+            ..options()
+        };
+        let mut live = gemini(&server.url).open_live(&options, sink).unwrap();
         assert_eq!(live.format(), AudioFormat::Pcm16);
         assert_eq!(next_event(&rx), SttEvent::Ready);
         live.feed(&[1; 3_200], 5_000);
@@ -676,7 +708,11 @@ mod tests {
         let server = serve(
             |_| 101,
             |i, mut peer| {
-                next_json(&mut peer);
+                let setup = next_json(&mut peer).unwrap();
+                assert_eq!(
+                    setup["setup"]["inputAudioTranscription"],
+                    json!({"languageCodes": ["ko-KR"]})
+                );
                 send(&mut peer, json!({"setupComplete": {}}));
                 if i == 0 {
                     send(&mut peer, json!({"goAway": {"timeLeft": "50s"}}));

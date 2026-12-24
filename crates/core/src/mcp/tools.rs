@@ -376,6 +376,7 @@ fn detail(store: &Store, c: &Conversation) -> Result<Value, Failure> {
         summary: c.summary.clone(),
         duration_ms: duration_ms(&c.segments),
         source: c.source,
+        fragment: c.fragment,
     };
     let mut card = card(&summary, &c.topics);
     card["memories"] = store.memories_from(&c.id)?.iter().map(memory).collect();
@@ -628,6 +629,7 @@ mod tests {
             stt_backend: None,
             llm_backend: None,
             topics: vec!["부엌 공사".into()],
+            fragment: false,
         }
     }
 

@@ -268,7 +268,7 @@ fun demoBackup(now: Long): String {
         val (title, summary) = topics[i % topics.size]
         val at = now - hour - i * 9 * hour
         val transcript = """[{\"text\":\"이번 주말에 도서관 앞에서 만날까요?\",\"speaker_id\":0,\"start\":0.0,\"end\":4.0,\"is_user\":false},{\"text\":\"Sounds good. Let's meet at ten.\",\"speaker_id\":1,\"start\":5.0,\"end\":${90 + i * 7}.0,\"is_user\":false}]"""
-        """{"id":"demo-$i","created_at":$at,"title":"$title","summary":"$summary","transcript":"$transcript","source":"${listOf("phone_mic", "sdcard", "omi")[i % 3]}"}"""
+        """{"id":"demo-$i","created_at":$at,"title":"$title","summary":"$summary","transcript":"$transcript","source":"${listOf("phone_mic", "sdcard", "omi")[i % 3]}"${if (i == 2) ""","fragment":1""" else ""}}"""
     }
     val memories = listOf("견과류보다 과일 간식을 좋아한다.", "Plants tomatoes every spring.", "아침 일찍 만나는 약속을 좋아한다.")
         .withIndex().joinToString(",") { (i, text) ->

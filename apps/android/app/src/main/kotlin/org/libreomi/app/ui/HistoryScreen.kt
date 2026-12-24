@@ -277,6 +277,7 @@ private fun ConversationCard(
                         Clock(resources).past(conversation.createdAt),
                         resources.duration(conversation.durationMs),
                         conversation.source?.let { stringResource(it.label()) },
+                        if (conversation.fragment) stringResource(R.string.fragment_label) else null,
                     ).joinToString(" · "),
                 )
             }

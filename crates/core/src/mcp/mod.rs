@@ -303,6 +303,7 @@ mod tests {
             stt_backend: None,
             llm_backend: None,
             topics: vec![],
+            fragment: false,
         }
     }
 
