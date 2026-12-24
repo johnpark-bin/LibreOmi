@@ -1,0 +1,333 @@
+package org.libreomi.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import org.libreomi.app.R
+import org.libreomi.app.inference.ModelKind
+import org.libreomi.app.inference.ModelState
+import uniffi.libreomi.Backend
+import uniffi.libreomi.CloudLlm
+import uniffi.libreomi.CloudStt
+import uniffi.libreomi.CoreException
+import uniffi.libreomi.ModelStatus
+import uniffi.libreomi.SecretKey
+import uniffi.libreomi.ServerInfo
+import uniffi.libreomi.Settings
+
+@Composable
+fun ProcessingScreen() {
+    val ui = LocalUi.current
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
+    val secrets = rememberSecrets().valueOrNull().orEmpty()
+    val gaps = rememberGaps()
+    fun save(change: Settings.() -> Settings) = ui.act.run { ui.data.updateSettings(change) }
+    val stages = listOf(settings.stt, settings.llm)
+
+    CardScreen(stringResource(R.string.processing_title)) {
+        Section(R.string.processing_preset) {
+            for ((backend, hint) in listOf(
+                Backend.ON_DEVICE to R.string.processing_on_device_hint,
+                Backend.CLOUD to R.string.processing_cloud_hint,
+                Backend.SERVER to R.string.processing_server_hint,
+            )) {
+                RadioLine(stringResource(backend.label()), stringResource(hint), stages.all { it == backend }) {
+                    save { copy(stt = backend, llm = backend) }
+                }
+            }
+        }
+        for (gap in gaps) NoticeCard(Icons.Default.Warning, stringResource(gap.text))
+        val backends = Backend.entries.map { it to stringResource(it.label()) }
+        Section(R.string.processing_stages) {
+            ChoiceLine(stringResource(R.string.processing_stt), settings.stt, backends) { save { copy(stt = it) } }
+            ChoiceLine(stringResource(R.string.processing_llm), settings.llm, backends) { save { copy(llm = it) } }
+            ChoiceLine(
+                stringResource(R.string.processing_language),
+                settings.speechLanguage,
+                listOf(
+                    "" to stringResource(R.string.processing_language_auto),
+                    "ko" to stringResource(R.string.language_korean),
+                    "en" to stringResource(R.string.language_english),
+                ),
+            ) { save { copy(speechLanguage = it) } }
+        }
+        if (Backend.ON_DEVICE in stages) OnDeviceSection(settings, ::save)
+        if (settings.stt == Backend.CLOUD) CloudSttSection(settings, secrets, ::save)
+        if (settings.llm == Backend.CLOUD) CloudLlmSection(settings, secrets, ::save)
+        if (Backend.SERVER in stages) ServerSection(settings, secrets, ::save)
+        Hint(stringResource(R.string.processing_note))
+    }
+}
+
+@Composable
+private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+    val ui = LocalUi.current
+    val models = ui.services.models
+    val states by models.states.collectAsStateWithLifecycle()
+
+    @Composable
+    fun pick(title: Int, kind: ModelKind, id: String, onPick: (String) -> Unit) {
+        val options = models.models.filter { it.kind == kind }.map {
+            val ready = states[it.id] == ModelState.Ready
+            it.id to if (ready) it.name else stringResource(R.string.models_not_downloaded, it.name)
+        }
+        val chosen = models.models.chosen(kind, id)
+        if (chosen != null) ChoiceLine(stringResource(title), chosen.id, options, onPick)
+    }
+    Section(R.string.backend_on_device) {
+        if (settings.stt == Backend.ON_DEVICE) {
+            pick(R.string.models_stt, ModelKind.STT, settings.onDeviceSttModel) { save { copy(onDeviceSttModel = it) } }
+        }
+        if (settings.llm == Backend.ON_DEVICE) {
+            pick(R.string.models_llm, ModelKind.LLM, settings.onDeviceLlmModel) { save { copy(onDeviceLlmModel = it) } }
+        }
+        Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), onClick = { ui.go(Routes.MODELS) })
+    }
+}
+
+@Composable
+private fun CloudSttSection(settings: Settings, secrets: Set<SecretKey>, save: (Settings.() -> Settings) -> Unit) =
+    Section(R.string.processing_cloud_stt) {
+        ChoiceLine(
+            stringResource(R.string.processing_provider),
+            settings.cloudStt,
+            listOf(CloudStt.GEMINI to "Google Gemini", CloudStt.DEEPGRAM to "Deepgram"),
+        ) {
+            // 모델 이름은 업체마다 다르다. 바꾸면 그 업체의 기본 모델로 돌린다.
+            save { copy(cloudStt = it, cloudSttModel = "") }
+        }
+        val key = settings.cloudStt.secret()
+        SecretField(key, key in secrets)
+        SettingField(R.string.field_model, settings.cloudSttModel, hint = R.string.processing_model_default) {
+            save { copy(cloudSttModel = it) }
+        }
+    }
+
+@Composable
+private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (Settings.() -> Settings) -> Unit) =
+    Section(R.string.processing_cloud_llm) {
+        ChoiceLine(
+            stringResource(R.string.processing_provider),
+            settings.cloudLlm,
+            listOf(
+                CloudLlm.GEMINI to "Google Gemini",
+                CloudLlm.ANTHROPIC to "Anthropic Claude",
+                CloudLlm.CUSTOM to stringResource(R.string.processing_custom),
+            ),
+        ) { save { copy(cloudLlm = it, cloudLlmModel = "") } }
+        if (settings.cloudLlm == CloudLlm.CUSTOM) {
+            FlowRow(Modifier.padding(horizontal = 8.dp)) {
+                for ((name, url) in PRESETS) {
+                    TextButton({ save { copy(customLlmUrl = url) } }) { Text(name) }
+                }
+            }
+            SettingField(R.string.field_address, settings.customLlmUrl, url = true, hint = R.string.processing_custom_hint) {
+                save { copy(customLlmUrl = it) }
+            }
+            SettingField(R.string.field_model, settings.customLlmModel) { save { copy(customLlmModel = it) } }
+        } else {
+            SettingField(R.string.field_model, settings.cloudLlmModel, hint = R.string.processing_model_default) {
+                save { copy(cloudLlmModel = it) }
+            }
+        }
+        val key = settings.cloudLlm.secret()
+        if (settings.stt == Backend.CLOUD && settings.cloudStt.secret() == key) {
+            Hint(stringResource(R.string.secret_shared), Modifier.padding(16.dp))
+        } else {
+            SecretField(key, key in secrets, optional = settings.cloudLlm == CloudLlm.CUSTOM)
+        }
+    }
+
+/** OpenAI 호환 서비스의 공개된 주소. */
+private val PRESETS = listOf(
+    "OpenAI" to "https://api.openai.com/v1",
+    "OpenRouter" to "https://openrouter.ai/api/v1",
+    "Ollama" to "http://localhost:11434/v1",
+)
+
+@Composable
+private fun ServerSection(settings: Settings, secrets: Set<SecretKey>, save: (Settings.() -> Settings) -> Unit) {
+    val ui = LocalUi.current
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    // 주소나 토큰을 바꾸면 앞의 결과는 의미가 없다.
+    var result by remember(settings.serverUrl, secrets) { mutableStateOf<Result<ServerInfo>?>(null) }
+    val hasToken = SecretKey.SERVER_TOKEN in secrets
+    Section(R.string.backend_server) {
+        SettingField(R.string.server_address, settings.serverUrl, url = true, hint = R.string.server_address_hint) {
+            save { copy(serverUrl = it) }
+        }
+        SecretField(SecretKey.SERVER_TOKEN, hasToken)
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            SideButton(
+                R.string.server_test,
+                Modifier.fillMaxWidth(),
+                !testing && hasToken && settings.serverUrl.isNotBlank(),
+            ) {
+                scope.launch {
+                    testing = true
+                    result = try {
+                        Result.success(ui.data.io { testServer() })
+                    } catch (e: CoreException) {
+                        Result.failure(e)
+                    } finally {
+                        testing = false
+                    }
+                }
+            }
+            if (testing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        result?.let { ServerResult(it) }
+    }
+}
+
+@Composable
+private fun ServerResult(result: Result<ServerInfo>) = Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+    result.onSuccess { info ->
+        NoticeCard(
+            Icons.Default.CheckCircle,
+            stringResource(R.string.server_ok, info.name, info.version),
+            OkColor,
+            listOf(
+                stringResource(R.string.server_stt, info.stt.describe()),
+                stringResource(R.string.server_llm, info.llm.describe()),
+            ).joinToString("\n"),
+        )
+    }.onFailure {
+        val problem = (it as CoreException).problem()
+        NoticeCard(Icons.Default.Warning, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
+    }
+}
+
+@Composable
+private fun ModelStatus.describe(): String = when {
+    model.isBlank() -> stringResource(R.string.server_no_model)
+    ready -> stringResource(R.string.server_model_ready, model)
+    else -> stringResource(R.string.server_model_not_ready, model)
+}
+
+// --- 입력란 -------------------------------------------------------------------
+
+/** 저장을 눌러야 반영되는 글 설정. 글자마다 저장하면 대기 중인 작업이 반쯤 쓴 값으로 다시 시작한다. */
+@Composable
+fun SettingField(label: Int, saved: String, url: Boolean = false, hint: Int? = null, onSave: (String) -> Unit) {
+    var draft by rememberSaveable(saved) { mutableStateOf(saved) }
+    val check = if (url) checkUrl(draft) else UrlCheck.OK
+    val note = when (check) {
+        UrlCheck.INVALID -> R.string.url_invalid
+        UrlCheck.INSECURE -> R.string.url_insecure
+        else -> hint
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        OutlinedTextField(
+            draft,
+            { draft = it },
+            Modifier.fillMaxWidth(),
+            label = { Text(stringResource(label)) },
+            supportingText = note?.let { { Text(stringResource(it)) } },
+            isError = check == UrlCheck.INVALID,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = if (url) KeyboardType.Uri else KeyboardType.Text,
+            ),
+        )
+        if (draft.trim() != saved) {
+            TextAction(R.string.common_save, enabled = check != UrlCheck.INVALID) { onSave(draft.trim()) }
+        }
+    }
+}
+
+/** 키와 토큰. 저장한 값은 다시 보이지 않고 있다는 것만 알린다. */
+@Composable
+fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false) {
+    val ui = LocalUi.current
+    // 화면 회전에도 남기지 않는다. 저장 상태에 키가 평문으로 들어가면 안 된다.
+    val draft = remember(key) { TextFieldState() }
+    var visible by remember(key) { mutableStateOf(false) }
+    var removing by remember(key) { mutableStateOf(false) }
+    val name = stringResource(if (key == SecretKey.SERVER_TOKEN) R.string.server_token else R.string.field_api_key)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        OutlinedSecureTextField(
+            draft,
+            Modifier.fillMaxWidth(),
+            label = { Text(name) },
+            supportingText = {
+                Text(
+                    stringResource(
+                        when {
+                            stored -> R.string.secret_stored
+                            optional -> R.string.secret_optional
+                            else -> key.where()
+                        },
+                    ),
+                )
+            },
+            textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+            trailingIcon = {
+                val icon = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility
+                IconAction(icon, if (visible) R.string.secret_hide else R.string.secret_show) { visible = !visible }
+            },
+        )
+        FlowRow {
+            if (draft.text.isNotBlank()) {
+                TextAction(R.string.common_save) {
+                    val value = draft.text.toString()
+                    ui.act.run(R.string.secret_saved) {
+                        ui.data.io { setSecret(key, value) }
+                        // 실패하면 입력을 남겨 다시 저장할 수 있게 한다.
+                        draft.clearText()
+                        visible = false
+                    }
+                }
+            }
+            if (stored) TextAction(R.string.common_delete, danger = true) { removing = true }
+        }
+    }
+    if (removing) {
+        ConfirmDialog(
+            stringResource(R.string.secret_delete_title, name),
+            stringResource(R.string.secret_delete_body),
+            R.string.common_delete,
+            onDismiss = { removing = false },
+        ) { ui.act.run(R.string.common_deleted) { ui.data.io { setSecret(key, "") } } }
+    }
+}
+
+private fun SecretKey.where(): Int = when (this) {
+    SecretKey.GEMINI -> R.string.secret_from_gemini
+    SecretKey.DEEPGRAM -> R.string.secret_from_deepgram
+    SecretKey.ANTHROPIC -> R.string.secret_from_anthropic
+    SecretKey.CUSTOM_LLM -> R.string.secret_optional
+    SecretKey.SERVER_TOKEN -> R.string.secret_from_server
+}
