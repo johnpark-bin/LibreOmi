@@ -93,7 +93,7 @@ class ModelStore(
                 continue
             }
             // 하루가 지나도록 잇지 않은 내려받기는 자리만 차지한다.
-            val newest = temp(model.id).walk().maxOf { it.lastModified() }
+            val newest = temp(model.id).walk().maxOfOrNull { it.lastModified() } ?: continue
             if (newest in 1..<System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)) discard(model.id)
         }
     }

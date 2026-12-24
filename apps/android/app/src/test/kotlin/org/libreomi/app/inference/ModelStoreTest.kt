@@ -200,6 +200,13 @@ class ModelStoreTest {
     }
 
     @Test
+    fun `아무것도 받은 적 없는 앱도 켜진다`() = runBlocking {
+        val store = store(model(plain()))
+        store.restore(emptySet())
+        assertEquals(ModelState.Missing, store.state("m"))
+    }
+
+    @Test
     fun `필요한 항목만 꺼낸다`() = runBlocking {
         val model = packed(archive("top/README.md" to ByteArray(9), "top/w.onnx" to weights, "top/x.wav" to ByteArray(9)))
         assertEquals(ModelState.Ready, store(model).install("m"))
