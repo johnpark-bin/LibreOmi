@@ -47,6 +47,8 @@ class DebugReceiver : BroadcastReceiver() {
                     )
                     "scan" -> graph.device.startScan()
                     "connect" -> graph.device.scan.value.found.firstOrNull()?.let { graph.device.connect(it.id, it.name) }
+                    // 에뮬레이터에는 붙을 기기가 없다. 저장한 기기가 있을 때의 위젯과 알림을 볼 때 쓴다.
+                    "save-device" -> graph.data.updateSettings { copy(savedDeviceId = "00:11:22:33:44:55", savedDeviceName = "Omi") }
                     "disconnect" -> graph.device.disconnect()
                     "forget" -> graph.device.forget()
                     "gain" -> Log.i(TAG, "gain ok=${graph.device.setMicGain(number)}")

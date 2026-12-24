@@ -640,4 +640,17 @@
     <string name="notify_storage_failed">녹음을 저장하지 못했습니다</string>
     <string name="notify_open_app">앱을 열어 이유를 확인하세요.</string>
     <string name="notify_task_due">마감 시각이 됐습니다.</string>
+
+    <!-- 홈 화면 위젯. 자리가 좁아 짧게 적는다 -->
+    <string name="widget_description">녹음을 켜고 끄고 Omi의 상태를 봅니다</string>
+    <string name="widget_turn_off">녹음 끄기</string>
+    <string name="widget_open">LibreOmi 열기</string>
+    <string name="widget_waiting">Omi를 기다리는 중</string>
+    <string name="widget_off">녹음 꺼짐</string>
+    <string name="widget_problem">녹음할 수 없음</string>
+    <string name="widget_problem_hint">눌러서 이유 보기</string>
+    <string name="widget_connected">Omi 연결됨</string>
+    <string name="widget_disconnected">Omi 연결 안 됨</string>
+    <string name="widget_last_seen">Omi 마지막 확인 %1$s</string>
+    <string name="widget_no_device">등록한 Omi 없음</string>
 </resources>

@@ -97,7 +97,7 @@ private enum class Tab(val route: String, @param:StringRes val label: Int, @para
 }
 
 @Composable
-fun LibreOmiApp(services: Services) = LibreOmiTheme {
+fun LibreOmiApp(services: Services, requested: String? = null, onOpened: () -> Unit = {}) = LibreOmiTheme {
     val nav = rememberNavController()
     val act = viewModel { Act() }
     val snackbar = remember { SnackbarHostState() }
@@ -111,6 +111,12 @@ fun LibreOmiApp(services: Services) = LibreOmiTheme {
         if (settings.rationaleShown || passed) {
             AskForNotifications()
             Main(ui, nav)
+            LaunchedEffect(requested) {
+                if (requested != null) {
+                    nav.open(requested)
+                    onOpened()
+                }
+            }
         } else {
             PrivacyScreen(onContinue = {
                 passed = true

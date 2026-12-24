@@ -67,6 +67,20 @@
             android:name=".session.RecordingSwitch"
             android:exported="false" />
 
+        <!-- 시스템만 보내는 방송을 받는다. 다른 앱이 보내도 지금 상태를 다시 그릴 뿐이다. -->
+        <receiver
+            android:name=".widget.StatusWidget"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/status_widget" />
+        </receiver>
+
         <receiver
             android:name=".platform.ReminderReceiver"
             android:exported="false">

@@ -202,7 +202,7 @@ class BleController(
     }
 
     private suspend fun attempt(wanted: Target, byUser: Boolean): Outcome {
-        if (!granted(CONNECT_PERMISSION)) return Outcome(DeviceError.PERMISSION)
+        if (!context.canConnect()) return Outcome(DeviceError.PERMISSION)
         val device = adapter?.takeIf { BluetoothAdapter.checkBluetoothAddress(wanted.id) }
             ?.getRemoteDevice(wanted.id) ?: return Outcome(DeviceError.FAILED)
         // 주소 유형을 모르는 기기(폰을 다시 켠 뒤)에는 autoConnect가 영영 붙지 않는다. 먼저 광고를 본다.
@@ -457,10 +457,12 @@ class BleController(
         const val SCAN_MS = 10_000L
         const val RESCAN_MS = 600_000L
 
-        // API 30 이하의 연결 권한은 설치할 때 받고, 스캔은 위치 권한을 본다.
-        val CONNECT_PERMISSION =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Manifest.permission.BLUETOOTH_CONNECT else Manifest.permission.BLUETOOTH
+        // API 30 이하의 스캔은 위치 권한을 본다.
         val SCAN_PERMISSION =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
     }
 }
+
+/** Omi와 이어질 권한이 있는지. API 30 이하에서는 설치할 때 받는다. */
+fun Context.canConnect(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+    checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
