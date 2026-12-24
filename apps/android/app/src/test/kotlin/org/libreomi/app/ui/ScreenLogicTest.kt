@@ -138,6 +138,13 @@ class ScreenLogicTest {
         assertNull(job("a", null).problem())
         assertEquals(R.string.failure_no_folder, job("a", "not configured: vault folder", true).problem()?.text)
         assertEquals(R.string.queue_note_edited, job("a", "note was edited outside the app", true).problem()?.text)
+        for ((error, text) in listOf(
+            "daily note has no usable markers" to R.string.queue_daily_markers,
+            "daily note was updated but not moved to the new path" to R.string.queue_daily_not_moved,
+            "not configured: note path rule" to R.string.failure_path_rule,
+        )) {
+            assertEquals(text, job("a", error, true).problem()?.text)
+        }
         assertEquals(Problem(R.string.queue_held_reason, "x"), job("a", "x", true).problem())
         assertEquals(Problem(R.string.queue_retry_reason, "x"), job("a", "x").problem())
     }

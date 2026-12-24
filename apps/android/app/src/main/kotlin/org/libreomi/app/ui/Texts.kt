@@ -65,6 +65,7 @@ private fun failure(kind: FailureKind, message: String): Problem = when (kind) {
         "stt model" -> Problem(R.string.failure_no_stt_model)
         "llm model" -> Problem(R.string.failure_no_llm_model)
         "vault folder" -> Problem(R.string.failure_no_folder)
+        "note path rule" -> Problem(R.string.failure_path_rule)
         else -> Problem(R.string.failure_not_configured, message)
     }
 }
@@ -87,6 +88,8 @@ fun Job.problem(): Problem? {
     return when {
         missing != error -> failure(FailureKind.NOT_CONFIGURED, missing)
         error == "note was edited outside the app" -> Problem(R.string.queue_note_edited)
+        error == "daily note has no usable markers" -> Problem(R.string.queue_daily_markers)
+        error == "daily note was updated but not moved to the new path" -> Problem(R.string.queue_daily_not_moved)
         error == "no speech was recognized" -> Problem(R.string.queue_no_speech)
         held -> Problem(R.string.queue_held_reason, error)
         else -> Problem(R.string.queue_retry_reason, error)

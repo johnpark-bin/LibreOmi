@@ -72,6 +72,7 @@
     <string name="failure_no_stt_model">온디바이스 전사 모델을 아직 받지 않았습니다.</string>
     <string name="failure_no_llm_model">온디바이스 요약 모델을 아직 받지 않았습니다.</string>
     <string name="failure_no_folder">노트 폴더에 닿을 수 없습니다. 폴더를 다시 고르세요.</string>
+    <string name="failure_path_rule">노트 경로 규칙이 올바르지 않습니다. 다시 정하세요.</string>
     <string name="error_storage">휴대폰에 저장된 데이터를 읽거나 쓰지 못했습니다.</string>
     <string name="error_busy">이미 녹음 중입니다.</string>
     <string name="error_codec">이 기기의 오디오 형식은 전사할 수 없습니다.</string>
@@ -458,6 +459,8 @@
     <string name="queue_held_reason">작업이 실패해 멈췄습니다.</string>
     <string name="queue_retry_reason">지난 시도가 실패했습니다.</string>
     <string name="queue_note_edited">앱 밖에서 고친 노트라 덮어쓰지 않았습니다.</string>
+    <string name="queue_daily_markers">날짜 노트에 LibreOmi 표식이 없거나 짝이 맞지 않아 덮어쓰지 않았습니다. 표식 두 줄을 되돌리거나, 파일을 다른 곳으로 옮긴 뒤 전체 다시 내보내기를 하세요.</string>
+    <string name="queue_daily_not_moved">날짜 노트를 있던 자리에서 고쳤습니다. 직접 적은 글이 있거나 새 자리에 다른 파일이 있어 옮기지 않았습니다. 옮기려면 파일을 직접 옮기세요.</string>
     <string name="queue_no_speech">이 녹음에서 말을 찾지 못했습니다. 기기의 원본은 이미 지웠으므로 녹음을 여기에 남겨 두었습니다. 다시 시도하거나 다른 전사 방식을 고르세요. 필요 없으면 삭제할 수 있습니다.</string>
     <string name="queue_retry_all">모두 다시 시도</string>
     <string name="queue_retrying">다시 시도하고 있습니다</string>

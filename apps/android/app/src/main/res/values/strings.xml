@@ -72,6 +72,7 @@
     <string name="failure_no_stt_model">The on-device transcription model is not downloaded.</string>
     <string name="failure_no_llm_model">The on-device summary model is not downloaded.</string>
     <string name="failure_no_folder">LibreOmi can no longer reach the notes folder. Pick it again.</string>
+    <string name="failure_path_rule">The note path rule is not valid. Set it again.</string>
     <string name="error_storage">Couldn\'t read or write the data on this phone.</string>
     <string name="error_busy">A recording is already running.</string>
     <string name="error_codec">This device sends audio in a format LibreOmi can\'t transcribe.</string>
@@ -458,6 +459,8 @@
     <string name="queue_held_reason">This item failed and stopped.</string>
     <string name="queue_retry_reason">The last try failed.</string>
     <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
+    <string name="queue_daily_markers">The LibreOmi markers in this daily note are missing or damaged, so it was not overwritten. Restore both marker lines, or move the file elsewhere and export all again.</string>
+    <string name="queue_daily_not_moved">This daily note was updated where it was. It has your own text or the new place is taken, so it was not moved. To move it, move the file yourself.</string>
     <string name="queue_no_speech">No speech was found in this recording. The device copy is already cleared, so the recording is kept here. Try again, choose another transcription method, or delete it.</string>
     <string name="queue_retry_all">Try all again</string>
     <string name="queue_retrying">Trying again</string>
