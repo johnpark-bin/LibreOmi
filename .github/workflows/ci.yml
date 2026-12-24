@@ -87,7 +87,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: flutter pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # Upstream sources currently produce 8 warnings and 158 infos; failing on those would
       # block every PR. Errors still fail the job. Clearing the inherited warnings is deliberately
@@ -95,13 +95,16 @@ jobs:
       - name: flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: flutter test
-        run: flutter test
+      - name: build.sh 계약 확인
+        run: ./scripts/build_test.sh
+
+      - name: 전체 테스트
+        run: ./build.sh test
 
       # arm64 only: the all-ABI debug APK measured ~216 MiB in LO-03, and every Omi target device is
       # arm64. This is a compile check, not a distributable, so the APK is not uploaded.
-      - name: flutter build apk --debug
-        run: flutter build apk --debug --target-platform android-arm64
+      - name: 디버그 APK 빌드
+        run: ./build.sh build --platform android --mode dev
 
       - name: Job summary
         if: ${{ !cancelled() }}
