@@ -80,7 +80,8 @@ CREATE INDEX jobs_due ON jobs (kind, held, next_attempt_at, created_at);
 CREATE TABLE vault_notes (
     conversation_id TEXT PRIMARY KEY NOT NULL,
     path TEXT NOT NULL UNIQUE,
-    hash TEXT NOT NULL
+    hash TEXT NOT NULL,
+    recreate INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 "];
@@ -118,6 +119,8 @@ pub struct VaultNote {
     pub conversation_id: String,
     pub path: String,
     pub hash: String,
+    /// 사용자가 지웠어도 다음에 쓸 때 다시 만든다.
+    pub recreate: bool,
 }
 
 /// 아직 전사하지 않은 오디오 파일. 전사가 끝나면 `conversation_id`의 대화에 합친다.
@@ -649,13 +652,15 @@ impl Store {
     pub fn vault_note(&self, conversation_id: &str) -> Result<Option<VaultNote>> {
         Ok(self
             .rows(
-                "SELECT conversation_id, path, hash FROM vault_notes WHERE conversation_id = ?1",
+                "SELECT conversation_id, path, hash, recreate FROM vault_notes
+                 WHERE conversation_id = ?1",
                 [conversation_id],
                 |r| {
                     Ok(VaultNote {
                         conversation_id: r.get(0)?,
                         path: r.get(1)?,
                         hash: r.get(2)?,
+                        recreate: r.get(3)?,
                     })
                 },
             )?
@@ -664,9 +669,9 @@ impl Store {
 
     pub fn save_vault_note(&self, note: &VaultNote) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO vault_notes (conversation_id, path, hash) VALUES (?1, ?2, ?3)
-             ON CONFLICT (conversation_id) DO UPDATE SET path = ?2, hash = ?3",
-            [&note.conversation_id, &note.path, &note.hash],
+            "INSERT INTO vault_notes (conversation_id, path, hash, recreate) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (conversation_id) DO UPDATE SET path = ?2, hash = ?3, recreate = ?4",
+            params![note.conversation_id, note.path, note.hash, note.recreate],
         )?;
         Ok(())
     }
@@ -685,6 +690,12 @@ impl Store {
     /// 폴더를 바꾸면 이전 폴더의 기록은 의미가 없다.
     pub fn clear_vault_notes(&self) -> Result<()> {
         self.conn.execute("DELETE FROM vault_notes", [])?;
+        Ok(())
+    }
+
+    pub fn recreate_vault_notes(&self) -> Result<()> {
+        self.conn
+            .execute("UPDATE vault_notes SET recreate = 1", [])?;
         Ok(())
     }
 
@@ -1080,6 +1091,7 @@ mod tests {
             conversation_id: "c1".into(),
             path: "a.md".into(),
             hash: "1".into(),
+            recreate: false,
         };
         s.save_vault_note(&note).unwrap();
         let moved = VaultNote {
