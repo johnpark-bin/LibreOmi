@@ -317,6 +317,37 @@ class ScreensTest {
     }
 
     @Test
+    fun aShortExchangeIsMarkedAndCanBeKept() {
+        open()
+        tab("History")
+        waitFor(hasText("Short exchange", substring = true))
+        compose.onNode(hasText("Short exchange", substring = true)).performClick()
+        tap("Treat as a conversation")
+        compose.waitUntil(5_000) { !runBlocking { data.io { conversation("demo-2") } }!!.fragment }
+        compose.onNodeWithText("Treat as a conversation").assertDoesNotExist()
+    }
+
+    @Test
+    fun termsAreCleanedAndShownAgain() {
+        val before = data.settings.value
+        runBlocking { data.updateSettings { copy(terms = emptyList()) } }
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("On-device models"))
+            compose.onAllNodesWithText("Processing").onLast().performClick()
+            val field = hasSetTextAction() and hasText("One per line")
+            waitFor(field)
+            compose.onNode(field).performScrollTo().performTextInput("LibreOmi\n\n김하늘\nlibreomi")
+            compose.onNodeWithText("Save").performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.terms == listOf("LibreOmi", "김하늘") }
+            waitFor(field and hasText("LibreOmi\n김하늘"))
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
     fun downloadingAModelAsksWithNameAndSize() {
         open()
         tab("Settings")

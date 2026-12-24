@@ -64,8 +64,11 @@ class AppData(private val core: Core, source: CoreEvents, scope: CoroutineScope)
     suspend fun updateSettings(change: Settings.() -> Settings) = settingsLock.withLock {
         val next = settingsState.value.change()
         if (next != settingsState.value) {
-            io { saveSettings(next) }
-            settingsState.value = next
+            // 코어가 정리해 저장하는 값이 있어 다시 읽는다.
+            settingsState.value = io {
+                saveSettings(next)
+                settings()
+            }
         }
     }
 }

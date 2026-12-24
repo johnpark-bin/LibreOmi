@@ -78,6 +78,7 @@ fun ProcessingScreen() {
         if (settings.stt == Backend.CLOUD) CloudSttSection(settings, secrets, ::save)
         if (settings.llm == Backend.CLOUD) CloudLlmSection(settings, secrets, ::save)
         if (Backend.SERVER in stages) ServerSection(settings, secrets, ::save)
+        Section(R.string.terms_title) { TermsField(settings.terms) { save { copy(terms = it) } } }
         Hint(stringResource(R.string.processing_note))
     }
 }
@@ -321,6 +322,27 @@ fun SettingField(label: Int, saved: String, url: Boolean = false, hint: Int? = n
         if (draft.trim() != saved) {
             TextAction(R.string.common_save, enabled = check != UrlCheck.INVALID) { onSave(draft.trim()) }
         }
+    }
+}
+
+/** 한 줄에 하나씩 적는다. 비었거나 겹치는 줄은 저장할 때 코어가 정리한다. */
+@Composable
+private fun TermsField(saved: List<String>, onSave: (List<String>) -> Unit) {
+    val text = saved.joinToString("\n")
+    var draft by rememberSaveable(text) { mutableStateOf(text) }
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+        OutlinedTextField(
+            draft,
+            { draft = it },
+            Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.terms_field)) },
+            supportingText = { Text(stringResource(R.string.terms_hint)) },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            minLines = 3,
+            maxLines = 8,
+        )
+        val terms = draft.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (terms != saved) TextAction(R.string.common_save) { onSave(terms) }
     }
 }
 

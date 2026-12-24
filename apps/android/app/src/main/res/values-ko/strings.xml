@@ -365,6 +365,12 @@
     <string name="processing_models_empty">서비스가 모델 목록을 주지 않았습니다. 이름을 직접 입력하세요.</string>
     <string name="llm_test_hint">저장한 설정으로 짧은 질문 하나를 보냅니다. 서비스 요금이 조금 나올 수 있습니다.</string>
     <string name="llm_test_ok">답을 받았습니다. 키, 주소, 모델을 쓸 수 있습니다.</string>
+    <string name="terms_title">이름과 용어</string>
+    <string name="terms_field">한 줄에 하나씩</string>
+    <string name="terms_hint">요약과 답변에서 이름을 바르게 적는 데 씁니다. Deepgram과 Gemini는 전사할 때도 씁니다. 하나에 50자, 100개까지입니다. 중요한 것을 위에 적으세요.</string>
+    <string name="fragment_label">짧은 토막</string>
+    <string name="fragment_body">요약할 내용이 거의 없어 Markdown 노트를 쓰지 않습니다. 전사문은 그대로 있습니다.</string>
+    <string name="fragment_keep">일반 대화로 바꾸기</string>
     <string name="processing_note">바꾼 구성은 다음 녹음부터 씁니다. 대기 중인 작업도 새 구성으로 처리합니다.</string>
     <string name="gap_stt_key">클라우드 전사에 쓸 API 키가 없습니다.</string>
     <string name="gap_llm_key">클라우드 요약에 쓸 API 키가 없습니다.</string>
@@ -637,7 +643,7 @@
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열립니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열립니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
