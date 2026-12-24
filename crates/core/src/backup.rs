@@ -132,8 +132,11 @@ pub fn import(
             for table in TABLES {
                 store.conn.execute(&format!("DELETE FROM {table}"), [])?;
             }
-            // 지운 대화를 가리키는 대기 작업이 되살아난 ID를 건드리지 않게 한다.
-            store.conn.execute("DELETE FROM jobs", [])?;
+            // 지운 대화를 가리키는 대기 작업이 되살아난 ID를 건드리지 않게 한다. 아직
+            // 전사하지 않은 녹음은 백업에 없고 여기에만 있으므로 계속 전사한다.
+            store
+                .conn
+                .execute("DELETE FROM jobs WHERE kind <> 'transcribe'", [])?;
         }
         let mut report = ImportReport::default();
         // 파일의 순번은 지금 있는 채팅 뒤로 통째로 밀어 섞이지 않게 한다.
@@ -408,9 +411,11 @@ mod tests {
         assert!(s.has_similar_memory("새 값").unwrap());
 
         s.put_job("summarize", "a", "", 1).unwrap();
+        s.put_job("transcribe", "r", "", 1).unwrap();
         import(&mut s, &second, ImportMode::Replace).unwrap();
         assert_eq!(s.memories().unwrap().len(), 2);
-        assert!(s.jobs().unwrap().is_empty());
+        let jobs = s.jobs().unwrap();
+        assert_eq!((jobs.len(), jobs[0].target.as_str()), (1, "r"));
     }
 
     #[test]
