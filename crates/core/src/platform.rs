@@ -29,8 +29,9 @@ pub trait VaultFolder: Send + Sync {
     fn delete(&self, path: &str) -> PlatformResult<()>;
 }
 
-/// 온디바이스 추론. 모델이 없으면 `NotConfigured`를 돌려준다.
+/// 온디바이스 추론. `model`은 설정에 저장한 이름이고 비어 있으면 플랫폼의 기본 모델이다.
+/// 모델이 없으면 `NotConfigured`를 돌려준다.
 pub trait OnDevice: Send + Sync {
-    fn stt(&self) -> BackendResult<Box<dyn SttBackend>>;
-    fn llm(&self) -> BackendResult<Box<dyn LlmBackend>>;
+    fn stt(&self, model: &str) -> BackendResult<Box<dyn SttBackend>>;
+    fn llm(&self, model: &str) -> BackendResult<Box<dyn LlmBackend>>;
 }

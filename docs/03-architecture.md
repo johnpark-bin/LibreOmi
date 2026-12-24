@@ -36,12 +36,12 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 | `audio`, `recording` | Opus 디코드, WAV, 미전사 녹음 파일 |
 | `model`, `store`, `backup`, `settings` | 데이터, SQLite, 내보내기 JSON v1, 설정과 사용량 |
 | `session` | 녹음 세션 상태 머신. 시계와 입출력이 없는 순수 코드 |
-| `insights` | 프롬프트, LLM 응답 해석, 긴 전사문 나누기, 결과 반영 |
+| `insights` | 프롬프트, LLM 응답 해석, 긴 전사문 나누기 |
 | `vault` | Markdown 렌더링, 경로, 쓰기 규칙 |
 | `sdcard` | SD 카드 전송 상태 머신 |
 | `backend` | 전사·LLM 계약과 클라우드·자체 서버 클라이언트 |
 | `platform` | 플랫폼이 구현하는 인터페이스 |
-| `engine` | 위를 묶는다. 스레드, 작업 큐, 이벤트 |
+| `engine` | 위를 묶는다. 스레드, 작업 큐, 결과 반영, 이벤트 |
 
 ## 2. 플랫폼 경계
 

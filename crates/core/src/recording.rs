@@ -71,6 +71,13 @@ pub struct RecordingFile {
 }
 
 impl RecordingFile {
+    /// 프레임 머리만 보고 센 길이.
+    pub fn duration_ms(&self) -> io::Result<i64> {
+        self.frames()?
+            .map(|frame| Ok(frame_ms(self.format, &frame?)))
+            .sum()
+    }
+
     pub fn frames(&self) -> io::Result<Frames> {
         Ok(Frames(BufReader::new(File::open(&self.path)?)))
     }
@@ -107,6 +114,15 @@ impl RecordingFile {
         out.flush()?;
         Ok(len)
     }
+}
+
+/// 프레임 하나의 길이. 깨진 Opus 패킷은 0이다.
+pub fn frame_ms(format: AudioFormat, frame: &[u8]) -> i64 {
+    let samples = match format {
+        AudioFormat::Pcm16 => frame.len() / 2,
+        AudioFormat::Opus => opus::packet::get_nb_samples(frame, SAMPLE_RATE).unwrap_or(0),
+    };
+    samples as i64 * 1_000 / i64::from(SAMPLE_RATE)
 }
 
 /// 끝이 잘린 파일은 온전한 프레임까지만 낸다.

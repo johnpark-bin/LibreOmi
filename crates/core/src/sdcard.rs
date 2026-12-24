@@ -73,6 +73,7 @@ pub struct Transfer {
     unknown: u32,
     stalls: u32,
     stall_at: i64,
+    shown_percent: u32,
 }
 
 impl Transfer {
@@ -85,6 +86,7 @@ impl Transfer {
             unknown: 0,
             stalls: 0,
             stall_at: now + STALL_MS,
+            shown_percent: 0,
         })
     }
 
@@ -117,6 +119,12 @@ impl Transfer {
     /// 0에서 1.
     pub fn progress(&self) -> f32 {
         (self.received as f32 / self.expected() as f32).min(1.0)
+    }
+
+    /// 1%마다 한 번만 값을 준다. 패킷마다 화면을 깨우지 않는다.
+    pub fn progress_step(&mut self) -> Option<f32> {
+        let percent = (self.progress() * 100.0) as u32;
+        (std::mem::replace(&mut self.shown_percent, percent) != percent).then(|| self.progress())
     }
 
     pub fn deadline(&self) -> i64 {

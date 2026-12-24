@@ -498,6 +498,22 @@ impl Store {
         Ok(())
     }
 
+    /// 겹치지 않는 알림 번호. 가져온 태스크가 쓰는 번호는 건너뛴다.
+    pub fn next_notification_id(&self) -> Result<i64> {
+        let mut id: i64 = self.get("notification_id")?.unwrap_or(0);
+        loop {
+            id = id % i64::from(i32::MAX) + 1;
+            if !self
+                .conn
+                .prepare_cached("SELECT 1 FROM tasks WHERE notification_id = ?1")?
+                .exists([id])?
+            {
+                self.put("notification_id", &id)?;
+                return Ok(id);
+            }
+        }
+    }
+
     pub fn delete_task(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
         Ok(())

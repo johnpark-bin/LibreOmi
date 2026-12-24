@@ -1,0 +1,1068 @@
+//! 세션, 저장소, 백엔드, 작업 대기열을 묶는다. 스레드 규칙은 docs/03-architecture.md §3에 있다.
+
+mod audio;
+mod jobs;
+mod providers;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    backend::{
+        AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttEvent, SttOptions,
+    },
+    backup::{self, BackupError, ImportMode, ImportReport},
+    model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
+    platform::{OnDevice, SecretStore, VaultFolder},
+    protocol::{Codec, parse_audio, parse_button, parse_storage_list},
+    sdcard::{Pending, SdError, Step, Transfer},
+    session::{Effect, Haptic, Link, Notice, Session, State},
+    settings::Settings,
+    store::{self, Recording, Store, StoreError},
+    vault,
+};
+use audio::AudioPath;
+
+pub(crate) const TRANSCRIBE: &str = "transcribe";
+pub(crate) const SUMMARIZE: &str = "summarize";
+pub(crate) const NOTE: &str = vault::JOB_KIND;
+
+/// 무엇이 바뀌었는지만 알린다. 내용은 화면이 다시 읽는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Session,
+    Conversations,
+    Memories,
+    /// 리마인더 예약도 이때 태스크 목록에서 다시 맞춘다.
+    Tasks,
+    Chat,
+    Jobs,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Changed(Topic),
+    Haptic(Haptic),
+    Notice(Notice),
+    /// 버튼이 눌렸다. 플랫폼이 서비스를 띄우고 `start`를 부른다.
+    StartRequested,
+    /// 녹음이 시작되지 못했다.
+    StartFailed(BackendError),
+    /// 전사가 멈췄다. 녹음은 이어지고 오디오는 나중에 전사한다.
+    TranscriberFailed(BackendError),
+    Thinking(String),
+    Answer {
+        question: String,
+        answer: String,
+    },
+    AnswerFailed(BackendError),
+    /// 저장하지 못했다. 저장 공간이 없을 때가 대부분이다.
+    StorageFailed,
+    /// 저장소 데이터 특성에 쓸 명령.
+    SdCommand(Vec<u8>),
+    /// 다 옮겼으니 지우라는 명령. 쓰고 나서 `sd_cleared`를 부른다.
+    SdClear(Vec<u8>),
+    SdProgress(f32),
+    SdDone,
+    SdFailed(SdError),
+}
+
+pub struct Platform {
+    pub secrets: Box<dyn SecretStore>,
+    pub vault: Box<dyn VaultFolder>,
+    pub on_device: Box<dyn OnDevice>,
+    /// 바로 돌아와야 한다. 안에서 엔진을 부르지 않는다.
+    pub listener: Box<dyn Fn(Event) + Send + Sync>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub state: State,
+    pub link: Link,
+    pub source: Source,
+    pub conversation_id: String,
+    pub segments: Vec<Segment>,
+    pub partial: String,
+    /// 이 세션에서 BLE 패킷 번호가 건너뛴 횟수.
+    pub packet_gaps: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+    #[error("a session is already running")]
+    Busy,
+    /// 기기의 코덱을 모르거나 전사할 수 없다. 추측하면 잡음이 전사로 바뀐다.
+    #[error("unsupported codec")]
+    UnsupportedCodec,
+    #[error("nothing to transfer")]
+    NothingPending,
+    #[error("the engine has stopped")]
+    Stopped,
+}
+
+enum Msg {
+    Start(Source, AudioFormat, Sender<bool>),
+    Stop,
+    SaveNow(Sender<bool>),
+    Button(Vec<u8>),
+    Audio(Vec<u8>, i64),
+    Opened(u64, BackendResult<Box<dyn LiveTranscriber>>),
+    Stt(u64, SttEvent),
+    Answered,
+    Transcribed(Recording, Vec<Segment>, Backend, Sender<store::Result<()>>),
+    TestStart,
+    TestStop(Sender<Vec<i16>>),
+    SdStart(Pending, Sender<io::Result<()>>),
+    SdPacket(Vec<u8>),
+    SdDisconnected,
+    SdCancel,
+    SdCleared(bool),
+    Shutdown,
+}
+
+/// 플랫폼, 저장소, 작업 스레드가 함께 보는 것.
+pub(crate) struct Shared {
+    store: Mutex<Store>,
+    platform: Platform,
+    recordings: PathBuf,
+    snapshot: Mutex<Snapshot>,
+    /// 대기열이 바뀔 때마다 오른다. 작업 스레드가 놓친 신호 없이 잠든다.
+    wake: (Mutex<u64>, Condvar),
+    shutdown: Cancel,
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    tx: Sender<Msg>,
+    threads: Mutex<Vec<thread::JoinHandle<()>>>,
+}
+
+pub(crate) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// 잠금을 쥔 채 패닉한 스레드가 있어도 SQLite 트랜잭션은 되돌려져 있으므로 이어서 쓴다.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
+    }
+
+    pub(crate) fn emit(&self, event: Event) {
+        (self.platform.listener)(event);
+    }
+
+    pub(crate) fn changed(&self, topics: &[Topic]) {
+        for topic in topics {
+            self.emit(Event::Changed(*topic));
+        }
+    }
+
+    /// 새 작업이 있다고 작업 스레드를 깨운다.
+    pub(crate) fn wake(&self) {
+        *lock(&self.wake.0) += 1;
+        self.wake.1.notify_all();
+    }
+}
+
+/// 진행 중인 대화가 어디서 왔는지. 앱이 죽은 뒤 되살릴 때 쓴다.
+#[derive(Serialize, Deserialize)]
+struct LiveOrigin {
+    source: String,
+    stt: Backend,
+}
+
+impl Engine {
+    /// `dir`은 앱 전용 폴더다. 지난 실행이 마치지 못한 대화와 녹음을 이어받는다.
+    pub fn open(dir: &Path, platform: Platform) -> Result<Self, EngineError> {
+        let recordings = dir.join("recordings");
+        fs::create_dir_all(&recordings)?;
+        let mut store = Store::open(&dir.join("libreomi.db"))?;
+        recover(&mut store, &recordings)?;
+
+        let session = Session::default();
+        let shared = Arc::new(Shared {
+            store: Mutex::new(store),
+            platform,
+            recordings,
+            snapshot: Mutex::new(snapshot(&session, "", 0)),
+            wake: (Mutex::new(0), Condvar::new()),
+            shutdown: Cancel::default(),
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut threads = Vec::new();
+        for kind in [TRANSCRIBE, SUMMARIZE, NOTE] {
+            let (shared, tx) = (shared.clone(), tx.clone());
+            threads.push(
+                thread::Builder::new()
+                    .name(kind.into())
+                    .spawn(move || jobs::run(&shared, &tx, kind))?,
+            );
+        }
+        let core = Core::new(shared.clone(), tx.clone(), session);
+        threads.push(
+            thread::Builder::new()
+                .name("engine".into())
+                .spawn(move || core.run(&rx))?,
+        );
+        Ok(Self {
+            shared,
+            tx,
+            threads: Mutex::new(threads),
+        })
+    }
+
+    fn send(&self, msg: Msg) {
+        // 엔진 스레드는 `Shutdown` 뒤에만 없다.
+        let _ = self.tx.send(msg);
+    }
+
+    fn request<T>(&self, msg: impl FnOnce(Sender<T>) -> Msg) -> Result<T, EngineError> {
+        let (tx, rx) = mpsc::channel();
+        self.send(msg(tx));
+        rx.recv().map_err(|_| EngineError::Stopped)
+    }
+
+    // --- 세션 -----------------------------------------------------------------
+
+    /// `codec_id`는 기기의 코덱 특성 값이다. 폰 마이크면 보지 않는다.
+    /// 전사기를 여는 동안 돌아오고, 실패하면 `StartFailed`가 온다.
+    pub fn start(&self, source: Source, codec_id: Option<u8>) -> Result<(), EngineError> {
+        let format = match source {
+            Source::PhoneMic => AudioFormat::Pcm16,
+            _ => match codec_id.and_then(Codec::from_id) {
+                Some(codec) if codec.is_opus() => AudioFormat::Opus,
+                _ => return Err(EngineError::UnsupportedCodec),
+            },
+        };
+        if self.request(|reply| Msg::Start(source, format, reply))? {
+            Ok(())
+        } else {
+            Err(EngineError::Busy)
+        }
+    }
+
+    pub fn stop(&self) {
+        self.send(Msg::Stop);
+    }
+
+    /// 저장할 조각이 없으면 `false`.
+    pub fn save_now(&self) -> Result<bool, EngineError> {
+        self.request(Msg::SaveNow)
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        lock(&self.shared.snapshot).clone()
+    }
+
+    /// 버튼 특성의 알림 그대로.
+    pub fn button(&self, raw: &[u8]) {
+        self.send(Msg::Button(raw.to_vec()));
+    }
+
+    /// 오디오 특성의 알림 그대로.
+    pub fn audio_packet(&self, raw: &[u8]) {
+        self.send(Msg::Audio(raw.to_vec(), now_ms()));
+    }
+
+    /// 폰 마이크의 16 kHz 모노 PCM16.
+    pub fn mic_pcm(&self, pcm: &[u8]) {
+        self.send(Msg::Audio(pcm.to_vec(), now_ms()));
+    }
+
+    /// 오디오 시험: 멈출 때까지 들어온 소리를 전사하지 않고 모은다(최대 30초).
+    pub fn audio_test_start(&self) {
+        self.send(Msg::TestStart);
+    }
+
+    pub fn audio_test_stop(&self) -> Result<Vec<i16>, EngineError> {
+        self.request(Msg::TestStop)
+    }
+
+    // --- 질문 -----------------------------------------------------------------
+
+    /// 화면에서 보낸 질문. 답은 채팅에 저장되고 `Answer`로 알린다.
+    pub fn ask(&self, question: &str) -> Result<(), EngineError> {
+        save_chat(&self.shared, question, true)?;
+        let (shared, question) = (self.shared.clone(), question.to_owned());
+        thread::spawn(move || jobs::answer(&shared, &question));
+        Ok(())
+    }
+
+    // --- 데이터 ---------------------------------------------------------------
+
+    /// 화면이 읽고 고친다. 안에서 네트워크나 플랫폼을 부르지 않는다.
+    pub fn with_store<T>(
+        &self,
+        f: impl FnOnce(&mut Store) -> store::Result<T>,
+    ) -> store::Result<T> {
+        f(&mut self.shared.store())
+    }
+
+    /// 대화와 아직 전사하지 않은 녹음을 지운다. 노트는 남긴다.
+    pub fn delete_conversation(&self, id: &str) -> store::Result<()> {
+        let recordings = self.shared.store().transaction(|s| {
+            let mut recordings = s.recordings()?;
+            recordings.retain(|r| r.conversation_id == id);
+            for recording in &recordings {
+                s.delete_recording(&recording.id)?;
+            }
+            s.delete_conversation(id)?;
+            Ok(recordings)
+        })?;
+        for recording in recordings {
+            remove_file(&self.shared.recordings.join(&recording.path));
+        }
+        self.shared.changed(&[Topic::Conversations, Topic::Jobs]);
+        Ok(())
+    }
+
+    pub fn export(&self) -> Result<String, BackupError> {
+        backup::export(&self.shared.store(), now_ms())
+    }
+
+    pub fn import(&self, json: &str, mode: ImportMode) -> Result<ImportReport, BackupError> {
+        let report = backup::import(&mut self.shared.store(), json, mode)?;
+        self.shared.changed(&[
+            Topic::Conversations,
+            Topic::Memories,
+            Topic::Tasks,
+            Topic::Chat,
+            Topic::Jobs,
+        ]);
+        Ok(report)
+    }
+
+    // --- 설정과 대기열 --------------------------------------------------------
+
+    pub fn settings(&self) -> store::Result<Settings> {
+        Settings::load(&self.shared.store())
+    }
+
+    /// 저장하고, 멈춘 작업을 새 설정으로 다시 하게 한다.
+    /// Markdown 폴더가 바뀌었으면 새 폴더에 전부 쓴다.
+    pub fn save_settings(&self, settings: &Settings) -> store::Result<()> {
+        let mut store = self.shared.store();
+        let old = Settings::load(&store)?;
+        store.transaction(|s| {
+            settings.save(s)?;
+            let processing = |s: &Settings| {
+                (
+                    (s.stt, s.cloud_stt, s.cloud_stt_model.clone()),
+                    (s.llm, s.cloud_llm, s.cloud_llm_model.clone()),
+                    (s.custom_llm_url.clone(), s.custom_llm_model.clone()),
+                    s.server_url.clone(),
+                    (s.on_device_stt_model.clone(), s.on_device_llm_model.clone()),
+                )
+            };
+            if processing(&old) != processing(settings) {
+                s.release_jobs(now_ms())?;
+            }
+            Ok(())
+        })?;
+        if old.vault_folder != settings.vault_folder {
+            // 폴더를 껐으면 작업 스레드가 보고 그냥 지운다.
+            vault::prepare_export(&mut store, true, now_ms())?;
+        }
+        drop(store);
+        self.jobs_changed();
+        Ok(())
+    }
+
+    /// 모든 대화의 노트를 다시 쓴다. 지운 노트도 다시 만든다.
+    pub fn export_notes(&self) -> store::Result<()> {
+        vault::prepare_export(&mut self.shared.store(), false, now_ms())?;
+        self.jobs_changed();
+        Ok(())
+    }
+
+    /// 멈춘 작업을 다시 시작한다. 키를 바꾸거나 모델을 받은 뒤에도 부른다.
+    pub fn retry_jobs(&self) -> store::Result<()> {
+        self.shared.store().release_jobs(now_ms())?;
+        self.jobs_changed();
+        Ok(())
+    }
+
+    /// 네트워크가 돌아왔다.
+    pub fn network_available(&self) -> store::Result<()> {
+        self.shared.store().hurry_jobs(now_ms())?;
+        self.shared.wake();
+        Ok(())
+    }
+
+    fn jobs_changed(&self) {
+        self.shared.changed(&[Topic::Jobs]);
+        self.shared.wake();
+    }
+
+    // --- SD 카드 --------------------------------------------------------------
+
+    /// 저장소 제어 특성의 값과 코덱 특성의 값으로 옮길 녹음이 있는지 본다.
+    pub fn sd_pending(list: &[u8], codec_id: Option<u8>) -> Result<Pending, EngineError> {
+        let codec = codec_id
+            .and_then(Codec::from_id)
+            .filter(|c| c.is_opus())
+            .ok_or(EngineError::UnsupportedCodec)?;
+        Pending::from_list(&parse_storage_list(list), codec).ok_or(EngineError::NothingPending)
+    }
+
+    /// 저장소 데이터 특성을 구독한 뒤에 부른다. 끊겼던 전송이면 받은 곳부터 잇는다.
+    pub fn sd_start(&self, pending: Pending) -> Result<(), EngineError> {
+        Ok(self.request(|reply| Msg::SdStart(pending, reply))??)
+    }
+
+    pub fn sd_packet(&self, raw: &[u8]) {
+        self.send(Msg::SdPacket(raw.to_vec()));
+    }
+
+    pub fn sd_disconnected(&self) {
+        self.send(Msg::SdDisconnected);
+    }
+
+    pub fn sd_cancel(&self) {
+        self.send(Msg::SdCancel);
+    }
+
+    /// 지우기 명령을 썼는지. 못 썼으면 다음에 같은 데이터를 다시 받지 않고 지우기만 한다.
+    pub fn sd_cleared(&self, ok: bool) {
+        self.send(Msg::SdCleared(ok));
+    }
+
+    /// 하던 일을 멈추고 스레드가 끝나기를 기다린다. 남은 작업은 다음 실행이 잇는다.
+    pub fn shutdown(&self) {
+        self.shared.shutdown.cancel();
+        self.send(Msg::Shutdown);
+        self.shared.wake();
+        for thread in lock(&self.threads).drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn snapshot(session: &Session, partial: &str, packet_gaps: u64) -> Snapshot {
+    Snapshot {
+        state: session.state(),
+        link: session.link(),
+        source: session.source(),
+        conversation_id: session.conversation_id().into(),
+        segments: session.segments().to_vec(),
+        partial: partial.into(),
+        packet_gaps,
+    }
+}
+
+fn remove_file(path: &Path) {
+    if let Err(e) = fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        log::warn!("task=recording.remove result=failed error={}", e.kind());
+    }
+}
+
+pub(crate) fn save_chat(shared: &Shared, text: &str, is_user: bool) -> store::Result<()> {
+    shared.store().save_chat(&ChatMessage {
+        id: new_id(),
+        conversation_id: None,
+        text: text.into(),
+        is_user,
+        created_at: now_ms(),
+    })?;
+    shared.changed(&[Topic::Chat]);
+    Ok(())
+}
+
+/// 지난 실행이 남긴 조각을 대화로 만들고, 전사하지 못한 녹음을 대기열에 넣는다.
+fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
+    let origin: Option<LiveOrigin> = store.get("live")?;
+    let (source, stt) = origin.map_or((Source::Omi, Backend::OnDevice), |o| {
+        (Source::parse(&o.source).unwrap_or(Source::Omi), o.stt)
+    });
+    for id in store.live_conversation_ids()? {
+        let segments = store.live_segments(&id)?;
+        store.transaction(|s| merge_conversation(s, &id, segments, source, stt))?;
+        log::info!("task=session.recover result=saved");
+    }
+    let known = store.recordings()?;
+    let jobs = store.jobs()?;
+    for recording in &known {
+        if !jobs.iter().any(|j| j.target == recording.id) {
+            store.put_job(TRANSCRIBE, &recording.id, "", now_ms())?;
+        }
+    }
+    // 기록이 없는 파일은 받다 만 SD 전송이다. 원본은 기기에 있다.
+    for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
+        if !known.iter().any(|r| entry.file_name() == *r.path) {
+            remove_file(&entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// 조각을 대화에 더하고 요약과 노트를 등록한다. 대화가 없으면 만든다. 트랜잭션 안에서 부른다.
+fn merge_conversation(
+    store: &Store,
+    id: &str,
+    segments: Vec<Segment>,
+    source: Source,
+    stt: Backend,
+) -> store::Result<()> {
+    store.clear_live_segments(id)?;
+    if segments.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    let mut conversation = store.conversation(id)?.unwrap_or_else(|| Conversation {
+        id: id.into(),
+        created_at: i64::MAX,
+        title: String::new(),
+        summary: String::new(),
+        segments: Vec::new(),
+        source: Some(source),
+        stt_backend: Some(stt),
+        llm_backend: None,
+    });
+    conversation.segments.extend(segments);
+    conversation.segments.sort_by_key(|s| s.start_at);
+    let first = conversation.segments.iter().find_map(|s| s.start_at);
+    conversation.created_at = conversation.created_at.min(first.unwrap_or(now));
+    for segment in &mut conversation.segments {
+        let seconds = |at: i64| (at - conversation.created_at) as f64 / 1_000.0;
+        if let (Some(start), Some(end)) = (segment.start_at, segment.end_at) {
+            segment.start = seconds(start);
+            segment.end = seconds(end);
+        }
+    }
+    store.save_conversation(&conversation)?;
+    store.put_job(SUMMARIZE, id, "", now)?;
+    if !Settings::load(store)?.vault_folder.is_empty() {
+        store.put_job(NOTE, id, "", now)?;
+    }
+    Ok(())
+}
+
+// --- 엔진 스레드 --------------------------------------------------------------
+
+struct Core {
+    shared: Arc<Shared>,
+    tx: Sender<Msg>,
+    session: Session,
+    audio: AudioPath,
+    transcriber: Option<Box<dyn LiveTranscriber>>,
+    /// 닫은 전사기가 뒤늦게 보내는 사건을 가려낸다.
+    generation: u64,
+    stt: Backend,
+    partial: String,
+    test: Option<Vec<i16>>,
+    sd: Option<Transfer>,
+    sd_active: bool,
+}
+
+impl Core {
+    fn new(shared: Arc<Shared>, tx: Sender<Msg>, session: Session) -> Self {
+        let audio = AudioPath::new(shared.recordings.clone());
+        Self {
+            shared,
+            tx,
+            session,
+            audio,
+            transcriber: None,
+            generation: 0,
+            stt: Backend::OnDevice,
+            partial: String::new(),
+            test: None,
+            sd: None,
+            sd_active: false,
+        }
+    }
+
+    fn run(mut self, rx: &Receiver<Msg>) {
+        loop {
+            let sd = self
+                .sd
+                .as_ref()
+                .filter(|_| self.sd_active)
+                .map(Transfer::deadline);
+            let deadline = [self.session.deadline(), sd].into_iter().flatten().min();
+            let msg = match deadline {
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(at) => {
+                    let wait = u64::try_from(at - now_ms()).unwrap_or(0);
+                    rx.recv_timeout(Duration::from_millis(wait))
+                }
+            };
+            match msg {
+                Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(msg) => self.handle(msg),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let now = now_ms();
+            self.session.tick(now);
+            if self.sd_active
+                && let Some(sd) = &mut self.sd
+            {
+                let step = sd.tick(now);
+                self.sd_step(step);
+            }
+            self.apply_effects();
+        }
+        // 조각은 이미 저장돼 있다. 쌓던 오디오만 닫으면 다음 실행이 잇는다.
+        let id = self.session.conversation_id().to_owned();
+        self.close_spool(&id);
+    }
+
+    fn handle(&mut self, msg: Msg) {
+        let now = now_ms();
+        match msg {
+            Msg::Start(source, format, reply) => {
+                let started = self.session.start(source);
+                if started {
+                    self.audio.reset(format);
+                }
+                let _ = reply.send(started);
+            }
+            Msg::Stop => self.session.stop(now),
+            Msg::SaveNow(reply) => {
+                let _ = reply.send(self.session.save_now());
+            }
+            Msg::Button(raw) => {
+                if let Some(event) = parse_button(&raw) {
+                    self.session.button(event, now);
+                }
+            }
+            Msg::Audio(raw, at) => self.audio(&raw, at),
+            Msg::Opened(generation, result) => self.opened(generation, result, now),
+            Msg::Stt(generation, event) if generation == self.generation => {
+                self.stt_event(event, now);
+            }
+            Msg::Stt(..) => {}
+            Msg::Answered => self.session.answered(),
+            Msg::Transcribed(recording, segments, stt, reply) => {
+                let _ = reply.send(self.transcribed(&recording, segments, stt, now));
+            }
+            Msg::TestStart => self.test = Some(Vec::new()),
+            Msg::TestStop(reply) => {
+                let _ = reply.send(self.test.take().unwrap_or_default());
+            }
+            Msg::SdStart(pending, reply) => {
+                let _ = reply.send(self.sd_start(pending, now));
+            }
+            Msg::SdPacket(raw) => {
+                if self.sd_active
+                    && let Some(sd) = &mut self.sd
+                {
+                    let step = sd.packet(&raw, now);
+                    self.sd_step(step);
+                }
+            }
+            Msg::SdDisconnected => self.sd_active = false,
+            Msg::SdCancel => {
+                self.sd_active = false;
+                if let Some(mut sd) = self.sd.take() {
+                    sd.discard();
+                    let stop = crate::protocol::StorageCommand::Stop.encode();
+                    self.shared.emit(Event::SdCommand(stop));
+                }
+            }
+            Msg::SdCleared(ok) => {
+                if ok {
+                    self.check(|s| s.put(SD_IMPORTED, &None::<(u32, u32)>));
+                }
+            }
+            Msg::Shutdown => {}
+        }
+    }
+
+    fn apply_effects(&mut self) {
+        let mut changed = false;
+        for effect in self.session.take_effects() {
+            match effect {
+                Effect::Changed => changed = true,
+                Effect::OpenTranscriber => self.open_transcriber(),
+                Effect::FinishTranscriber => {
+                    if let Some(transcriber) = &mut self.transcriber {
+                        transcriber.finish();
+                    }
+                }
+                Effect::CloseTranscriber => {
+                    self.generation += 1;
+                    self.transcriber = None;
+                    self.partial.clear();
+                    self.count_usage();
+                }
+                Effect::KeepSegment(id, segment) => {
+                    self.check(|s| s.append_live_segment(&id, &segment));
+                }
+                Effect::CloseSpool => {
+                    // `finish_conversation`은 대화 번호를 바꾸기 전에 이것을 먼저 보낸다.
+                    if let Some(id) = self.audio.conversation_id() {
+                        self.close_spool(&id);
+                    }
+                }
+                Effect::SaveConversation(id, segments) => {
+                    let (source, stt) = (self.session.source(), self.stt);
+                    // 실패해도 조각은 `live_segments`에 남아 다음 실행이 다시 저장한다.
+                    self.check(|s| {
+                        s.transaction(|s| merge_conversation(s, &id, segments, source, stt))
+                    });
+                    self.shared.changed(&[Topic::Conversations, Topic::Jobs]);
+                    self.shared.wake();
+                }
+                Effect::Ask(question) => {
+                    self.shared.emit(Event::Thinking(question.clone()));
+                    let (shared, tx) = (self.shared.clone(), self.tx.clone());
+                    thread::spawn(move || {
+                        if save_chat(&shared, &question, true).is_err() {
+                            shared.emit(Event::StorageFailed);
+                        }
+                        jobs::answer(&shared, &question);
+                        let _ = tx.send(Msg::Answered);
+                    });
+                }
+                Effect::Haptic(haptic) => self.shared.emit(Event::Haptic(haptic)),
+                Effect::Notice(notice) => self.shared.emit(Event::Notice(notice)),
+                Effect::RequestStart => self.shared.emit(Event::StartRequested),
+            }
+        }
+        if changed {
+            self.publish();
+        }
+    }
+
+    fn publish(&self) {
+        *lock(&self.shared.snapshot) =
+            snapshot(&self.session, &self.partial, self.audio.packet_gaps());
+        self.shared.changed(&[Topic::Session]);
+    }
+
+    /// 저장소 오류는 되돌릴 방법이 없으니 알리기만 한다.
+    fn check(&self, f: impl FnOnce(&mut Store) -> store::Result<()>) {
+        let result = f(&mut self.shared.store());
+        if let Err(e) = result {
+            log::error!("task=store result=failed error={e}");
+            self.shared.emit(Event::StorageFailed);
+        }
+    }
+
+    // --- 전사 -----------------------------------------------------------------
+
+    fn open_transcriber(&mut self) {
+        self.generation += 1;
+        let generation = self.generation;
+        let settings = Settings::load(&self.shared.store()).unwrap_or_default();
+        self.stt = settings.stt;
+        let origin = LiveOrigin {
+            source: self.session.source().as_str().into(),
+            stt: self.stt,
+        };
+        self.check(|s| s.put("live", &origin));
+        let options = SttOptions {
+            input: self.audio.format(),
+            language: settings.speech_language.clone(),
+        };
+        let (shared, tx) = (self.shared.clone(), self.tx.clone());
+        // 온디바이스 모델을 여는 데 몇 초가 걸린다. 그동안에도 정지를 받는다.
+        thread::spawn(move || {
+            let events = tx.clone();
+            let sink = Box::new(move |event| {
+                let _ = events.send(Msg::Stt(generation, event));
+            });
+            let result =
+                providers::stt(&shared, &settings).and_then(|stt| stt.open_live(&options, sink));
+            let _ = tx.send(Msg::Opened(generation, result));
+        });
+    }
+
+    fn opened(
+        &mut self,
+        generation: u64,
+        result: BackendResult<Box<dyn LiveTranscriber>>,
+        now: i64,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        match result {
+            Ok(transcriber) => {
+                self.transcriber = Some(transcriber);
+                self.session.opened(now);
+                self.flush_audio();
+            }
+            Err(e) => {
+                self.audio.discard_pending();
+                self.session.open_failed();
+                self.shared.emit(Event::StartFailed(e));
+            }
+        }
+    }
+
+    fn stt_event(&mut self, event: SttEvent, now: i64) {
+        match event {
+            SttEvent::Segment(segment) => {
+                self.partial.clear();
+                self.session.segment(segment, now);
+            }
+            SttEvent::Partial(text) => {
+                self.partial = text;
+                self.publish();
+            }
+            SttEvent::Ready => {
+                self.session.set_link(Link::Ready);
+                self.flush_audio();
+            }
+            SttEvent::Interrupted(reason) => {
+                log::warn!("task=stt.live result=interrupted reason={reason}");
+                self.session.set_link(Link::Down);
+            }
+            SttEvent::Failed(e) => {
+                log::warn!("task=stt.live result=failed error={e}");
+                self.transcriber = None;
+                self.session.transcriber_closed();
+                self.shared.emit(Event::TranscriberFailed(e));
+            }
+            SttEvent::Finished => {
+                self.transcriber = None;
+                self.session.transcriber_closed();
+            }
+        }
+    }
+
+    fn audio(&mut self, raw: &[u8], at: i64) {
+        // 폰 마이크는 PCM 그대로, 기기는 헤더가 붙은 패킷으로 온다.
+        let frame = if self.audio.format() == AudioFormat::Pcm16 {
+            raw
+        } else {
+            let Some(packet) = parse_audio(raw) else {
+                return;
+            };
+            self.audio.note_packet(packet.index);
+            packet.payload
+        };
+        if let Some(test) = &mut self.test {
+            self.audio.collect(frame, test);
+            return;
+        }
+        if !self.session.wants_audio() {
+            return;
+        }
+        let at = self.audio.stamp(frame, at);
+        if self.session.link() == Link::Ready
+            && let Some(transcriber) = &mut self.transcriber
+        {
+            self.audio.feed(transcriber.as_mut(), frame, at);
+        } else if let Err(e) = self.audio.keep(
+            frame,
+            at,
+            self.session.conversation_id(),
+            self.session.source(),
+            &self.shared.store,
+        ) {
+            log::error!("task=recording.write result=failed error={e}");
+            self.shared.emit(Event::StorageFailed);
+        }
+    }
+
+    /// 전사기가 준비되면 짧은 끊김 동안 모은 오디오를 이어 보낸다. 길었으면 파일로 전사한다.
+    fn flush_audio(&mut self) {
+        if self.session.link() != Link::Ready {
+            return;
+        }
+        let Some(transcriber) = &mut self.transcriber else {
+            return;
+        };
+        if self.audio.is_spilled() {
+            let id = self.session.conversation_id().to_owned();
+            self.close_spool(&id);
+        } else {
+            self.audio.replay(transcriber.as_mut());
+        }
+    }
+
+    fn close_spool(&mut self, conversation_id: &str) {
+        match self
+            .audio
+            .close(conversation_id, self.session.source(), &self.shared.store)
+        {
+            Ok(Some(recording)) => {
+                self.check(|s| s.put_job(TRANSCRIBE, &recording, "", now_ms()));
+                self.shared.changed(&[Topic::Jobs]);
+                self.shared.wake();
+            }
+            Ok(None) => {}
+            Err(e) => {
+                log::error!("task=recording.close result=failed error={e}");
+                self.shared.emit(Event::StorageFailed);
+            }
+        }
+    }
+
+    fn count_usage(&mut self) {
+        let seconds = self.audio.take_fed_seconds();
+        if seconds > 0.0 && self.stt == Backend::Cloud {
+            self.check(|s| {
+                let settings = Settings::load(s)?;
+                crate::settings::Usage::add_stt(s, &providers::live_model(&settings), seconds)
+            });
+        }
+    }
+
+    /// 녹음 파일의 전사 결과. 아직 진행 중인 대화면 화면에도 보이게 세션에 넣는다.
+    fn transcribed(
+        &mut self,
+        recording: &Recording,
+        segments: Vec<Segment>,
+        stt: Backend,
+        now: i64,
+    ) -> store::Result<()> {
+        let live = self.session.state() != State::Idle
+            && self.session.conversation_id() == recording.conversation_id;
+        let id = &recording.conversation_id;
+        let wanted = self.shared.store().transaction(|s| {
+            // 전사하는 동안 사용자가 대화를 지웠다.
+            if !s.recordings()?.iter().any(|r| r.id == recording.id) {
+                return Ok(false);
+            }
+            s.delete_recording(&recording.id)?;
+            if live {
+                for segment in &segments {
+                    s.append_live_segment(id, segment)?;
+                }
+            } else {
+                merge_conversation(s, id, segments.clone(), recording.source, stt)?;
+            }
+            Ok(true)
+        })?;
+        remove_file(&self.shared.recordings.join(&recording.path));
+        if live && wanted {
+            self.session.late_segments(segments, now);
+        }
+        self.shared.changed(&[Topic::Conversations, Topic::Jobs]);
+        self.shared.wake();
+        Ok(())
+    }
+
+    // --- SD 카드 --------------------------------------------------------------
+
+    fn sd_start(&mut self, pending: Pending, now: i64) -> io::Result<()> {
+        let imported: Option<(u32, u32)> = self
+            .shared
+            .store()
+            .get(SD_IMPORTED)
+            .ok()
+            .flatten()
+            .flatten();
+        if imported == Some((pending.offset, pending.total)) {
+            // 이미 옮겼는데 지우기만 실패했다.
+            self.shared.emit(Event::SdClear(Transfer::clear_command()));
+            self.shared.emit(Event::SdDone);
+            return Ok(());
+        }
+        if !self.sd.as_ref().is_some_and(|sd| sd.continues(&pending)) {
+            if let Some(mut old) = self.sd.take() {
+                old.discard();
+            }
+            let path = self.shared.recordings.join(format!("{}.part", new_id()));
+            self.sd = Some(Transfer::new(pending, path, now)?);
+        }
+        self.sd_active = true;
+        if let Some(sd) = &mut self.sd {
+            let command = sd.read_command(now);
+            self.shared.emit(Event::SdCommand(command));
+        }
+        Ok(())
+    }
+
+    fn sd_step(&mut self, step: Step) {
+        match step {
+            Step::Continue => {
+                if let Some(progress) = self.sd.as_mut().and_then(Transfer::progress_step) {
+                    self.shared.emit(Event::SdProgress(progress));
+                }
+            }
+            Step::Send(command) => self.shared.emit(Event::SdCommand(command)),
+            Step::Failed(error) => {
+                self.sd = None;
+                self.sd_active = false;
+                log::warn!("task=sdcard result=failed error={error:?}");
+                self.shared.emit(Event::SdFailed(error));
+            }
+            Step::Done(path) => {
+                let sd = self.sd.take();
+                self.sd_active = false;
+                let Some(pending) = sd.map(|sd| sd.pending) else {
+                    return;
+                };
+                match self.register_sd(&path, &pending) {
+                    Ok(()) => {
+                        self.shared.changed(&[Topic::Jobs]);
+                        self.shared.wake();
+                        self.shared.emit(Event::SdClear(Transfer::clear_command()));
+                        self.shared.emit(Event::SdDone);
+                    }
+                    Err(e) => {
+                        log::error!("task=sdcard.register result=failed error={e}");
+                        remove_file(&path);
+                        self.shared.emit(Event::SdFailed(SdError::Disk));
+                    }
+                }
+            }
+        }
+    }
+
+    fn register_sd(&self, part: &Path, pending: &Pending) -> Result<(), EngineError> {
+        let id = new_id();
+        let name = format!("{id}.rec");
+        let path = self.shared.recordings.join(&name);
+        fs::rename(part, &path)?;
+        let now = now_ms();
+        let recording = Recording {
+            id,
+            conversation_id: new_id(),
+            path: name,
+            codec: AudioFormat::Opus.as_str().into(),
+            source: Source::Sdcard,
+            // 프로토콜에 녹음 시각이 없다. 방금까지 녹음했다고 본 추정값이다.
+            started_at: now - i64::from(pending.seconds) * 1_000,
+        };
+        let result = self.shared.store().transaction(|s| {
+            s.save_recording(&recording)?;
+            s.put_job(TRANSCRIBE, &recording.id, "", now)?;
+            s.put(SD_IMPORTED, &Some((pending.offset, pending.total)))
+        });
+        if result.is_err() {
+            remove_file(&path);
+        }
+        Ok(result?)
+    }
+}
+
+/// 옮겼지만 기기에서 지운 것을 확인하지 못한 데이터의 (오프셋, 전체).
+const SD_IMPORTED: &str = "sd_imported";
