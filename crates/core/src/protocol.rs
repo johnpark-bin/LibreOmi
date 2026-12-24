@@ -294,6 +294,16 @@ pub fn parse_ring(raw: &[u8]) -> RingPacket<'_> {
     parsed.unwrap_or(RingPacket::Unknown)
 }
 
+/// 위치 응답이 이 펌웨어는 앱이 지우라고 할 때까지 녹음을 갖고 있는다고 알리는지.
+pub fn ring_keeps_records(info: &[u8]) -> bool {
+    info.get(31).is_some_and(|caps| caps & 1 != 0)
+}
+
+/// 레코드 머리의 시각 값이 켜진 뒤의 초이면 그 초.
+pub fn ring_uptime(stamp: u32) -> Option<u32> {
+    (stamp & 0x8000_0000 != 0).then_some(stamp & 0x7FFF_FFFF)
+}
+
 /// 기기 정보 문자열. 깨진 바이트는 치환하고 끝의 NUL과 공백을 뗀다.
 pub fn decode_device_info(raw: &[u8]) -> String {
     let end = raw.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);

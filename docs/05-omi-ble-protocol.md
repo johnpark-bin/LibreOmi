@@ -131,10 +131,18 @@ Verified on 2026-12-24 against an Omi CV 1 running 3.0.21 and against the 3.0.21
 sources. The UUIDs are those of the storage service above. The parsers are in
 `crates/core/src/protocol.rs` and the state machine is `crates/core/src/ring.rs`.
 
-**The device deletes on its own.** While it sends, 3.0.21 moves its read position past what it has
+**Up to 3.0.21 the device deletes on its own.** While it sends, 3.0.21 moves its read position past what it has
 handed to the BLE stack every 2 seconds, without waiting for the app. Whatever the app drops is gone,
 so the app never discards a received record: a failed, cancelled or interrupted transfer still
 becomes a recording.
+
+**From 3.0.23 the device keeps records until the app sends `0x12` or `0x13`** (or the ring is full and
+the oldest are overwritten). It says so in the answer to `0x10`: 41 bytes instead of 31, with a
+capability byte at offset 31 whose bit 0 means "deletes only on the app's command". For these
+devices the app sends `0x12` only up to the last record it received whole and wrote to disk, and reads
+the rest again. A record counts as whole when the timestamp after it is readable, or when it is the last one and
+the byte count fits. A request that brings no new record is retried three times, then the transfer
+fails without deleting. A cancelled or failed transfer can therefore copy up to one request (1,024 records) twice.
 
 Read control characteristic: 16 bytes, four uint32 **LE**: `[used bytes, unread records, free bytes,
 clock valid]`. The 16-byte length tells the two protocols apart.
@@ -154,20 +162,46 @@ Notifications, first byte is the type:
 | type | payload | meaning |
 |------|---------|---------|
 | 1 | status uint8 | command accepted (0) or rejected; 6 unknown command, 9 storage not ready, 10 position out of range |
-| 2 | read uint64, write uint64 | answer to `0x10` |
+| 2 | read uint64, write uint64, … | answer to `0x10`. Capability byte at offset 31 from 3.0.23 |
 | 3 | bytes | record data. Packets do not line up with record boundaries |
 | 4 | status uint8, next uint64 | read finished, same status codes; `next` is the first record not sent |
 | 5 | start uint64 | read begins. May be later than requested when older records are gone |
 
-A record is 444 bytes: unix seconds as uint32 **big-endian**, then 440 bytes in the
+A record is 444 bytes: a timestamp as uint32 **big-endian**, then 440 bytes in the
 `[len][data(len)]` layout of the 440-byte packets above. *Observed*: 5 Opus frames of 20 ms per
 record, so one record is 0.1 s of audio, and 60–65 KB/s over BLE, about 14 times real time.
+
+| timestamp | firmware | meaning |
+|-----------|----------|---------|
+| 1700000000 to `0x7FFFFFFF` | all | unix seconds |
+| bit 31 set | 3.0.23 and later | the clock was not valid. The low 31 bits are seconds since that boot |
+| 0 | unreleased `main` on 2026-12-25 | time unknown |
+
+When the real time is unknown the app estimates it. The start of such a recording is the current time minus
+0.1 s for every record still on the device, as if they had been recorded without a break until now. Inside
+the recording, seconds since boot give the spacing. A gap of two minutes, or a value that goes
+backwards (a reboot), starts a new recording. The silence between those recordings is not counted, so
+the estimate is later than the truth when there was any. The order is kept. A record whose timestamp is 0 or
+unreadable is read once more; if the value is the same it is saved 0.1 s after the previous record. More than 30
+days since boot is treated as unreadable. On devices up to 3.0.21, which never write such values, an
+unreadable timestamp still means a lost notification and the rest of that request is dropped.
+
+Read from the firmware sources on 2026-12-25: `custody.h` and `storage.c` of
+[3.0.23](https://github.com/BasedHardware/omi/tree/Omi_CV1_v3.0.23/omi/firmware/omi/src/lib/core),
+[3.0.24](https://github.com/BasedHardware/omi/tree/Omi_CV1_v3.0.24/omi/firmware/omi/src/lib/core) and
+[3.0.26](https://github.com/BasedHardware/omi/tree/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core), and
+`sd_card.c` of [3.0.21](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.21/omi/firmware/omi/src/sd_card.c),
+[3.0.26](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/sd_card.c) and
+[`main`](https://github.com/BasedHardware/omi/blob/main/omi/firmware/omi/src/sd_card.c). Not verified on a device.
 
 There are no files. The app splits the stream into recordings where consecutive timestamps are two
 minutes or more apart, and after one hour.
 
-The device stores audio only while it is disconnected and only when its clock is valid. The clock is
-lost with power, so the app writes the current time to the time characteristic on every connection.
+Up to 3.0.21 the device stores audio only while it is disconnected and only when its clock is valid. From 3.0.23
+it also stores while connected if the app has not subscribed to the audio characteristic, and it stores
+without a valid clock, unless it is muted
+([`transport.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core/transport.c)
+of 3.0.23, 3.0.24 and 3.0.26). The clock is lost with power, so the app writes the current time to the time characteristic on every connection.
 
 ## Device settings
 
