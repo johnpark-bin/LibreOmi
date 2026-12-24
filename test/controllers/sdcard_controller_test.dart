@@ -21,6 +21,8 @@ import 'package:libreomi/device/omi_storage.dart';
 import 'package:libreomi/services/sdcard_sync_service.dart';
 import 'package:libreomi/session/sdcard_import.dart' show sdCardConversationTitle;
 
+import '../support/sdcard_fixture.dart';
+
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
 
 /// Points `path_provider`'s support/documents directories at temp
@@ -196,8 +198,7 @@ void main() {
     });
 
     test('startSync drives a full fixture transfer end to end', () async {
-      final fixture = File('test/fixtures/omi_sdcard_transfer.jsonl').readAsStringSync();
-      final device = FakeOmiDevice.fromJsonl(fixture, storageList: [100000, 0]);
+      final device = completeSdCardDevice();
       final service = SdCardSyncService(
         storage: device.storage,
         readCodec: () async => BleAudioCodec.opus,

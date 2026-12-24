@@ -142,6 +142,15 @@ class _SyncCancelled implements Exception {
   String toString() => 'sync cancelled';
 }
 
+/// 사용자에게 그대로 보여 줄 문구를 가진 동기화 실패.
+class SdCardSyncException implements Exception {
+  const SdCardSyncException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class SdCardSyncService {
   final OmiStorage _storage;
   final Future<BleAudioCodec> Function() _readCodec;
@@ -185,6 +194,9 @@ class SdCardSyncService {
         _readCodec = readCodec;
 
   /// Check if SD card has data to sync
+  ///
+  /// 데이터는 있는데 코덱을 읽지 못하면 [SdCardSyncException]을 던진다. 코덱을 추측해
+  /// 저장하면 읽을 수 없는 파일만 남고 기기의 원본은 지워진다.
   Future<SdCardWal?> checkForPendingData() async {
     try {
       final storageList = await _storage.list();
@@ -206,7 +218,13 @@ class SdCardSyncService {
       }
       
       // Get audio codec
-      final codec = await _readCodec();
+      final BleAudioCodec codec;
+      try {
+        codec = await _readCodec();
+      } catch (e) {
+        debugPrint('Refusing SD card sync, codec unknown: $e');
+        throw SdCardSyncException(L10n.current.sdcard_sync_codecUnknownError);
+      }
       
       // Calculate duration - minimum 10 seconds to be worth syncing
       final bytesToSync = totalBytes - storageOffset;
@@ -232,6 +250,8 @@ class SdCardSyncService {
       debugPrint('Found SD card data: ${wal.durationFormatted} (${wal.sizeFormatted})');
       return wal;
       
+    } on SdCardSyncException {
+      rethrow;
     } catch (e) {
       debugPrint('Error checking SD card data: $e');
       return null;
@@ -254,7 +274,13 @@ class SdCardSyncService {
     this.onError = onError;
     
     // Check for pending data
-    final wal = await checkForPendingData();
+    final SdCardWal? wal;
+    try {
+      wal = await checkForPendingData();
+    } on SdCardSyncException catch (e) {
+      onError?.call(e.message);
+      return;
+    }
     if (wal == null) {
       onError?.call('No data to sync');
       return;
@@ -274,7 +300,7 @@ class SdCardSyncService {
     } catch (e) {
       wal.status = WalStatus.failed;
       _isSyncing = false;
-      onError?.call('Sync failed: $e');
+      onError?.call(e is SdCardSyncException ? e.message : 'Sync failed: $e');
       debugPrint('Sync error: $e');
     }
   }
@@ -394,9 +420,19 @@ class SdCardSyncService {
     if (frames.isNotEmpty) {
       final filePath = await _saveFramesToFile(frames, wal);
       wal.localFilePath = filePath;
-      wal.status = WalStatus.synced;
 
       debugPrint('Saved ${frames.length} frames to: $filePath');
+
+      if (!transfer.receivedEverything) {
+        debugPrint(
+          'Incomplete transfer (${transfer.bytesReceived}/${transfer.bytesToSync} '
+          'bytes); keeping the recording on the device',
+        );
+        throw SdCardSyncException(
+          L10n.current.sdcard_sync_incompleteTransferError,
+        );
+      }
+      wal.status = WalStatus.synced;
 
       // Clear data from device
       await _clearDeviceStorage(wal);

@@ -214,6 +214,8 @@
   "sdcard_sync_checkAgainButton": "다시 확인",
   "sdcard_sync_transcribingProgress": "{fileName} 전사하는 중...",
   "sdcard_sync_summarizingProgress": "저장됨 — 요약을 기다리는 중...",
+  "sdcard_sync_incompleteTransferError": "전송이 끝까지 되지 않았습니다. 받은 부분은 폰에 저장했고 기기의 녹음은 지우지 않았습니다.",
+  "sdcard_sync_codecUnknownError": "기기의 오디오 형식을 읽지 못해 동기화를 시작하지 않았습니다. 기기를 다시 연결한 뒤 시도해 주세요.",
   "sdcard_sync_unknownError": "알 수 없는 오류",
   "sdcard_sync_transcriptionFailedTitle": "전사에 실패했습니다",
   "sdcard_sync_retryButton": "다시 시도",

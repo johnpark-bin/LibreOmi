@@ -54,6 +54,7 @@ class SdCardTransfer {
   int _bytesReceived = 0;
   int? _lastStatusCode;
   bool _hasReceivedData = false;
+  bool _sawUnknownPacket = false;
 
   SdCardTransfer({required this.startOffset, required this.totalBytes})
       : bytesToSync = totalBytes - startOffset;
@@ -72,6 +73,11 @@ class SdCardTransfer {
   /// True once any non-status packet has been fed. Callers use this to
   /// decide whether the "no data within N seconds" timeout should fire.
   bool get hasReceivedData => _hasReceivedData;
+
+  /// 기기가 알린 양을 다 받았고 해석하지 못한 패킷이 없었는지. 이것이 참일 때만 기기의
+  /// 원본을 지워도 된다. 완료 코드(100)만으로는 다 받았다고 볼 수 없다.
+  bool get receivedEverything =>
+      !_sawUnknownPacket && _bytesReceived >= bytesToSync;
 
   /// Fraction of [bytesToSync] received so far, clamped to `0.0..1.0`.
   ///
@@ -116,8 +122,8 @@ class SdCardTransfer {
   ///   packet's data region, not the declared frame length).
   /// - [StoragePacketKind.multiFrame]: appends every frame parsed out of
   ///   the packet, advances [bytesReceived] by 440 (the full packet size).
-  /// - [StoragePacketKind.unknown]: ignored entirely — no frame appended,
-  ///   no offset advance.
+  /// - [StoragePacketKind.unknown]: no frame appended, no offset advance, but
+  ///   [receivedEverything] stays false from then on.
   /// - [StoragePacketKind.status]: no byte accounting; the raw code is
   ///   recorded in [lastStatusCode] and mapped to a [TransferOutcome].
   TransferOutcome feed(StoragePacket packet) {
@@ -147,6 +153,7 @@ class SdCardTransfer {
         return TransferOutcome.continuing;
       case StoragePacketKind.unknown:
         _hasReceivedData = true;
+        _sawUnknownPacket = true;
         return TransferOutcome.continuing;
     }
   }

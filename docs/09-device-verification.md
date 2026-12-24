@@ -745,6 +745,9 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
   - **알 수 없는 상태 코드** — 이식 전에는 인식하지 못한 단일 바이트를 "완료"로 처리했지만
     이제는 실패로 처리한다(기기 저장소를 지우지 않으므로 데이터 손실은 없다).
     **예상치 못한 `Storage: Error code N` 이 보이면 N 값을 알려 달라.**
+  - **받은 양 확인** — 정상 기기에서 전체 전송이 "전송이 끝까지 되지 않았습니다"로 끝나면
+    `Incomplete transfer (N/M bytes)` 로그의 N, M을 알려 달라. 기기가 알린 양과 앱의 계산(83바이트 패킷은 80,
+    440바이트 패킷은 440)이 다르거나 마지막 패킷이 다른 길이로 온다는 뜻이다. 기기의 녹음은 남아 있다.
 - **캡처**: `Cleared SD card storage` 로그 + 새로고침 후 화면 1장 → PR #72.
 - **실패 시**: `Storage command response: 0` → `First data received from SD card` 가 **5초를 넘으면**
   타이머 기준을 되돌려야 하므로 그 초 수를, `Storage: Error code N` 이 보이면 N 값을 PR #72 에 적어 달라.
