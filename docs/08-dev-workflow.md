@@ -325,3 +325,15 @@ Console용으로 바꾼 것이다. 한쪽을 바꾸면 같은 PR에서 다른 �
 - 백업 주장은 두 XML 규칙 파일이 사실일 때만 참이다. 앞으로 이슈가 데이터
   디렉터리를 추가하면(LO-50이 `<app support>/sdcard/`를 추가한 것처럼) 제외 여부를
   정하고 이 절, 고지 화면, `docs/04-android-platform-notes.md` §9를 함께 고친다.
+
+### 8.3 새 Android 앱
+
+고지 화면은 `apps/android/app/src/main/kotlin/org/libreomi/app/ui/PrivacyScreen.kt`, 문안은 두
+`strings.xml`의 `privacy_*`다. 8.1은 Flutter 앱의 사실이므로 새 앱을 게시할 때는 아래에 맞춰 고친다.
+
+- 처리는 온디바이스, 고른 클라우드 업체, 자기 서버 가운데 사용자가 고른 곳에서 한다. 온디바이스는 모델을
+  내려받을 때만 네트워크를 쓴다.
+- 전사를 기다리는 오디오는 앱 전용 폴더에 두고 전사한 뒤 지운다.
+- 사용자가 고른 폴더에 대화를 Markdown으로 쓴다. 다른 앱이 읽을 수 있다.
+- `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다.
+- 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다.
