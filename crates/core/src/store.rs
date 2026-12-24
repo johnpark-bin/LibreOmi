@@ -139,6 +139,14 @@ pub struct VaultNote {
     pub recreate: bool,
 }
 
+/// 노트마다 마지막으로 시작한 쓰기. `base`는 그때의 규칙과 제목이 정한 경로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultWrite {
+    pub path: String,
+    pub hash: String,
+    pub base: String,
+}
+
 /// 아직 전사하지 않은 오디오 파일. 전사가 끝나면 `conversation_id`의 대화에 합친다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recording {
@@ -348,6 +356,16 @@ impl Store {
         self.rows(
             "SELECT id FROM conversations ORDER BY created_at, id",
             [],
+            |r| r.get(0),
+        )
+    }
+
+    /// `from` 이상 `until` 미만에 시작한 대화를 시간순으로.
+    pub fn conversation_ids_between(&self, from: i64, until: i64) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT id FROM conversations WHERE created_at >= ?1 AND created_at < ?2
+             ORDER BY created_at, id",
+            [from, until],
             |r| r.get(0),
         )
     }
@@ -787,8 +805,44 @@ impl Store {
 
     /// 폴더를 바꾸면 이전 폴더의 기록은 의미가 없다.
     pub fn clear_vault_notes(&self) -> Result<()> {
-        self.conn.execute("DELETE FROM vault_notes", [])?;
+        self.conn
+            .execute_batch("DELETE FROM vault_notes; DELETE FROM vault_writes;")?;
         Ok(())
+    }
+
+    pub fn vault_write(&self, target: &str) -> Result<Option<VaultWrite>> {
+        Ok(self
+            .rows(
+                "SELECT path, hash, base FROM vault_writes WHERE target = ?1",
+                [target],
+                |r| {
+                    Ok(VaultWrite {
+                        path: r.get(0)?,
+                        hash: r.get(1)?,
+                        base: r.get(2)?,
+                    })
+                },
+            )?
+            .pop())
+    }
+
+    pub fn save_vault_write(&self, target: &str, w: &VaultWrite) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO vault_writes (target, path, hash, base)
+             VALUES (?1, ?2, ?3, ?4)",
+            [target, &w.path, &w.hash, &w.base],
+        )?;
+        Ok(())
+    }
+
+    /// 날짜 노트의 기록은 대화 ID 자리에 `day:YYYY-MM-DD`를 쓴다.
+    pub fn vault_day_ids(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT conversation_id FROM vault_notes WHERE conversation_id LIKE 'day:%'
+             ORDER BY conversation_id",
+            [],
+            |r| r.get(0),
+        )
     }
 
     pub fn recreate_vault_notes(&self) -> Result<()> {

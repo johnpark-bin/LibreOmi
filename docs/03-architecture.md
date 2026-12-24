@@ -37,7 +37,8 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 | `model`, `store`, `backup`, `settings` | 데이터, SQLite, 내보내기 JSON v1, 설정과 사용량 |
 | `session` | 녹음 세션 상태 머신. 시계와 입출력이 없는 순수 코드 |
 | `insights` | 프롬프트, LLM 응답 해석, 긴 전사문 나누기 |
-| `vault` | Markdown 렌더링, 경로, 쓰기 규칙 |
+| `vault` | 대화 노트와 날짜 노트의 렌더링, 쓰기 규칙 |
+| `path_rule` | 노트의 경로 틀 검사와 풀기 |
 | `sdcard` | SD 카드 전송 상태 머신(펌웨어 3.0.20 이전) |
 | `ring` | 링 저장소 전송 상태 머신(3.0.20부터). 기기가 보낸 만큼 지우므로 받은 것은 버리지 않고, 시각이 빈 곳에서 녹음을 나눈다 |
 | `backend` | 전사·LLM 계약과 클라우드·자체 서버 클라이언트 |

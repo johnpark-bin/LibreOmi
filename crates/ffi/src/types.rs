@@ -19,6 +19,7 @@ pub use libreomi_core::{
     model::{
         Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
     },
+    path_rule::{PathRuleError, PathRuleKind},
     session::{Haptic, Link, Notice, State},
     settings::{CloudLlm, CloudStt, LlmPrice, SecretKey, Settings},
     store::Job,
@@ -50,6 +51,24 @@ pub enum CloudLlm {
     OpenAi,
     Anthropic,
     Custom,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PathRuleKind {
+    Conversation,
+    Daily,
+}
+
+#[uniffi::remote(Error)]
+pub enum PathRuleError {
+    Absolute,
+    EmptyPart,
+    BadPart { part: String },
+    UnknownToken { token: String },
+    ForbiddenCharacter { character: String },
+    TooLong { part: String },
+    MissingDate { token: String },
+    NotForDaily { token: String },
 }
 
 #[uniffi::remote(Enum)]
@@ -234,6 +253,9 @@ pub struct Settings {
     pub on_device_stt_model: String,
     pub on_device_llm_model: String,
     pub vault_folder: String,
+    pub note_path_rule: String,
+    pub daily_path_rule: String,
+    pub daily_notes: bool,
     pub saved_device_id: String,
     pub saved_device_name: String,
     pub recording_paused: bool,

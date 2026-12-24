@@ -21,7 +21,7 @@ use crate::{
     recording::RecordingFile,
     settings::{Settings, Usage},
     store::{self, Job, Store, StoreError},
-    vault::{self, NoteLanguage, NoteOutcome, VaultError},
+    vault::{self, NoteOutcome, VaultError},
 };
 
 const FIRST_RETRY_MS: i64 = 60_000;
@@ -318,47 +318,46 @@ fn apply(
 }
 
 fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
-    let (folder, korean) = {
+    let (settings, conversation) = {
         let store = shared.store();
-        let conversation = store.conversation(&job.target).map_err(|e| storage(&e))?;
         (
-            Settings::load(&store)
-                .map_err(|e| storage(&e))?
-                .vault_folder,
-            conversation.is_some_and(|c| c.segments.iter().any(|s| has_hangul(&s.text))),
+            Settings::load(&store).map_err(|e| storage(&e))?,
+            store.conversation(&job.target).map_err(|e| storage(&e))?,
         )
     };
-    if folder.is_empty() {
+    if settings.vault_folder.is_empty() {
         return Ok(Outcome::Finish);
     }
-    // 앱 언어가 아니라 대화의 언어를 따른다. 언어 설정을 바꿔도 노트가 모두 바뀌지 않는다.
-    let language = if korean {
-        NoteLanguage::Korean
+    let (folder, tz) = (shared.platform.vault.as_ref(), TimeZone::system());
+    let outcome = if let Some(date) = vault::day_of(&job.target) {
+        vault::write_day(&shared.store, folder, date, &tz)
+    } else if let Some(c) = &conversation {
+        let language = vault::language_of(c);
+        let outcome = vault::write_note(&shared.store, folder, &c.id, &tz, language);
+        if outcome.is_ok() {
+            // 링크할 경로가 정해졌다. 먼저 등록된 노트들이 끝난 뒤에 한 번만 쓰인다.
+            vault::queue_day(&shared.store(), c.created_at, &tz, now_ms())
+                .map_err(|e| storage(&e))?;
+        }
+        outcome
     } else {
-        NoteLanguage::English
+        return Ok(Outcome::Finish);
     };
-    let outcome = vault::write_note(
-        &shared.store,
-        shared.platform.vault.as_ref(),
-        &job.target,
-        &TimeZone::system(),
-        language,
-    );
     match outcome {
         Ok(NoteOutcome::ExternallyModified) => Err(BackendError::Permanent(
             "note was edited outside the app".into(),
+        )),
+        Ok(NoteOutcome::NotMoved) => Err(BackendError::Permanent(
+            "daily note was updated but not moved to the new path".into(),
         )),
         Ok(_) => Ok(Outcome::Finish),
         Err(VaultError::Platform(PlatformError::AccessLost(_))) => {
             Err(BackendError::NotConfigured("vault folder"))
         }
         Err(VaultError::Platform(PlatformError::Failed(e))) => Err(BackendError::Retryable(e)),
+        Err(VaultError::PathRule(e)) => Err(BackendError::Permanent(e.to_string())),
         Err(VaultError::Store(e)) => Err(storage(&e)),
     }
-}
-
-fn has_hangul(text: &str) -> bool {
-    text.chars().any(|c| ('가'..='힣').contains(&c))
 }
 
 /// 질문에 답하고 채팅에 남긴다. 질문은 부르기 전에 저장돼 있다.

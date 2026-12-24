@@ -8,6 +8,7 @@ pub mod device;
 pub mod engine;
 pub mod insights;
 pub mod model;
+pub mod path_rule;
 pub mod platform;
 pub mod protocol;
 pub mod recording;

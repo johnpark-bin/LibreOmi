@@ -118,8 +118,7 @@ const TOPIC_MAX_CHARS: usize = 30;
 pub fn clean_topics<'a>(raw: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut topics: Vec<String> = Vec::new();
     for topic in raw {
-        let topic = topic.replace(char::is_control, " ");
-        let topic = topic.split_whitespace().collect::<Vec<_>>().join(" ");
+        let topic = one_line(&topic.replace(char::is_control, " "));
         let topic = topic.trim_start_matches('#').trim();
         let key = topic_key(topic);
         if key.is_empty()
@@ -197,6 +196,10 @@ pub struct ChatMessage {
     pub text: String,
     pub is_user: bool,
     pub created_at: i64,
+}
+
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn new_id() -> String {

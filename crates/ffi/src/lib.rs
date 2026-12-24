@@ -12,7 +12,7 @@ use std::{path::Path, sync::Arc};
 use libreomi_core::{
     capture::{CaptureEvent, Channel, link_line},
     device,
-    engine::{Engine, now_ms},
+    engine::{self, Engine, now_ms},
     model::new_id,
     protocol,
     sdcard::Pending,
@@ -105,6 +105,22 @@ pub fn sd_pending(list: Vec<u8>, codec: Option<u8>) -> Result<SdPending, CoreErr
 #[uniffi::export]
 pub fn device_storage(list: Vec<u8>, codec: Option<u8>) -> Option<DeviceStorage> {
     device::DeviceStorage::parse(&list, codec)
+}
+
+/// 경로 틀을 검사하고 지금 시작한 대화가 놓일 예시 경로를 돌려준다. 빈 틀은 기본값이다. `title`은
+/// 예시에 쓸 제목이고 날짜 노트면 보지 않는다.
+#[uniffi::export]
+pub fn preview_path_rule(
+    kind: PathRuleKind,
+    rule: &str,
+    title: &str,
+) -> Result<String, PathRuleError> {
+    engine::preview_path_rule(kind, rule, title)
+}
+
+#[uniffi::export]
+pub fn default_path_rule(kind: PathRuleKind) -> String {
+    kind.default_rule().to_owned()
 }
 
 /// 가져오기 전에 파일에 든 건수를 본다.
@@ -335,6 +351,8 @@ impl Core {
         Ok(self.engine.settings()?)
     }
 
+    /// 경로 틀이 잘못되면 `Backend`(`Permanent`)이고 아무것도 저장하지 않는다. 이유의 종류는
+    /// `preview_path_rule`이 준다.
     pub fn save_settings(&self, settings: Settings) -> Result<(), CoreError> {
         Ok(self.engine.save_settings(&settings)?)
     }
