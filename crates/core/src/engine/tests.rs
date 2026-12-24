@@ -15,6 +15,9 @@ struct Fake {
     /// 전사기가 `Ready`를 보내지 않는다.
     offline: AtomicBool,
     no_llm: AtomicBool,
+    asked: AtomicBool,
+    /// 잡고 있는 동안 LLM이 답하지 않는다.
+    llm_gate: Mutex<()>,
     sink: Mutex<Option<Arc<SttSink>>>,
     transcribed: Mutex<Vec<RecordingFile>>,
 }
@@ -73,6 +76,8 @@ impl SttBackend for Arc<Fake> {
 
 impl LlmBackend for Arc<Fake> {
     fn complete(&self, request: &LlmRequest, _: &Cancel) -> BackendResult<LlmReply> {
+        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop(lock(&self.llm_gate));
         let text = if request.json_schema.is_some() {
             r#"{"title": "제목", "summary": "요약", "memories": ["차를 좋아함"],
                 "tasks": [{"title": "전화하기", "due_date": null}]}"#
@@ -292,6 +297,33 @@ fn an_edit_beats_a_waiting_summary_and_reprocessing_replaces_it() {
     rig.wait_jobs_done();
     let c = &rig.conversations()[0];
     assert_eq!((c.title.as_str(), c.summary.as_str()), ("제목", "요약"));
+}
+
+#[test]
+fn an_edit_beats_a_running_summary() {
+    let rig = Rig::new();
+    let gate = lock(&rig.fake.llm_gate);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("summarizing", |r| {
+        r.fake.asked.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    let id = rig.conversations()[0].id.clone();
+    rig.engine
+        .edit_conversation(&id, "고친 제목", "고친 요약")
+        .unwrap();
+    // 새 작업이 끝나면 앞선 요약도 끝난 것이다. 작업 스레드가 하나다.
+    drop(gate);
+    rig.engine
+        .shared
+        .store()
+        .put_job("summarize", "없는 대화", "", now_ms())
+        .unwrap();
+    rig.engine.shared.wake();
+    rig.wait_jobs_done();
+    assert_eq!(rig.conversations()[0].title, "고친 제목");
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {

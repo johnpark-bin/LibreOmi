@@ -208,7 +208,13 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let insights = result?;
     let mut store = shared.store();
     store
-        .transaction(|s| apply(s, &job.target, &insights, settings.llm, &settings))
+        .transaction(|s| {
+            // 요약하는 동안 사용자가 고치거나 다시 요약하라고 했으면 이 결과는 낡았다.
+            if !s.has_job(&job.id)? {
+                return Ok(());
+            }
+            apply(s, &job.target, &insights, settings.llm, &settings)
+        })
         .map_err(|e| storage(&e))?;
     drop(store);
     shared.changed(&[Topic::Conversations, Topic::Memories, Topic::Tasks]);

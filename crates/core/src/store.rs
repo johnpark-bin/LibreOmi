@@ -671,6 +671,12 @@ impl Store {
     }
 
     /// 실행하는 동안 같은 대상이 다시 등록됐으면 ID가 달라져 남는다.
+    /// 작업을 하는 동안 취소되거나 새 작업으로 바뀌었으면 거짓이다.
+    pub fn has_job(&self, id: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1)";
+        Ok(self.conn.query_row(sql, [id], |r| r.get(0))?)
+    }
+
     pub fn finish_job(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM jobs WHERE id = ?1", [id])?;
         Ok(())
