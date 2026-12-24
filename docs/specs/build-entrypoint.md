@@ -43,8 +43,10 @@
 9. `core`와 `server`의 `test`는 `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`를 차례로
    돌리고 하나라도 실패하면 1로 끝난다. `Cargo.lock`은 `--locked`로 지킨다.
 10. `--target next`는 새 Android 앱(`apps/android`)이다. `build`는 코어를 같은 모드로 교차 컴파일한 뒤 APK를
-    만들고, `test`는 호스트용 코어로 JVM 테스트와 Android 린트를 돌린다. `install`과 `run`은 dev만 되고
-    application id가 `org.libreomi.app.next`라 Flutter 앱과 함께 설치된다. `clean`은 지원하지 않는다.
+    만들고, `test`는 호스트용 코어로 JVM 테스트와 Android 린트를 돌린다. dev는
+    application id가 `org.libreomi.app.next`라 Flutter 앱과 함께 설치된다. release는 id가 Flutter 앱과 같고,
+    서명 설정([`08`](../08-dev-workflow.md) §7.2)이 있어야 `install`과 `run`이 된다. 없으면 서명 없는 APK를
+    만들고 설치는 1로 끝난다. `clean`은 지원하지 않는다.
     `--platform ios`는 서명 없는 Swift 셸(`apps/ios`)을 만든다. Xcode로 열기 전에 한 번 돌려야 코어와
     Swift 바인딩이 생긴다.
 11. `build --target core`는 `mise.toml`의 `ANDROID_NDK_VERSION`으로 arm64 라이브러리를 교차 컴파일해

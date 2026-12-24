@@ -53,6 +53,7 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   android release aab   build/app/outputs/bundle/release/app-release.aab
   ios app               build/ios/iphoneos/Runner.app (서명 없음, 설치 불가)
   next                  apps/android/app/build/outputs/apk/{debug,release}/
+                        (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
   next ios              apps/ios/build/{Debug,Release}-iphoneos/LibreOmi.app (서명 없음)
   core                  target/jniLibs/arm64-v8a/liblibreomi.so
   server                target/{debug,release}/libreomi-server
@@ -409,12 +410,14 @@ gradle_next() {
     ANDROID_HOME="$(android_sdk)" with_tools apps/android/gradlew -p apps/android --console=plain "$@"
 }
 
+# 서명 설정이 있으면 app-release.apk, 없으면 app-release-unsigned.apk다. 앞선 빌드의 파일과 헷갈리지 않게
+# Gradle이 이번에 적은 이름을 읽는다.
 next_apk() {
-    if [ "$mode" = release ]; then
-        echo apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
-    else
-        echo apps/android/app/build/outputs/apk/debug/app-debug.apk
-    fi
+    local dir=apps/android/app/build/outputs/apk/debug name
+    [ "$mode" = dev ] || dir=apps/android/app/build/outputs/apk/release
+    name="$(sed -n 's/.*"outputFile": *"\([^"]*\)".*/\1/p' "$dir/output-metadata.json" 2>/dev/null | head -n1)"
+    if [ -z "$name" ] || [ ! -f "$dir/$name" ]; then die "예상한 산출물이 없습니다: $dir"; fi
+    echo "$dir/$name"
 }
 
 # 서명 없이 iOS 셸을 만든다. 시뮬레이터에서 볼 때는 LIBREOMI_IOS_SDK=iphonesimulator를 준다.
@@ -498,9 +501,12 @@ do_install() {
     find_adb
     select_device
     if [ "$target" = next ]; then
-        [ "$mode" = dev ] || die "release는 서명이 없어 설치할 수 없습니다. --mode dev를 쓰세요." 2
         build_next
-        install_apk "$(next_apk)"
+        apk="$(next_apk)"
+        case "$apk" in
+            *-unsigned.apk) die "서명 설정이 없어 release를 설치할 수 없습니다. 해결: docs/08-dev-workflow.md §7.2, 또는 --mode dev" ;;
+        esac
+        install_apk "$apk"
         return
     fi
     abi="$("$adb_bin" -s "$device" shell getprop ro.product.cpu.abi | tr -d '\r')"
@@ -529,7 +535,7 @@ install_apk() {
 
 do_run() {
     local output component="$app_id/.MainActivity"
-    [ "$target" != next ] || component="$app_id.next/$app_id.MainActivity"
+    [ "$target/$mode" != next/dev ] || component="$app_id.next/$app_id.MainActivity"
     do_install
     echo "==> 실행: $component"
     # am start도 실패를 종료 코드로 알리지 않을 때가 있다.

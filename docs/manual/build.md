@@ -39,6 +39,9 @@ Android SDK는 [`docs/04-android-platform-notes.md`](../04-android-platform-note
 폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다. 소스가 그대로면 `run`과
 `install`은 다시 빌드하지 않는다. 핫 리로드가 필요하면 `mise exec -- flutter run -d <ID>`를 쓴다.
 
+새 Android 앱의 release는 서명 설정([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.2)이 있어야 설치된다.
+Flutter 앱과 id가 같아 같은 키면 그 앱을 덮어쓰고, 다른 키면 설치가 실패한다.
+
 배포할 빌드는 서명 확인까지 하는 `scripts/release.sh`로 만든다
 ([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.3).
 

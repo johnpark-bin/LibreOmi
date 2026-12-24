@@ -1,5 +1,6 @@
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Properties
 import org.gradle.process.ExecOperations
 
 plugins {
@@ -8,6 +9,29 @@ plugins {
 }
 
 val repo: File = rootDir.resolve("../..")
+
+// 릴리스 서명. 환경 변수, apps/android/key.properties(커밋하지 않음) 순서로 읽는다. docs/08-dev-workflow.md §7.2.
+val keyProperties = Properties().apply {
+    rootProject.file("key.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
+}
+
+fun signingValue(env: String, property: String): String? =
+    (System.getenv(env) ?: keyProperties.getProperty(property))?.trim()?.ifEmpty { null }
+
+// 상대 경로는 key.properties가 있는 폴더가 기준이다.
+val keystore = signingValue("LIBREOMI_KEYSTORE_PATH", "storeFile")?.let(rootProject::file)
+val keystorePassword = signingValue("LIBREOMI_KEYSTORE_PASSWORD", "storePassword")
+val signingAlias = signingValue("LIBREOMI_KEYSTORE_ALIAS", "keyAlias")
+val signingPassword = signingValue("LIBREOMI_KEY_PASSWORD", "keyPassword")
+val missingSigning = listOfNotNull(
+    if (keystore?.exists() == true) null else "keystore file",
+    if (keystorePassword == null) "store password" else null,
+    if (signingAlias == null) "key alias" else null,
+    if (signingPassword == null) "key password" else null,
+)
+if (missingSigning.isNotEmpty()) {
+    logger.warn("LibreOmi: release는 서명하지 않습니다. 없는 것: ${missingSigning.joinToString()}")
+}
 
 android {
     namespace = "org.libreomi.app"
@@ -24,12 +48,21 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    if (missingSigning.isEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = keystore
+            storePassword = keystorePassword
+            keyAlias = signingAlias
+            keyPassword = signingPassword
+        }
+    }
     buildTypes {
         debug {
             // Flutter 앱과 나란히 설치해 비교한다. RW-41에서 뗀다.
             applicationIdSuffix = ".next"
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

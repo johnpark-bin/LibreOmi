@@ -48,7 +48,17 @@ case "$*" in
     *install*) echo "${INSTALL_RESULT:-Success}" ;;
 esac
 EOF
-printf '#!/bin/sh\necho "gradlew $*" >>"$CALLS"\nexit "${GRADLE_EXIT:-0}"\n' >"$repo/apps/android/gradlew"
+cat >"$repo/apps/android/gradlew" <<'EOF'
+#!/bin/sh
+echo "gradlew $*" >>"$CALLS"
+out=apps/android/app/build/outputs/apk
+apk() { mkdir -p "$out/$1"; echo n >"$out/$1/$2"; printf '{\n      "outputFile": "%s"\n}\n' "$2" >"$out/$1/output-metadata.json"; }
+case "$*" in
+    *assembleDebug*) apk debug app-debug.apk ;;
+    *assembleRelease*) apk release "${NEXT_RELEASE:-app-release-unsigned.apk}" ;;
+esac
+exit "${GRADLE_EXIT:-0}"
+EOF
 chmod +x "$bin"/* "$repo/apps/android/gradlew"
 
 # 실제 mise·adb·flutter가 섞이지 않도록 시스템 경로만 남긴다. CI의 /usr/bin에 adb가 있어도 대역이 앞선다.
@@ -203,12 +213,16 @@ expect 1 "Android NDK가 없습니다" build --target core
 mkdir -p "$sdk/ndk/$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
 expect 0 "liblibreomi.so" build --target core
 called "cargo ndk -t arm64-v8a"
-expect 0 "apk/release/" build --target next --mode release
+expect 0 "apk/release/app-release-unsigned.apk" build --target next --mode release
 called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked --release"
 called ":app:assembleRelease"
 expect 0 "org.libreomi.app.next/org.libreomi.app.MainActivity" run --target next
 called "install -r apps/android/app/build/outputs/apk/debug/app-debug.apk"
-expect 2 "서명이 없어" install --target next --mode release
+expect 1 "서명 설정이 없어" install --target next --mode release
+not_called "install -r"
+# 서명한 release는 Flutter 앱과 같은 id로 뜬다. 앞선 빌드의 unsigned 파일이 남아 있어도 새 것을 고른다.
+NEXT_RELEASE=app-release.apk expect 0 "실행: org.libreomi.app/.MainActivity" run --target next --mode release
+called "install -r apps/android/app/build/outputs/apk/release/app-release.apk"
 printf '#!/bin/sh\necho Linux\n' >"$bin/uname"
 chmod +x "$bin/uname"
 expect 1 "macOS에서만" build --target next --platform ios

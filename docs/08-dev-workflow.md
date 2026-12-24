@@ -223,6 +223,11 @@ keyPassword=<key password>
 경고의 부재가 아니다.** `scripts/release.sh`는 실행할 때마다 인증서를 출력하고,
 디버그로 서명된 산출물의 GitHub Release 생성을 거부한다.
 
+**새 Android 앱**(`apps/android`)은 같은 환경변수와 `apps/android/key.properties`(git-ignore)를 읽는다.
+`storeFile`의 상대 경로는 `apps/android`가 기준이다. 하나라도 없으면 디버그 키로 바꾸지 않고 빠진 항목을
+Gradle 경고로 알린 뒤 `app-release-unsigned.apk`를 만든다. 서명한 release는 `app-release.apk`이고 id가
+Flutter 앱과 같은 `org.libreomi.app`이라, 같은 키로 설치하면 Flutter 앱을 덮어쓴다.
+
 어떤 키가 APK에 서명했는지 확인한다. `scripts/release.sh`가 이 값을 출력하고
 `CN=Android Debug`를 보면 크게 경고한다:
 
@@ -335,5 +340,6 @@ Console용으로 바꾼 것이다. 한쪽을 바꾸면 같은 PR에서 다른 �
   내려받을 때만 네트워크를 쓴다.
 - 전사를 기다리는 오디오는 앱 전용 폴더에 두고 전사한 뒤 지운다.
 - 사용자가 고른 폴더에 대화를 Markdown으로 쓴다. 다른 앱이 읽을 수 있다.
-- `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다.
+- `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다. 기기 간 이전에서도
+  `res/xml/data_extraction_rules.xml`로 모두 뺀다.
 - 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다.
