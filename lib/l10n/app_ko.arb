@@ -430,6 +430,8 @@
   "sessionController_micPermissionDeniedError": "마이크 권한이 거부되었습니다. 설정에서 활성화하세요.",
   "sessionController_deepgramKeyMissingError": "설정에서 Deepgram API 키를 구성하거나 로컬 전사로 전환하세요",
   "sessionController_deepgramKeyNotConfiguredError": "Deepgram API 키가 구성되지 않았습니다",
+  "sessionController_transcriptionInterruptedTitle": "전사 연결이 끊겼습니다",
+  "sessionController_transcriptionInterruptedBody": "다시 연결하는 중입니다. 최근 오디오는 보관했다가 연결되면 전사합니다.",
   "conversationDetail_dateTimeFormat": "{date} {time}",
   "sdcard_file_durationUnknown": "알 수 없음",
   "sdcard_file_durationMinutesSeconds": "{minutes}분 {seconds}초",

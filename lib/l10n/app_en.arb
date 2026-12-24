@@ -2055,6 +2055,14 @@
   "@sessionController_deepgramKeyNotConfiguredError": {
     "description": "Error shown when importing a synced SD-card recording with cloud transcription and no Deepgram API key configured"
   },
+  "sessionController_transcriptionInterruptedTitle": "Transcription disconnected",
+  "@sessionController_transcriptionInterruptedTitle": {
+    "description": "Title of the notification shown when the cloud transcription connection drops while recording"
+  },
+  "sessionController_transcriptionInterruptedBody": "Reconnecting. Recent audio is kept and will be transcribed once the connection is back.",
+  "@sessionController_transcriptionInterruptedBody": {
+    "description": "Body of the notification shown when the cloud transcription connection drops while recording"
+  },
   "conversationDetail_dateTimeFormat": "{date} at {time}",
   "@conversationDetail_dateTimeFormat": {
     "description": "Joins a conversation's already-formatted date and time in the detail header",

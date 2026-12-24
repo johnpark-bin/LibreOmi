@@ -472,13 +472,28 @@ class SessionController extends ChangeNotifier {
 
       default: // 'cloud'
         debugPrint('Starting with CLOUD Deepgram transcription');
-        return DeepgramStreamingTranscriber(
+        final transcriber = DeepgramStreamingTranscriber(
           apiKey: SettingsService.deepgramApiKey,
           language: SettingsService.language,
           // Deepgram gets linear16 for the phone mic (raw PCM), opus for Omi.
           encoding: useOpusEncoding ? AudioEncoding.opus : AudioEncoding.pcm16,
           sampleRate: 16000,
         );
+        // 끊길 때마다 한 번 온다. 전사기가 멈추면 스트림이 닫히므로 따로 해지하지 않는다.
+        transcriber.errors.listen((_) {
+          final l10n = L10n.current;
+          unawaited(
+            NotificationService()
+                .showNotification(
+                  l10n.sessionController_transcriptionInterruptedTitle,
+                  l10n.sessionController_transcriptionInterruptedBody,
+                )
+                .catchError((Object error) {
+              debugPrint('Transcription interruption notice failed: $error');
+            }),
+          );
+        });
+        return transcriber;
     }
   }
 
