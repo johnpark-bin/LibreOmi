@@ -1,7 +1,8 @@
 # 11 — UI 가이드
 
 새 Android 앱(`apps/android`, Kotlin과 Compose)의 화면 기준이다. 화면을 바꾸기 전에 읽고, 새 기준이나
-예외가 필요하면 이유와 범위를 여기에 함께 적는다. 곧 없앨 Flutter 앱의 기준은 §10에만 있다.
+예외가 필요하면 이유와 범위를 여기에 함께 적는다. 곧 없앨 Flutter 앱의 기준은 §10에만 있고, 서버의
+TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 따른다.
 
 기준은 Material 3 Expressive다. 유행하는 모양과 읽기 쉬움이 부딪치면 읽기 쉬움과 접근성을 따른다.
 

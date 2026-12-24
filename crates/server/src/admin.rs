@@ -44,6 +44,50 @@ pub enum Command {
     RemoveJob(String),
 }
 
+/// 두 관리 화면이 같은 기호와 색으로 보일 단계. 뜻은 docs/14-server-ui-guide.md §2에 있다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Ok,
+    Busy,
+    Warn,
+    Error,
+    #[default]
+    Off,
+}
+
+/// 맨 위에 늘 보이는 한 줄.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub level: Level,
+    pub text: String,
+}
+
+impl Health {
+    /// 폰이 지금 쓸 수 있는지. 먼저 풀어야 하는 문제부터 본다. 전사와 요약은 하나만 골라도 된다.
+    fn of(config: &Config, listen_error: Option<&str>, roles: [(&str, &RoleStatus); 2]) -> Self {
+        let new = |level, text: String| Self { level, text };
+        if let Some(error) = listen_error {
+            return new(Level::Error, format!("주소를 열지 못했습니다: {error}"));
+        }
+        for level in [Level::Warn, Level::Busy] {
+            if let Some((name, role)) = roles.iter().find(|(_, r)| r.level() == level) {
+                return new(level, format!("{name}: {}", role.detail));
+            }
+        }
+        if roles.iter().all(|(_, r)| r.level() == Level::Off) {
+            return new(Level::Warn, "모델 화면에서 쓸 모델을 고르세요".into());
+        }
+        if config.tokens.is_empty() {
+            return new(
+                Level::Warn,
+                "토큰 화면에서 폰에 넣을 토큰을 만드세요".into(),
+            );
+        }
+        new(Level::Ok, "폰에서 쓸 수 있습니다".into())
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Reply {
     pub snapshot: Option<Snapshot>,
@@ -55,11 +99,17 @@ pub struct Reply {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: String,
+    #[serde(default)]
+    pub health: Health,
     pub config: Config,
     pub listen_error: Option<String>,
     pub runtime: Option<String>,
     pub stt: RoleStatus,
     pub llm: RoleStatus,
+    #[serde(default)]
+    pub stt_level: Level,
+    #[serde(default)]
+    pub llm_level: Level,
     pub live: usize,
     pub models: Vec<ModelRow>,
     pub download: Option<Progress>,
@@ -73,6 +123,8 @@ pub struct Snapshot {
 pub struct ModelRow {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub note: String,
     pub size: u64,
     pub role: Option<Role>,
     pub installed: bool,
@@ -93,18 +145,26 @@ impl Service {
         let config = self.store.get();
         let dir = &self.store.dir;
         let last_seen = self.last_seen.lock().unwrap();
+        let listen_error = self.listen_error.lock().unwrap().clone();
+        let stt = self.infer.status(Role::Stt);
+        let llm = self.infer.status(Role::Llm);
+        let roles = [("전사", &stt), ("요약", &llm)];
         Snapshot {
             version: env!("CARGO_PKG_VERSION").into(),
-            listen_error: self.listen_error.lock().unwrap().clone(),
+            health: Health::of(&config, listen_error.as_deref(), roles),
+            listen_error,
             runtime: models::llama_server(dir).map(|p| p.display().to_string()),
-            stt: self.infer.status(Role::Stt),
-            llm: self.infer.status(Role::Llm),
+            stt_level: stt.level(),
+            llm_level: llm.level(),
+            stt,
+            llm,
             live: self.live.load(Ordering::Relaxed),
             models: CATALOG
                 .iter()
                 .map(|m| ModelRow {
                     id: m.id.into(),
                     name: m.name.into(),
+                    note: m.note.into(),
                     size: m.size(),
                     role: m.role,
                     installed: m.installed(dir),
@@ -166,11 +226,11 @@ impl Service {
         change(&mut next);
         if !next.users.is_empty() && !next.listen.ip().is_loopback() {
             return Err(io::Error::other(
-                "Tailscale 사용자를 확인하려면 주소가 127.0.0.1이어야 한다",
+                "Tailscale 사용자를 확인하려면 주소가 127.0.0.1이어야 합니다",
             ));
         }
         if next.web && next.users.is_empty() {
-            return Err(io::Error::other("먼저 u로 Tailscale 사용자를 적는다"));
+            return Err(io::Error::other("먼저 받아 줄 Tailscale 사용자를 적으세요"));
         }
         self.store.update(|c| {
             c.listen = next.listen;
@@ -182,7 +242,7 @@ impl Service {
     fn toggle(&self, id: &str) -> io::Result<()> {
         let model = models::find(id).ok_or(io::Error::other("모르는 모델"))?;
         if !model.installed(&self.store.dir) {
-            return Err(io::Error::other("먼저 내려받는다"));
+            return Err(io::Error::other("먼저 모델을 받으세요"));
         }
         let Some(role) = model.role else {
             return Ok(());
@@ -203,10 +263,9 @@ impl Service {
             let todo = agent.missing(&self.store.dir);
             return Err(io::Error::other(todo.unwrap_or("이미 설치됨".into())));
         }
-        let cancel = self
-            .downloads
-            .begin(model)
-            .ok_or(io::Error::other("다른 것을 받는 중이다"))?;
+        let cancel = self.downloads.begin(model).ok_or(io::Error::other(
+            "다른 것을 받는 중입니다. 끝나거나 취소한 뒤 다시 하세요",
+        ))?;
         let service = self.clone();
         thread::spawn(move || {
             if !service.downloads.run(model, &service.store.dir, &cancel) {
@@ -277,4 +336,43 @@ pub fn request(dir: &Path, command: &Command) -> io::Result<Reply> {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_names_the_first_thing_to_fix() {
+        let role = |model: Option<&str>, ready, detail: &str| RoleStatus {
+            model: model.map(str::to_owned),
+            ready,
+            detail: detail.into(),
+        };
+        let off = role(None, false, "모델을 고르지 않음");
+        let ready = role(Some("a"), true, "준비됨");
+        let broken = role(Some("b"), false, "모델을 내려받지 않음");
+        let failed = role(Some("b"), true, "마지막 요청 실패: 시간 초과");
+        let loading = role(Some("b"), false, "모델을 올리는 중");
+        let mut config = Config::default();
+        let of = |config: &Config, error, stt, llm| {
+            Health::of(config, error, [("전사", stt), ("요약", llm)])
+        };
+        assert_eq!(of(&config, None, &off, &off).level, Level::Warn);
+        assert!(of(&config, None, &ready, &off).text.contains("토큰"));
+        config.tokens.push(crate::config::Token {
+            name: "폰".into(),
+            hash: "h".into(),
+            created_at: 0,
+        });
+        assert_eq!(of(&config, None, &ready, &off).level, Level::Ok);
+        assert_eq!(of(&config, None, &loading, &ready).level, Level::Busy);
+        for bad in [&broken, &failed] {
+            let health = of(&config, None, &loading, bad);
+            assert_eq!(health.level, Level::Warn);
+            assert!(health.text.starts_with("요약: "));
+        }
+        let closed = of(&config, Some("사용 중"), &ready, &ready);
+        assert_eq!(closed.level, Level::Error);
+    }
 }

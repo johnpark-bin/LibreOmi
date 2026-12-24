@@ -32,6 +32,8 @@ pub struct RemoteFile<'a> {
 pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
+    /// 고를 때 볼 짧은 설명.
+    pub note: &'static str,
     /// 없으면 추론 런타임이다.
     pub role: Option<Role>,
     /// 비어 있으면 내려받지 않고 에이전트([`acp`])에 맡긴다.
@@ -43,7 +45,8 @@ pub const RUNTIME: &str = "llama.cpp-b13678";
 pub static CATALOG: &[Model] = &[
     Model {
         id: RUNTIME,
-        name: "llama.cpp b13678 (추론 런타임)",
+        name: "llama.cpp b13678",
+        note: "이 Mac에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다",
         role: None,
         files: &[RemoteFile {
             name: "llama-b13678-bin-macos-arm64.tar.gz",
@@ -54,7 +57,8 @@ pub static CATALOG: &[Model] = &[
     },
     Model {
         id: "cohere-transcribe-2.0-q8",
-        name: "Cohere Transcribe 2 (전사, 기본)",
+        name: "Cohere Transcribe 2",
+        note: "기본",
         role: Some(Role::Stt),
         files: &[
             RemoteFile {
@@ -73,7 +77,8 @@ pub static CATALOG: &[Model] = &[
     },
     Model {
         id: "gemma-4-26b-a4b-qat-q4",
-        name: "Gemma 4 26B-A4B (요약, 기본)",
+        name: "Gemma 4 26B-A4B",
+        note: "글이 이 Mac 밖으로 나가지 않습니다",
         role: Some(Role::Llm),
         files: &[RemoteFile {
             name: "gemma-4-26B_q4_0-it.gguf",
@@ -84,7 +89,8 @@ pub static CATALOG: &[Model] = &[
     },
     Model {
         id: "gemma-4-12b-qat-q4",
-        name: "Gemma 4 12B (요약, 메모리가 모자랄 때)",
+        name: "Gemma 4 12B",
+        note: "글이 이 Mac 밖으로 나가지 않습니다. 메모리가 모자랄 때 씁니다",
         role: Some(Role::Llm),
         files: &[RemoteFile {
             name: "gemma-4-12b-it-qat-q4_0.gguf",
@@ -95,25 +101,29 @@ pub static CATALOG: &[Model] = &[
     },
     Model {
         id: "claude-haiku",
-        name: "Claude Haiku (요약, 이 Mac의 Claude Code에 맡김)",
+        name: "Claude Haiku",
+        note: "이 Mac의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "claude-sonnet",
-        name: "Claude Sonnet (요약, 이 Mac의 Claude Code에 맡김)",
+        name: "Claude Sonnet",
+        note: "이 Mac의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "codex",
-        name: "OpenAI GPT-6 Luna (요약, 이 Mac의 Codex에 맡김)",
+        name: "OpenAI GPT-6 Luna",
+        note: "이 Mac의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "antigravity",
-        name: "Gemini Helium (요약, 이 Mac의 Antigravity에 맡김)",
+        name: "Gemini Helium",
+        note: "이 Mac의 Antigravity에 맡깁니다. 글을 Google로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
@@ -227,7 +237,7 @@ impl Downloads {
         let result = self.install(model, dir, cancel);
         let detail = match &result {
             Ok(()) => "완료".to_owned(),
-            Err(_) if cancel.is_cancelled() => "취소함. 다시 받으면 이어진다".to_owned(),
+            Err(_) if cancel.is_cancelled() => "취소함. 다시 받으면 이어집니다".to_owned(),
             Err(e) => format!("실패: {e}"),
         };
         log::info!(
@@ -310,7 +320,7 @@ fn fetch(
         cancelled(cancel)?;
         if failures == MAX_FAILURES {
             return Err(io::Error::other(
-                "서버에서 받지 못했다. 네트워크를 확인한다",
+                "서버에서 받지 못했습니다. 네트워크를 확인하세요",
             ));
         }
         for _ in 0..failures * 10 {
@@ -323,7 +333,9 @@ fn fetch(
     // 이어 받은 앞부분까지 확인해야 하므로 처음부터 다시 읽는다.
     if sha256(&mut out, cancel)? != file.sha256 {
         fs::remove_file(&part)?;
-        return Err(io::Error::other("해시가 달라 지웠다"));
+        return Err(io::Error::other(
+            "받은 파일이 원본과 달라 지웠습니다. 다시 받으세요",
+        ));
     }
     fs::rename(&part, file.path(dir))
 }
@@ -352,7 +364,7 @@ fn receive(
             *have = 0;
         }
         408 | 429 | 500..=599 => return Ok(false),
-        status => return Err(io::Error::other(format!("서버가 거부했다 ({status})"))),
+        status => return Err(io::Error::other(format!("서버가 거부했습니다 ({status})"))),
     }
     let from = *have;
     let mut body = response
@@ -402,7 +414,7 @@ fn unpack_runtime(archive: &Path, dir: &Path) -> io::Result<()> {
         .arg(temp.path())
         .status()?;
     if !status.success() || !temp.path().join("llama-server").is_file() {
-        return Err(io::Error::other("압축을 풀지 못했다"));
+        return Err(io::Error::other("압축을 풀지 못했습니다"));
     }
     if target.exists() {
         fs::remove_dir_all(&target)?;

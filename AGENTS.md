@@ -60,7 +60,8 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 |------|------|
 | 모듈이나 인터페이스를 바꿀 때 | [`docs/03-architecture.md`](docs/03-architecture.md) |
 | 비동기, 워커, DB, 로그를 설계하거나 검증 계층을 고를 때 | [`docs/10-design-principles.md`](docs/10-design-principles.md) |
-| 화면이나 조작 흐름을 바꿀 때 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) |
+| 앱의 화면이나 조작 흐름을 바꿀 때 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) |
+| 서버의 TUI나 웹 관리 화면을 바꾸거나 기능을 더할 때 | [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md) |
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | Flutter 로드맵 항목(LO-nn)을 고칠 때 | [`docs/06-roadmap.md`](docs/06-roadmap.md) |

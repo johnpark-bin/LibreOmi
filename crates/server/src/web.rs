@@ -99,3 +99,34 @@ async fn command(
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    /// 아이콘은 없어도 오류 없이 빈칸이 된다. 아이콘의 id가 다른 요소와 겹치면 스크립트가 엉뚱한 것을 잡는다.
+    #[test]
+    fn icons_exist_and_ids_are_unique() {
+        let html = include_str!("../web/admin.html");
+        let js = include_str!("../web/admin.js");
+        let after = |text: &str, mark: &str| -> Vec<String> {
+            text.split(mark)
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+                .collect()
+        };
+        let ids = after(html, " id=\"");
+        let unique: BTreeSet<_> = ids.iter().collect();
+        assert_eq!(ids.len(), unique.len());
+        let icons: Vec<_> = ids.iter().filter_map(|id| id.strip_prefix("i-")).collect();
+        assert!(!icons.is_empty());
+        for used in after(html, "<use href=\"#i-") {
+            assert!(icons.contains(&used.as_str()), "{used}");
+        }
+        for icon in icons {
+            let used =
+                html.contains(&format!("#i-{icon}\"")) || js.contains(&format!("\"{icon}\""));
+            assert!(used, "쓰지 않는 아이콘 {icon}");
+        }
+    }
+}

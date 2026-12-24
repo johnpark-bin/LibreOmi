@@ -55,6 +55,12 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 
 근거: <https://tailscale.com/kb/1312/serve#identity-headers>
 
+### 관리 화면
+
+- 모양, 상태의 단계, 문구, 키는 [`14-server-ui-guide.md`](../14-server-ui-guide.md)가 기준이다.
+- 맨 위의 상태 한 줄은 서버가 정한다(`admin.rs`의 `Health`). 주소를 열지 못함, 고른 모델의 문제, 준비하는 중, 고른 모델이
+  없음, 토큰이 없음 순서로 처음 걸리는 것을 보인다. 전사와 요약 가운데 하나만 골라도 정상이다.
+
 ### 웹 관리 화면
 
 - `/admin`은 `web`을 켠 때만 있고(기본 꺼짐, 404) `users`가 있어야 켤 수 있다. 사용자를 모두 지우면 함께 꺼진다.
@@ -143,7 +149,9 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 | 자식 프로세스의 키, 재시작, 종료 | `infer`의 단위 테스트(가짜 `llama-server`, `python3` 필요), 실제 `llama-server`로 수동 확인 |
 | 이어받기, 해시 불일치, 취소, 공간 부족 | `models`의 단위 테스트 |
 | 토큰 해시, 파일 권한 | `config`의 단위 테스트 |
-| 화면의 표시와 키 | `tui`의 `TestBackend` 테스트, 빈 폴더에서 실제로 띄워 확인 |
+| 화면의 표시와 키 | `tui`의 `TestBackend` 테스트(60×16, 80×24, 120×40), 빈 폴더에서 실제로 띄워 확인 |
+| 상태 한 줄의 순서, 웹의 아이콘 | `admin`과 `web`의 단위 테스트 |
+| 웹의 모양과 동작 | `scripts/admin_preview.py`로 네 상태를 띄워 360px과 1280px에서 확인 |
 
 실행: `./build.sh test --target server`
 

@@ -62,7 +62,7 @@ fn run(dir: PathBuf, serve: bool) -> io::Result<()> {
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) if serve => {
-            return Err(io::Error::other("같은 폴더를 쓰는 서버가 이미 떠 있다"));
+            return Err(io::Error::other("같은 폴더를 쓰는 서버가 이미 떠 있습니다"));
         }
         Err(TryLockError::WouldBlock) => return tui::run(&dir, false),
         Err(TryLockError::Error(e)) => return Err(e),

@@ -1,49 +1,185 @@
 <!doctype html>
 <html lang="ko">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>LibreOmi 서버</title>
 <style>
-  :root { color-scheme: light dark; --line: light-dark(#d5d3dc, #3b3945); --soft: light-dark(#5c5966, #aaa7b5); }
-  * { box-sizing: border-box; }
-  body { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; font: 1rem/1.5 system-ui, sans-serif;
-    background: light-dark(#fff, #141318); color: light-dark(#1b1a20, #ebe9f0); }
-  h1 { font-size: 1.4rem; margin: 0; }
-  h2 { font-size: 1.05rem; margin: 2rem 0 .25rem; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; gap: .75rem; align-items: center; justify-content: space-between; min-height: 3.5rem;
-    padding: .5rem 0; border-top: 1px solid var(--line); }
-  li > div { min-width: 0; overflow-wrap: anywhere; }
-  small { display: block; color: var(--soft); font-size: .875rem; }
-  button, input { font: inherit; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line);
-    border-radius: .6rem; background: transparent; color: inherit; }
-  button { cursor: pointer; flex: none; }
-  button.main { background: #5b3fd6; border-color: #5b3fd6; color: #fff; }
-  button.danger { color: light-dark(#b3261e, #ffb4ab); }
-  :focus-visible { outline: 3px solid #8f7bf0; outline-offset: 2px; }
-  form { display: flex; gap: .5rem; padding: .5rem 0; }
-  input { flex: 1; min-width: 0; }
-  pre { overflow-x: auto; max-height: 20rem; font-size: .8rem; border-top: 1px solid var(--line); padding-top: .5rem; }
-  dialog { max-width: 30rem; border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; }
-  dialog code { display: block; margin: .75rem 0; overflow-wrap: anywhere; user-select: all; }
-  dialog div { display: flex; gap: .5rem; justify-content: flex-end; }
-  #message { min-height: 1.5rem; margin: .25rem 0; color: light-dark(#8a4b00, #ffc46b); }
+  /* 기준: docs/14-server-ui-guide.md §6. 색은 앱의 Theme.kt와 같다. */
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fcf8ff, #131318); --card: light-dark(#f1ecf4, #201f25); --raised: light-dark(#e5e1e9, #35343a);
+    --ink: light-dark(#1c1b20, #e5e1e9); --soft: light-dark(#47464f, #c9c5d0);
+    --accent: light-dark(#5341cd, #c6bfff); --on-accent: light-dark(#ffffff, #2e295f);
+    --tint: light-dark(#e4dfff, #3d2ba8); --on-tint: light-dark(#3a22b5, #e4dfff);
+    --ok: light-dark(#1b6e2d, #7edb8a); --warn: light-dark(#8a5100, #ffb95c); --error: light-dark(#ba1a1a, #ffb4ab);
+    --warn-bg: light-dark(#ffddb8, #5b3a00); --on-warn: light-dark(#4a2a00, #ffddb8);
+    --error-bg: light-dark(#ffdad6, #93000a); --on-error: light-dark(#93000a, #ffdad6);
+    --round: 1.25rem; --inner: .25rem;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; word-break: keep-all;
+    overflow-wrap: anywhere; }
+  h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+  ul { list-style: none; }
+  svg.icon { width: 1.25rem; height: 1.25rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; }
+  small, .soft { color: var(--soft); font-size: .875rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* 틀 */
+  .skip { position: absolute; left: -99rem; }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 2; background: var(--bg); padding: .75rem; }
+  nav { position: fixed; z-index: 1; inset: auto 0 0; background: var(--card); padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
+  nav ul { display: flex; }
+  nav li { flex: 1; }
+  nav a { display: flex; flex-direction: column; align-items: center; gap: .125rem; padding: .375rem 0; min-height: 3rem;
+    border-radius: 1rem; color: var(--soft); font-size: .8125rem; font-weight: 600; text-decoration: none; }
+  nav a[aria-current] { background: var(--tint); color: var(--on-tint); }
+  nav .brand { display: none; }
+  main { max-width: 47.5rem; margin: 0 auto; padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom)); }
+  @media (min-width: 800px) {
+    body { padding-left: 14rem; }
+    nav { inset: 0 auto 0 0; width: 14rem; padding: 1.5rem .75rem; }
+    nav .brand { display: block; padding: 0 .75rem 1.25rem; font-size: 1.125rem; font-weight: 700; }
+    nav ul { flex-direction: column; gap: .25rem; }
+    nav a { flex-direction: row; gap: .75rem; padding: .5rem .75rem; font-size: 1rem; }
+    main { padding: 1.5rem 2rem 4rem; }
+  }
+
+  /* 부품 */
+  #health { display: flex; gap: .75rem; align-items: center; padding: .875rem 1rem; border-radius: var(--round);
+    background: var(--card); font-weight: 600; }
+  #health[data-level=ok] svg { color: var(--ok); }
+  #health[data-level=busy] svg { color: var(--accent); }
+  #health[data-level=warn] { background: var(--warn-bg); color: var(--on-warn); }
+  #health[data-level=error] { background: var(--error-bg); color: var(--on-error); }
+  #message { display: flex; gap: .75rem; align-items: center; margin-top: .75rem; padding: .25rem .25rem .25rem 1rem;
+    border-radius: var(--round); background: var(--error-bg); color: var(--on-error); }
+  #message span { flex: 1; padding: .5rem 0; }
+  h1 { font-size: 1.5rem; line-height: 1.25; margin: 1.75rem 0 1rem; }
+  h1:focus { outline: none; }
+  h2 { font-size: .9375rem; color: var(--accent); margin: 1.5rem 0 .5rem; padding-left: .25rem; }
+  .group { display: grid; gap: 2px; border-radius: var(--round); overflow: clip; }
+  .group > * { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; min-height: 4rem;
+    padding: .75rem 1rem; background: var(--card); border-radius: var(--inner); }
+  .words { flex: 1 1 12rem; }
+  .words b { font-weight: 600; }
+  .words small { display: block; }
+  .state { display: inline-flex; gap: .375rem; align-items: center; font-size: .875rem; font-weight: 600; color: var(--soft);
+    font-variant-numeric: tabular-nums; }
+  .words .state { display: flex; }
+  .state svg { width: 1rem; height: 1rem; }
+  .state[data-level=ok] { color: var(--ok); } .state[data-level=busy] { color: var(--accent); }
+  .state[data-level=warn] { color: var(--warn); } .state[data-level=error] { color: var(--error); }
+  .group .empty { flex-direction: column; justify-content: center; text-align: center; padding: 2.5rem 1.5rem; color: var(--soft); }
+  .empty svg { width: 2rem; height: 2rem; }
+  progress { display: block; width: 100%; height: .5rem; margin-top: .5rem; border: 0; border-radius: 1rem; overflow: hidden;
+    appearance: none; background: var(--raised); }
+  progress::-webkit-progress-bar { background: var(--raised); }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 1rem; transition: width .3s; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 1rem; }
+  .roles { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+  .roles > * { padding: 1rem; border-radius: var(--round); background: var(--card); }
+  .roles .label { display: flex; gap: .5rem; align-items: center; color: var(--soft); font-size: .875rem; font-weight: 600; }
+  .roles b { display: block; margin: .5rem 0 .25rem; font-size: 1.125rem; line-height: 1.3; }
+  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; border-radius: var(--round); overflow: clip; }
+  .numbers > * { display: flex; flex-direction: column-reverse; padding: .875rem .5rem; text-align: center; background: var(--card);
+    border-radius: var(--inner); }
+  .numbers dd { font-size: 1.5rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .numbers [data-level=error] dd { color: var(--error); }
+  .numbers dt { font-size: .8125rem; color: var(--soft); }
+  .facts > * { min-height: 3rem; }
+  .facts dt { flex: 0 0 6.5rem; color: var(--soft); font-size: .875rem; }
+  .facts dd { flex: 1; }
+
+  .note { padding: .75rem .25rem; }
+
+  /* 조작 */
+  button, input { font: inherit; min-height: 2.75rem; color: inherit; border: 0; }
+  button { white-space: nowrap; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; flex: none; cursor: pointer;
+    padding: 0 1.125rem; border-radius: 2rem; background: var(--raised); font-weight: 600; font-size: .9375rem; }
+  button:hover { filter: brightness(1.08); }
+  button:disabled { opacity: .5; cursor: default; }
+  button svg.icon { width: 1.125rem; height: 1.125rem; }
+  button.main { background: var(--accent); color: var(--on-accent); }
+  button.danger { color: var(--error); }
+  button.solid { background: light-dark(#ba1a1a, #ffb4ab); color: light-dark(#fff, #690005); }
+  button.bare { background: none; padding: 0 .75rem; color: inherit; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; }
+  form label { flex: 1 0 100%; font-weight: 600; }
+  form small { flex: 1 0 100%; }
+  input { flex: 1 1 10rem; padding: 0 1rem; border-radius: .75rem; background: var(--bg); box-shadow: inset 0 0 0 1px var(--soft); }
+  .card { padding: 1rem; border-radius: var(--round); background: var(--card); }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; margin-bottom: .75rem; }
+  .bar div { display: flex; flex-wrap: wrap; gap: .5rem; }
+  button[aria-pressed=true] { background: var(--tint); color: var(--on-tint); }
+  #logs { max-height: calc(100vh - 20rem); min-height: 12rem; overflow: auto; border-radius: var(--round); padding: 1rem;
+    background: var(--card); font: .8125rem/1.6 ui-monospace, Menlo, monospace; }
+  #logs div { white-space: pre; }
+  #logs [data-level=warn] { color: var(--warn); } #logs [data-level=error] { color: var(--error); }
+  dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1.5rem; border: 0; border-radius: 1.75rem; background: var(--bg); color: var(--ink); }
+  dialog::backdrop { background: #0009; }
+  dialog h2 { margin: 0 0 .5rem; padding: 0; font-size: 1.25rem; color: var(--ink); }
+  dialog code { display: block; margin: 1rem 0 0; padding: 1rem; border-radius: .75rem; background: var(--card);
+    font: .9375rem/1.5 ui-monospace, Menlo, monospace; word-break: break-all; user-select: all; }
+  dialog .bar { justify-content: flex-end; margin: 1.5rem 0 0; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
-<h1>LibreOmi 서버</h1>
-<p id="message" role="status"></p>
-<ul id="status"></ul>
-<h2>모델</h2>
-<ul id="models"></ul>
-<h2>토큰</h2>
-<form id="issue"><input id="name" aria-label="새 토큰의 이름" placeholder="새 토큰의 이름 (예: 내 폰)" required maxlength="60"
-  autocomplete="off"><button class="main">만들기</button></form>
-<ul id="tokens"></ul>
-<h2>대기열</h2>
-<ul id="jobs"></ul>
-<h2>로그</h2>
-<pre id="logs" tabindex="0" aria-label="로그"></pre>
-<p><small>여는 주소와 접속을 허용할 사용자는 이 Mac의 관리 화면(TUI)에서만 바꾼다.</small></p>
-<dialog id="dialog"><p id="text"></p><code id="secret"></code>
-  <div><button id="no">취소</button><button id="yes" class="main">확인</button></div></dialog>
+<body>
+<svg hidden><!-- Lucide 1.96.0. ISC, © Lucide Icons and Contributors, https://lucide.dev/license. scripts/lucide_icon.py --web가 만든다. -->
+  <symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><path d="M16 7.5a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0z"/></symbol>
+  <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+  <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+  <symbol id="i-triangle-exclamation-point" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-circle-x" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+</svg>
+<a class="skip" href="#main">내용으로 건너뛰기</a>
+<nav aria-label="관리 화면"><p class="brand">LibreOmi 서버</p>
+  <ul>
+    <li><a href="#status"><svg class="icon" aria-hidden="true"><use href="#i-chart-column"/></svg>상태</a></li>
+    <li><a href="#models"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>모델</a></li>
+    <li><a href="#tokens"><svg class="icon" aria-hidden="true"><use href="#i-key-round"/></svg>토큰</a></li>
+    <li><a href="#jobs"><svg class="icon" aria-hidden="true"><use href="#i-list-checks"/></svg>대기열</a></li>
+    <li><a href="#logs-view"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg>로그</a></li>
+  </ul></nav>
+<main id="main" tabindex="-1">
+  <div id="health" role="status" data-level="busy"><svg class="icon" aria-hidden="true"><use href="#i-hourglass"/></svg><span>서버에 연결하는 중</span></div>
+  <div id="message" role="alert" hidden><span></span><button id="dismiss" class="bare" aria-label="알림 닫기"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+
+  <section data-view="status"><h1 tabindex="-1">상태</h1>
+    <div id="roles" class="roles"></div>
+    <h2>지금</h2><dl id="numbers" class="numbers"></dl>
+    <h2>접속</h2><dl id="facts" class="group facts"></dl>
+    <p class="soft note">여는 주소, 사용자, 웹 관리 화면은 이 Mac의 터미널에서 <code>libreomi-server</code>로만 바꿀 수 있습니다.</p>
+  </section>
+  <section data-view="models" hidden><h1 tabindex="-1">모델</h1><div id="models"></div></section>
+  <section data-view="tokens" hidden><h1 tabindex="-1">토큰</h1>
+    <form id="issue" class="card"><label for="name">새 토큰의 이름</label>
+      <input id="name" placeholder="예: 내 폰" required maxlength="60" autocomplete="off" aria-describedby="name-hint">
+      <button class="main"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>만들기</button>
+      <small id="name-hint">폰마다 하나씩 만들면 잃어버린 폰만 끊을 수 있습니다.</small></form>
+    <h2>만든 토큰</h2><ul id="tokens" class="group"></ul>
+  </section>
+  <section data-view="jobs" hidden><h1 tabindex="-1">대기열</h1><ul id="jobs" class="group"></ul></section>
+  <section data-view="logs-view" hidden><h1 tabindex="-1">로그</h1>
+    <div class="bar"><div role="group" aria-label="보일 로그"><button id="all" aria-pressed="true">모두</button><button id="problems" aria-pressed="false">문제만</button></div>
+      <button id="copy-logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>복사</span></button></div>
+    <div id="logs" tabindex="0" role="region" aria-label="최근 로그 200줄"></div>
+  </section>
+</main>
+<dialog id="dialog" aria-labelledby="title" aria-describedby="text"><h2 id="title"></h2><p id="text"></p><code id="secret" hidden></code>
+  <div class="bar"><button id="no" class="bare">취소</button><button id="copy" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>복사</span></button><button id="yes"></button></div></dialog>
 <script src="/admin/app.js"></script>
 </html>
