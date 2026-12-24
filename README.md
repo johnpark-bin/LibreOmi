@@ -126,6 +126,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
 | [`docs/specs/server.md`](docs/specs/server.md) | 자체 서버와 관리 화면의 동작 계약 |
 | [`docs/manual/notes.md`](docs/manual/notes.md) | Markdown 노트와 Obsidian 사용법 |
+| [`docs/specs/mcp.md`](docs/specs/mcp.md) | 폰이 여는 읽기 전용 MCP 서버의 계약 |
 | [`docs/manual/server.md`](docs/manual/server.md) | 자체 서버 설치와 사용법 |
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 결정과 근거, 소유자가 직접 해야 하는 일 요약 |
 | [`AGENTS.md`](AGENTS.md) | 코딩 에이전트·기여자를 위한 작업 규칙 |
