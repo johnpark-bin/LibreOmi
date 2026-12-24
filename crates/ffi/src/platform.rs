@@ -205,6 +205,10 @@ impl core::VaultFolder for Vault {
     }
 }
 
+pub(crate) fn mcp_secrets(secrets: Arc<dyn SecretStore>) -> Arc<dyn core::SecretStore> {
+    Arc::new(Secrets(secrets))
+}
+
 pub(crate) fn adapt(
     secrets: Arc<dyn SecretStore>,
     vault: Arc<dyn VaultFolder>,

@@ -85,6 +85,8 @@ pub struct Settings {
     pub saved_device_name: String,
     /// 사용자가 녹음을 껐다. 다시 켤 때까지 기기가 붙어도 녹음하지 않는다.
     pub recording_paused: bool,
+    /// 폰의 MCP 서버를 켠다. 여는 일은 앱이 한다.
+    pub mcp_enabled: bool,
     /// 앱 표시 언어. 비어 있으면 시스템을 따른다.
     pub app_language: String,
     pub notify_battery: bool,
@@ -122,6 +124,7 @@ impl Default for Settings {
             saved_device_id: String::new(),
             saved_device_name: String::new(),
             recording_paused: false,
+            mcp_enabled: false,
             app_language: String::new(),
             notify_battery: true,
             notify_task_reminders: true,
@@ -241,7 +244,7 @@ mod tests {
             .unwrap();
         let old = Settings::load(&store).unwrap();
         assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
-        assert!(!old.recording_paused);
+        assert!(!old.recording_paused && !old.mcp_enabled);
         assert!(old.daily_notes && old.note_path_rule.is_empty());
     }
 
