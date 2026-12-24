@@ -6,7 +6,8 @@
 
 ## 1. 대상과 주요 부하
 
-대상은 Android 폰(arm64 중심)이고 iOS는 빌드만 유지한다. 서버와 데스크톱 클라이언트는 없다.
+대상은 Android 폰(arm64 중심)이고 iOS는 빌드만 유지한다. 현재 구현에는 서버와 데스크톱 클라이언트가
+없다. 자체 서버와 Rust 코어는 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에서 추가한다.
 
 | 부하 | 성격 | 처리 위치 |
 |------|------|-----------|
@@ -20,11 +21,12 @@
 
 | 선택 | 근거 | 확인 방법 |
 |------|------|-----------|
-| Flutter/Dart 단일 코드 유지, Rust 코어나 네이티브 UI로 옮기지 않음 | 스택이 이미 정해졌고 BLE·Opus·sherpa-onnx 플러그인을 재사용한다. CPU 부하는 sherpa-onnx 네이티브 코드가 맡아 Dart 코어를 바꿔도 얻는 것이 작다 | 전사 중 화면 끊김을 실기기에서 확인 ([`09-device-verification.md`](09-device-verification.md)) |
+| Rust 코어 + Kotlin·Swift 앱으로 재작성 (2026-12-24 소유자 결정, 진행 중) | 코어를 앱, 자체 서버, 데스크톱이 공유한다. 성능 때문이 아니다. 전환이 끝날 때까지 Flutter/Dart 구현을 유지하고 아래 두 행은 그 구현에 적용된다 | [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) §7 |
 | 동시성은 isolate 메시지 전달 | 메모리를 공유하지 않아 잠금이 필요 없다 | `test/transcription/isolate_channel_test.dart`, `sherpa_worker_test.dart`, `offline_worker_test.dart` |
 | 백그라운드는 포그라운드 서비스로 메인 isolate 유지 | BLE 콜백과 상태를 한 isolate에 둔다 ([`03-architecture.md`](03-architecture.md) §5) | `test/platform/`, 화면을 끈 실기기 확인 |
 
-프로파일에서 Dart 코드가 병목으로 확인될 때만 네이티브 코어를 다시 검토한다.
+§3과 §4의 원칙(상태 소유자, 중복 요청, 진행 표시, 로그, 검증 계층)은 새 구조에도 적용한다. isolate와
+`sqflite`처럼 Dart에 묶인 수단은 재작성 계획의 RW-04가 새 구조의 수단으로 바꿔 적는다.
 
 ## 3. 실행 구조
 

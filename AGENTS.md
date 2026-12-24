@@ -5,16 +5,23 @@
 
 ## 1. 프로젝트와 고유 제약
 
-Omi 웨어러블용 Flutter 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는 온디바이스
-sherpa-onnx)하고 대화·메모리·태스크를 로컬 SQLite에 저장한다. 서버와 계정은 없다. Android가
-지원 대상이고 iOS는 빌드 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
+Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는 온디바이스 sherpa-onnx)하고
+대화·메모리·태스크를 로컬 SQLite에 저장한다. 계정은 없다. Android가 지원 대상이고 iOS는 빌드
+가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
 
-- `Platform.isAndroid` 분기는 `lib/platform/`에만 둔다. 네이티브 코드(플랫폼 채널)는 문서에
-  근거가 있을 때만 추가한다.
+현재 구현은 Flutter 앱이고, Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이다. 목표, 범위, 작업
+순서와 상태는 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가 기준이다. 재작성
+작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다. 전환이 끝날 때까지 Flutter
+구현이 동작 기준이고, 아래에서 `lib/`를 가리키는 규칙은 그 코드에 그대로 적용된다.
+
+- `Platform.isAndroid` 분기는 `lib/platform/`에만 둔다. Flutter 앱에는 플랫폼 채널을 새로 넣지
+  않는다. Kotlin·Swift 코드는 재작성 계획의 작업으로 새 앱에 넣는다.
+- Flutter 트리(`lib/`, `test/`, `android/`, `ios/`, `pubspec.*`)는 재작성 계획의 RW-41에서 소유자
+  승인을 받기 전까지 지우지 않는다.
 - BLE 프로토콜 상수는 [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md)에만 기록한다.
 - 파서·상태 머신·저장소를 바꾸면 단위 테스트를 함께 넣는다. BLE는 자동 테스트로 확인할 수 없으므로
   `FakeOmiDevice` 픽스처와 실기기 확인 절차를 남긴다.
-- 새 앱 문자열은 `lib/l10n/app_en.arb`와 `app_ko.arb`에 함께 넣는다.
+- Flutter 앱에 넣는 문자열은 `lib/l10n/app_en.arb`와 `app_ko.arb`에 함께 넣는다.
 - 문서가 코드와 어긋나면 같은 PR에서 문서를 고친다.
 
 ## 2. 금지와 승인 조건
@@ -40,6 +47,9 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 ./scripts/build_test.sh           # build.sh나 테스트 분류를 바꿨을 때
 ```
 
+Rust와 새 Android 앱의 검증 명령은 재작성 계획의 RW-10이 여기에 추가한다. 그 전에는 위 명령이
+전부다.
+
 명령과 옵션은 `./build.sh --help`에, Android SDK 준비는
 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1에 있다.
 
@@ -51,7 +61,8 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 | 비동기, 워커, DB, 로그를 설계하거나 검증 계층을 고를 때 | [`docs/10-design-principles.md`](docs/10-design-principles.md) |
 | 화면이나 조작 흐름을 바꿀 때 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) |
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
-| 로드맵 항목을 구현할 때 | [`docs/06-roadmap.md`](docs/06-roadmap.md) |
+| 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
+| Flutter 로드맵 항목(LO-nn)을 고칠 때 | [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |
 | 브랜치, 커밋, 테스트 변경, 병합, 정리, 릴리스를 할 때 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) |
 | 실기기에서 확인할 때 | [`docs/09-device-verification.md`](docs/09-device-verification.md) |
