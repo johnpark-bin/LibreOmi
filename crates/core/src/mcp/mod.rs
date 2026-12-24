@@ -21,9 +21,12 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     model::new_id,
-    platform::{PlatformError, PlatformResult, SecretStore},
+    platform::{PlatformResult, SecretStore},
     store::{Store, StoreError},
 };
+
+/// 클라이언트의 설정에 적히므로 고정한다. 자체 서버의 7443과 겹치지 않는다.
+pub const PORT: u16 = 7444;
 
 /// `SecretStore`에 두는 이름. 값은 토큰이 아니라 그 SHA-256이다.
 const TOKEN_HASH: &str = "mcp_token_hash";
@@ -41,8 +44,6 @@ pub enum McpError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error(transparent)]
-    Platform(#[from] PlatformError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,13 @@ pub struct McpStatus {
     /// 열려 있는 주소. 꺼져 있으면 `None`.
     pub address: Option<SocketAddr>,
     pub has_token: bool,
+}
+
+impl McpStatus {
+    /// 클라이언트에 넣을 주소.
+    pub fn url(&self) -> Option<String> {
+        self.address.map(|at| format!("http://{at}{}", http::PATH))
+    }
 }
 
 /// 켜고 끄기와 토큰. 함수는 모두 동기이고 어느 스레드에서 불러도 된다.
@@ -130,7 +138,7 @@ impl Mcp {
         close(lock(&self.running).take());
     }
 
-    pub fn status(&self) -> Result<McpStatus, McpError> {
+    pub fn status(&self) -> PlatformResult<McpStatus> {
         let address = lock(&self.running)
             .as_ref()
             .filter(|r| !r.listener.is_finished())
@@ -142,7 +150,7 @@ impl Mcp {
     }
 
     /// 난수 244비트. 돌려준 값은 다시 볼 수 없다. 토큰은 하나이고 앞의 것은 바로 쓸 수 없게 된다.
-    pub fn issue_token(&self) -> Result<String, McpError> {
+    pub fn issue_token(&self) -> PlatformResult<String> {
         let token = format!("{}{}", new_id(), new_id()).replace('-', "");
         self.secrets.set(TOKEN_HASH, &hash(&token))?;
         log::info!("event=mcp_token_issued");
@@ -150,7 +158,7 @@ impl Mcp {
     }
 
     /// 다음 요청부터 거절된다.
-    pub fn revoke_token(&self) -> Result<(), McpError> {
+    pub fn revoke_token(&self) -> PlatformResult<()> {
         self.secrets.set(TOKEN_HASH, "")?;
         log::info!("event=mcp_token_revoked");
         Ok(())
@@ -294,6 +302,7 @@ mod tests {
             source: None,
             stt_backend: None,
             llm_backend: None,
+            topics: vec![],
         }
     }
 
@@ -420,8 +429,9 @@ mod tests {
     fn stopping_interrupts_a_running_query() {
         let (mcp, _, _dir) = mcp(usize::MAX);
         let shared = lock(&mcp.running).as_ref().unwrap().shared.clone();
-        let find =
-            || lock(&shared.store).find_conversations(&["없는말".into()], 0, (i64::MAX, ""), 9);
+        let find = || {
+            lock(&shared.store).find_conversations(&["없는말".into()], 0, (i64::MAX, ""), 9, None)
+        };
         assert!(find().is_ok());
         mcp.stop();
         assert!(find().unwrap_err().is_interrupted());

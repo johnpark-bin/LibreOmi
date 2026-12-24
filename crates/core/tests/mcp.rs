@@ -67,6 +67,7 @@ fn server() -> Server {
             source: None,
             stt_backend: None,
             llm_backend: None,
+            topics: vec![],
         })
         .unwrap();
     let secrets = Arc::new(Secrets::default());
@@ -152,7 +153,7 @@ fn a_current_client_discovers_lists_and_calls() {
     assert!(body["result"]["ttlMs"].is_u64());
 
     let (_, _, body) = s.modern("tools/list", json!({}));
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(body["result"]["cacheScope"], "public");
 
     let call = json!({ "name": "get_transcript", "arguments": { "id": "c1" } });
@@ -196,7 +197,7 @@ fn an_earlier_client_opens_with_a_handshake() {
     assert_eq!((status, body), (202, Value::Null));
     assert_eq!(s.legacy("ping", json!({})).2["result"], json!({}));
     let (_, _, body) = s.legacy("tools/list", json!({}));
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
     assert!(body["result"].get("resultType").is_none());
     let call = json!({ "name": "list_conversations", "arguments": {} });
     let (_, _, body) = s.legacy("tools/call", call);

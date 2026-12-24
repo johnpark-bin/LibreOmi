@@ -20,6 +20,7 @@ const MAX_CONNECTIONS: usize = 36;
 /// 상대 주소 하나가 쥘 수 있는 연결. 토큰 없는 기기 하나가 자리를 다 차지하지 못하게 한다. 클라이언트가
 /// 도구 여럿을 나란히 부를 만큼은 남긴다.
 const MAX_PER_PEER: usize = 12;
+pub(super) const PATH: &str = "/mcp";
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_BODY: usize = 64 * 1024;
@@ -262,7 +263,7 @@ fn check_head(head: &httparse::Request, shared: &Shared) -> Result<(Request, usi
         }
     };
     // 클라이언트는 OAuth 정보를 `/.well-known/`에서 찾기도 한다. 인증보다 먼저 없다고 답해야 그만둔다.
-    if head.path != Some("/mcp") {
+    if head.path != Some(PATH) {
         return refuse(404);
     }
     // 브라우저의 페이지는 클라이언트가 아니다. DNS rebinding은 Host로 드러난다.

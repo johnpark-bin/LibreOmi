@@ -7,6 +7,9 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::*;
 
+/// 앱 전용 폴더 안의 이름.
+pub const FILE_NAME: &str = "libreomi.db";
+
 /// 순서대로 적용한다. 이미 배포한 항목은 고치지 않고 뒤에 덧붙인다.
 const MIGRATIONS: &[&str] = &[
     "
@@ -107,8 +110,10 @@ CREATE TABLE vault_writes (
 /// 검색어(`text` 등)는 걸러지지 않아 느리지만 결과는 같다.
 // ponytail: 기간 안의 대화를 모두 훑는다. 측정값과 색인을 넣을 기준은 docs/specs/mcp.md에 있다.
 const FIND_CONVERSATIONS: &str = "
-SELECT id, created_at, title, summary, duration_ms, source FROM conversations
+SELECT id, created_at, title, summary, duration_ms, source, topics FROM conversations
 WHERE created_at >= ?1 AND (created_at, id) < (?2, ?3)
+    AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(topics) AS topic
+                               WHERE replace(replace(lower(topic.value), ' ', ''), '-', '') = ?6))
     AND NOT EXISTS (
         SELECT 1 FROM json_each(?4) AS term
         WHERE NOT (instr(lower(title), term.value) OR instr(lower(summary), term.value)
@@ -312,18 +317,29 @@ impl Store {
 
     /// 새것부터, `from` 이후이고 `before`보다 앞선 대화. 앞 쪽의 마지막 `(시각, ID)`를 `before`로 주면
     /// 그사이 새 대화가 생겨도 빠지거나 겹치지 않는다. `terms`는 모두 들어 있어야 한다.
+    /// `topic`은 띄어쓰기, 줄표, ASCII 대소문자를 가리지 않는다. 주제와 함께 돌려준다.
     pub fn find_conversations(
         &self,
         terms: &[String],
         from: i64,
         before: (i64, &str),
         limit: u32,
-    ) -> Result<Vec<ConversationSummary>> {
-        self.rows(
+        topic: Option<&str>,
+    ) -> Result<Vec<(ConversationSummary, Vec<String>)>> {
+        let topic = topic.map(|t| t.to_ascii_lowercase().replace([' ', '-'], ""));
+        let terms = lowercase_json(terms)?;
+        let found: Vec<(ConversationSummary, Option<String>)> = self.rows(
             FIND_CONVERSATIONS,
-            params![from, before.0, before.1, lowercase_json(terms)?, limit],
-            summary_row,
-        )
+            params![from, before.0, before.1, terms, limit, topic],
+            |r| Ok((summary_row(r)?, r.get(6)?)),
+        )?;
+        found
+            .into_iter()
+            .map(|(c, topics)| {
+                let topics = topics.map(|t| serde_json::from_str(&t)).transpose()?;
+                Ok((c, topics.unwrap_or_default()))
+            })
+            .collect()
     }
 
     pub fn conversation(&self, id: &str) -> Result<Option<Conversation>> {
@@ -1528,8 +1544,10 @@ mod tests {
         }
         let find = |query: &str, from, before| -> Vec<String> {
             let terms: Vec<String> = query.split_whitespace().map(Into::into).collect();
-            let found = s.find_conversations(&terms, from, before, 10).unwrap();
-            found.into_iter().map(|c| c.id).collect()
+            let found = s
+                .find_conversations(&terms, from, before, 10, None)
+                .unwrap();
+            found.into_iter().map(|(c, _)| c.id).collect()
         };
         let end = (i64::MAX, "");
         assert_eq!(find("", 0, end), ["c", "b", "a"]);
@@ -1561,7 +1579,9 @@ mod tests {
                 "{query}"
             );
             let terms = [query.to_owned()];
-            let rows = s.find_conversations(&terms, 0, (i64::MAX, ""), 9).unwrap();
+            let rows = s
+                .find_conversations(&terms, 0, (i64::MAX, ""), 9, None)
+                .unwrap();
             assert_eq!(rows.len(), found, "{query}");
         }
         s.save_memory(&memory("m", "Ärzte", 1)).unwrap();
@@ -1636,7 +1656,7 @@ mod tests {
             let terms: Vec<String> = query.split_whitespace().map(Into::into).collect();
             let at = std::time::Instant::now();
             let found = s
-                .find_conversations(&terms, from, (i64::MAX, ""), 20)
+                .find_conversations(&terms, from, (i64::MAX, ""), 20, None)
                 .unwrap();
             println!("{name}: {}ms, {}건", at.elapsed().as_millis(), found.len());
         }

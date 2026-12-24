@@ -205,7 +205,7 @@ impl Engine {
     pub fn open(dir: &Path, platform: Platform) -> Result<Self, EngineError> {
         let recordings = dir.join("recordings");
         fs::create_dir_all(&recordings)?;
-        let mut store = Store::open(&dir.join("libreomi.db"))?;
+        let mut store = Store::open(&dir.join(store::FILE_NAME))?;
         recover(&mut store, &recordings)?;
 
         let session = Session::default();
