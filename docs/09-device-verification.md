@@ -41,7 +41,7 @@ M0~M6 의 병합된 PR **39건**(#40~#86 중 실존하는 전부) 본문에 흩�
 
 1. 그 항목이 요구하는 **옛 커밋을 체크아웃해 빌드·설치**한다.
 2. 그 빌드에서 **필요한 데이터를 만든다**(항목마다 다르다 — 아래 표).
-3. **이 브랜치 빌드를 덮어 설치**한다(`adb install -r` 또는 `flutter run`). **uninstall 하지 않는다.**
+3. **이 브랜치 빌드를 덮어 설치**한다(`adb install -r --user 0` 또는 `flutter run`). **uninstall 하지 않는다.**
 4. 항목의 기대값을 확인한다.
 
 | 항목 | 필요한 옛 빌드 | 2단계에서 만들 것 |
@@ -888,7 +888,7 @@ adb logcat -s flutter:V | grep -i "Starting SD card sync\|Saved N frames to:\|Sy
 - **절차/기대값**
   1. **업그레이드 시 키 유지** — [§0.0](#00-시작-전에--1-과-8-은-서로-반대되는-상태를-요구한다) 대로
      **`17d55a3fa^` 빌드**(평문 키 시절)를 설치하고 Settings 에서 Deepgram/OpenAI 키를 입력한다.
-     그 위에 이 브랜치 빌드를 `flutter run` 또는 `adb install -r` 로 **덮어 설치**(데이터 유지)한 뒤 앱을 연다.
+     그 위에 이 브랜치 빌드를 `flutter run` 또는 `adb install -r --user 0` 로 **덮어 설치**(데이터 유지)한 뒤 앱을 연다.
      ⚠️ 현재 `main` 빌드에서 키를 넣으면 이미 보안 저장소에 저장되므로 마이그레이션이 일어나지 않는다.
      기대: 두 키 입력란에 기존 키가 그대로 보이고, 전사·요약이 정상 동작한다.
   2. **평문이 남지 않음** — 위 직후:
@@ -1002,7 +1002,7 @@ adb logcat -s flutter:V | grep -i "Starting SD card sync\|Saved N frames to:\|Sy
   1. **서명 확인** — `scripts/release.sh --dry-run`.
      기대: `Signer #1 certificate DN` 이 방금 만든 키의 DN 이고 **`CN=Android Debug` 경고가 뜨지 않는다.**
      뜨면 키가 안 읽힌 것이다.
-  2. **설치 확인** — `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` 를 실기기에 설치(`adb install -r`).
+  2. **설치 확인** — `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` 를 실기기에 설치(`adb install -r --user 0`).
      기대: 앱이 뜨고 §1~§6 이 통과한다. release 빌드는 R8 off 라 debug 와 동작이 같아야 한다.
   3. **CI 시크릿 등록**(Actions 를 다시 켤 때) — `LIBREOMI_KEYSTORE_BASE64`(`base64 -i <keystore>`),
      `LIBREOMI_KEYSTORE_PASSWORD`, `LIBREOMI_KEYSTORE_ALIAS`, `LIBREOMI_KEY_PASSWORD`.
