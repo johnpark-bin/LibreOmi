@@ -20,6 +20,7 @@ import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.AppForeground
+import org.libreomi.app.platform.AppLanguage
 import org.libreomi.app.platform.KeystoreSecrets
 import org.libreomi.app.platform.McpServer
 import org.libreomi.app.platform.Notifications
@@ -53,6 +54,7 @@ class AppGraph(val context: Application) {
     )
     val data = AppData(core, events, scope)
 
+    val language = AppLanguage(context, data)
     private val foreground = AppForeground(context).visible
     val notifications = Notifications(context, data)
     val reminders = Reminders(context, data, notifications)
@@ -68,6 +70,7 @@ class AppGraph(val context: Application) {
     /** 화면이 없어도 해야 하는 일을 시작한다. */
     fun start() {
         vault.follow(data.settings, scope)
+        scope.launch { language.follow() }
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }
         scope.launch { widgets.follow() }

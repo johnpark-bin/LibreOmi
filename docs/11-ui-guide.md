@@ -169,6 +169,23 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 | 실시간의 밀린 녹음 줄, 기기 설정의 저장소 줄 | SD 카드 동기화 |
 | 설정 | 처리 구성, 온디바이스 모델, 처리 대기열, Markdown 노트, 백업, 통계와 단가, 배터리 안내 |
 
+### 언어
+
+지원하는 언어는 영어(`values/`)와 한국어(`values-ko/`)다. 앱 설정의 `언어`와 Android 13부터 있는 시스템 설정의
+앱별 언어는 한 값이고, 나중에 바꾼 쪽을 따른다(`platform/AppLanguage.kt`). 화면, 알림, 위젯이 그 값을 쓴다. 노트의
+절 제목은 앱 언어가 아니라 대화의 언어를 따른다.
+
+언어를 더할 때 고칠 곳:
+
+1. `res/values-<언어>/strings.xml`과 그 안의 `locale_tag`. 빠진 문자열은 린트가 막는다. 시스템 설정의 목록은 빌드가
+   폴더를 보고 만든다.
+2. `SettingsScreen.kt`의 언어 목록과 `language_*` 문자열.
+3. 노트의 절 제목: 코어의 `NoteLanguage`, `vault::language_of`, `vault.rs`와 `vault/daily.rs`의 문구.
+4. `AppLanguageTest`의 언어 목록. 그다음 §9를 새 언어로 한 번 돈다.
+
+말하는 언어(`speech_language`)는 전사 모델이 정하므로 따로다. 문장 안에 수와 명사를 함께 쓰면 언어마다 복수형이
+달라진다. `Notes not written: 2`처럼 떼어 쓰거나 `plurals`를 쓴다.
+
 ## 9. 확인
 
 1. 비어 있음, 진행 중, 성공, 실패를 직접 눌러 본다.
