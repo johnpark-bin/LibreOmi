@@ -7,9 +7,8 @@
 # Like ci.yml, the Flutter and JDK versions are parsed out of `mise.toml` rather than repeated
 # here, because a second copy of a version pin is exactly the drift these jobs exist to prevent.
 #
-# NOTE: this workflow has never executed. GitHub Actions is disabled on this account for
-# billing reasons, so it was validated with `actionlint` only. The artifacts it is meant to
-# produce were verified by running `scripts/release.sh --dry-run` locally (LO-63).
+# 참고: 아직 `v*` 태그가 없어 이 워크플로는 실행된 적이 없다. 첫 릴리스에서 실패하면
+# `scripts/release.sh`를 로컬에서 실행한다 (docs/08 §7.3).
 name: Release
 
 on:
@@ -156,8 +155,8 @@ jobs:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
         run: rm -f "$KEYSTORE_PATH"
 
-      # A draft, not a published release: the owner adds the Korean + English notes from
-      # CHANGELOG.md and runs the device checklist (docs/08 §5) before making it public.
+      # 드래프트로만 만든다. 소유자가 자동 생성된 노트를 다듬고 기기 체크리스트(docs/08 §5)를
+      # 마친 뒤 공개한다.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,7 +169,7 @@ jobs:
             build/app/outputs/bundle/release/app-release.aab \
             --draft \
             --title "LibreOmi ${REF_NAME#v}" \
-            --notes "See CHANGELOG.md. Draft created by .github/workflows/release.yml; edit the notes before publishing."
+            --generate-notes
 
       # The App Bundle is what goes to Play internal testing. Keeping it as a job artifact as
       # well means it survives even if the draft release is deleted and recreated.

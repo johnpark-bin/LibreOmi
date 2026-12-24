@@ -18,7 +18,9 @@ class _FakeWorkerClient implements OfflineWorkerClient {
 
   final List<Uint8List> fedChunks = <Uint8List>[];
   final List<DateTime> fedAt = <DateTime>[];
-  OfflineWorkerConfig? startedWith;
+
+  /// [start]가 불리면 완료된다.
+  final Completer<void> started = Completer<void>();
 
   final List<String> callOrder = <String>[];
 
@@ -34,7 +36,7 @@ class _FakeWorkerClient implements OfflineWorkerClient {
 
   @override
   Future<void> start(OfflineWorkerConfig config) async {
-    startedWith = config;
+    if (!started.isCompleted) started.complete();
     callOrder.add('start');
     await startGate.future;
   }
@@ -256,13 +258,11 @@ void main() {
   });
 }
 
-/// Polls until [client] has recorded a [OfflineWorkerClient.start] call, so
-/// a test can safely emit events without racing the transcriber's own
-/// subscribe-then-start sequence.
-Future<void> _waitForStart(_FakeWorkerClient client) async {
-  for (var i = 0; i < 50 && client.startedWith == null; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-  expect(client.startedWith, isNotNull,
-      reason: 'worker client was never started');
-}
+/// [client]의 [OfflineWorkerClient.start]가 불릴 때까지 기다린다. 그 전에는 전사기가
+/// 아직 이벤트를 구독하지 않았을 수 있다. 전사기가 먼저 실제 파일을 읽으므로 이벤트 루프
+/// 횟수로 기다리면 느린 장비에서 실패한다.
+Future<void> _waitForStart(_FakeWorkerClient client) =>
+    client.started.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => fail('worker client was never started'),
+    );

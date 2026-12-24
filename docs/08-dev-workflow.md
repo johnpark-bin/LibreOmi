@@ -2,63 +2,106 @@
 
 ## 1. 언어 정책
 
-규칙 원본은 [`AGENTS.md`](../AGENTS.md) §3.1과 §4.2이고, 이 표는 그 요약이다.
+기본은 한국어다. 식별자, 제품명, 명령, 로그, 에러 메시지, 외부 라이선스, 자동 생성물은 원문을 유지한다.
 
-| 산출물 | 언어 | 이유 |
-|--------|------|------|
-| 소스 코드, 식별자, 주석, docstring | English | 생태계 기본값. English 맥락에서 Dart 생성 품질이 좋다 |
-| `README.md`, `AGENTS.md`, `docs/`, `CHANGELOG.md`, `.github/**/*.md` | **한국어** | 프로젝트 소유자가 읽고 유지보수한다. 매뉴얼은 한국어가 기본이다 |
-| `docs/08` §8.1 (Play Console 선언문) | English | Play Console에 그대로 붙여넣는 원문이라 번역하지 않는다 |
-| 커밋 메시지 | English, Conventional Commits + gitmoji (`✨ feat(ble): request MTU 512 on Android`) | 도구 연동과 체인지로그 생성. 유형 분류는 §2.2 |
-| GitHub 이슈/PR | **한국어** 제목·본문, PR 본문 끝에 English summary 한 줄 | 소유자가 한국어로 읽고 쓴다. English 한 줄은 히스토리 검색용 |
-| 앱 문자열 | `lib/l10n/*.arb`의 영어·한국어 (LO-62) | `app_en.arb`가 템플릿이고, `app_ko.arb`를 같은 PR에서 번역한다. `test/l10n/arb_parity_test.dart`가 어긋나면 실패한다 |
-| 에이전트가 만드는 소유자용 요약 | 한국어 | 소유자 가독성. 예: `SUMMARY.ko.md` |
+| 산출물 | 기준 |
+|--------|------|
+| 문서, 주석, 커밋, 이슈, PR | 한국어 |
+| 앱 문자열 | `app_en.arb`가 템플릿이고 `app_ko.arb`를 같은 PR에서 번역한다. `test/l10n/arb_parity_test.dart`가 어긋남을 잡는다 |
+| §8.1 Play Console 선언문 | English. Play Console에 그대로 붙여넣는 원문이다 |
+| 기존 영문 주석 | 일괄 번역하지 않는다. 고치는 주석만 한국어로 바꾼다 |
+| 기존 영문 문서 | 실질적으로 고치는 PR에서 통째로 한국어로 옮긴다. 링크나 사실 한두 줄만 고칠 때는 그대로 둔다 |
 
-기존 영문 문서는 그 문서를 실질적으로 수정하는 PR에서 통째로 한국어로 옮긴다. 한 문서
-안에서 언어를 섞지 않는다(§8.1 예외). 공개 이후 외부 기여자의 이슈는 어떤 언어든
-허용하며, 메인테이너는 이슈의 언어로 답한다.
+외부 기여자의 이슈는 어떤 언어든 받고 그 언어로 답한다.
 
-## 2. 브랜치와 PR 흐름
+## 2. 브랜치, 커밋, 병합
 
-- `main`은 보호 브랜치이고 CI가 통과해야 한다. 워크플로는
-  `.github/workflows/ci.yml`(LO-04)이다. PR과 `main` push마다 `ubuntu-latest` 잡 하나가
-  `flutter pub get` → `flutter analyze` → `flutter test` →
-  `flutter build apk --debug --target-platform android-arm64`를 실행한다. Flutter와 JDK
-  버전은 `mise.toml`에서 읽어 오므로 CI와 로컬 체크아웃이 어긋나지 않는다. analyze는
-  `--no-fatal-infos --no-fatal-warnings`로 실행한다. 에러만 실패시키고, 업스트림에서
-  물려받은 경고·정보는 실패시키지 않는다. 그 정리는 LO-04 범위 밖이며 아직 백로그에
-  없다. 디버그 APK는 컴파일 확인용이고 업로드하지 않는다. 릴리스 산출물은
-  `v*` 태그에서만 도는 `.github/workflows/release.yml`(LO-63)이 만든다. 현재 이 두
-  워크플로는 실행되지 않는다. 이 계정은 결제 문제로 GitHub Actions가 비활성화되어 있어,
-  둘 다 `actionlint`와 동일 명령의 로컬 실행으로 검증한다.
-- 백로그 항목 하나에 브랜치 하나: `lo-12-ble-mtu`. 브랜치 하나에 PR 하나.
-- `main` 병합은 **항상 `--no-ff`** 병합 커밋으로 한다. squash merge와 rebase merge는
-  쓰지 않는다(절차와 메시지 형식: [`AGENTS.md`](../AGENTS.md) §4.3).
-- PR 템플릿(한국어)이 요구하는 항목: 목적, 변경 내용, 테스트 방법(에뮬레이터로 불가한
-  항목은 실기기 명시), 스크린샷/로그, 관련 이슈(`Closes #n`).
-- `device/`, `audio/`, `session/`, `platform/`을 건드리는 PR은 설명에 **기기 스모크
-  체크리스트**(§5)를 채워 넣어야 한다. CI는 BLE를 검증할 수 없다.
+GitHub Actions는 크레딧이 없어 쓰지 않는다. CI가 없는 것으로 보고 병합 전에 로컬에서 다음을 모두
+실행한다. 워크플로 파일은 남아 있지만 그 결과를 기다리거나 병합 근거로 삼지 않는다.
 
-### 2.1 커밋
+```bash
+mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받은 경고 외에 에러가 없어야 한다
+./scripts/build_test.sh
+./build.sh test
+./build.sh build                                                    # Android SDK 필요
+```
 
-커밋은 브랜치 안에서 유형별로 묶고, 한 커밋에 서로 다른 유형을 섞지 않는다. 형식은
-`<gitmoji> <type>(<scope>): <English summary>`이고, 유형 표와 정렬 순서는
-[`AGENTS.md`](../AGENTS.md) §4.2에 있다.
+실행하지 못한 항목은 PR과 결과 보고에 이유와 함께 적는다.
 
-### 2.2 PR 제목
+### 2.1 브랜치
 
-PR 제목은 Conventional Commits 접두사로 시작한다(예: `feat(ble): BLE MTU 협상`).
-릴리스 초안 스크립트(`scripts/changelog_draft.py`)가 제목의 접두사로
-Added/Changed/Fixed/Removed 절을 나누기 때문이다. 접두사가 없으면 `Changed`로 떨어진다.
+- 이름은 `<type>/YYYY-MM-DD-<slug>`다. 예: `feat/2026-12-24-ble-mtu`. type은 `feat`, `fix`,
+  `docs`, `refactor`, `test`, `build`, `ci`, `chore` 중 하나다. 이슈 번호는 PR 본문에 적는다.
+- 이미 있던 미커밋 변경은 건드리지 않고 요청 범위만 커밋한다.
+- 병렬 작업은 담당 코드별로 브랜치와 worktree를 나누고 의존 관계를 PR에 적는다.
+
+### 2.2 커밋
+
+- 제목은 `<gitmoji> <한국어 요약>`, 50자 이내다. 본문에는 바꾼 이유를 적는다.
+- 유형별로 나눈다. 한 파일에 유형이 섞였으면 hunk 단위로 나눈다. 코드와 그 코드를 확인하는 테스트는
+  같은 커밋에 둘 수 있다.
+
+| gitmoji | 유형 | gitmoji | 유형 |
+|---------|------|---------|------|
+| ✨ | 기능 | 📦 | 빌드 |
+| 🐛 | 버그 수정 | ⬆️ | 의존성 변경 |
+| ♻️ | 리팩터링 | 👷 | CI |
+| ⚡️ | 성능 | 🔧 | 설정 |
+| ✅ | 테스트 | 🔥 | 삭제 |
+| 📝 | 문서 | 🔒 | 보안 |
+
+### 2.3 PR
+
+- 제목은 커밋과 같은 형식이고 본문은 [템플릿](../.github/pull_request_template.md)을 채운다.
+  GitHub Release 노트가 PR 제목으로 만들어지므로 사용자가 이해할 수 있게 쓴다.
+- `device/`, `audio/`, `session/`, `platform/`을 건드리면 §5의 기기 스모크 체크리스트를 채운다.
+
+### 2.4 병합
+
+1. `main`의 현재 커밋을 복구용 참조로 남긴다: `git branch backup/<날짜>-<slug> main`.
+2. 브랜치를 최신 `main` 위로 rebase하고 충돌 해결과 검증을 마친다. `main`이 바뀌면 다시 한다. 이미
+   원격에 올린 브랜치는 force push가 금지이므로 rebase하지 말고 새 이름의 브랜치로 올린다.
+3. `git merge --no-ff <branch>`로 병합하고 Git 기본 병합 메시지를 쓴다.
+4. 통합 결과를 다시 검증한다. push는 요청받았을 때만 일반 push로 한다.
+
+- 작업 브랜치 A에서 갈라진 하위 브랜치는 의존 순서대로 최신 A 위로 rebase하고 검증한 뒤 A에
+  반영한다(`--ff-only` 가능). 커밋이 모두 들어갔는지 확인하고 A만 `main`에 병합한다.
+- 독립 브랜치는 하나씩, 앞선 병합이 들어간 최신 `main`에 rebase해서 병합한다. 다른 브랜치의 커밋을
+  중복해서 넣지 않는다.
+- 여러 독립 브랜치 일괄 병합, 커밋별 병합, squash, fixup, `reset --soft` 후 재커밋, `main`
+  fast-forward와 직접 커밋, force push는 하지 않는다. GitHub의 squash·rebase 병합 버튼도 쓰지 않는다.
+- 끝나면 변경 요약, 검사 결과, 브랜치별 커밋과 병합, push 결과를 보고한다.
+
+### 2.5 병합 후 정리
+
+`main` 반영과 검증, 요청받은 push의 원격 반영을 확인한 뒤 이번 작업의 것만 정리한다.
+
+1. 미커밋·미추적 파일, 미병합 커밋, 다른 worktree의 사용 여부를 확인한다. 하나라도 있으면 남긴다.
+2. 대상 worktree 밖에서 `git worktree remove <경로>`, `git branch -d <branch>` 순서로 지운다.
+   `--force`와 `-D`는 쓰지 않는다.
+3. 원격 브랜치는 병합과 push가 끝났고 다른 PR이나 작업이 쓰지 않을 때만 지운다.
+4. 복구용 참조는 더 필요 없을 때 지운다. 지운 것과 남긴 이유를 보고한다.
 
 ## 3. 완료 정의
 
-1. `06-roadmap.md`의 인수 조건을 충족하고 PR에 명시했다.
-2. 변경한 파일에서 `flutter analyze` 경고가 0이다.
-3. 파서·상태 머신·저장소 변경에는 단위 테스트를 넣었다.
-4. 동작이나 프로토콜 가정이 바뀌면 문서를 갱신했다(특히 `05-omi-ble-protocol.md`).
-5. 네이티브 플러그인(BLE, opus, sherpa, foreground task)에 새 `^` 버전 범위를
-   추가하지 않았다.
+1. 이슈나 스펙의 수용 기준을 충족했고 PR에 적었다. 로드맵 항목은 `06-roadmap.md`가 기준이다.
+2. 바꾼 파일에 새 `flutter analyze` 경고가 없고 `./build.sh test`가 통과했다.
+3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
+4. 네이티브 플러그인(BLE, opus, sherpa, foreground task)에 새 `^` 버전 범위를 추가하지 않았다.
+5. §7.1의 개발 버전 기준을 확인했다.
+
+### 3.1 회귀 테스트
+
+- 바꾸기 전에 유지할 동작, 기존 테스트, 공유 코드를 쓰는 곳을 확인한다. 기능 변경에는 정상, 경계,
+  실패, 상태 전이 테스트를 넣는다. 버그는 재현 테스트가 실패하는 것을 본 뒤 고친다.
+- 구현을 복제한 기대값, 목 출력 확인, 예외가 없다는 확인만으로 검증을 대신하지 않는다.
+- 실패는 제품 회귀, 테스트 결함, 환경 문제로 나눈다. 요청된 동작 변경이나 확인된 테스트 결함일 때만
+  기존 테스트를 고치고, 근거와 같은 수준 이상의 대체 검증을 PR에 적는다.
+- 통과시키려고 테스트를 삭제하거나 주석 처리하지 않는다. `skip`, `solo`, 실행 대상 제외, assertion
+  약화, 과도한 목, golden 일괄 갱신도 마찬가지다. 불안정한 테스트를 격리하려면 사유, 복구 조건, 대체
+  검증을 제시하고 소유자 확인을 받는다.
+- 테스트, `dart_test.yaml`, `build.sh`를 바꾸면 기존 테스트가 계속 수집되고 실행되는지 확인한다.
+- 실행한 명령과 결과, 기존 실패와 새 실패, 미실행·삭제·격리·대체한 항목, 남은 위험을 보고한다.
 
 ## 4. AI 코딩 에이전트와 작업하기
 
@@ -70,7 +113,7 @@ Added/Changed/Fixed/Removed 절을 나누기 때문이다. 접두사가 없으�
 3. 에이전트는 BLE를 테스트할 수 없다. 순수 로직 단위 테스트, 필요한 경우
    `FakeOmiDevice` 픽스처, 소유자가 폰에서 실행할 정확한 `adb logcat` 필터와 수동 절차를
    산출물로 내야 한다.
-4. 소유자가 기기 스모크 체크리스트를 실행하고 결과를 PR에 붙인다(한국어 무방).
+4. 소유자가 기기 스모크 체크리스트를 실행하고 결과를 PR에 붙인다.
 
 분담 제안: 에이전트가 M0, M3(리팩터링+테스트), M4–M6 로직을 맡고, 소유자가 M1·M2를
 직접 기기에서 수행한다. 그 마일스톤은 기기별 동작과 사람이 관찰해야 하는 권한
@@ -126,6 +169,16 @@ adb shell dumpsys deviceidle whitelist | grep libreomi
   모든 빌드에서 올리고, 버전 이름을 올릴 때만 올리는 것이 아니다.
 - `--split-per-abi`를 쓰면 Flutter Gradle 플러그인이 APK마다 `1000 * ABI_VERSION`을
   더하므로, 한 빌드의 arm64·armeabi APK가 자동으로 서로 다른 순서의 code를 갖는다.
+- 버전의 정본은 `pubspec.yaml`이다. 이름을 바꾸면 `lib/data/export_import.dart`의
+  `exportAppVersion`도 같은 커밋에서 맞춘다.
+
+**개발 버전.** 첫 공개 릴리스는 `0.1.0`으로 정해져 있으므로 그 전까지 이름을 올리지 않는다. 첫 공개
+이후에는 작업을 마칠 때 마지막 버전 변경 뒤에 쌓인 차이를 확인한다. 새 기능이나 주요 동작 개선이
+완성됐으면 요청이 없어도 마이너 버전을 한 번 올린다. 문구·서식 수정이나 시간이 지났다는 이유로는
+올리지 않는다.
+
+**고객용 버전.** 직전 공개 이후의 누적 변경과 설정·저장 데이터·백업 형식의 호환성으로 정한다. 개발
+버전을 올렸다고 태그, 게시, 배포를 하지 않는다.
 
 ### 7.2 서명 키
 
@@ -180,27 +233,34 @@ CI에서는 같은 키스토어를 저장소 시크릿 `LIBREOMI_KEYSTORE_BASE64
 
 ### 7.3 릴리스 체크리스트
 
-1. 릴리스 노트 초안을 만든다: `scripts/changelog_draft.py --tag vX.Y.Z`가 병합된 PR에서
-   Keep a Changelog 절을 출력한다. (한국어) PR 제목을 사용자 관점 문장으로 다듬어
-   `CHANGELOG.md`에 붙여넣는다. 개별 PR은 의도적으로 `CHANGELOG.md`를 건드리지 않는다.
-   병렬 PR이 병합마다 충돌하기 때문이다.
-2. §7.1에 따라 `pubspec.yaml`의 `version:`을 올리고, 그 변경을 체인지로그 수정과 함께
-   병합한다.
-3. `scripts/release.sh --dry-run` — `app-arm64-v8a-release.apk`,
+1. 직전 공개 이후의 병합을 확인해 §7.1에 따라 버전을 정하고 병합한다.
+2. §7.4의 업그레이드 확인을 마친다.
+3. `scripts/release.sh --dry-run` — `build.sh`로 `app-arm64-v8a-release.apk`,
    `app-armeabi-v7a-release.apk`, `app-release.aab`을 빌드하고 크기·sha256·서명 인증서를
    출력하며 아무것도 업로드하지 않는다. 인증서가 디버그 키가 **아님**을 확인한다.
 4. arm64 APK를 폰에 설치하고 §5 스모크 체크리스트를 기기 두 대에서 실행한다.
-5. `git tag vX.Y.Z && git push origin vX.Y.Z`. 이 태그 push에
-   `.github/workflows/release.yml`이 반응한다. 이 계정에서 Actions가 비활성인 동안에는
-   `scripts/release.sh`를 `--dry-run` 없이 로컬에서 실행한다. 같은 세 산출물이 붙은
-   드래프트 릴리스가 만들어진다.
-6. GitHub에서 드래프트 릴리스 편집: §1에 따라 한국어 노트와 English 한 줄 요약을 넣고
-   공개한다.
+5. 소유자가 요청하면 `git tag vX.Y.Z && git push origin vX.Y.Z`를 실행한 뒤 `scripts/release.sh`를
+   `--dry-run` 없이 로컬에서 실행한다. 산출물 세 개가 붙은 드래프트 릴리스가 만들어진다.
+   `.github/workflows/release.yml`에는 기대지 않는다. 드래프트가 이미 있으면 스크립트가 멈춘다.
+6. 드래프트의 노트는 병합된 PR 제목으로 자동 생성된다. 사용자 관점의 한국어로 다듬고, 호환성이
+   바뀌었으면 사용자가 할 일을 적은 뒤 공개한다.
 7. Play 내부 테스트에는 `app-release.aab`를 쓴다. 이 저장소의 자동화 범위 밖이므로 Play
    Console에서 수동 업로드한다
    (<https://support.google.com/googleplay/android-developer/answer/9859152>). 업로드
    전에 §8을 다시 읽고 현재 앱 내 고지 문안을 Play Console의 민감 권한 선언에 붙여넣는다.
    Play는 양식의 주장과 앱이 보여 주는 내용을 대조한다.
+
+### 7.4 업그레이드와 복구
+
+- **지원 출발 버전**: 공개한 모든 버전이다. 아직 공개 버전이 없으므로 첫 릴리스에는 이행 대상이 없다.
+  내부 빌드의 SQLite 스키마는 v1부터 현재 버전까지 `lib/data/db.dart`가 순서대로 올린다.
+- **확인**: 스키마나 설정 저장 방식을 바꾸면 `test/data/db_test.dart`에 이전 버전에서 바로 올라오는
+  테스트를 추가한다. 릴리스 후보는 직전 공개 APK에서 만든 데이터 위에 중간 개발판 없이
+  `adb install -r`로 설치해 확인한다. 절차는 [`09-device-verification.md`](09-device-verification.md) §8이다.
+- **순서가 필요한 변환**: 단계를 건너뛸 수 없으면 순서와 거쳐야 할 버전을 릴리스 노트에 적는다.
+- **복구**: Android는 `versionCode`가 낮은 APK로 되돌릴 수 없고 앱을 지우면 데이터가 사라진다.
+  문제가 생기면 수정한 버전을 더 높은 code로 낸다. 데이터 형식을 바꾸는 릴리스는 업데이트 전에
+  JSON으로 내보내라고 안내한다. SD 카드 녹음 파일과 API 키는 내보내기에 포함되지 않는다.
 
 ## 8. Play 민감 권한과 고지 (LO-64)
 

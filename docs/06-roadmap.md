@@ -86,7 +86,7 @@ Goal: dissolve `AppProvider` into the architecture in `03-architecture.md` so la
 | LO-60 | Settings: OpenAI-compatible base URL + model list; Deepgram model select; pricing table editable | S | Ollama/OpenRouter usable |
 | LO-61 | Export/import JSON (share sheet + file picker) | S | round-trip keeps all rows |
 | LO-62 | i18n scaffolding (`flutter_localizations`), English + Korean strings | M | language follows system |
-| LO-63 | Release engineering: signing config via env, `--split-per-abi` APKs to GitHub Releases, App Bundle for Play internal testing, CHANGELOG | M | v0.1.0 tag produces downloadable APK |
+| LO-63 | Release engineering: signing config via env, `--split-per-abi` APKs to GitHub Releases, App Bundle for Play internal testing, generated release notes | M | v0.1.0 tag produces downloadable APK |
 | LO-64 | Privacy/permissions rationale screen (Play "Sensitive permissions" prompt-declaration ready) | S | text reviewed |
 | LO-65 | iOS re-verification build (no new features) | S | `flutter build ios` succeeds |
 
