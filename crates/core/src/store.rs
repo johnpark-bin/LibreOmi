@@ -278,6 +278,19 @@ impl Store {
         Ok(())
     }
 
+    /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
+    pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET title = ?2, summary = ?3 WHERE id = ?1",
+            params![id, title, summary],
+        )?;
+        self.conn.execute(
+            "DELETE FROM jobs WHERE kind = 'summarize' AND target = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
     pub fn conversation_ids(&self) -> Result<Vec<String>> {
         self.rows(
             "SELECT id FROM conversations ORDER BY created_at, id",

@@ -255,6 +255,45 @@ fn a_session_becomes_a_summarized_conversation_with_a_note() {
     assert!(notes[0].to_string_lossy().ends_with("제목.md"));
 }
 
+#[test]
+fn an_edit_beats_a_waiting_summary_and_reprocessing_replaces_it() {
+    let rig = Rig::new();
+    let no_llm = &rig.fake.no_llm;
+    no_llm.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.engine
+        .save_settings(&Settings {
+            vault_folder: "v".into(),
+            ..Settings::default()
+        })
+        .unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("saved", |r| !r.conversations().is_empty());
+    rig.wait("held", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.len() == 1 && jobs[0].held
+    });
+    let id = rig.conversations()[0].id.clone();
+
+    rig.engine
+        .edit_conversation(&id, "고친 제목", "고친 요약")
+        .unwrap();
+    no_llm.store(false, std::sync::atomic::Ordering::Relaxed);
+    rig.engine.retry_jobs().unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(rig.conversations()[0].title, "고친 제목");
+    let notes = walk(&rig.dir.path().join("vault"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].to_string_lossy().ends_with("고친 제목.md"));
+
+    rig.engine.reprocess(&id).unwrap();
+    rig.wait_jobs_done();
+    let c = &rig.conversations()[0];
+    assert_eq!((c.title.as_str(), c.summary.as_str()), ("제목", "요약"));
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {

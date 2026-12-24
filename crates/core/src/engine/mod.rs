@@ -359,6 +359,28 @@ impl Engine {
         Ok(())
     }
 
+    /// 제목과 요약을 고치고 노트를 다시 쓴다.
+    pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> store::Result<()> {
+        self.shared.store().transaction(|s| {
+            s.edit_conversation(id, title, summary)?;
+            // 지워진 대화의 작업은 작업 스레드가 그냥 끝낸다.
+            if !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, id, "", now_ms())?;
+            }
+            Ok(())
+        })?;
+        self.shared.changed(&[Topic::Conversations]);
+        self.jobs_changed();
+        Ok(())
+    }
+
+    /// 지금 설정으로 다시 요약한다. 고친 제목과 요약도 새 결과로 바뀐다.
+    pub fn reprocess(&self, id: &str) -> store::Result<()> {
+        self.shared.store().put_job(SUMMARIZE, id, "", now_ms())?;
+        self.jobs_changed();
+        Ok(())
+    }
+
     pub fn export(&self) -> Result<String, BackupError> {
         backup::export(&self.shared.store(), now_ms())
     }

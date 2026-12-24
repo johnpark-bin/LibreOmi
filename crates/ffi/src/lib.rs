@@ -197,6 +197,18 @@ impl Core {
         Ok(self.engine.delete_conversation(id)?)
     }
 
+    /// 제목과 요약만 바꾼다. 기다리던 요약은 취소한다.
+    pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> Result<(), CoreError> {
+        Ok(self
+            .engine
+            .edit_conversation(id, title.trim(), summary.trim())?)
+    }
+
+    /// 지금 설정으로 다시 요약한다. 고친 제목과 요약도 새 결과로 바뀐다.
+    pub fn reprocess_conversation(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.reprocess(id)?)
+    }
+
     pub fn memories(&self) -> Result<Vec<Memory>, CoreError> {
         Ok(self.engine.with_store(|s| s.memories())?)
     }
