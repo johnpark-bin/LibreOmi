@@ -25,6 +25,10 @@ Android 실기기에서 빌드·실행 가능한 상태이고, 아래 기능이 
 [`docs/09-device-verification.md`](docs/09-device-verification.md)의 실기기 검증
 런북에 정리되어 있습니다. 변경 이력은 Git과 GitHub PR에 있습니다.
 
+다음 단계는 Rust 코어와 Kotlin·Swift 앱으로의 재작성, 처리 구성 세 가지(온디바이스·클라우드·자체
+서버), Obsidian용 Markdown 저장입니다. 계획과 진행 상태는
+[`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)에 있습니다.
+
 ## 주요 기능
 
 | 영역 | 내용 |
@@ -94,16 +98,17 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | 문서 | 내용 |
 |------|------|
 | [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md) | 업스트림 omibutfree 분석, 이식 가능/불가능한 부분 |
-| [`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md) | 기술 선택과 포크 결정의 근거 |
+| [`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md) | 포크 당시의 기술 선택 근거 (`docs/12`가 대체) |
 | [`docs/03-architecture.md`](docs/03-architecture.md) | 모듈 구조, 인터페이스, 데이터 흐름, 백그라운드 설계 |
 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) | 권한, 포그라운드 서비스, BLE MTU, 빌드 도구, 함정 |
 | [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md) | 이 앱이 쓰는 Omi BLE GATT 레퍼런스 |
-| [`docs/06-roadmap.md`](docs/06-roadmap.md) | 마일스톤, 작업 항목, 인수 조건 |
+| [`docs/06-roadmap.md`](docs/06-roadmap.md) | Flutter 구현의 마일스톤(M0–M6)과 인수 조건 |
 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md) | GitHub 이슈 백로그(작업 항목당 한 항목) |
 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 브랜치·PR·릴리스·기기 스모크 체크리스트 |
 | [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북(소유자용) |
 | [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 화면 구성, 상태 표시, 확인 항목 |
+| [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 네이티브 재작성 계획, 작업 목록과 상태 |
 | [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) | `build.sh` 동작 계약 |
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 결정과 근거, 소유자가 직접 해야 하는 일 요약 |
