@@ -29,20 +29,41 @@ pub struct Pending {
     pub ring: bool,
 }
 
+/// 링 저장소의 용량. 바이트 값은 u32라 2GB를 넘을 수 있다.
+pub(crate) struct RingStatus {
+    pub used: u32,
+    pub free: u32,
+    pub clock_valid: bool,
+}
+
+impl RingStatus {
+    pub fn seconds(&self, bytes: u32, codec: Codec) -> u32 {
+        bytes / RECORD_LEN as u32 * RING_FRAMES / codec.frames_per_second()
+    }
+}
+
+/// 값은 [쓴 바이트, 남은 레코드, 빈 바이트, 시계가 맞는지]다. 링 저장소가 아니면 `None`.
+pub(crate) fn ring_status(list: &[i32]) -> Option<RingStatus> {
+    let [used, records, free, clock] = *list else {
+        return None;
+    };
+    let (used, records) = (used as u32, records as u32);
+    (u64::from(used) == u64::from(records) * RECORD_LEN as u64).then_some(RingStatus {
+        used,
+        free: free as u32,
+        clock_valid: clock != 0,
+    })
+}
+
 impl Pending {
     /// `list`는 저장소 제어 특성의 값이다. 옮길 것이 없으면 `None`.
     pub fn from_list(list: &[i32], codec: Codec) -> Option<Self> {
-        // 링 저장소의 값은 [쓴 바이트, 남은 레코드, 빈 바이트, 시계가 맞는지]다.
-        if let [used, records, _, _] = *list
-            && i64::from(used) == i64::from(records) * RECORD_LEN as i64
-        {
-            let total = u32::try_from(used).ok()?;
-            let frames = total / RECORD_LEN as u32 * RING_FRAMES;
-            let seconds = frames / codec.frames_per_second();
+        if let Some(ring) = ring_status(list) {
+            let seconds = ring.seconds(ring.used, codec);
             return (seconds >= MIN_SECONDS).then_some(Self {
                 codec,
                 offset: 0,
-                total,
+                total: ring.used,
                 seconds,
                 ring: true,
             });

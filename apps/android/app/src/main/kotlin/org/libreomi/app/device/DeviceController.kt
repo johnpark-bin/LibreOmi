@@ -9,6 +9,9 @@ interface DeviceController {
     val scan: StateFlow<ScanState>
     val sd: StateFlow<SdState>
 
+    /** 끊긴 뒤에도 마지막 값이 남는다. */
+    val overview: StateFlow<DeviceOverview>
+
     /** 10초 동안 찾는다. 필요한 권한은 화면이 먼저 받는다. */
     fun startScan()
     fun stopScan()
@@ -99,6 +102,7 @@ object NoDevice : DeviceController {
     override val state = MutableStateFlow(DeviceState())
     override val scan = MutableStateFlow(ScanState())
     override val sd = MutableStateFlow<SdState>(SdState.Unavailable)
+    override val overview = MutableStateFlow(DeviceOverview())
     override fun startScan() = Unit
     override fun stopScan() = Unit
     override fun connect(id: String, name: String) = Unit

@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -46,6 +48,7 @@ import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.session.SyncService
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
+import uniffi.libreomi.DeviceStatus
 import uniffi.libreomi.Haptic
 import uniffi.libreomi.decodeDeviceInfo
 import uniffi.libreomi.gatt
@@ -82,6 +85,8 @@ class BleController(
 
     private val sync = SdSync(core, scope) { SyncService.start(context) }
     override val sd: StateFlow<SdState> = sync.state
+    override val overview: StateFlow<DeviceOverview> = overviews(state, sync.storage, sync.state, ::lastStatus, ::keepStatus)
+        .stateIn(scope, SharingStarted.Eagerly, DeviceOverview())
     private val capture = BleCapture(context.filesDir.resolve("ble-captures"), scope)
 
     /** 켜는 쪽이 둘(녹음, SD 전송)이라 하나가 끝나도 다른 쪽이 쓰면 빠른 간격을 유지한다. */
@@ -140,6 +145,19 @@ class BleController(
         data.updateSettings { copy(savedDeviceId = id, savedDeviceName = name) }
     } catch (e: CoreException) {
         Log.e(AndroidLog.TAG, "task=ble.save result=failed error=${e.javaClass.simpleName}")
+    }
+
+    private suspend fun lastStatus(id: String): DeviceStatus? = try {
+        if (id == data.settings.value.savedDeviceId) data.io { deviceStatus() } else null
+    } catch (e: CoreException) {
+        Log.w(AndroidLog.TAG, "task=device.status result=failed error=${e.javaClass.simpleName}")
+        null
+    }
+
+    private suspend fun keepStatus(status: DeviceStatus) = try {
+        data.io { saveDeviceStatus(status) }
+    } catch (e: CoreException) {
+        Log.w(AndroidLog.TAG, "task=device.status result=failed error=${e.javaClass.simpleName}")
     }
 
     /** 취소될 때까지 연결하고, 끊기면 다시 기다린다. */

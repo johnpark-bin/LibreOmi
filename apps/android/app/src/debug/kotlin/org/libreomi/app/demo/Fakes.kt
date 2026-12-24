@@ -10,17 +10,21 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.device.DeviceError
 import org.libreomi.app.device.DeviceInfo
 import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.device.DeviceState
 import org.libreomi.app.device.FoundDevice
 import org.libreomi.app.device.ScanState
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
+import org.libreomi.app.device.overviews
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
@@ -28,6 +32,8 @@ import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
 import org.libreomi.app.session.SessionController
 import org.libreomi.app.session.SessionProblem
+import uniffi.libreomi.DeviceStatus
+import uniffi.libreomi.DeviceStorage
 import uniffi.libreomi.Failure
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Link
@@ -46,6 +52,10 @@ object DemoDevice : DeviceController {
     override val state = MutableStateFlow(DeviceState())
     override val scan = MutableStateFlow(ScanState())
     override val sd = MutableStateFlow<SdState>(SdState.Unavailable)
+    private val storage = MutableStateFlow<DeviceStorage?>(null)
+    private var kept: DeviceStatus? = null
+    override val overview = overviews(state, storage, sd, load = { kept }, save = { kept = it })
+        .stateIn(Demo.scope, SharingStarted.Eagerly, DeviceOverview())
     private var work: Job? = null
 
     override fun startScan() {
@@ -103,6 +113,7 @@ object DemoDevice : DeviceController {
     override fun checkSd() {
         if (state.value.link != DeviceLink.CONNECTED || sd.value is SdState.Done) return
         sd.value = SdState.Pending(754, 6_032_000)
+        storage.value = DeviceStorage(6_032_000uL, 754u, 480_000_000uL, 108_108u, true)
     }
 
     override fun startSd() {
@@ -115,6 +126,7 @@ object DemoDevice : DeviceController {
                     return@launch
                 }
             }
+            storage.value = DeviceStorage(0uL, 0u, 486_032_000uL, 109_467u, true)
             sd.value = SdState.Done
         }
     }

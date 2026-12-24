@@ -14,6 +14,7 @@ use libreomi_core::{
 pub use libreomi_core::{
     backend::server::{ModelStatus, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
+    device::{DeviceStatus, DeviceStorage},
     engine::{Snapshot as SessionSnapshot, Topic},
     model::{
         Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
@@ -284,6 +285,22 @@ pub struct Gatt {
     pub manufacturer_name: String,
     /// 이보다 작으면 오디오 패킷이 잘린다. 연결을 거부한다.
     pub minimum_mtu: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeviceStorage {
+    pub used_bytes: u64,
+    pub pending_seconds: u32,
+    pub free_bytes: Option<u64>,
+    pub free_seconds: Option<u32>,
+    pub clock_valid: Option<bool>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeviceStatus {
+    pub checked_at: i64,
+    pub battery: Option<u8>,
+    pub storage: Option<DeviceStorage>,
 }
 
 /// 기기에 남은 녹음. `sd_start`에 그대로 넘긴다.
