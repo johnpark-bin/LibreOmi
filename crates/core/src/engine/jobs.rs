@@ -47,6 +47,11 @@ pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
         };
         match job {
             Ok(Some(job)) => {
+                if let Err(e) = begin(shared, &job) {
+                    log::error!("task={kind}.queue result=failed error={e}");
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
                 let started = now_ms();
                 let result = match kind {
                     TRANSCRIBE => transcribe(shared, tx, &job),
@@ -85,12 +90,25 @@ pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
     }
 }
 
+/// 돌리는 동안 앱이 죽으면 이 값이 남는다.
+fn begin(shared: &Shared, job: &Job) -> store::Result<()> {
+    let attempts = job.attempts + 1;
+    let at = now_ms() + retry_delay(attempts);
+    shared
+        .store()
+        .start_job(&job.id, attempts, at, attempts >= MAX_ATTEMPTS)
+}
+
 fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
     let result = match result {
         Ok(Outcome::Settled) => return,
         Ok(Outcome::Finish) => shared.store().finish_job(&job.id),
         // 앱이 끝나는 중이다. 다음 실행이 다시 한다.
-        Err(BackendError::Cancelled) => return,
+        Err(BackendError::Cancelled) => {
+            shared
+                .store()
+                .start_job(&job.id, job.attempts, job.next_attempt_at, false)
+        }
         Err(e) => {
             let attempts = job.attempts + 1;
             let held = !matches!(e, BackendError::Retryable(_)) || attempts >= MAX_ATTEMPTS;

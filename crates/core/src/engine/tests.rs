@@ -326,6 +326,25 @@ fn an_edit_beats_a_running_summary() {
     assert_eq!(rig.conversations()[0].title, "고친 제목");
 }
 
+#[test]
+fn a_job_that_kills_the_app_is_not_repeated_at_once() {
+    let rig = Rig::new();
+    let gate = lock(&rig.fake.llm_gate);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("summarizing", |r| {
+        r.fake.asked.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    // 여기서 죽으면 다음 실행이 보는 대기열이다.
+    let jobs = rig.engine.with_store(|s| s.jobs()).unwrap();
+    assert_eq!((jobs.len(), jobs[0].attempts), (1, 1));
+    assert!(jobs[0].next_attempt_at > now_ms() + 30_000);
+    drop(gate);
+    rig.wait_jobs_done();
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {

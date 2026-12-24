@@ -636,6 +636,16 @@ impl Store {
         )?)
     }
 
+    /// 작업을 시작하기 전에 실패한 것으로 적어 둔다. 추론이 앱을 통째로 죽여도 다음 실행이 곧바로
+    /// 같은 작업을 되풀이하지 않는다.
+    pub fn start_job(&self, id: &str, attempts: u32, retry_at: i64, held: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET attempts = ?2, next_attempt_at = ?3, held = ?4 WHERE id = ?1",
+            params![id, attempts, retry_at, held],
+        )?;
+        Ok(())
+    }
+
     pub fn retry_job(
         &self,
         id: &str,
