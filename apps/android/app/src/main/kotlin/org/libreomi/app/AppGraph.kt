@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import org.libreomi.app.device.BleController
 import org.libreomi.app.device.DeviceAlerts
 import org.libreomi.app.device.DeviceController
+import org.libreomi.app.device.SilenceAlert
 import org.libreomi.app.inference.LocalInference
 import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
@@ -55,7 +56,9 @@ class AppGraph(val context: Application) {
     val notifications = Notifications(context, data)
     val reminders = Reminders(context, data, notifications)
 
-    private val ble = BleController(context, core, data, scope)
+    val silence = SilenceAlert(context, data, notifications, scope)
+
+    private val ble = BleController(context, core, data, scope, silence::heard)
     val device: DeviceController = ble
     val session: SessionController = Recorder(context, core, data, ble, notifications, foreground, scope)
     val widgets = StatusWidgets(context, data, session, device)
@@ -66,6 +69,7 @@ class AppGraph(val context: Application) {
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }
         scope.launch { widgets.follow() }
+        scope.launch { silence.follow() }
         scope.launch {
             // 기기를 잊으면 꺼 둘 것이 없다. 언어가 바뀌면 다시 쓴다.
             combine(session.paused, data.settings) { paused, it -> (paused && it.savedDeviceId.isNotEmpty()) to it.appLanguage }

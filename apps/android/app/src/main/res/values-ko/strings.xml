@@ -637,6 +637,8 @@
     <string name="notify_battery_body">%1$d%% 남았습니다.</string>
     <string name="notify_disconnected">Omi 연결 끊김</string>
     <string name="notify_disconnected_body">가까이 오면 저절로 다시 연결됩니다.</string>
+    <string name="notify_silent">하루 동안 Omi에서 온 소리가 없습니다</string>
+    <string name="notify_silent_body">Omi가 충전돼 있는지 확인하고, 앱을 열어 연결됐는지 보세요.</string>
     <string name="notify_tap_to_record">눌러서 녹음 시작</string>
     <string name="notify_tap_to_record_body">Omi가 연결됐지만 Android가 화면 밖에서 녹음을 시작하지 못하게 합니다.</string>
     <string name="notify_recording_failed">녹음을 시작하지 못했습니다</string>

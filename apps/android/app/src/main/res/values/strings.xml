@@ -637,6 +637,8 @@
     <string name="notify_battery_body">%1$d%% left.</string>
     <string name="notify_disconnected">Omi disconnected</string>
     <string name="notify_disconnected_body">It reconnects by itself when it is back in range.</string>
+    <string name="notify_silent">Nothing from Omi for a day</string>
+    <string name="notify_silent_body">Check that Omi is charged, then open the app to see if it is connected.</string>
     <string name="notify_tap_to_record">Tap to start recording</string>
     <string name="notify_tap_to_record_body">Omi is connected, but Android does not let the app start recording in the background.</string>
     <string name="notify_recording_failed">Recording did not start</string>

@@ -103,7 +103,10 @@ class ReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         graph.scope.launch {
             try {
-                withTimeoutOrNull(8_000) { graph.reminders.sync() }
+                withTimeoutOrNull(8_000) {
+                    graph.silence.sync()
+                    graph.reminders.sync()
+                }
             } finally {
                 pending.finish()
             }
