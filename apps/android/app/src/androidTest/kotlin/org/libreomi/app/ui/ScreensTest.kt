@@ -290,6 +290,33 @@ class ScreensTest {
     }
 
     @Test
+    fun anMcpTokenIsShownOnceAndCanBeRevoked() {
+        val before = data.settings.value
+        try {
+            runBlocking { data.io { mcpRevokeToken() } }
+            open()
+            tab("Settings")
+            tap("AI assistant access")
+            tap("Allow access")
+            // 에뮬레이터에는 Tailscale이 없다.
+            waitFor(hasText("No Tailscale address", substring = true))
+            tap("Create token")
+            waitFor(hasText("It is not shown again", substring = true))
+            tap("Done")
+            waitFor(hasText("Token created"))
+            tap("Revoke")
+            waitFor(hasText("Revoke the token?"))
+            compose.onAllNodesWithText("Revoke").onLast().performClick()
+            waitFor(hasText("No token"))
+        } finally {
+            runBlocking {
+                data.io { mcpRevokeToken() }
+                data.updateSettings { before }
+            }
+        }
+    }
+
+    @Test
     fun downloadingAModelAsksWithNameAndSize() {
         open()
         tab("Settings")
