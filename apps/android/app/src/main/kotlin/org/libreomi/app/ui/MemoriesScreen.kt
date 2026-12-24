@@ -9,14 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import org.libreomi.app.R
 import uniffi.libreomi.Core
 import uniffi.libreomi.Topic
@@ -52,7 +45,7 @@ fun MemoriesScreen() {
             LoadContent(model) { all ->
                 if (all.isEmpty()) {
                     Placeholder(
-                        Icons.Default.Lightbulb,
+                        R.drawable.ic_lightbulb,
                         stringResource(R.string.memories_empty),
                         stringResource(R.string.memories_empty_hint),
                     )
@@ -61,17 +54,17 @@ fun MemoriesScreen() {
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         contentPadding = ListPadding,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(Space.s),
                     ) {
                         items(all, key = { it.id }) { memory ->
                             SwipeToDelete({ deleting = memory.id }) {
                                 AppCard {
-                                    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 16.dp)) {
-                                        Text(memory.content, Modifier.padding(end = 12.dp))
+                                    Column(Modifier.padding(start = Space.l, end = Space.xs, top = Space.l)) {
+                                        Text(memory.content, Modifier.padding(end = Space.m))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Hint(clock.past(memory.createdAt), Modifier.weight(1f))
-                                            IconAction(Icons.Default.Edit, R.string.common_edit) { editing = memory.id }
-                                            IconAction(Icons.Default.Delete, R.string.common_delete) { deleting = memory.id }
+                                            IconAction(R.drawable.ic_pencil, R.string.common_edit) { editing = memory.id }
+                                            IconAction(R.drawable.ic_trash, R.string.common_delete) { deleting = memory.id }
                                         }
                                     }
                                 }
@@ -101,14 +94,14 @@ fun MemoriesScreen() {
 }
 
 /** 떠 있는 버튼이 마지막 항목을 가리지 않게 아래를 비운다. */
-val ListPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
+val ListPadding = PaddingValues(start = Space.l, end = Space.l, top = Space.s, bottom = Sizes.hero)
 
 @Composable
 fun AddButton(@StringRes label: Int, onClick: () -> Unit) = FloatingActionButton(
     onClick,
     containerColor = MaterialTheme.colorScheme.primaryContainer,
     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-) { Icon(Icons.Default.Add, stringResource(label)) }
+) { AppIcon(R.drawable.ic_plus, stringResource(label)) }
 
 /** `mustChange`면 처음과 같은 내용은 저장하지 않는다. */
 @Composable

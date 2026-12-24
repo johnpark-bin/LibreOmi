@@ -1,10 +1,8 @@
 package org.libreomi.app
 
 import android.content.Context
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
@@ -27,9 +25,8 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 앱이 늘 어두우므로 시스템 막대의 아이콘은 늘 밝게 둔다.
-        val dark = SystemBarStyle.dark(Color.TRANSPARENT)
-        enableEdgeToEdge(dark, dark)
+        // 시스템 막대의 아이콘은 밝기 설정을 따라 바뀐다.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val graph = (application as App).graph
         val services = services(graph)

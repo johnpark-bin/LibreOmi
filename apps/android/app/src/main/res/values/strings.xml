@@ -96,6 +96,7 @@
     <string name="live_phone_hint">Records with the phone\'s own microphone.</string>
     <string name="live_battery">Omi battery %1$d%%</string>
     <string name="live_battery_low">Omi battery low, %1$d%%</string>
+    <string name="live_idle">Not listening</string>
     <string name="live_starting">Getting ready…</string>
     <string name="live_starting_hint">Loading the transcriber can take a moment.</string>
     <string name="live_stopping">Finishing…</string>

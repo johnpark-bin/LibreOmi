@@ -18,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -108,10 +107,10 @@ fun BackupLines() {
     } catch (_: ActivityNotFoundException) {
         ui.act.show(R.string.common_open_failed)
     }
-    Line(stringResource(R.string.backup_export), stringResource(R.string.backup_export_hint), onClick = {
+    Line(stringResource(R.string.backup_export), stringResource(R.string.backup_export_hint), R.drawable.ic_upload, onClick = {
         launch { save.launch(backupFileName()) }
     })
-    Line(stringResource(R.string.backup_import), stringResource(R.string.backup_import_hint), onClick = {
+    Line(stringResource(R.string.backup_import), stringResource(R.string.backup_import_hint), R.drawable.ic_download, onClick = {
         // 파일 관리자마다 JSON의 형식을 다르게 알린다. 내용은 코어가 확인한다.
         launch { open.launch(arrayOf("*/*")) }
     })
@@ -132,7 +131,7 @@ private fun BackupDialog(step: BackupStep, model: BackupModel) {
             onDismissRequest = model::close,
             title = { Text(stringResource(R.string.backup_import)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
                     Text(step.counts.describe())
                     Hint(stringResource(R.string.backup_mode_hint))
                     MainButton(R.string.backup_merge) { model.import(step.json, ImportMode.MERGE) }
@@ -156,7 +155,7 @@ private fun BackupDialog(step: BackupStep, model: BackupModel) {
             onDismissRequest = model::close,
             title = { Text(stringResource(R.string.backup_imported)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
                     val report = step.report
                     Text(
                         stringResource(
@@ -176,7 +175,7 @@ private fun BackupDialog(step: BackupStep, model: BackupModel) {
             onDismissRequest = model::close,
             title = { Text(stringResource(R.string.backup_failed)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
                     Text(stringResource(step.problem.text))
                     step.problem.detail?.let { Hint(it) }
                 }

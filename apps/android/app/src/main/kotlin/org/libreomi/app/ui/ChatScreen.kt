@@ -15,11 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -37,7 +32,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -120,13 +114,13 @@ fun ChatScreen(model: ChatModel) {
     Screen(
         stringResource(R.string.chat_title),
         actions = {
-            IconAction(Icons.Default.DeleteSweep, R.string.chat_clear, !messages.valueOrNull().isNullOrEmpty()) {
+            IconAction(R.drawable.ic_trash, R.string.chat_clear, !messages.valueOrNull().isNullOrEmpty()) {
                 clearing = true
             }
         },
         bottom = {
             Row(
-                Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.padding(start = Space.l, end = Space.s, top = Space.s, bottom = Space.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
@@ -136,7 +130,7 @@ fun ChatScreen(model: ChatModel) {
                     label = { Text(stringResource(R.string.chat_input)) },
                     maxLines = 4,
                 )
-                IconAction(Icons.AutoMirrored.Filled.Send, R.string.chat_send, draft.isNotBlank() && !thinking) {
+                IconAction(R.drawable.ic_send_horizontal, R.string.chat_send, draft.isNotBlank() && !thinking) {
                     val question = draft.trim()
                     draft = ""
                     ui.act.run { model.send(question) }
@@ -145,12 +139,12 @@ fun ChatScreen(model: ChatModel) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Hint(stringResource(R.string.chat_context), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            Hint(stringResource(R.string.chat_context), Modifier.padding(horizontal = Space.l, vertical = Space.xs))
             Box(Modifier.weight(1f)) {
                 LoadContent(messages) { all ->
                     if (all.isEmpty() && !thinking) {
                         Placeholder(
-                            Icons.AutoMirrored.Filled.Chat,
+                            R.drawable.ic_message_circle,
                             stringResource(R.string.chat_empty),
                             stringResource(R.string.chat_empty_hint),
                         )
@@ -180,18 +174,18 @@ private fun Bubbles(messages: List<ChatMessage>, thinking: Boolean, failure: Fai
     LazyColumn(
         Modifier.fillMaxSize(),
         state,
-        PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        PaddingValues(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         items(messages, key = { it.id }) { Bubble(it) }
         if (thinking) {
             item("thinking") {
                 Row(
                     Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                    Arrangement.spacedBy(12.dp),
+                    Arrangement.spacedBy(Space.m),
                     Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(Sizes.icon), strokeWidth = Space.hair)
                     Hint(stringResource(R.string.chat_thinking))
                 }
             }
@@ -199,7 +193,7 @@ private fun Bubbles(messages: List<ChatMessage>, thinking: Boolean, failure: Fai
         if (failure != null) {
             item("failure") {
                 val problem = failure.problem()
-                NoticeCard(Icons.Default.Warning, stringResource(problem.text), detail = problem.detail) {
+                NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(problem.text), detail = problem.detail) {
                     if (failure.kind == FailureKind.NOT_CONFIGURED || failure.kind == FailureKind.PERMANENT) {
                         TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
                     }
@@ -218,9 +212,9 @@ private fun Bubble(message: ChatMessage) {
         SelectionContainer {
             Text(
                 message.text,
-                Modifier.widthIn(max = 320.dp)
-                    .background(if (message.isUser) scheme.primaryContainer else scheme.surfaceContainerHigh, MaterialTheme.shapes.medium)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                Modifier.widthIn(max = Sizes.bubble)
+                    .background(if (message.isUser) scheme.primaryContainer else scheme.surfaceContainerHigh, MaterialTheme.shapes.large)
+                    .padding(horizontal = Space.l, vertical = Space.m)
                     .semantics { contentDescription = "$who: ${message.text}" },
                 color = if (message.isUser) scheme.onPrimaryContainer else scheme.onSurface,
             )

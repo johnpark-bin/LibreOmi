@@ -14,10 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
@@ -39,10 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -82,7 +75,7 @@ fun TasksScreen() {
             LoadContent(model) { all ->
                 if (all.isEmpty()) {
                     Placeholder(
-                        Icons.Default.CheckCircle,
+                        R.drawable.ic_circle_check,
                         stringResource(R.string.tasks_empty),
                         stringResource(R.string.tasks_empty_hint),
                     )
@@ -95,7 +88,7 @@ fun TasksScreen() {
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         contentPadding = ListPadding,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(Space.s),
                     ) {
                         group(R.string.tasks_pending, pendingOrder(all), row)
                         group(R.string.tasks_completed, all.filter { it.isCompleted }, row)
@@ -121,12 +114,7 @@ fun TasksScreen() {
 private fun LazyListScope.group(title: Int, tasks: List<Task>, row: @Composable (Task) -> Unit) {
     if (tasks.isEmpty()) return
     item(title) {
-        Text(
-            stringResource(R.string.tasks_group, stringResource(title), tasks.size),
-            Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.titleSmall,
-        )
+        Heading(stringResource(R.string.tasks_group, stringResource(title), tasks.size))
     }
     items(tasks, key = { it.id }) { row(it) }
 }
@@ -141,8 +129,8 @@ private fun TaskCard(task: Task, onEdit: () -> Unit, onDelete: () -> Unit) {
                 .toggleable(task.isCompleted, role = Role.Checkbox) { done ->
                     ui.act.run { ui.data.io { setTaskCompleted(task.id, done) } }
                 }
-                .heightIn(min = 56.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .heightIn(min = Sizes.line).padding(start = Space.l, end = Space.l, top = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Checkbox(task.isCompleted, null)
             Column(Modifier.weight(1f)) {
@@ -154,8 +142,8 @@ private fun TaskCard(task: Task, onEdit: () -> Unit, onDelete: () -> Unit) {
                 task.description?.takeIf { it.isNotBlank() }?.let { Hint(it) }
             }
         }
-        Row(Modifier.padding(start = 52.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.padding(start = Space.l + Sizes.icon + Space.m, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(bottom = Space.s)) {
                 task.dueDate?.let { due ->
                     val at = Clock(LocalResources.current, now).due(due)
                     if (!task.isCompleted && due < now) {
@@ -165,8 +153,8 @@ private fun TaskCard(task: Task, onEdit: () -> Unit, onDelete: () -> Unit) {
                     }
                 }
             }
-            IconAction(Icons.Default.Edit, R.string.common_edit, onClick = onEdit)
-            IconAction(Icons.Default.Delete, R.string.common_delete, onClick = onDelete)
+            IconAction(R.drawable.ic_pencil, R.string.common_edit, onClick = onEdit)
+            IconAction(R.drawable.ic_trash, R.string.common_delete, onClick = onDelete)
         }
     }
 }
@@ -189,7 +177,7 @@ private fun TaskDialog(old: Task?, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (old == null) R.string.tasks_add else R.string.tasks_edit)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
                 OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.field_title)) })
                 OutlinedTextField(description, { description = it }, label = { Text(stringResource(R.string.tasks_field_description)) })
                 Text(due?.let { Clock(LocalResources.current).due(it) } ?: stringResource(R.string.tasks_no_due))

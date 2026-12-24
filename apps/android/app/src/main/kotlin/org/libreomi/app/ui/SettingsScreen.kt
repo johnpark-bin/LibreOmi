@@ -32,8 +32,8 @@ fun SettingsScreen() {
             } else {
                 stringResource(R.string.settings_processing_mixed, stringResource(settings.stt.label()), stringResource(settings.llm.label()))
             }
-            Line(stringResource(R.string.processing_title), stages, onClick = { ui.go(Routes.PROCESSING) })
-            Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), onClick = { ui.go(Routes.MODELS) })
+            Line(stringResource(R.string.processing_title), stages, R.drawable.ic_sliders_horizontal, onClick = { ui.go(Routes.PROCESSING) })
+            Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), R.drawable.ic_box, onClick = { ui.go(Routes.MODELS) })
             val held = jobs.count { it.held }
             Line(
                 stringResource(R.string.queue_title),
@@ -42,18 +42,20 @@ fun SettingsScreen() {
                     jobs.isNotEmpty() -> stringResource(R.string.queue_waiting_count, jobs.size)
                     else -> stringResource(R.string.queue_empty)
                 },
+                icon = R.drawable.ic_hourglass,
                 onClick = { ui.go(Routes.QUEUE) },
             )
-            Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), onClick = { ui.go(Routes.AUDIO_TEST) })
+            Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), R.drawable.ic_audio_lines, onClick = { ui.go(Routes.AUDIO_TEST) })
         }
         Section(R.string.settings_data) {
             Line(
                 stringResource(R.string.notes_title),
                 stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),
+                icon = R.drawable.ic_file_text,
                 onClick = { ui.go(Routes.NOTES) },
             )
             BackupLines()
-            Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), onClick = { ui.go(Routes.STATS) })
+            Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), R.drawable.ic_chart_column, onClick = { ui.go(Routes.STATS) })
         }
         NotificationSection(settings, ::save)
         Section(R.string.settings_general) {
@@ -66,11 +68,12 @@ fun SettingsScreen() {
                     "en" to stringResource(R.string.language_english),
                     "ko" to stringResource(R.string.language_korean),
                 ),
+                R.drawable.ic_languages,
             ) { save { copy(appLanguage = it) } }
         }
         Section(R.string.settings_about) {
-            Line(stringResource(R.string.privacy_title), stringResource(R.string.privacy_hint), onClick = { ui.go(Routes.PRIVACY) })
-            Line(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME)
+            Line(stringResource(R.string.privacy_title), stringResource(R.string.privacy_hint), R.drawable.ic_shield_check, onClick = { ui.go(Routes.PRIVACY) })
+            Line(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME, R.drawable.ic_info)
         }
         Section(R.string.settings_developer) {
             SwitchLine(
@@ -95,7 +98,7 @@ private fun DeviceSection(settings: Settings) {
     Section(R.string.settings_device) {
         val connected = device.link == DeviceLink.CONNECTED
         if (settings.savedDeviceId.isEmpty() && !connected) {
-            Line(stringResource(R.string.device_none), stringResource(R.string.device_none_hint), onClick = { ui.go(Routes.LIVE) })
+            Line(stringResource(R.string.device_none), stringResource(R.string.device_none_hint), R.drawable.ic_bluetooth, onClick = { ui.go(Routes.LIVE) })
             return@Section
         }
         val name = device.name.ifBlank { settings.savedDeviceName }.ifBlank { stringResource(R.string.device_omi) }
@@ -109,6 +112,7 @@ private fun DeviceSection(settings: Settings) {
                     DeviceLink.DISCONNECTED -> R.string.device_saved
                 },
             ),
+            icon = R.drawable.ic_bluetooth,
             onClick = if (connected) ({ ui.go(Routes.DEVICE) }) else null,
         )
         Actions {
@@ -188,6 +192,7 @@ private fun BatteryLine() {
     Line(
         stringResource(R.string.battery_title),
         stringResource(if (exempt) R.string.battery_exempt else R.string.battery_active),
+        icon = R.drawable.ic_battery_full,
         onClick = { ui.go(Routes.BATTERY) },
     )
 }

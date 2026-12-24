@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.libreomi.app.R
 import org.libreomi.app.platform.isBatteryUnrestricted
@@ -60,13 +59,13 @@ fun BatteryScreen() {
             )
         }
         Section(R.string.battery_steps) {
-            Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
                 Hint(vendor.shownName)
                 stringArrayResource(vendor.steps).forEachIndexed { index, step -> Text("${index + 1}. $step") }
             }
         }
         Section(R.string.battery_more) {
-            Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
                 Hint(url)
                 SideButton(R.string.battery_copy) {
                     scope.launch {

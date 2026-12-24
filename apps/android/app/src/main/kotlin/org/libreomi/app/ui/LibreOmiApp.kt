@@ -1,32 +1,38 @@
 package org.libreomi.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,9 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,8 +51,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -87,12 +88,12 @@ object Routes {
     fun conversation(id: String) = "conversation/$id"
 }
 
-private enum class Tab(val route: String, @param:StringRes val label: Int, val icon: ImageVector) {
-    LIVE(Routes.LIVE, R.string.tab_live, Icons.Default.Mic),
-    HISTORY(Routes.HISTORY, R.string.tab_history, Icons.Default.History),
-    MEMORIES(Routes.MEMORIES, R.string.tab_memories, Icons.Default.Lightbulb),
-    TASKS(Routes.TASKS, R.string.tab_tasks, Icons.Default.CheckCircle),
-    SETTINGS(Routes.SETTINGS, R.string.tab_settings, Icons.Default.Settings),
+private enum class Tab(val route: String, @param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
+    LIVE(Routes.LIVE, R.string.tab_live, R.drawable.ic_mic),
+    HISTORY(Routes.HISTORY, R.string.tab_history, R.drawable.ic_rotate_ccw_clock),
+    MEMORIES(Routes.MEMORIES, R.string.tab_memories, R.drawable.ic_lightbulb),
+    TASKS(Routes.TASKS, R.string.tab_tasks, R.drawable.ic_circle_check),
+    SETTINGS(Routes.SETTINGS, R.string.tab_settings, R.drawable.ic_settings),
 }
 
 @Composable
@@ -148,51 +149,83 @@ private fun Main(ui: Ui, nav: NavHostController) {
     // 답이 오는 동안 채팅 화면을 떠났다 와도 이어지도록 액티비티에 둔다.
     val chat = viewModel { ChatModel(ui.data) }
 
+    val tabbed = Tab.entries.any { it.route == route }
+    val wide = isWideWindow()
+    val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     Scaffold(
-        bottomBar = { if (Tab.entries.any { it.route == route }) TabBar(route, ui.go) },
+        bottomBar = { if (tabbed && !wide) TabBar(route, ui.go) },
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
-        NavHost(nav, Routes.LIVE, Modifier.padding(padding).consumeWindowInsets(padding)) {
-            composable(Routes.LIVE) { LiveScreen() }
-            composable(Routes.HISTORY) { HistoryScreen() }
-            composable(Routes.MEMORIES) { MemoriesScreen() }
-            composable(Routes.TASKS) { TasksScreen() }
-            composable(Routes.SETTINGS) { SettingsScreen() }
-            composable(Routes.CONVERSATION) { ConversationScreen(it.arguments?.getString("id").orEmpty()) }
-            composable(Routes.CHAT) { ChatScreen(chat) }
-            composable(Routes.STATS) { StatsScreen() }
-            composable(Routes.DEVICE) { DeviceScreen() }
-            composable(Routes.SD_CARD) { SdCardScreen() }
-            composable(Routes.PROCESSING) { ProcessingScreen() }
-            composable(Routes.MODELS) { ModelsScreen() }
-            composable(Routes.NOTES) { NotesScreen() }
-            composable(Routes.QUEUE) { QueueScreen() }
-            composable(Routes.AUDIO_TEST) { AudioTestScreen() }
-            composable(Routes.BATTERY) { BatteryScreen() }
-            composable(Routes.PRIVACY) { PrivacyScreen() }
+        Row(Modifier.padding(padding).consumeWindowInsets(padding)) {
+            if (tabbed && wide) TabRail(route, ui.go)
+            val beside = if (tabbed && wide) RailInsets.only(WindowInsetsSides.Start) else WindowInsets(0)
+            NavHost(
+                nav, Routes.LIVE, Modifier.weight(1f).consumeWindowInsets(beside),
+                enterTransition = { fadeIn(fade) },
+                exitTransition = { fadeOut(fade) },
+            ) {
+                composable(Routes.LIVE) { LiveScreen() }
+                composable(Routes.HISTORY) { HistoryScreen() }
+                composable(Routes.MEMORIES) { MemoriesScreen() }
+                composable(Routes.TASKS) { TasksScreen() }
+                composable(Routes.SETTINGS) { SettingsScreen() }
+                composable(Routes.CONVERSATION) { ConversationScreen(it.arguments?.getString("id").orEmpty()) }
+                composable(Routes.CHAT) { ChatScreen(chat) }
+                composable(Routes.STATS) { StatsScreen() }
+                composable(Routes.DEVICE) { DeviceScreen() }
+                composable(Routes.SD_CARD) { SdCardScreen() }
+                composable(Routes.PROCESSING) { ProcessingScreen() }
+                composable(Routes.MODELS) { ModelsScreen() }
+                composable(Routes.NOTES) { NotesScreen() }
+                composable(Routes.QUEUE) { QueueScreen() }
+                composable(Routes.AUDIO_TEST) { AudioTestScreen() }
+                composable(Routes.BATTERY) { BatteryScreen() }
+                composable(Routes.PRIVACY) { PrivacyScreen() }
+            }
         }
     }
     QuestionOverlay(ui)
 }
 
+private val RailInsets @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
+/** 다섯 칸에 이름이 들어가야 한다. */
 @Composable
-private fun TabBar(route: String?, go: (String) -> Unit) {
-    val density = LocalDensity.current
-    // 다섯 칸에 이름이 들어가야 한다. 큰 글자에서는 아이콘과 이름의 자리를 지킬 만큼만 키운다.
-    val capped = Density(density.density, density.fontScale.coerceAtMost(1.3f))
-    CompositionLocalProvider(LocalDensity provides capped) {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+private fun TabBar(route: String?, go: (String) -> Unit) = CappedText {
+    ShortNavigationBar {
+        for (tab in Tab.entries) {
+            ShortNavigationBarItem(
+                tab.route == route, { go(tab.route) }, { AppIcon(tab.icon, null) }, { TabLabel(tab) }, colors = tabColors(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabRail(route: String?, go: (String) -> Unit) = CappedText {
+    WideNavigationRail(
+        windowInsets = RailInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+        contentPadding = PaddingValues(),
+    ) {
+        // 가로로 든 폰은 높이가 모자랄 수 있다. 레일은 스스로 스크롤하지 않는다.
+        Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.xs)) {
             for (tab in Tab.entries) {
-                NavigationBarItem(
-                    selected = tab.route == route,
-                    onClick = { go(tab.route) },
-                    icon = { Icon(tab.icon, null) },
-                    label = { Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                WideNavigationRailItem(
+                    tab.route == route, { go(tab.route) }, { AppIcon(tab.icon, null) }, { TabLabel(tab) }, railExpanded = false,
+                    colors = tabColors(),
                 )
             }
         }
     }
 }
+
+/** 고른 탭의 이름이 나머지보다 흐려 보이지 않게 한다. */
+@Composable
+private fun tabColors() =
+    ShortNavigationBarItemDefaults.colors().copy(selectedTextColorTopIconPosition = MaterialTheme.colorScheme.primary)
+
+@Composable
+private fun TabLabel(tab: Tab) = Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
 private fun Messages(ui: Ui) {
@@ -244,27 +277,25 @@ private fun QuestionOverlay(ui: Ui) {
     var hidden by remember(state) { mutableStateOf(false) }
     if (hidden || (state != State.ASKING && state != State.ANSWERING)) return
     val asking = state == State.ASKING
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxSize()
             .clickable(onClickLabel = stringResource(R.string.common_close)) { hidden = true }
             .semantics { liveRegion = LiveRegionMode.Polite },
-        contentAlignment = Alignment.Center,
+        color = scheme.primaryContainer,
     ) {
         Column(
-            Modifier.padding(32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Space.l, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier.size(96.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.Mic, null, Modifier.size(48.dp), tint = Color.White) }
+            HeroIcon(R.drawable.ic_mic, scheme.primary, scheme.onPrimary)
             Text(
                 stringResource(if (asking) R.string.overlay_asking else R.string.chat_thinking),
-                color = Color.White,
                 style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
             )
-            if (asking) Text(stringResource(R.string.overlay_hint), color = Color.White, textAlign = TextAlign.Center)
+            if (asking) Text(stringResource(R.string.overlay_hint), textAlign = TextAlign.Center)
         }
     }
 }

@@ -8,11 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothDisabled
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.SdCard
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -31,7 +26,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +50,7 @@ fun DeviceScreen() {
         Screen(stringResource(R.string.device_settings)) { padding ->
             Column(Modifier.padding(padding)) {
                 Placeholder(
-                    Icons.Default.BluetoothDisabled,
+                    R.drawable.ic_bluetooth_off,
                     stringResource(R.string.device_not_connected),
                     stringResource(R.string.device_not_connected_hint),
                 ) { MainButton(R.string.history_go_live) { ui.go(Routes.LIVE) } }
@@ -70,7 +64,7 @@ fun DeviceScreen() {
                 info.micGain?.let { gain ->
                     LevelSlider(R.string.device_mic_gain, gain, 8, { gainText(it) }, controller::setMicGain) { set ->
                         Hint(stringResource(R.string.device_mic_gain_hint))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             SideButton(R.string.device_gain_quiet) { set(2) }
                             SideButton(R.string.device_gain_normal) { set(4) }
                             SideButton(R.string.device_gain_high) { set(6) }
@@ -145,7 +139,7 @@ private fun LevelSlider(
             act.show(R.string.device_write_failed)
         }
     }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.m), Arrangement.spacedBy(Space.xs)) {
         val name = stringResource(title)
         Text(name, style = MaterialTheme.typography.titleMedium)
         Hint(label(level))
@@ -165,18 +159,18 @@ fun SdCardScreen() {
     LaunchedEffect(Unit) { if (state !is SdState.Syncing) controller.checkSd() }
     CardScreen(stringResource(R.string.sd_title)) {
         when (val now = state) {
-            SdState.Unavailable -> NoticeCard(Icons.Default.SdCard, stringResource(R.string.sd_unavailable))
+            SdState.Unavailable -> NoticeCard(R.drawable.ic_hard_drive_download, stringResource(R.string.sd_unavailable))
             SdState.Checking -> AppCard {
-                Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.m)) {
                     Text(stringResource(R.string.sd_checking))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-            SdState.Empty -> NoticeCard(Icons.Default.CheckCircle, stringResource(R.string.sd_empty), OkColor) {
+            SdState.Empty -> NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.sd_empty), MaterialTheme.colorScheme.ok) {
                 TextAction(R.string.sd_check) { controller.checkSd() }
             }
             is SdState.Pending -> AppCard {
-                Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.m)) {
                     val resources = LocalResources.current
                     Text(
                         stringResource(R.string.sd_pending, resources.duration(now.seconds * 1000L), resources.megabytes(now.bytes)),
@@ -187,7 +181,7 @@ fun SdCardScreen() {
                 }
             }
             is SdState.Syncing -> AppCard {
-                Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.m)) {
                     val percent = (now.progress * 100).toInt().coerceIn(0, 100)
                     Text(stringResource(R.string.sd_syncing, percent), style = MaterialTheme.typography.titleMedium)
                     LinearProgressIndicator({ now.progress }, Modifier.fillMaxWidth())
@@ -198,12 +192,12 @@ fun SdCardScreen() {
                     SideButton(R.string.common_cancel, Modifier.fillMaxWidth()) { controller.cancelSd() }
                 }
             }
-            SdState.Done -> NoticeCard(Icons.Default.CheckCircle, stringResource(R.string.sd_done), OkColor) {
+            SdState.Done -> NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.sd_done), MaterialTheme.colorScheme.ok) {
                 TextAction(R.string.queue_title) { ui.go(Routes.QUEUE) }
                 TextAction(R.string.tab_history) { ui.go(Routes.HISTORY) }
             }
             is SdState.Failed -> NoticeCard(
-                Icons.Default.Warning,
+                R.drawable.ic_triangle_exclamation_point,
                 stringResource(now.reason.text()),
                 MaterialTheme.colorScheme.error,
                 stringResource(R.string.sd_failed_hint),
@@ -264,7 +258,7 @@ fun AudioTestScreen() {
     val busy = step != null
     CardScreen(stringResource(R.string.audio_title)) {
         Hint(stringResource(R.string.audio_body))
-        if (snapshot != null && snapshot?.state != State.IDLE) Hint(stringResource(R.string.audio_while_listening), color = WarnColor)
+        if (snapshot != null && snapshot?.state != State.IDLE) Hint(stringResource(R.string.audio_while_listening), color = MaterialTheme.colorScheme.warn)
         MainButton(R.string.audio_test_phone, Modifier.fillMaxWidth(), !busy, phone)
         SideButton(R.string.audio_test_omi, Modifier.fillMaxWidth(), !busy && device.link == DeviceLink.CONNECTED) {
             test(Source.OMI)
@@ -275,7 +269,7 @@ fun AudioTestScreen() {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (failed) {
-            NoticeCard(Icons.Default.Warning, stringResource(R.string.audio_failed), MaterialTheme.colorScheme.error)
+            NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(R.string.audio_failed), MaterialTheme.colorScheme.error)
         }
     }
 }

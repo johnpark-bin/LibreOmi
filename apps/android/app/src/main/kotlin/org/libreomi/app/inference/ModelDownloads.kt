@@ -128,7 +128,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle(context.getString(R.string.model_download_title, model?.name.orEmpty()))
             .setProgress(100, percent ?: 0, percent == null)
             .setContentIntent(open)

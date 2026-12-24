@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
@@ -39,7 +36,7 @@ fun ModelsScreen() {
         Screen(stringResource(R.string.models_title)) { padding ->
             Column(Modifier.padding(padding)) {
                 Placeholder(
-                    Icons.Default.Download,
+                    R.drawable.ic_download,
                     stringResource(R.string.models_none),
                     stringResource(R.string.models_none_hint),
                 )
@@ -108,7 +105,7 @@ private fun ModelCard(model: ModelInfo, state: ModelState, onDownload: () -> Uni
     val manager = LocalUi.current.services.models
     val resources = LocalResources.current
     AppCard {
-        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
             Text(model.name, style = MaterialTheme.typography.titleMedium)
             Hint(
                 listOfNotNull(
@@ -140,8 +137,8 @@ private fun ModelCard(model: ModelInfo, state: ModelState, onDownload: () -> Uni
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint(stringResource(R.string.models_installing))
                 }
-                ModelState.Ready -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Hint(stringResource(R.string.models_ready), Modifier.padding(vertical = 12.dp), OkColor)
+                ModelState.Ready -> FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Hint(stringResource(R.string.models_ready), Modifier.padding(vertical = Space.m), MaterialTheme.colorScheme.ok)
                     TextAction(R.string.common_delete, danger = true, onClick = onDelete)
                 }
                 is ModelState.Failed -> {
