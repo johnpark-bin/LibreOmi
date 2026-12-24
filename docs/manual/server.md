@@ -1,0 +1,93 @@
+# 자체 서버
+
+[README로 돌아가기](../../README.md)
+
+폰에서 돌리기 어려운 전사·요약 모델을 자기 Mac에서 돌리는 서버다. Apple Silicon Mac이 필요하다. 기본
+모델 조합은 메모리 24 GB를 기준으로 골랐다.
+
+## 설치와 첫 실행
+
+```bash
+mise trust && mise install
+./build.sh build --target server --mode release
+mkdir -p ~/.local/bin && cp target/release/libreomi-server ~/.local/bin/
+~/.local/bin/libreomi-server
+```
+
+관리 화면이 뜬다. `Tab`이나 숫자로 화면을 옮기고, 쓸 수 있는 키는 맨 아랫줄에 나온다.
+
+1. **모델** 화면에서 받을 것을 고르고 `Enter`를 누른다. 처음 받은 모델은 바로 쓴다. 다 받은 모델에서
+   `Enter`를 누르면 쓰거나 끈다.
+2. **토큰** 화면에서 `n`을 눌러 이름을 적고 토큰을 만든다. 토큰은 이때 한 번만 보이므로 폰에 바로 옮긴다.
+3. **상태** 화면에 전사와 요약이 "준비됨"으로 나오면 폰에서 주소와 토큰을 넣는다.
+
+| 받을 것 | 크기 | |
+|---------|------|--|
+| llama.cpp b13678 | 0.02 GB | 추론 런타임. Homebrew의 `llama-server`가 있으면 없어도 되지만, 확인한 버전은 이것이다 |
+| Cohere Transcribe 2 | 2.27 GB | 전사 |
+| Gemma 4 26B-A4B | 14.44 GB | 요약 (기본) |
+| Gemma 4 12B | 6.98 GB | 요약. Mac에서 다른 일도 하거나 메모리가 모자랄 때 26B 대신 쓴다 |
+
+받는 크기보다 2 GiB 넘게 비어 있어야 한다. 받다가 끊기거나 `c`로 취소해도 다음에 이어 받는다. 안 쓰는
+모델은 아래 폴더의 `models/`에서 파일을 지운다.
+
+## 계속 띄워 두기 (launchd)
+
+관리 화면이 서버를 함께 띄운 경우에는 화면을 닫으면 서버도 끝난다. 늘 켜 두려면 launchd에 맡긴다.
+`~/Library/LaunchAgents/org.libreomi.server.plist`를 만들고 `사용자`를 자기 계정으로 바꾼다.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.libreomi.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/사용자/.local/bin/libreomi-server</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/Users/사용자/Library/Logs/libreomi-server.log</string>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.libreomi.server.plist   # 시작
+launchctl bootout gui/$(id -u)/org.libreomi.server                                  # 중지
+```
+
+관리 화면을 먼저 닫고 시작한다. 그 뒤에 `libreomi-server`를 부르면 떠 있는 서비스에 붙고, 화면을 닫아도
+서비스는 계속 돈다. Mac이 잠들면 폰이 닿지 못하므로 시스템 설정에서 잠자기를 끈다.
+
+## 폰에서 닿게 하기
+
+처음에는 이 Mac에서만 닿는다(`127.0.0.1:7443`). **상태** 화면에서 `a`를 눌러 주소를 바꾼다.
+
+- 서버와 폰을 잇는 사설망은 직접 마련한다. Tailscale 같은 VPN을 쓰면 Mac의 VPN 주소를 넣는다. 예:
+  `100.64.0.1:7443`. 그러면 그 망에서만 닿는다.
+- 같은 공유기 안에서만 쓰면 Mac의 내부 주소나, 모든 망에 여는 `0.0.0.0:7443`을 넣는다.
+- 서버는 `http`만 쓴다. VPN 밖에서는 오디오와 토큰이 암호화되지 않으므로 공유기의 포트를 인터넷에 열지
+  않는다. `https`가 필요하면 앞에 직접 둔다.
+
+## 토큰
+
+폰마다 하나씩 만든다. 잃어버렸거나 더 쓰지 않으면 **토큰** 화면에서 `d`로 폐기한다. 서버에는 해시만 있어
+토큰을 다시 볼 수 없다. 잊었으면 새로 만든다.
+
+## 저장하는 것
+
+`~/Library/Application Support/libreomi-server/`에 설정, 모델, 대기열이 있다. `--dir <폴더>`로 바꾼다.
+오디오는 전사가 끝나면 바로 지우고, 결과는 폰이 가져가거나 7일이 지나면 지운다. 로그에 전사 내용과 토큰은
+남지 않는다.
+
+## 문제가 생기면
+
+| 증상 | 할 일 |
+|------|-------|
+| 상태에 "초 뒤 다시 시작"이 반복된다 | 뒤에 나오는 이유를 본다. 메모리가 모자라면 12B로 바꾼다 |
+| 주소를 "열지 못함" | 다른 프로그램이 포트를 쓰거나 VPN이 꺼져 있다. 풀리면 스스로 다시 연다 |
+| 폰이 401을 받는다 | 토큰이 틀렸거나 폐기됐다. 새로 만든다 |
+| "같은 폴더를 쓰는 서버가 이미 떠 있다" | 관리 화면이나 launchd 서비스가 이미 돌고 있다 |

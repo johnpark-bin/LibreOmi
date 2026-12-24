@@ -1,0 +1,305 @@
+package org.libreomi.app.inference
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModelStoreTest {
+    private val base = Files.createTempDirectory("models").toFile()
+    private val root = base.resolve("models")
+    private val server = Server()
+    private var free = Long.MAX_VALUE / 2
+    private val content = Random(1).nextBytes(3_000_000)
+    private val weights = Random(2).nextBytes(200_000)
+
+    @After
+    fun close() {
+        server.close()
+        base.deleteRecursively()
+    }
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+
+    private fun plain(bytes: Long = content.size.toLong(), sha256: String = sha(content)) =
+        RemoteFile("${server.url}/m.bin", bytes, sha256)
+
+    private fun model(vararg files: RemoteFile) =
+        CatalogModel("m", ModelKind.LLM, "M", true, files.toList(), 0)
+
+    private fun store(model: CatalogModel) = ModelStore(root, listOf(model), { free }, retryDelayMs = 1, readTimeoutMs = 1_000)
+    private fun installed(name: String) = root.resolve("m/$name")
+    private fun leftovers() = root.resolve(".tmp/m").walk().filter { it.isFile }.toList()
+
+    /** 항목 이름과 내용을 담은 tar.bz2. 내용이 없으면 `/etc/passwd`를 가리키는 링크다. */
+    private fun archive(vararg entries: Pair<String, ByteArray?>): ByteArray {
+        val out = ByteArrayOutputStream()
+        TarArchiveOutputStream(BZip2CompressorOutputStream(out)).use { tar ->
+            for ((name, bytes) in entries) {
+                val entry = if (bytes == null) {
+                    TarArchiveEntry(name, TarConstants.LF_SYMLINK).apply { linkName = "/etc/passwd" }
+                } else {
+                    TarArchiveEntry(name, true).apply { size = bytes.size.toLong() }
+                }
+                tar.putArchiveEntry(entry)
+                bytes?.let(tar::write)
+                tar.closeArchiveEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun packed(archive: ByteArray, wanted: String = "top/w.onnx"): CatalogModel {
+        server.files["/a.tar.bz2"] = archive
+        return model(
+            RemoteFile("${server.url}/a.tar.bz2", archive.size.toLong(), sha(archive), mapOf(wanted to weights.size.toLong())),
+        )
+    }
+
+    @Test
+    fun `끊기면 받은 곳부터 잇는다`() = runBlocking {
+        server.files["/m.bin"] = content
+        server.cutAfter = 1_000_000
+        val store = store(model(plain()))
+        assertEquals(ModelState.Ready, store.install("m"))
+        assertArrayEquals(content, installed("m.bin").readBytes())
+        assertEquals(listOf(null, "bytes=1000000-", "bytes=2000000-"), server.ranges.toList())
+        assertTrue(leftovers().isEmpty())
+    }
+
+    @Test
+    fun `범위를 모르는 서버면 처음부터 받는다`() = runBlocking {
+        server.files["/m.bin"] = content
+        server.ignoreRange = true
+        root.resolve(".tmp/m").mkdirs()
+        root.resolve(".tmp/m/0.part").writeBytes(ByteArray(500))
+        assertEquals(ModelState.Ready, store(model(plain())).install("m"))
+        assertArrayEquals(content, installed("m.bin").readBytes())
+    }
+
+    @Test
+    fun `엉뚱한 답이 받아 둔 것을 덮지 않는다`() = runBlocking {
+        server.files["/m.bin"] = "<html>로그인</html>".toByteArray()
+        server.ignoreRange = true
+        root.resolve(".tmp/m").mkdirs()
+        val part = root.resolve(".tmp/m/0.part").apply { writeBytes(content.copyOf(1_000)) }
+        assertEquals(ModelState.Failed(ModelFailure.NETWORK), store(model(plain())).install("m"))
+        assertEquals(1_000, part.length())
+    }
+
+    @Test
+    fun `해시가 다르면 설치하지 않고 받은 것을 버린다`() = runBlocking {
+        server.files["/m.bin"] = content
+        val store = store(model(plain(sha256 = sha(weights))))
+        assertEquals(ModelState.Failed(ModelFailure.CORRUPT), store.install("m"))
+        assertFalse(root.resolve("m").exists())
+        assertTrue(leftovers().isEmpty())
+    }
+
+    @Test
+    fun `자리가 모자라면 요청하지 않는다`() = runBlocking {
+        server.files["/m.bin"] = content
+        free = 1_000_000_000 + content.size - 1L
+        val store = store(model(plain()))
+        assertEquals(ModelState.Failed(ModelFailure.NO_SPACE), store.install("m"))
+        assertTrue(server.ranges.isEmpty())
+        // 이미 받은 만큼은 더 필요하지 않다.
+        root.resolve(".tmp/m/0.part").writeBytes(content.copyOf(10))
+        assertEquals(ModelState.Ready, store.install("m"))
+    }
+
+    @Test
+    fun `없는 파일은 다시 시도하지 않는다`() = runBlocking {
+        assertEquals(ModelState.Failed(ModelFailure.NETWORK), store(model(plain())).install("m"))
+        assertEquals(1, server.ranges.size)
+    }
+
+    @Test
+    fun `멈춘 서버에서도 취소되고 다음에 잇는다`() = runBlocking {
+        server.files["/m.bin"] = content
+        server.stallAfter = 2_000_000
+        val store = store(model(plain()))
+        val job = launch(Dispatchers.Default) { store.install("m") }
+        withTimeout(5_000) { while (root.resolve(".tmp/m/0.part").length() < 2_000_000) delay(5) }
+        assertTrue((store.state("m") as ModelState.Downloading).received >= 1_000_000)
+        withTimeout(2_000) { job.cancelAndJoin() }
+
+        // 새 프로세스가 이어받는다.
+        server.stallAfter = null
+        val next = store(model(plain()))
+        assertEquals(ModelState.Missing, next.state("m"))
+        next.restore(setOf("m"))
+        assertEquals(ModelState.Downloading(2_000_000, content.size.toLong()), next.state("m"))
+        assertEquals(ModelState.Ready, next.install("m"))
+        assertEquals("bytes=2000000-", server.ranges.last())
+    }
+
+    @Test
+    fun `버리면 받던 것을 지우고 설치된 모델은 남긴다`() = runBlocking {
+        server.files["/m.bin"] = content
+        val store = store(model(plain()))
+        root.resolve(".tmp/m").mkdirs()
+        root.resolve(".tmp/m/0.part").writeBytes(ByteArray(10))
+        store.discard("m")
+        assertTrue(leftovers().isEmpty())
+        assertEquals(ModelState.Missing, store.state("m"))
+
+        store.install("m")
+        store.discard("m")
+        assertEquals(ModelState.Ready, store.state("m"))
+        assertEquals(ModelState.Ready, store(model(plain())).state("m"))
+        store.delete("m")
+        assertEquals(ModelState.Missing, store.state("m"))
+        assertFalse(root.resolve("m").exists())
+    }
+
+    @Test
+    fun `설치하다 꺼지면 받은 것으로 마저 설치한다`() = runBlocking {
+        val model = packed(archive("top/w.onnx" to weights))
+        root.resolve(".tmp/m/out").mkdirs()
+        root.resolve(".tmp/m/0.part").writeBytes(server.files.getValue("/a.tar.bz2"))
+        root.resolve(".tmp/m/out/w.onnx").writeBytes(ByteArray(7))
+        val store = store(model)
+        assertEquals(ModelState.Missing, store.state("m"))
+        assertEquals(ModelState.Ready, store.install("m"))
+        assertArrayEquals(weights, installed("w.onnx").readBytes())
+        assertTrue(server.ranges.isEmpty())
+    }
+
+    @Test
+    fun `오래 버려진 내려받기는 지우고 새것은 둔다`() = runBlocking {
+        val temp = root.resolve(".tmp/m").apply { mkdirs() }
+        val part = temp.resolve("0.part").apply { writeBytes(ByteArray(10)) }
+        val store = store(model(plain()))
+        store.restore(emptySet())
+        assertTrue(part.exists())
+        temp.walkBottomUp().forEach { it.setLastModified(1_000) }
+        store.restore(emptySet())
+        assertFalse(temp.exists())
+    }
+
+    @Test
+    fun `목록에서 빠진 모델의 폴더를 찾아 지운다`() = runBlocking {
+        for (path in listOf("old/a.bin", "old/cache/b.bin", "m/m.bin", ".tmp/old/0.part", ".tmp/m/0.part")) {
+            root.resolve(path).apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(10))
+        }
+        val store = store(model(plain()))
+        store.restore(emptySet())
+        assertEquals(mapOf("old" to 20L), store.orphans.value)
+        assertFalse(root.resolve(".tmp/old").exists())
+        assertTrue(root.resolve(".tmp/m/0.part").exists())
+        store.delete("old")
+        assertTrue(store.orphans.value.isEmpty())
+        assertFalse(root.resolve("old").exists())
+        assertTrue(root.resolve("m/m.bin").exists())
+    }
+
+    @Test
+    fun `아무것도 받은 적 없는 앱도 켜진다`() = runBlocking {
+        val store = store(model(plain()))
+        store.restore(emptySet())
+        assertEquals(ModelState.Missing, store.state("m"))
+    }
+
+    @Test
+    fun `필요한 항목만 꺼낸다`() = runBlocking {
+        val model = packed(archive("top/README.md" to ByteArray(9), "top/w.onnx" to weights, "top/x.wav" to ByteArray(9)))
+        assertEquals(ModelState.Ready, store(model).install("m"))
+        assertEquals(listOf("w.onnx"), root.resolve("m").list()!!.toList())
+    }
+
+    @Test
+    fun `폴더를 벗어나거나 링크인 항목이 있으면 거부한다`() = runBlocking {
+        val cases = listOf(
+            archive("../../evil" to weights, "top/w.onnx" to weights),
+            archive("/evil" to weights, "top/w.onnx" to weights),
+            archive("top/w.onnx" to null),
+            archive("top/w.onnx" to weights.copyOf(5)),
+            archive("other/w.onnx" to weights),
+            content,
+        )
+        for ((i, bytes) in cases.withIndex()) {
+            assertEquals("$i", ModelState.Failed(ModelFailure.CORRUPT), store(packed(bytes)).install("m"))
+            assertFalse(root.resolve("m").exists())
+        }
+        // 목록이 잘못 적혀도 압축 파일 밖에 쓰지 않는다.
+        val listed = packed(archive("../w.onnx" to weights), wanted = "../w.onnx")
+        assertEquals(ModelState.Failed(ModelFailure.CORRUPT), store(listed).install("m"))
+        assertEquals(listOf("models"), base.list()!!.toList())
+    }
+
+    /** 응답을 끊거나 멈출 수 있는 작은 HTTP 서버. */
+    private class Server : AutoCloseable {
+        private val socket = ServerSocket(0)
+        private val open = CopyOnWriteArrayList<Socket>()
+        val url = "http://127.0.0.1:${socket.localPort}"
+        val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        val ranges = CopyOnWriteArrayList<String?>()
+
+        /** 응답마다 이만큼만 보내고 끊는다. */
+        @Volatile var cutAfter: Int? = null
+
+        /** 이만큼 보낸 뒤 연결을 둔 채 멈춘다. */
+        @Volatile var stallAfter: Int? = null
+        @Volatile var ignoreRange = false
+
+        init {
+            thread(isDaemon = true) {
+                while (!socket.isClosed) {
+                    val client = try { socket.accept() } catch (_: java.io.IOException) { break }
+                    open += client
+                    thread(isDaemon = true) { try { serve(client) } catch (_: java.io.IOException) {} }
+                }
+            }
+        }
+
+        private fun serve(client: Socket) {
+            val lines = generateSequence(client.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
+            val range = lines.find { it.startsWith("Range:", ignoreCase = true) }?.substringAfter(':')?.trim()
+            ranges += range
+            val out = client.getOutputStream()
+            val body = files[lines.first().split(' ')[1]]
+            if (body == null) {
+                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                return client.close()
+            }
+            val from = range?.takeUnless { ignoreRange }?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+            val head = if (from > 0) {
+                "206 Partial Content\r\nContent-Range: bytes $from-${body.size - 1}/${body.size}"
+            } else {
+                "200 OK"
+            }
+            out.write("HTTP/1.1 $head\r\nContent-Length: ${body.size - from}\r\nConnection: close\r\n\r\n".toByteArray())
+            val stall = stallAfter
+            out.write(body, from, minOf(body.size - from, cutAfter ?: stall ?: Int.MAX_VALUE))
+            out.flush()
+            if (stall == null) client.close()
+        }
+
+        override fun close() {
+            socket.close()
+            open.forEach { it.close() }
+        }
+    }
+}

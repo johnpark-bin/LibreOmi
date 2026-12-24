@@ -1,0 +1,65 @@
+package org.libreomi.app.debug
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import kotlinx.coroutines.launch
+import org.libreomi.app.App
+import org.libreomi.app.platform.AndroidLog
+import org.libreomi.app.platform.isBatteryUnrestricted
+import uniffi.libreomi.Backend
+import uniffi.libreomi.SecretKey
+import uniffi.libreomi.Source
+
+/**
+ * 화면 없이 플랫폼 계층을 움직인다. 쓰는 법은 docs/09-device-verification.md §11에 있다.
+ * `adb shell am broadcast -n org.libreomi.app.next/org.libreomi.app.debug.DebugReceiver --es do <이름> --ei n <수>`
+ */
+class DebugReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val graph = (context.applicationContext as App).graph
+        val number = intent.getIntExtra("n", 0)
+        val pending = goAsync()
+        graph.scope.launch {
+            try {
+                when (intent.getStringExtra("do")) {
+                    // 닿지 않는 서버를 고르면 모델과 키 없이도 녹음이 이어지고 오디오가 파일로 쌓인다.
+                    "offline" -> {
+                        graph.data.io { setSecret(SecretKey.SERVER_TOKEN, "debug") }
+                        graph.data.updateSettings { copy(stt = Backend.SERVER, serverUrl = "http://127.0.0.1:9") }
+                    }
+                    "mic" -> graph.session.start(Source.PHONE_MIC)
+                    "omi" -> graph.session.start(Source.OMI)
+                    "stop" -> graph.session.stop()
+                    "test" -> Log.i(TAG, "test bytes=${graph.session.recordTest(Source.PHONE_MIC, number)?.size}")
+                    "exact" -> graph.data.updateSettings { copy(exactTaskReminders = true) }
+                    "task" -> graph.data.io {
+                        saveTask(null, "debug $number", null, System.currentTimeMillis() + number * 1_000L)
+                    }
+                    "state" -> Log.i(
+                        TAG,
+                        "session=${graph.session.snapshot.value?.state} problem=${graph.session.problem.value} " +
+                            "device=${graph.device.state.value.copy(id = "")} sd=${graph.device.sd.value} " +
+                            "found=${graph.device.scan.value.found.map { it.name }} scan=${graph.device.scan.value.error} " +
+                            "battery_unrestricted=${isBatteryUnrestricted(context)}",
+                    )
+                    "scan" -> graph.device.startScan()
+                    "connect" -> graph.device.scan.value.found.firstOrNull()?.let { graph.device.connect(it.id, it.name) }
+                    "disconnect" -> graph.device.disconnect()
+                    "forget" -> graph.device.forget()
+                    "gain" -> Log.i(TAG, "gain ok=${graph.device.setMicGain(number)}")
+                    "led" -> Log.i(TAG, "led ok=${graph.device.setLedBrightness(number)}")
+                    "sd" -> graph.device.startSd()
+                    "sd-cancel" -> graph.device.cancelSd()
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "${AndroidLog.TAG}Debug"
+    }
+}

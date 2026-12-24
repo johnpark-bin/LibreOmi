@@ -1,0 +1,487 @@
+//! 경계를 넘는 값. 코어의 타입은 `remote`로 그대로 내보인다.
+
+use std::collections::HashMap;
+
+use libreomi_core::{
+    backend::BackendError,
+    backup::BackupError,
+    engine::EngineError,
+    platform::PlatformError,
+    protocol::Codec,
+    sdcard::{Pending, SdError},
+    store::{Recording, StoreError},
+};
+pub use libreomi_core::{
+    backend::server::{ModelStatus, ServerInfo},
+    backup::{BackupCounts, ImportMode, ImportReport},
+    engine::{Snapshot as SessionSnapshot, Topic},
+    model::{
+        Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
+    },
+    session::{Haptic, Link, Notice, State},
+    settings::{CloudLlm, CloudStt, LlmPrice, SecretKey, Settings},
+    store::Job,
+};
+
+#[uniffi::remote(Enum)]
+pub enum Source {
+    Omi,
+    PhoneMic,
+    Sdcard,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Backend {
+    OnDevice,
+    Cloud,
+    Server,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CloudStt {
+    Gemini,
+    Deepgram,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CloudLlm {
+    Gemini,
+    Anthropic,
+    Custom,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SecretKey {
+    Gemini,
+    Deepgram,
+    Anthropic,
+    CustomLlm,
+    ServerToken,
+}
+
+#[uniffi::remote(Enum)]
+pub enum State {
+    Idle,
+    Starting,
+    Listening,
+    Asking,
+    Answering,
+    Stopping,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Link {
+    Connecting,
+    Ready,
+    Down,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Haptic {
+    Short,
+    Medium,
+    Long,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Notice {
+    Saving,
+    NothingToSave,
+    QuestionUnheard,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Topic {
+    Session,
+    Conversations,
+    Memories,
+    Tasks,
+    Chat,
+    Jobs,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ImportMode {
+    Merge,
+    Replace,
+}
+
+#[uniffi::remote(Record)]
+pub struct ImportReport {
+    pub inserted: u32,
+    pub updated: u32,
+    pub skipped: u32,
+    pub errors: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct BackupCounts {
+    pub conversations: u32,
+    pub memories: u32,
+    pub tasks: u32,
+    pub chat_messages: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct Segment {
+    pub text: String,
+    pub speaker_id: i64,
+    pub start: f64,
+    pub end: f64,
+    pub is_user: bool,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Conversation {
+    pub id: String,
+    pub created_at: i64,
+    pub title: String,
+    pub summary: String,
+    pub segments: Vec<Segment>,
+    pub source: Option<Source>,
+    pub stt_backend: Option<Backend>,
+    pub llm_backend: Option<Backend>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ConversationSummary {
+    pub id: String,
+    pub created_at: i64,
+    pub title: String,
+    pub summary: String,
+    pub duration_ms: i64,
+    pub source: Option<Source>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Memory {
+    pub id: String,
+    pub content: String,
+    pub category: String,
+    pub created_at: i64,
+    pub source_conversation_id: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub due_date: Option<i64>,
+    pub created_at: i64,
+    pub source_conversation_id: Option<String>,
+    pub is_completed: bool,
+    pub notification_id: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct ChatMessage {
+    pub id: String,
+    pub conversation_id: Option<String>,
+    pub text: String,
+    pub is_user: bool,
+    pub created_at: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct Job {
+    pub id: String,
+    pub kind: String,
+    pub target: String,
+    pub payload: String,
+    pub attempts: u32,
+    pub next_attempt_at: i64,
+    pub held: bool,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct SessionSnapshot {
+    pub state: State,
+    pub link: Link,
+    pub source: Source,
+    pub conversation_id: String,
+    pub segments: Vec<Segment>,
+    pub partial: String,
+    pub packet_gaps: u64,
+}
+
+#[uniffi::remote(Record)]
+pub struct LlmPrice {
+    pub input: f64,
+    pub output: f64,
+}
+
+#[uniffi::remote(Record)]
+pub struct Settings {
+    pub stt: Backend,
+    pub llm: Backend,
+    pub speech_language: String,
+    pub cloud_stt: CloudStt,
+    pub cloud_llm: CloudLlm,
+    pub cloud_stt_model: String,
+    pub cloud_llm_model: String,
+    pub custom_llm_url: String,
+    pub custom_llm_model: String,
+    pub server_url: String,
+    pub on_device_stt_model: String,
+    pub on_device_llm_model: String,
+    pub vault_folder: String,
+    pub saved_device_id: String,
+    pub saved_device_name: String,
+    pub app_language: String,
+    pub notify_battery: bool,
+    pub notify_task_reminders: bool,
+    pub notify_processing: bool,
+    pub exact_task_reminders: bool,
+    pub capture_ble_session: bool,
+    pub rationale_shown: bool,
+    pub battery_prompt_shown: bool,
+    pub llm_prices: HashMap<String, LlmPrice>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ModelStatus {
+    pub model: String,
+    pub ready: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub stt: ModelStatus,
+    pub llm: ModelStatus,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Gatt {
+    pub omi_service: String,
+    pub audio_data: String,
+    pub audio_codec: String,
+    pub settings_service: String,
+    pub led_dim: String,
+    pub mic_gain: String,
+    pub speaker_service: String,
+    pub speaker_data: String,
+    pub button_service: String,
+    pub button_trigger: String,
+    pub storage_service: String,
+    pub storage_data: String,
+    pub storage_control: String,
+    pub battery_service: String,
+    pub battery_level: String,
+    pub device_info_service: String,
+    pub model_number: String,
+    pub firmware_revision: String,
+    pub hardware_revision: String,
+    pub manufacturer_name: String,
+    /// 이보다 작으면 오디오 패킷이 잘린다. 연결을 거부한다.
+    pub minimum_mtu: u32,
+}
+
+/// 기기에 남은 녹음. `sd_start`에 그대로 넘긴다.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SdPending {
+    pub codec: u8,
+    pub offset: u32,
+    pub total: u32,
+    pub seconds: u32,
+}
+
+impl From<Pending> for SdPending {
+    fn from(p: Pending) -> Self {
+        Self {
+            codec: p.codec.id(),
+            offset: p.offset,
+            total: p.total,
+            seconds: p.seconds,
+        }
+    }
+}
+
+impl TryFrom<SdPending> for Pending {
+    type Error = CoreError;
+
+    fn try_from(p: SdPending) -> Result<Self, CoreError> {
+        Ok(Self {
+            codec: Codec::from_id(p.codec).ok_or(CoreError::UnsupportedCodec)?,
+            offset: p.offset,
+            total: p.total,
+            seconds: p.seconds,
+        })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WaitingRecording {
+    pub id: String,
+    pub source: Source,
+    /// SD 카드면 추정한 값이다.
+    pub started_at: i64,
+}
+
+impl From<Recording> for WaitingRecording {
+    fn from(r: Recording) -> Self {
+        Self {
+            id: r.id,
+            source: r.source,
+            started_at: r.started_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SttUsage {
+    pub model: String,
+    pub seconds: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LlmUsage {
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct UsageReport {
+    /// 달러. 단가를 모르는 모델이 있으면 `None`이다.
+    pub cost: Option<f64>,
+    pub stt: Vec<SttUsage>,
+    pub llm: Vec<LlmUsage>,
+}
+
+/// 백엔드 실패의 종류. 화면이 문구를 고르는 기준이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FailureKind {
+    /// 네트워크나 업체 쪽 문제. 자동으로 다시 한다.
+    Retryable,
+    /// 키나 설정을 고쳐야 한다.
+    Permanent,
+    /// 키, 주소, 모델이 없다. `message`가 무엇이 없는지 말한다.
+    NotConfigured,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub message: String,
+}
+
+impl From<BackendError> for Failure {
+    fn from(e: BackendError) -> Self {
+        let (kind, message) = match e {
+            BackendError::Retryable(m) => (FailureKind::Retryable, m),
+            BackendError::Permanent(m) => (FailureKind::Permanent, m),
+            BackendError::NotConfigured(what) => (FailureKind::NotConfigured, what.to_owned()),
+            BackendError::Cancelled => (FailureKind::Cancelled, String::new()),
+        };
+        Self { kind, message }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SdFailure {
+    Stalled,
+    /// 다 받지 못했다. 기기의 녹음은 그대로 있다.
+    Incomplete {
+        received: u32,
+        expected: u32,
+    },
+    Empty,
+    Device {
+        code: u8,
+    },
+    Disk,
+}
+
+impl From<SdError> for SdFailure {
+    fn from(e: SdError) -> Self {
+        match e {
+            SdError::Stalled => Self::Stalled,
+            SdError::Incomplete { received, expected } => Self::Incomplete { received, expected },
+            SdError::Empty => Self::Empty,
+            SdError::Device(code) => Self::Device { code },
+            SdError::Disk => Self::Disk,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum CoreError {
+    #[error("storage: {reason}")]
+    Storage { reason: String },
+    /// 이미 녹음 중이다.
+    #[error("a session is already running")]
+    Busy,
+    #[error("unsupported codec")]
+    UnsupportedCodec,
+    #[error("nothing to transfer")]
+    NothingPending,
+    /// LibreOmi 내보내기 파일이 아니다.
+    #[error("not a LibreOmi export: {reason}")]
+    BadBackup { reason: String },
+    /// 비밀 저장소가 실패했다.
+    #[error("secret store: {reason}")]
+    Secret { reason: String },
+    #[error("backend: {reason}")]
+    Backend { kind: FailureKind, reason: String },
+    #[error("the core has stopped")]
+    Stopped,
+}
+
+impl From<StoreError> for CoreError {
+    fn from(e: StoreError) -> Self {
+        Self::Storage {
+            reason: e.to_string(),
+        }
+    }
+}
+
+impl From<PlatformError> for CoreError {
+    fn from(e: PlatformError) -> Self {
+        Self::Secret {
+            reason: e.to_string(),
+        }
+    }
+}
+
+impl From<BackupError> for CoreError {
+    fn from(e: BackupError) -> Self {
+        match e {
+            BackupError::Format(reason) => Self::BadBackup { reason },
+            BackupError::Store(e) => e.into(),
+        }
+    }
+}
+
+impl From<BackendError> for CoreError {
+    fn from(e: BackendError) -> Self {
+        let Failure { kind, message } = e.into();
+        Self::Backend {
+            kind,
+            reason: message,
+        }
+    }
+}
+
+impl From<EngineError> for CoreError {
+    fn from(e: EngineError) -> Self {
+        match e {
+            EngineError::Store(e) => e.into(),
+            EngineError::Io(e) => Self::Storage {
+                reason: e.to_string(),
+            },
+            EngineError::Backend(e) => e.into(),
+            EngineError::Busy => Self::Busy,
+            EngineError::UnsupportedCodec => Self::UnsupportedCodec,
+            EngineError::NothingPending => Self::NothingPending,
+            EngineError::Stopped => Self::Stopped,
+        }
+    }
+}

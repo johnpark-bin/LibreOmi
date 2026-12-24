@@ -1,0 +1,406 @@
+//! 전사, 요약, 노트 작업. 종류마다 스레드 하나가 대기열에서 꺼내 한다.
+
+use std::{
+    sync::{
+        PoisonError,
+        mpsc::{self, Sender},
+    },
+    time::Duration,
+};
+
+use jiff::tz::TimeZone;
+
+use super::{
+    Event, Msg, NOTE, SUMMARIZE, Shared, TRANSCRIBE, Topic, lock, now_ms, providers, save_chat,
+};
+use crate::{
+    backend::{AudioFormat, BackendError, BackendResult, LlmMessage, LlmRequest, SttOptions},
+    insights::{self, Insights, TokenUsage},
+    model::{Backend, Memory, Source, Task, new_id},
+    platform::PlatformError,
+    recording::RecordingFile,
+    settings::{Settings, Usage},
+    store::{self, Job, Store, StoreError},
+    vault::{self, NoteLanguage, NoteOutcome, VaultError},
+};
+
+const FIRST_RETRY_MS: i64 = 60_000;
+const MAX_RETRY_MS: i64 = 30 * 60_000;
+const MAX_ATTEMPTS: u32 = 10;
+/// 앱이 이 문장을 보고 안내를 고른다.
+const NO_SPEECH: &str = "no speech was recognized";
+/// 기다릴 작업이 없을 때도 이만큼마다 다시 본다. 폰이 잠들면 타이머가 늦을 수 있다.
+const IDLE: Duration = Duration::from_secs(3_600);
+
+/// 작업이 끝난 뒤 대기열에서 지우는 일까지 했는지.
+enum Outcome {
+    Finish,
+    /// 결과를 반영하면서 이미 지웠다.
+    Settled,
+}
+
+pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
+    while !shared.shutdown.is_cancelled() {
+        let seen = *lock(&shared.wake.0);
+        let now = now_ms();
+        let (job, next) = {
+            let store = shared.store();
+            (store.next_due_job(kind, now), store.next_job_at(kind))
+        };
+        match job {
+            Ok(Some(job)) => {
+                if let Err(e) = begin(shared, &job) {
+                    log::error!("task={kind}.queue result=failed error={e}");
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                let started = now_ms();
+                let result = match kind {
+                    TRANSCRIBE => transcribe(shared, tx, &job),
+                    SUMMARIZE => summarize(shared, &job),
+                    _ => note(shared, &job),
+                };
+                log::info!(
+                    "task={kind} attempt={} took_ms={} result={}",
+                    job.attempts + 1,
+                    now_ms() - started,
+                    match &result {
+                        Ok(_) => "ok".to_owned(),
+                        Err(e) => format!("failed error={e}"),
+                    }
+                );
+                settle(shared, &job, result);
+            }
+            job => {
+                if let Err(e) = job {
+                    log::error!("task={kind}.queue result=failed error={e}");
+                }
+                let wait = match next {
+                    Ok(Some(at)) => Duration::from_millis(u64::try_from(at - now).unwrap_or(0)),
+                    _ => IDLE,
+                };
+                let guard = lock(&shared.wake.0);
+                drop(
+                    shared
+                        .wake
+                        .1
+                        .wait_timeout_while(guard, wait.min(IDLE), |n| *n == seen)
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
+        }
+    }
+}
+
+/// 돌리는 동안 앱이 죽으면 이 값이 남는다.
+fn begin(shared: &Shared, job: &Job) -> store::Result<()> {
+    let attempts = job.attempts + 1;
+    let at = now_ms() + retry_delay(attempts);
+    shared
+        .store()
+        .start_job(&job.id, attempts, at, attempts >= MAX_ATTEMPTS)
+}
+
+fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
+    let result = match result {
+        Ok(Outcome::Settled) => return,
+        Ok(Outcome::Finish) => shared.store().finish_job(&job.id),
+        // 앱이 끝나는 중이다. 다음 실행이 다시 한다.
+        Err(BackendError::Cancelled) => {
+            shared
+                .store()
+                .start_job(&job.id, job.attempts, job.next_attempt_at, false)
+        }
+        Err(e) => {
+            let attempts = job.attempts + 1;
+            let held = !matches!(e, BackendError::Retryable(_)) || attempts >= MAX_ATTEMPTS;
+            let at = now_ms() + retry_delay(attempts);
+            shared
+                .store()
+                .retry_job(&job.id, attempts, at, held, &e.to_string())
+        }
+    };
+    if let Err(e) = result {
+        // 기록하지 못했으면 같은 작업이 곧바로 다시 나온다. 쉬지 않고 돌지 않게 한다.
+        log::error!("task=queue result=failed error={e}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    shared.changed(&[Topic::Jobs]);
+}
+
+fn retry_delay(attempts: u32) -> i64 {
+    FIRST_RETRY_MS
+        .saturating_mul(1 << attempts.saturating_sub(1).min(20))
+        .min(MAX_RETRY_MS)
+}
+
+fn storage(e: &StoreError) -> BackendError {
+    BackendError::Retryable(format!("storage: {e}"))
+}
+
+fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Outcome> {
+    let (recording, settings) = {
+        let store = shared.store();
+        let recordings = store.recordings().map_err(|e| storage(&e))?;
+        (
+            recordings.into_iter().find(|r| r.id == job.target),
+            Settings::load(&store).map_err(|e| storage(&e))?,
+        )
+    };
+    let Some(recording) = recording else {
+        return Ok(Outcome::Finish);
+    };
+    let path = shared.recordings.join(&recording.path);
+    let (segments, file) = if path.exists() {
+        let format = AudioFormat::parse(&recording.codec)
+            .ok_or_else(|| BackendError::Permanent("unknown codec".into()))?;
+        let file = RecordingFile {
+            path,
+            format,
+            started_at: recording.started_at,
+        };
+        let options = SttOptions {
+            input: format,
+            language: settings.speech_language.clone(),
+        };
+        let stt = providers::stt(shared, &settings)?;
+        let segments = stt.transcribe(&file, &options, &shared.shutdown)?;
+        if settings.stt == Backend::Cloud {
+            let seconds = file.duration_ms().unwrap_or(0) as f64 / 1_000.0;
+            let result =
+                Usage::add_stt(&shared.store(), &providers::file_model(&settings), seconds);
+            if let Err(e) = result {
+                log::warn!("task=usage result=failed error={e}");
+            }
+        }
+        // 기기의 원본은 이미 지웠다. 비었다고 버리면 유일한 사본이 사라진다.
+        let heard = segments.iter().any(|s| !s.text.trim().is_empty());
+        if recording.source == Source::Sdcard && !heard {
+            return Err(BackendError::Permanent(NO_SPEECH.into()));
+        }
+        (segments, Some(file))
+    } else {
+        log::warn!("task=transcribe result=missing_file");
+        (Vec::new(), None)
+    };
+    let (reply, done) = mpsc::channel();
+    let msg = Msg::Transcribed(recording, segments, settings.stt, reply);
+    tx.send(msg).map_err(|_| BackendError::Cancelled)?;
+    done.recv()
+        .map_err(|_| BackendError::Cancelled)?
+        .map_err(|e| storage(&e))?;
+    // 저장한 뒤에 서버의 사본을 지운다. 못 지워도 서버가 7일 뒤에 지운다.
+    if settings.stt == Backend::Server
+        && let Some(file) = file
+        && let Err(e) = providers::server(shared, &settings)
+            .and_then(|server| server.forget(&file, &shared.shutdown))
+    {
+        log::warn!("task=transcribe.forget result=failed error={e}");
+    }
+    Ok(Outcome::Settled)
+}
+
+fn add_tokens(shared: &Shared, settings: &Settings, usage: TokenUsage) {
+    if settings.llm != Backend::Cloud || usage == TokenUsage::default() {
+        return;
+    }
+    let model = providers::llm_model(settings);
+    if let Err(e) = Usage::add_llm(&shared.store(), &model, usage.input, usage.output) {
+        log::warn!("task=usage result=failed error={e}");
+    }
+}
+
+/// 짧은 질문 하나로 키, 주소, 모델을 한꺼번에 확인한다. 모델 목록은 키 없이도 주는 업체가 있다.
+pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()> {
+    let request = LlmRequest {
+        system: String::new(),
+        messages: vec![LlmMessage {
+            from_user: true,
+            text: "Reply with OK.".into(),
+        }],
+        // 추론 모델이 생각하다 답을 내지 못하지 않을 만큼.
+        max_tokens: 1_024,
+        json_schema: None,
+    };
+    let reply = providers::llm(shared, settings)?.complete(&request, &shared.shutdown)?;
+    let usage = TokenUsage {
+        input: reply.input_tokens,
+        output: reply.output_tokens,
+    };
+    add_tokens(shared, settings, usage);
+    Ok(())
+}
+
+fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
+    let (conversation, settings) = {
+        let store = shared.store();
+        (
+            store.conversation(&job.target).map_err(|e| storage(&e))?,
+            Settings::load(&store).map_err(|e| storage(&e))?,
+        )
+    };
+    let Some(conversation) = conversation else {
+        return Ok(Outcome::Finish);
+    };
+    let llm = providers::llm(shared, &settings)?;
+    let (usage, result) = insights::summarize(
+        llm.as_ref(),
+        &conversation.segments,
+        conversation.created_at,
+        &TimeZone::system(),
+        &shared.shutdown,
+    );
+    add_tokens(shared, &settings, usage);
+    let insights = result?;
+    let mut store = shared.store();
+    store
+        .transaction(|s| {
+            // 요약하는 동안 사용자가 고치거나 다시 요약하라고 했으면 이 결과는 낡았다.
+            if !s.has_job(&job.id)? {
+                return Ok(());
+            }
+            apply(s, &job.target, &insights, settings.llm, &settings)
+        })
+        .map_err(|e| storage(&e))?;
+    drop(store);
+    shared.changed(&[Topic::Conversations, Topic::Memories, Topic::Tasks]);
+    shared.wake();
+    Ok(Outcome::Finish)
+}
+
+/// 결과를 한 번에 반영한다. 그사이 지워진 대화면 아무것도 만들지 않는다.
+fn apply(
+    store: &Store,
+    id: &str,
+    insights: &Insights,
+    llm: Backend,
+    settings: &Settings,
+) -> store::Result<()> {
+    if store.conversation(id)?.is_none() {
+        return Ok(());
+    }
+    store.update_insights(id, &insights.title, &insights.summary, llm)?;
+    let now = now_ms();
+    for content in &insights.memories {
+        if !store.has_similar_memory(content)? {
+            store.save_memory(&Memory {
+                id: new_id(),
+                content: content.clone(),
+                category: "fact".into(),
+                created_at: now,
+                source_conversation_id: Some(id.into()),
+            })?;
+        }
+    }
+    for task in &insights.tasks {
+        if !store.has_similar_open_task(&task.title)? {
+            store.save_task(&Task {
+                id: new_id(),
+                title: task.title.clone(),
+                description: None,
+                due_date: task.due_date,
+                created_at: now,
+                source_conversation_id: Some(id.into()),
+                is_completed: false,
+                notification_id: store.next_notification_id()?,
+            })?;
+        }
+    }
+    if !settings.vault_folder.is_empty() {
+        store.put_job(NOTE, id, "", now)?;
+    }
+    Ok(())
+}
+
+fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
+    let (folder, korean) = {
+        let store = shared.store();
+        let conversation = store.conversation(&job.target).map_err(|e| storage(&e))?;
+        (
+            Settings::load(&store)
+                .map_err(|e| storage(&e))?
+                .vault_folder,
+            conversation.is_some_and(|c| c.segments.iter().any(|s| has_hangul(&s.text))),
+        )
+    };
+    if folder.is_empty() {
+        return Ok(Outcome::Finish);
+    }
+    // 앱 언어가 아니라 대화의 언어를 따른다. 언어 설정을 바꿔도 노트가 모두 바뀌지 않는다.
+    let language = if korean {
+        NoteLanguage::Korean
+    } else {
+        NoteLanguage::English
+    };
+    let outcome = vault::write_note(
+        &shared.store,
+        shared.platform.vault.as_ref(),
+        &job.target,
+        &TimeZone::system(),
+        language,
+    );
+    match outcome {
+        Ok(NoteOutcome::ExternallyModified) => Err(BackendError::Permanent(
+            "note was edited outside the app".into(),
+        )),
+        Ok(_) => Ok(Outcome::Finish),
+        Err(VaultError::Platform(PlatformError::AccessLost(_))) => {
+            Err(BackendError::NotConfigured("vault folder"))
+        }
+        Err(VaultError::Platform(PlatformError::Failed(e))) => Err(BackendError::Retryable(e)),
+        Err(VaultError::Store(e)) => Err(storage(&e)),
+    }
+}
+
+fn has_hangul(text: &str) -> bool {
+    text.chars().any(|c| ('가'..='힣').contains(&c))
+}
+
+/// 질문에 답하고 채팅에 남긴다. 질문은 부르기 전에 저장돼 있다.
+pub(super) fn answer(shared: &Shared, question: &str) {
+    let result = (|| {
+        let (settings, memories, recent) = {
+            let store = shared.store();
+            (
+                Settings::load(&store).map_err(|e| storage(&e))?,
+                store.memories().map_err(|e| storage(&e))?,
+                store.conversations("", 5, 0).map_err(|e| storage(&e))?,
+            )
+        };
+        let llm = providers::llm(shared, &settings)?;
+        let (usage, answer) = insights::answer(
+            llm.as_ref(),
+            question,
+            &memories,
+            &recent,
+            now_ms(),
+            &TimeZone::system(),
+            &shared.shutdown,
+        );
+        add_tokens(shared, &settings, usage);
+        let answer = answer?;
+        save_chat(shared, &answer, false).map_err(|e| storage(&e))?;
+        Ok(answer)
+    })();
+    match result {
+        Ok(answer) => shared.emit(Event::Answer {
+            question: question.into(),
+            answer,
+        }),
+        Err(e) => {
+            log::warn!("task=answer result=failed error={e}");
+            shared.emit(Event::AnswerFailed(e));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_back_off_to_a_ceiling() {
+        let minutes: Vec<_> = (1..=10).map(|n| retry_delay(n) / 60_000).collect();
+        assert_eq!(minutes, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]);
+    }
+}

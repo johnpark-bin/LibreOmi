@@ -1,0 +1,304 @@
+package org.libreomi.app.session
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.libreomi.app.AppData
+import org.libreomi.app.device.BleController
+import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.platform.AndroidLog
+import org.libreomi.app.platform.Notifications
+import uniffi.libreomi.Core
+import uniffi.libreomi.CoreException
+import uniffi.libreomi.Event
+import uniffi.libreomi.Failure
+import uniffi.libreomi.FailureKind
+import uniffi.libreomi.Haptic
+import uniffi.libreomi.SessionSnapshot
+import uniffi.libreomi.Source
+import uniffi.libreomi.State
+import uniffi.libreomi.Topic
+
+/**
+ * 서비스, 입력, 코어의 세션을 함께 켜고 끈다. 사용자 조작, 연결 변화, 코어의 사건을 한 줄로 세워 차례로
+ * 처리하므로 시작하는 중에 끊기거나 멈추는 중에 다시 붙어도 순서가 섞이지 않는다.
+ */
+class Recorder(
+    private val context: Context,
+    private val core: Core,
+    private val data: AppData,
+    private val device: BleController,
+    private val notifications: Notifications,
+    private val foreground: StateFlow<Boolean>,
+    private val scope: CoroutineScope,
+) : SessionController {
+    // ponytail: 바뀔 때마다 진행 중인 대화 전체를 읽는다. 긴 대화에서 느리면 코어가 바뀐 조각만 준다.
+    override val snapshot: StateFlow<SessionSnapshot?> =
+        data.watch(Topic.SESSION) { session() }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    private val currentProblem = MutableStateFlow<SessionProblem?>(null)
+    override val problem: StateFlow<SessionProblem?> = currentProblem.asStateFlow()
+
+    private val inbox = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val microphone = Microphone(scope, core::onMicPcm)
+
+    // 아래 값은 inbox의 일만 바꾼다.
+    @Volatile private var running: Source? = null
+    private var link = DeviceLink.DISCONNECTED
+
+    /** 끊긴 기기를 기다리며 서비스를 남겨 두는 동안. */
+    private var grace: Job? = null
+    private var startWhenVisible = false
+
+    /** 버튼으로 물어 답을 기다리는 질문. 화면에서 물은 것과 가른다. */
+    private val spoken = mutableListOf<String>()
+    private val testing = Mutex()
+
+    init {
+        scope.launch { for (task in inbox) task() }
+        scope.launch { data.events.collect(::onEvent) }
+        scope.launch { device.state.collect { state -> post { linkChanged(state.link) } } }
+        scope.launch {
+            foreground.collect { visible -> if (visible) post { if (startWhenVisible) begin(Source.OMI) } }
+        }
+    }
+
+    override fun start(source: Source) = post { begin(source) }
+    override fun stop() = post { end() }
+
+    override fun saveNow() {
+        scope.launch {
+            try {
+                data.io { saveNow() }
+            } catch (e: CoreException) {
+                Log.w(AndroidLog.TAG, "task=session.save result=failed error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    override fun dismissProblem() {
+        currentProblem.value = null
+    }
+
+    private fun post(task: suspend () -> Unit) {
+        inbox.trySend(task)
+    }
+
+    // --- 시작과 정지 ---
+
+    private suspend fun begin(source: Source) {
+        if (running != null) return
+        startWhenVisible = false
+        currentProblem.value = null
+        notifications.clearRecording()
+        // 줄을 서는 동안 바뀌었을 수 있으니 지금 상태를 본다.
+        val wearable = device.state.value
+        if (source == Source.OMI && wearable.link != DeviceLink.CONNECTED) return fail(SessionProblem.NotConnected)
+        if (source == Source.PHONE_MIC && !microphoneAllowed()) return fail(SessionProblem.MicrophonePermission)
+
+        // 소리를 받기 전에 서비스가 떠 있어야 한다. 유예 중인 서비스는 유형이 바뀐다.
+        grace?.cancel()
+        grace = null
+        if (!RecordingService.start(context, source)) {
+            RecordingService.stop(context)
+            currentProblem.value = SessionProblem.ServiceBlocked
+            // 서비스 없이 시작하면 Android가 곧 프로세스를 얼려 녹음하는 것처럼만 보인다.
+            startWhenVisible = source == Source.OMI
+            if (startWhenVisible && !foreground.value) notifications.tapToRecord()
+            return
+        }
+        try {
+            data.io { start(source, wearable.info?.codec?.toUByte()) }
+        } catch (e: CoreException) {
+            RecordingService.stop(context)
+            return fail(
+                when (e) {
+                    is CoreException.UnsupportedCodec -> SessionProblem.UnsupportedCodec
+                    is CoreException.Storage -> SessionProblem.Storage
+                    else -> SessionProblem.Start(Failure(FailureKind.PERMANENT, e.message.orEmpty()))
+                },
+            )
+        }
+        running = source
+        val receiving = if (source == Source.PHONE_MIC) {
+            microphone.start(onFailed = { post { microphoneFailed() } })
+        } else {
+            device.setStreaming(true)
+        }
+        if (!receiving) {
+            end()
+            fail(if (source == Source.PHONE_MIC) SessionProblem.MicrophoneFailed else SessionProblem.NotConnected)
+        }
+        Log.i(AndroidLog.TAG, "task=session.start result=${if (receiving) "ok" else "failed"} source=$source")
+    }
+
+    /** [keepService]면 끊긴 기기를 기다리며 서비스를 남긴다. */
+    private suspend fun end(keepService: Boolean = false) {
+        startWhenVisible = false
+        val source = running
+        if (source != null) {
+            closeInput(source)
+            core.stop()
+            // 마지막 조각이 저장될 때까지 프로세스를 붙들어 둔다. 코어는 10초 안에 끝낸다.
+            withTimeoutOrNull(STOP_MS) { snapshot.first { it == null || it.state == State.IDLE } }
+            running = null
+            Log.i(AndroidLog.TAG, "task=session.stop result=ok source=$source waiting=$keepService")
+        }
+        if (!keepService) stopService()
+    }
+
+    private suspend fun closeInput(source: Source) {
+        if (source == Source.PHONE_MIC) microphone.stop() else device.setStreaming(false)
+    }
+
+    private fun stopService() {
+        grace?.cancel()
+        grace = null
+        RecordingService.stop(context)
+    }
+
+    /** 보이지 않을 때의 실패는 알림으로도 말한다. 버튼을 누른 사람은 화면을 보고 있지 않다. */
+    private fun fail(problem: SessionProblem) {
+        currentProblem.value = problem
+        if (!foreground.value) notifications.recordingFailed()
+    }
+
+    private suspend fun microphoneFailed() {
+        if (running != Source.PHONE_MIC) return
+        end()
+        fail(SessionProblem.MicrophoneFailed)
+    }
+
+    // --- 연결 ---
+
+    private suspend fun linkChanged(next: DeviceLink) {
+        val last = link
+        link = next
+        when {
+            next == last -> Unit
+            next == DeviceLink.CONNECTED -> begin(Source.OMI)
+            last == DeviceLink.CONNECTED && running == Source.OMI -> {
+                val returning = next == DeviceLink.RECONNECTING
+                if (returning) {
+                    notifications.updateSession(
+                        notifications.session(Source.OMI, waitingForDevice = true, since = System.currentTimeMillis()),
+                    )
+                }
+                end(keepService = returning)
+                if (returning) {
+                    grace = scope.launch {
+                        delay(GRACE_MS)
+                        post { if (running == null && grace != null) stopService() }
+                    }
+                }
+            }
+            // 기다리던 기기를 사용자가 끊었다.
+            next == DeviceLink.DISCONNECTED && running == null -> stopService()
+        }
+    }
+
+    // --- 코어의 사건 ---
+
+    private fun onEvent(event: Event) {
+        when (event) {
+            is Event.Haptic -> scope.launch { vibrate(event.level) }
+            is Event.Notice -> notifications.notice(event.notice)
+            is Event.StartRequested -> post { begin(Source.OMI) }
+            is Event.StartFailed -> post { startFailed(event.failure) }
+            is Event.TranscriberFailed -> currentProblem.value = SessionProblem.Transcriber(event.failure)
+            is Event.StorageFailed -> {
+                currentProblem.value = SessionProblem.Storage
+                if (!foreground.value) notifications.storageFailed()
+            }
+            is Event.Thinking -> {
+                spoken += event.question
+                if (data.settings.value.notifyProcessing) notifications.thinking(event.question)
+            }
+            is Event.Answer -> if (spoken.remove(event.question) || !foreground.value) {
+                notifications.answer(event.question, event.answer)
+            }
+            is Event.AnswerFailed -> if (spoken.removeFirstOrNull() != null || !foreground.value) {
+                notifications.answerFailed()
+            }
+            else -> Unit
+        }
+    }
+
+    private suspend fun startFailed(failure: Failure) {
+        val source = running ?: return
+        // 앞 세션의 늦은 소식이면 지금 세션을 건드리지 않는다.
+        if (data.io { session() }.state != State.IDLE) return
+        closeInput(source)
+        running = null
+        stopService()
+        fail(SessionProblem.Start(failure))
+    }
+
+    private suspend fun vibrate(level: Haptic) {
+        val duration = when (level) {
+            Haptic.SHORT -> 20L
+            Haptic.MEDIUM -> 50L
+            Haptic.LONG -> 500L
+        }
+        context.getSystemService(Vibrator::class.java)
+            ?.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE))
+        device.vibrate(level)
+    }
+
+    // --- 오디오 시험 ---
+
+    override suspend fun recordTest(source: Source, seconds: Int): ByteArray? = testing.withLock {
+        val active = running
+        if (active != null && active != source) return null
+        if (source == Source.PHONE_MIC && !microphoneAllowed()) return null
+        val failed = CompletableDeferred<Unit>()
+        var wav: ByteArray? = null
+        core.audioTestStart(source)
+        try {
+            val receiving = active == source ||
+                if (source == Source.PHONE_MIC) microphone.start { failed.complete(Unit) } else device.setStreaming(true)
+            if (receiving) withTimeoutOrNull(seconds.coerceIn(1, 30) * 1_000L) { failed.await() }
+        } finally {
+            // 시험하는 동안 세션이 시작됐으면 입력은 세션의 것이다.
+            post { if (running != source) closeInput(source) }
+            // 화면을 떠나 취소돼도 시험은 끝낸다. 남겨 두면 코어가 세션의 소리도 전사하지 않는다.
+            withContext(NonCancellable) {
+                wav = try {
+                    data.io { audioTestStop() }
+                } catch (_: CoreException) {
+                    null
+                }
+            }
+        }
+        wav?.takeIf { it.size > WAV_HEADER }
+    }
+
+    private fun microphoneAllowed() =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        const val GRACE_MS = 5 * 60_000L
+        const val STOP_MS = 12_000L
+        const val WAV_HEADER = 44
+    }
+}

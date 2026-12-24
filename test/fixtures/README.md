@@ -32,6 +32,15 @@ JSON Lines: one JSON object per line, no trailing commas, no enclosing array.
   `docs/05-omi-ble-protocol.md` "Button events"). For `storage` it is a raw storage
   notification of any of the lengths `parseStoragePacket` understands.
 
+The new Android app also writes connection lines, which carry no `ch` and no `b` and are
+therefore skipped on replay. They hold the values a replay cannot infer and never contain the
+device's address, name or serial number:
+
+```
+{"t":5,"link":"connected","mtu":247,"codec":20}
+{"t":900,"link":"disconnected"}
+```
+
 Blank lines are ignored. A line that fails to parse (malformed JSON, missing field,
 invalid base64) is **skipped**, not fatal — a capture killed mid-write (app backgrounded,
 crash, force-quit) must still replay everything captured before the truncated line.
@@ -108,13 +117,11 @@ A synthetic SD-card transfer session, `storage` channel only, used by the
 - one `100` byte — `StorageStatus.transferComplete`.
 
 That is 39 frames and 3240 bytes of transfer accounting (83-byte packets count 80 bytes
-each, 440-byte packets count 440). The device-declared total the test pairs this with is
-deliberately much larger, because `SdCardSyncService.checkForPendingData` refuses
-anything under 10 seconds of audio and 10 seconds at 100 fps would be a thousand-line
-fixture — which defeats the point of a reviewable format. A real device ending a
-transfer with fewer bytes than the control characteristic advertised is exactly the
-`100`-terminates-the-transfer case the service already handles, so the fixture stays
-faithful to the protocol while staying readable.
+each, 440-byte packets count 440). `SdCardSyncService.checkForPendingData` refuses anything
+under 10 seconds of audio, and 10 seconds at 100 fps would be a thousand-line fixture. A
+transfer that ends short of the advertised total is reported as failed, so tests that need
+a successful sync go through `test/support/sdcard_fixture.dart`, which adds frameless
+440-byte padding packets before the final `100` until the total is reached.
 
 ## `omi_session_minimal.jsonl`
 

@@ -14,6 +14,9 @@ flutter = "3.47.2"
 # for it automatically, so no shell rc file is needed. After a patch bump, re-run the
 # `flutter config --jdk-dir` step in docs/04 §1 — it stores an absolute path.
 java = "temurin-17"
+# 재작성 코어, 바인딩, 서버 (docs/12-native-rewrite-plan.md RW-10).
+rust = { version = "1.100.1", targets = "aarch64-linux-android", components = "clippy,rustfmt" }
+"cargo:cargo-ndk" = "4.1.2"
 
 [env]
 # Android SDK location used by the sdkmanager steps in docs/04 §1. An already-set
@@ -21,3 +24,5 @@ java = "temurin-17"
 ANDROID_HOME = "{{env.ANDROID_HOME | default(value=env.HOME ~ '/Library/Android/sdk')}}"
 # Some Android/Gradle tooling still reads the older variable name.
 ANDROID_SDK_ROOT = "{{env.ANDROID_HOME | default(value=env.HOME ~ '/Library/Android/sdk')}}"
+# 코어를 교차 컴파일하는 NDK. build.sh와 Gradle이 이 값을 읽는다.
+ANDROID_NDK_VERSION = "28.2.13676358"

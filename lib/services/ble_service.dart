@@ -803,29 +803,19 @@ class BleService {
   // =============== SD Card / Storage Methods ===============
 
   /// Get audio codec from the Omi device
+  ///
+  /// 읽지 못하거나 모르는 ID면 던진다. 추측한 코덱으로 저장한 녹음은 복구할 수 없다.
   Future<BleAudioCodec> getAudioCodec() async {
-    if (_connectedDevice == null) return BleAudioCodec.pcm8;
-
-    try {
-      final char = _characteristic(audioCodecCharacteristicUuid);
-      if (char == null) {
-        debugPrint('getAudioCodec: audio codec characteristic not available');
-        return BleAudioCodec.pcm8;
-      }
-      final codecValue = await char.read();
-      if (codecValue.isNotEmpty) {
-        final codecId = codecValue[0];
-        final codec = codecFromId(codecId);
-        if (codec == null) {
-          debugPrint('getAudioCodec: unknown codec id=$codecId, defaulting to pcm8');
-          return BleAudioCodec.pcm8;
-        }
-        return codec;
-      }
-    } catch (e) {
-      debugPrint('Error reading audio codec: $e');
+    final char = _connectedDevice == null
+        ? null
+        : _characteristic(audioCodecCharacteristicUuid);
+    if (char == null) {
+      throw StateError('audio codec characteristic not available');
     }
-    return BleAudioCodec.pcm8;
+    final value = await char.read();
+    final codec = value.isEmpty ? null : codecFromId(value[0]);
+    if (codec == null) throw StateError('unknown audio codec: $value');
+    return codec;
   }
 
   /// Get storage list (returns total bytes and offset if available)

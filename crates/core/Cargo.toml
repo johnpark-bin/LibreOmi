@@ -1,0 +1,26 @@
+[package]
+name = "libreomi-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+opus = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+base64 = "0.22"
+jiff = "1"
+# tungstenite는 trace 로그에 요청 전문을 남긴다. 거기에 업체 키가 들어 있다.
+log = { version = "0.4", features = ["max_level_debug"] }
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+ureq = { version = "3.6", features = ["json"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

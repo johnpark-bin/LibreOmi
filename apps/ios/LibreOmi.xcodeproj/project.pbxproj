@@ -1,0 +1,140 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 /* LibreOmi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LibreOmi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000002 /* LibreOmi */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LibreOmi; sourceTree = "<group>"; };
+		A00000000000000000000003 /* libreomi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = libreomi.swift; path = Generated/libreomi.swift; sourceTree = "<group>"; };
+		A00000000000000000000004 /* libreomi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003 /* libreomi.swift */; };
+		A00000000000000000000005 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000002 /* LibreOmi */,
+				A00000000000000000000003 /* libreomi.swift */,
+				A00000000000000000000001 /* LibreOmi.app */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000004 /* libreomi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000007 /* LibreOmi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0000000000000000000000A;
+			buildPhases = (
+				A00000000000000000000006 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A00000000000000000000002 /* LibreOmi */,
+			);
+			name = LibreOmi;
+			productName = LibreOmi;
+			productReference = A00000000000000000000001 /* LibreOmi.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000008 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = A00000000000000000000009;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A00000000000000000000005;
+			targets = (
+				A00000000000000000000007 /* LibreOmi */,
+			);
+		};
+		A00000000000000000000009 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0000000000000000000000B /* Debug */,
+				A0000000000000000000000C /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+		A0000000000000000000000A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0000000000000000000000D /* Debug */,
+				A0000000000000000000000E /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+		A0000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				RUST_PROFILE = debug;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A0000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				RUST_PROFILE = release;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A0000000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/liblibreomi.a";
+				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/liblibreomi.a";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = "$(RUST_LIBRARY)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.libreomi.app.next;
+				PRODUCT_NAME = LibreOmi;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Generated";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A0000000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/liblibreomi.a";
+				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/liblibreomi.a";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = "$(RUST_LIBRARY)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.libreomi.app.next;
+				PRODUCT_NAME = LibreOmi;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Generated";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+	};
+	rootObject = A00000000000000000000008 /* Project object */;
+}

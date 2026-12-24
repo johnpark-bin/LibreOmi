@@ -6,6 +6,7 @@
 // `_Fake...` classes, no mocking package.
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -87,6 +88,27 @@ class _CountingIds implements IdGenerator {
 
   @override
   String newId() => 'id-${_next++}';
+}
+
+/// 실제 안드로이드 서비스처럼, 이미 떠 있으면 [start]를 무시하고 처음 유형을 유지한다.
+class _StickyBackgroundRunner extends FakeBackgroundRunner {
+  Set<BackgroundReason> active = {};
+
+  @override
+  Future<void> start({
+    required Set<BackgroundReason> reasons,
+    SessionNotificationLabels labels = const SessionNotificationLabels(),
+  }) async {
+    if (running) return;
+    await super.start(reasons: reasons, labels: labels);
+    active = reasons;
+  }
+
+  @override
+  Future<void> stop() async {
+    await super.stop();
+    active = {};
+  }
 }
 
 void main() {
@@ -288,6 +310,39 @@ void main() {
       expect(runner.stopCount, 1, reason: 'the grace window expired');
     },
   );
+
+  test('재연결 유예 중 폰 마이크를 시작하면 microphone 유형으로 서비스를 다시 띄운다', () async {
+    // `record` 플러그인 대역. 권한만 허용하고 녹음은 조용히 시작한다.
+    const channel = MethodChannel('com.llfbandit.record/messages');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'hasPermission' ? true : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final sticky = _StickyBackgroundRunner();
+    runner = sticky;
+    await connectDevice();
+    final controller = build();
+    addTearDown(controller.dispose);
+    await controller.startListening();
+    controller.beginAwaitingReconnect();
+    await controller.stopListening();
+    expect(sticky.active, {BackgroundReason.connectedDevice});
+
+    // 끝난 세션의 전사기는 다시 쓸 수 없다.
+    transcriber = _FakeTranscriber();
+    await controller.startListeningWithPhoneMic();
+
+    expect(controller.isListening, isTrue);
+    expect(sticky.active, {
+      BackgroundReason.connectedDevice,
+      BackgroundReason.microphone,
+    });
+    await controller.stopListening();
+  });
 
   test('a live-segment update from the session refreshes liveSegments and notifies listeners', () async {
     await connectDevice();

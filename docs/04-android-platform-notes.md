@@ -25,7 +25,7 @@ installed once per machine with `sdkmanager`:
 
 ```bash
 mise trust                                     # once per clone, before mise reads mise.toml
-mise install                                   # flutter 3.47.2 + temurin-17
+mise install                                   # flutter 3.47.2 + temurin-17 + rust + cargo-ndk
 
 brew install --cask android-commandlinetools   # bootstrap sdkmanager only
 
@@ -34,6 +34,7 @@ sdkmanager --sdk_root="$ANDROID_HOME" \
     "platform-tools" \
     "platforms;android-36" "build-tools;36.0.0" \
     "platforms;android-35" "build-tools;35.0.0" \
+    "ndk;28.2.13676358" \
     "cmdline-tools;22.0"
 
 # Note the inner quoting: JAVA_HOME must be expanded by mise, not by your outer shell.
@@ -44,6 +45,9 @@ mise exec -- flutter doctor -v
 
 Everything lands under `$HOME` or the Homebrew prefix; nothing is installed system-wide and no
 shell rc file is modified.
+
+The NDK version must equal `ANDROID_NDK_VERSION` in `mise.toml`; `./build.sh build --target core`
+uses it to cross-compile the Rust core.
 
 Four details are not obvious and cost time if rediscovered:
 
@@ -171,7 +175,7 @@ through the `<meta-data>` entry above (`NotificationIcon(metaDataName: …)`), n
 resource name — without it the notification falls back to the launcher icon.
 
 The plugin's own manifest contributes `RECEIVE_BOOT_COMPLETED` for its optional boot
-receiver. A boot receiver is out of scope for v1 (`03-architecture.md` §5) and the
+receiver. A boot receiver is out of scope for v1 (`03-architecture-flutter.md` §5) and the
 service is configured with `autoRunOnBoot: false`, so the app manifest merges the
 permission out with `tools:node="remove"`.
 
@@ -180,14 +184,14 @@ Dart side, in `lib/platform/`:
 | File | Role |
 |------|------|
 | `background_reasons.dart` | `BackgroundReason`, reason set → service types, notification text and its 30 s update throttle. Pure, unit-tested. |
-| `background_runner.dart` | The `BackgroundRunner` interface (`03-architecture.md` §2). |
+| `background_runner.dart` | The `BackgroundRunner` interface (`03-architecture-flutter.md` §2). |
 | `android_foreground_runner.dart` | The plugin wrapper. |
 | `noop_background_runner.dart` | Every non-Android platform. |
 | `background_runner_factory.dart` | Picks the implementation; one of the `platform/` files allowed a `Platform.isAndroid` branch. |
 | `fake_background_runner.dart` | Recording fake for tests. |
 
 Options used (`ForegroundTaskOptions`): `eventAction: nothing()` — the task handler is
-empty on purpose, see `03-architecture.md` §5 item 2 — `allowWakeLock: true` (LO-24's
+empty on purpose, see `03-architecture-flutter.md` §5 item 2 — `allowWakeLock: true` (LO-24's
 partial wake lock), `allowWifiLock: false`, `autoRunOnBoot: false`,
 `autoRunOnMyPackageReplaced: false`, `allowAutoRestart: false`. The service must also die
 with the app task, but that is set **only** as `android:stopWithTask="true"` on the
@@ -216,7 +220,8 @@ process that died without stopping it.
 
 - Start the service **before** starting BLE audio notifications or the mic stream.
 - Reason sets: an Omi BLE session uses `{connectedDevice}`; a phone-mic session uses
-  `{connectedDevice, microphone}`.
+  `{connectedDevice, microphone}`. A running service cannot change its type, so starting the
+  phone mic during the reconnect grace window stops the `connectedDevice` service first.
 - The persistent notification reuses the low-importance `session` channel (§6). Android
   keeps the first definition of a channel id, so the plugin's own channel options are
   effectively a no-op as long as `awesome_notifications` registers the channel under the

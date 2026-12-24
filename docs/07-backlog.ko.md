@@ -162,7 +162,7 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 화면 끄고 1시간 후에도 세션이 살아 있고 자막이 누적된다.
 
-**참고** `docs/03-architecture.md` §5, `docs/04 §4`
+**참고** `docs/03-architecture-flutter.md` §5, `docs/04 §4`
 
 ### LO-21 · 배터리 최적화 제외 요청 + 제조사별 안내 페이지
 라벨: area:android, size:S
@@ -196,7 +196,7 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 **완료 기준** 업그레이드 후 키가 유지되고 `shared_prefs` XML 에 평문이 없다.
 
 ## M3 — 코어 리팩터링과 테스트
-`AppProvider` 를 `docs/03-architecture.md` 구조로 분해해 이후 작업을 테스트 가능하게 만든다.
+`AppProvider` 를 `docs/03-architecture-flutter.md` 구조로 분해해 이후 작업을 테스트 가능하게 만든다.
 
 ### LO-30 · core 모델 + omi_gatt 파서 + 단위 테스트
 라벨: area:core, size:M

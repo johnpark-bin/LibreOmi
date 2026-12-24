@@ -28,7 +28,10 @@ usage() {
 옵션
   --platform <android|ios>   대상 플랫폼 (기본 android, ios는 macOS에서 build·clean·test만)
   --mode <dev|release>       빌드 모드 (기본 dev)
-  --target <app>             빌드 대상 (기본 app, 현재 유일한 대상)
+  --target <app|next|core|server>
+                             대상 (기본 app). app은 Flutter, next는 새 Android 앱(apps/android)이다.
+                             core와 server는 Rust이고 build·test만 받는다.
+                             test에서 생략하면 전부 실행한다
   --format <형식>            android: apk(기본), aab(release 전용) / ios: app
   --device <ID>              run·install 대상 기기 (adb devices의 ID, 한 대면 생략 가능)
   --scope <intermediate|output|all>   clean 범위
@@ -38,7 +41,9 @@ usage() {
   build android   mise.toml의 Flutter·JDK, Android SDK
   build ios       macOS, mise.toml의 Flutter, Xcode, CocoaPods
   run·install     adb, 기기. 산출물이 최신이 아니면 build android 요구사항도 필요
-  test            mise.toml의 Flutter
+  test            mise.toml의 Flutter와 Rust 중 고른 대상에 필요한 것
+  core·server     mise.toml의 Rust. build core는 cargo-ndk와 Android NDK도 필요
+  next            core와 같고 mise.toml의 JDK, Android SDK도 필요
   clean           없음
 Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 도구는 설치하지 않는다.
 
@@ -47,6 +52,11 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   android release apk   build/app/outputs/flutter-apk/app-{arm64-v8a,armeabi-v7a}-release.apk
   android release aab   build/app/outputs/bundle/release/app-release.aab
   ios app               build/ios/iphoneos/Runner.app (서명 없음, 설치 불가)
+  next                  apps/android/app/build/outputs/apk/{debug,release}/
+                        (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
+  next ios              apps/ios/build/{Debug,Release}-iphoneos/LibreOmi.app (서명 없음)
+  core                  target/jniLibs/arm64-v8a/liblibreomi.so
+  server                target/{debug,release}/libreomi-server
 
 예시
   ./build.sh build
@@ -55,15 +65,20 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   ./build.sh run --device R3CN30XXXXX
   ./build.sh install --mode release
   ./build.sh test --type unit
+  ./build.sh run --target next
+  ./build.sh test --target core
+  ./build.sh build --target server --mode release
   ./build.sh clean --scope output --mode dev
 EOF
 }
 
 test_usage() {
     cat <<'EOF'
-사용법: ./build.sh test [--target app] [--type <유형>] [--platform <android|ios>]
+사용법: ./build.sh test [--target <app|next|core|server>] [--type <유형>] [--platform <android|ios>]
 
-기본값은 전체 스위트다. 모든 스위트가 호스트에서 도는 공통 Dart 테스트이므로
+기본값은 전체 스위트다. core와 server는 rustfmt 검사, clippy(경고도 실패), cargo test를 돌린다.
+next는 호스트용 코어를 빌드해 JVM 테스트와 Android 린트를 돌린다.
+--type과 --platform은 app에만 적용되고, 대상 없이 주면 app만 실행한다. app의 모든 스위트가 호스트에서 도는 공통 Dart 테스트이므로
 --platform을 생략하거나 어느 값을 줘도 같은 테스트를 한 번만 실행한다.
 
 유형
@@ -145,9 +160,24 @@ case "$platform" in
     ""|android|ios) ;;
     *) die "지원하지 않는 플랫폼: $platform (가능한 값: android, ios)" 2 ;;
 esac
-case "${target:=app}" in
+if [ -z "$target" ]; then
+    # 유형과 플랫폼은 Flutter 스위트의 구분이라, 주어지면 그 대상을 뜻한다.
+    if [ "$command_name" = test ] && [ -z "$test_type$platform" ]; then target=all; else target=app; fi
+fi
+case "$target" in
     app) ;;
-    *) die "알 수 없는 대상: $target (가능한 값: app)" 2 ;;
+    all) [ "$command_name" = test ] || die "알 수 없는 대상: all (가능한 값: app, next, core, server)" 2 ;;
+    core|server|next)
+        case "$target/$command_name" in
+            */build|*/test|next/install|next/run) ;;
+            next/*) die "next 대상은 clean을 지원하지 않습니다. apps/android의 ./gradlew clean을 씁니다." 2 ;;
+            *) die "$target 대상은 build와 test만 지원합니다. 정리는 cargo clean을 씁니다." 2 ;;
+        esac
+        [ "$target/$command_name" = next/build ] || reject --platform "$platform"
+        reject --format "$format"
+        reject --type "$test_type"
+        ;;
+    *) die "알 수 없는 대상: $target (가능한 값: app, next, core, server)" 2 ;;
 esac
 case "${mode:=dev}" in
     dev|release) ;;
@@ -205,6 +235,14 @@ require_java() {
         die "JDK 버전이 맞지 않습니다. 요구: $want, 감지: ${got:-없음}. 해결: mise trust && mise install"
 }
 
+require_rust() {
+    local want got
+    want="$(sed -n 's/^rust = .*version = "\([^"]*\)".*/\1/p' mise.toml)"
+    got="$(with_tools rustc --version 2>/dev/null | cut -d' ' -f2 || true)"
+    [ "$got" = "$want" ] ||
+        die "Rust 버전이 맞지 않습니다. 요구: $want, 감지: ${got:-없음}. 해결: mise trust && mise install"
+}
+
 android_sdk() {
     # shellcheck disable=SC2016 # 위와 같은 이유로 안쪽 셸에서 펼친다.
     with_tools sh -c 'printf %s "${ANDROID_HOME:-}"' 2>/dev/null || true
@@ -213,7 +251,8 @@ android_sdk() {
 require_android_sdk() {
     local sdk api
     sdk="$(android_sdk)"
-    api="$(sed -n 's/^[[:space:]]*compileSdk[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -n1)"
+    api="${1:-}"
+    [ -n "$api" ] || api="$(sed -n 's/^[[:space:]]*compileSdk[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -n1)"
     if [ -z "$sdk" ] || [ ! -d "$sdk/platforms/android-$api" ] || [ ! -d "$sdk/build-tools" ]; then
         die "Android SDK가 준비되지 않았습니다. 요구: platforms;android-${api}와 build-tools, 확인한 위치: ${sdk:-ANDROID_HOME 없음}. 해결: docs/04-android-platform-notes.md §1"
     fi
@@ -284,6 +323,10 @@ is_fresh() {
 
 do_build() {
     local source path lock_before=""
+    case "$target" in
+        next) build_next; return ;;
+        core|server) build_rust; return ;;
+    esac
     require_flutter
     if [ "$platform" = android ]; then
         require_java
@@ -327,6 +370,104 @@ do_build() {
     artifacts
 }
 
+# --- Rust ---------------------------------------------------------------------
+
+ndk_version() { sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml; }
+
+build_rust() {
+    local ndk profile=debug flag=""
+    require_rust
+    if [ "$mode" = release ]; then profile=release; flag=--release; fi
+    if [ "$target" = server ]; then
+        # shellcheck disable=SC2086 # 빈 플래그는 인자로 넘기지 않는다.
+        with_tools cargo build --locked $flag -p libreomi-server
+        echo "==> 산출물"
+        echo "target/$profile/libreomi-server"
+        return
+    fi
+    ndk="$(android_sdk)/ndk/$(ndk_version)"
+    [ -d "$ndk" ] || die "Android NDK가 없습니다. 요구: ndk;$(ndk_version), 확인한 위치: $ndk. 해결: docs/04-android-platform-notes.md §1"
+    with_tools cargo ndk --version >/dev/null 2>&1 || die "cargo-ndk가 필요합니다. 해결: mise trust && mise install"
+    # shellcheck disable=SC2086
+    ANDROID_NDK_HOME="$ndk" with_tools cargo ndk -t arm64-v8a -P 26 -o target/jniLibs \
+        build --locked $flag -p libreomi-ffi
+    echo "==> 산출물"
+    echo target/jniLibs/arm64-v8a/liblibreomi.so
+}
+
+# compileSdk { version = release(37) { minorApiLevel = 2 } } -> 37.2
+next_api() { sed -n 's/.*release(\([0-9]*\)) { minorApiLevel = \([0-9]*\) }.*/\1.\2/p' apps/android/app/build.gradle.kts; }
+
+require_next() {
+    require_java
+    require_rust
+    require_android_sdk "$(next_api)"
+}
+
+gradle_next() {
+    # Kotlin 바인딩은 호스트용 코어에서 만들고 JVM 테스트도 이것을 부른다.
+    with_tools cargo build --locked -p libreomi-ffi --lib
+    ANDROID_HOME="$(android_sdk)" with_tools apps/android/gradlew -p apps/android --console=plain "$@"
+}
+
+# 서명 설정이 있으면 app-release.apk, 없으면 app-release-unsigned.apk다. 앞선 빌드의 파일과 헷갈리지 않게
+# Gradle이 이번에 적은 이름을 읽는다.
+next_apk() {
+    local dir=apps/android/app/build/outputs/apk/debug name
+    [ "$mode" = dev ] || dir=apps/android/app/build/outputs/apk/release
+    name="$(sed -n 's/.*"outputFile": *"\([^"]*\)".*/\1/p' "$dir/output-metadata.json" 2>/dev/null | head -n1)"
+    if [ -z "$name" ] || [ ! -f "$dir/$name" ]; then die "예상한 산출물이 없습니다: $dir"; fi
+    echo "$dir/$name"
+}
+
+# 서명 없이 iOS 셸을 만든다. 시뮬레이터에서 볼 때는 LIBREOMI_IOS_SDK=iphonesimulator를 준다.
+build_next_ios() {
+    local sdk="${LIBREOMI_IOS_SDK:-iphoneos}" triple=aarch64-apple-ios profile=debug configuration=Debug flag="" out
+    [ "$(uname -s)" = Darwin ] || die "ios 빌드는 macOS에서만 됩니다. 감지: $(uname -s)"
+    xcodebuild -version >/dev/null 2>&1 || die "Xcode가 필요합니다. 해결: docs/04-android-platform-notes.md §13.1"
+    require_rust
+    [ "$sdk" = iphoneos ] || triple=aarch64-apple-ios-sim
+    if [ "$mode" = release ]; then profile=release; configuration=Release; flag=--release; fi
+    # shellcheck disable=SC2086
+    IPHONEOS_DEPLOYMENT_TARGET=17.0 with_tools cargo build --locked $flag -p libreomi-ffi --lib --target "$triple"
+    out=apps/ios/Generated
+    with_tools cargo run --locked --quiet -p libreomi-ffi --features bindgen --bin uniffi-bindgen -- \
+        generate --library "target/$triple/$profile/liblibreomi.a" --language swift --out-dir "$out"
+    mv "$out/libreomiFFI.modulemap" "$out/module.modulemap"
+    # Xcode 프로젝트의 상대 경로와 섞이지 않게 산출물 폴더는 절대 경로로 준다.
+    xcodebuild -quiet -project apps/ios/LibreOmi.xcodeproj -target LibreOmi -configuration "$configuration" \
+        -sdk "$sdk" SYMROOT="$repo_root/apps/ios/build" OBJROOT="$repo_root/apps/ios/build/obj" \
+        CODE_SIGNING_ALLOWED=NO build
+    # dylib로 링크되면 이 Mac의 경로를 찾다가 폰에서 뜨지 않는다.
+    if otool -L "apps/ios/build/$configuration-$sdk/LibreOmi.app/LibreOmi"* | grep -q 'liblibreomi.dylib'; then
+        die "코어가 정적으로 링크되지 않았습니다."
+    fi
+    echo "==> 산출물"
+    echo "apps/ios/build/$configuration-$sdk/LibreOmi.app"
+}
+
+build_next() {
+    if [ "$platform" = ios ]; then build_next_ios; return; fi
+    require_next
+    build_rust
+    if [ "$mode" = release ]; then gradle_next :app:assembleRelease; else gradle_next :app:assembleDebug; fi
+    next_apk
+}
+
+test_next() {
+    require_next
+    echo "==> 새 Android 앱 검사"
+    gradle_next :app:testDebugUnitTest :app:lintDebug || die "새 Android 앱의 테스트나 린트가 실패했습니다."
+}
+
+test_rust() {
+    require_rust
+    echo "==> Rust 검사: $*"
+    with_tools cargo fmt --check "$@" || die "rustfmt 검사가 실패했습니다. 해결: cargo fmt"
+    with_tools cargo clippy --locked --all-targets "$@" -- -D warnings || die "clippy가 실패했습니다."
+    with_tools cargo test --locked "$@" || die "Rust 테스트가 실패했습니다."
+}
+
 # --- 기기 ---------------------------------------------------------------------
 
 adb_bin=""
@@ -356,9 +497,18 @@ select_device() {
 }
 
 do_install() {
-    local abi apk output
+    local abi apk
     find_adb
     select_device
+    if [ "$target" = next ]; then
+        build_next
+        apk="$(next_apk)"
+        case "$apk" in
+            *-unsigned.apk) die "서명 설정이 없어 release를 설치할 수 없습니다. 해결: docs/08-dev-workflow.md §7.2, 또는 --mode dev" ;;
+        esac
+        install_apk "$apk"
+        return
+    fi
     abi="$("$adb_bin" -s "$device" shell getprop ro.product.cpu.abi | tr -d '\r')"
     case "$mode/$abi" in
         dev/arm64-v8a) apk=build/app/outputs/flutter-apk/app-debug.apk ;;
@@ -370,6 +520,11 @@ do_install() {
     else
         do_build
     fi
+    install_apk "$apk"
+}
+
+install_apk() {
+    local apk="$1" output
     echo "==> 설치: $apk -> $device"
     # -r은 앱 데이터를 보존한다. 서명이 다르면 실패하는데, 삭제 후 재설치는 데이터를 지우므로 하지 않는다.
     # 오래된 adb는 설치에 실패해도 0으로 끝나므로 출력도 확인한다.
@@ -379,11 +534,12 @@ do_install() {
 }
 
 do_run() {
-    local output
+    local output component="$app_id/.MainActivity"
+    [ "$target/$mode" != next/dev ] || component="$app_id.next/$app_id.MainActivity"
     do_install
-    echo "==> 실행: $app_id"
+    echo "==> 실행: $component"
     # am start도 실패를 종료 코드로 알리지 않을 때가 있다.
-    output="$("$adb_bin" -s "$device" shell am start -n "$app_id/.MainActivity" 2>&1)" ||
+    output="$("$adb_bin" -s "$device" shell am start -n "$component" 2>&1)" ||
         { echo "$output" >&2; die "앱을 실행하지 못했습니다."; }
     echo "$output"
     case "$output" in *Error*) die "앱을 실행하지 못했습니다." ;; esac
@@ -462,6 +618,20 @@ missing_env() {
 }
 
 do_test() {
+    case "$target" in
+        core) test_rust -p libreomi-core -p libreomi-ffi ;;
+        server) test_rust -p libreomi-server ;;
+        next) test_next ;;
+        app) test_app ;;
+        all)
+            test_rust -p libreomi-core -p libreomi-ffi -p libreomi-server
+            test_next
+            test_app
+            ;;
+    esac
+}
+
+test_app() {
     local file kind missing selected="" skipped=""
     case "$test_type" in
         ""|unit|widget|native|network) ;;

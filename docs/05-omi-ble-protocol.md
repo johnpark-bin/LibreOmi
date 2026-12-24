@@ -9,7 +9,7 @@ behaviour and should be re-verified against the firmware version you own
 Since LO-30 the constants and the pure packet parsers described here live in
 `lib/device/omi_gatt.dart` (unit-tested in `test/device/omi_gatt_test.dart`).
 LO-31 deleted the `lib/services/ble/ble_protocol.dart` re-export shim and put
-the `OmiDevice` / `OmiStorage` interfaces of `docs/03-architecture.md` §2 in
+the `OmiDevice` / `OmiStorage` interfaces of `docs/03-architecture-flutter.md` §2 in
 front of the transport.
 
 ## GATT services and characteristics
@@ -36,9 +36,9 @@ UUID `19b10000-…` is also valid and more robust; do both.
 - Codec id (read once after connect): `1` = PCM 8-bit? (`pcm8`, 160-byte frames),
   `20` = Opus 10 ms frames (160 samples, 80-byte payload, 100 fps),
   `21` = Opus 20 ms frames (`opusFS320`, 320 samples, 120-byte payload, 50 fps).
-  Unknown ids default to `pcm8` upstream; LibreOmi should refuse to stream and show an error instead.
-  (As of LO-12 `getAudioCodec()` still falls back to `pcm8` and only logs a warning —
-  refusing to stream changes the public return type and is deferred to LO-14.)
+  Unknown ids default to `pcm8` upstream. LibreOmi's `getAudioCodec()` throws instead, and
+  SD-card sync refuses to start: a recording saved under a guessed codec cannot be decoded.
+  The live audio path does not read the codec at all and still assumes Opus.
 - **Packet layout (notify):** `[packetIndex lo][packetIndex hi][frameIndex][payload…]`.
   Strip the first 3 bytes; the remainder is one Opus frame (or PCM).
   Omibutfree ignores packet index; LibreOmi should log gaps (`packetIndex` not
@@ -97,7 +97,12 @@ Responses on the data characteristic:
   exactly on the last byte of the packet. `parseStoragePacket` reproduces that condition
   verbatim so LO-30 stays a no-behaviour-change refactor; correcting it needs a device to
   verify against and is deferred.
-- Any other length is ignored (`StoragePacketKind.unknown`).
+- Any other length is dropped (`StoragePacketKind.unknown`).
+
+`100` alone does not prove the transfer is whole. The clear command (1) is sent only when
+the received bytes (80 per 83-byte packet, 440 per 440-byte packet) reach the advertised
+total and no unknown packet was seen. Otherwise the partial file is kept on the phone, the
+recording stays on the device, and the sync is reported as failed.
 
 Local file format written by omibutfree (kept for compatibility):
 `sdcard_audio_{codec}_16000_1_{unixStart}.bin` = repeated `[len int32 LE][opus frame]`.

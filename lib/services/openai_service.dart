@@ -53,33 +53,51 @@ class OpenAIService {
   final String baseUrl;
 
   /// Optional HTTP client for tests. When null, a fresh [http.Client] is
-  /// used per call via the top-level `http.post`, matching the original
-  /// behaviour; tests can inject a `MockClient` to avoid real network calls.
+  /// used per call; tests can inject a `MockClient` to avoid real network calls.
   final http.Client? _client;
+
+  /// 모든 요청에 [chatTimeout]·[summaryTimeout] 대신 쓸 상한. 시험용이다.
+  final Duration? _timeout;
 
   OpenAIService({
     required this.apiKey,
     String? model,
     String? baseUrl,
     http.Client? client,
+    Duration? timeout,
   })  : model = model ?? SettingsService.openaiModel,
         baseUrl = normalizeLlmBaseUrl(baseUrl ?? defaultLlmBaseUrl),
-        _client = client;
+        _client = client,
+        _timeout = timeout;
 
-  Future<http.Response> _post(Uri url, {required Map<String, String> headers, required Object body}) {
-    final client = _client;
-    if (client == null) {
-      return http.post(url, headers: headers, body: body);
-    }
-    return client.post(url, headers: headers, body: body);
-  }
+  /// 응답 하나를 기다리는 상한. 없으면 답이 오지 않을 때 질문 중인 세션과 요약 큐가 멈춘다.
+  /// 느린 로컬 서버(Ollama 등)가 전체 응답을 만드는 시간까지 감안한 값이다.
+  static const Duration chatTimeout = Duration(minutes: 2);
+  static const Duration summaryTimeout = Duration(minutes: 5);
 
-  Future<http.Response> _get(Uri url, {required Map<String, String> headers}) {
-    final client = _client;
-    if (client == null) {
-      return http.get(url, headers: headers);
+  Future<http.Response> _post(
+    Uri url, {
+    required Map<String, String> headers,
+    required Object body,
+    required Duration timeout,
+  }) =>
+      _send((client) => client.post(url, headers: headers, body: body), timeout);
+
+  Future<http.Response> _get(Uri url, {required Map<String, String> headers}) =>
+      _send((client) => client.get(url, headers: headers), chatTimeout);
+
+  /// 상한을 넘기면 [TimeoutException]을 던진다. 직접 만든 클라이언트는 닫아서 응답 없는
+  /// 연결이 남지 않게 한다.
+  Future<http.Response> _send(
+    Future<http.Response> Function(http.Client client) request,
+    Duration timeout,
+  ) async {
+    final client = _client ?? http.Client();
+    try {
+      return await request(client).timeout(_timeout ?? timeout);
+    } finally {
+      if (_client == null) client.close();
     }
-    return client.get(url, headers: headers);
   }
 
   /// Chat with the configured LLM using conversation context
@@ -124,6 +142,7 @@ Use this context to provide personalized and relevant responses. Reference speci
           'messages': messages,
           'max_tokens': 1000,
         }),
+        timeout: chatTimeout,
       );
 
       if (response.statusCode == 200) {
@@ -218,6 +237,7 @@ Keep each item as a short, clear statement.'''
       url,
       headers: headers,
       body: jsonEncode(_summarizeBody(transcript, now, jsonMode: true)),
+      timeout: summaryTimeout,
     );
 
     // Some OpenAI-compatible servers reject `response_format`; a rejected
@@ -232,6 +252,7 @@ Keep each item as a short, clear statement.'''
         url,
         headers: headers,
         body: jsonEncode(_summarizeBody(transcript, now, jsonMode: false)),
+        timeout: summaryTimeout,
       );
     }
 

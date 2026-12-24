@@ -3,8 +3,11 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:libreomi/device/fake_omi_device.dart';
-import 'package:libreomi/device/omi_gatt.dart';
+import 'package:libreomi/l10n/l10n.dart';
+import 'package:libreomi/services/ble_service.dart';
 import 'package:libreomi/services/sdcard_sync_service.dart';
+
+import '../support/sdcard_fixture.dart';
 
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
 
@@ -43,13 +46,9 @@ void main() {
 
   group('fixture replay integration', () {
     test('syncs 39 frames into a .bin file under support/sdcard/', () async {
-      final fixture = File('test/fixtures/omi_sdcard_transfer.jsonl').readAsStringSync();
       // 100000 bytes / 80 bytes-per-frame / 100 fps == 12.5s >= the 10s
       // checkForPendingData requires; offset 0.
-      final device = FakeOmiDevice.fromJsonl(
-        fixture,
-        storageList: [100000, 0],
-      );
+      final device = completeSdCardDevice();
 
       final service = SdCardSyncService(
         storage: device.storage,
@@ -151,6 +150,91 @@ void main() {
     });
   });
 
+  group('불완전한 전송', () {
+    /// [packets]를 보낸 뒤 완료 코드를 보낸다.
+    Future<({FakeOmiDevice device, String? path, List<String> errors, WalStatus? status})> sync(
+      List<List<int>> packets,
+    ) async {
+      final device = FakeOmiDevice(
+        [
+          for (final packet in [...packets, [100]])
+            CapturedEvent(
+              timeMs: 0,
+              channel: CaptureChannel.storage,
+              bytes: Uint8List.fromList(packet),
+            ),
+        ],
+        storageList: [100000, 0],
+      );
+      final service = SdCardSyncService(
+        storage: device.storage,
+        readCodec: () async => BleAudioCodec.opus,
+      );
+      String? path;
+      final errors = <String>[];
+      final syncing = service.startSync(
+        onComplete: (filePath, _) => path = filePath,
+        onError: errors.add,
+      );
+      await Future<void>.delayed(Duration.zero);
+      final wal = service.currentWal;
+      await device.replay();
+      await syncing;
+      expect(service.isSyncing, isFalse);
+      return (device: device, path: path, errors: errors, status: wal?.status);
+    }
+
+    final frame = [0, 0, 0, 79, ...List.filled(79, 1)];
+    final padding = List.filled(440, 0);
+
+    test('받은 양이 모자라면 파일은 남기고 기기 데이터는 지우지 않는다', () async {
+      final result = await sync([frame]);
+
+      expect(result.device.storage.clearFileNumbers, isEmpty);
+      expect(result.path, isNull);
+      expect(result.errors, hasLength(1));
+      expect(result.status, WalStatus.failed);
+      expect(await SdCardSyncService.getSyncedFiles(), hasLength(1));
+    });
+
+    test('모르는 패킷이 있었으면 양이 차도 기기 데이터는 지우지 않는다', () async {
+      final result = await sync([
+        frame,
+        List.filled(200, 1),
+        for (var i = 0; i < 230; i++) padding,
+      ]);
+
+      expect(result.device.storage.clearFileNumbers, isEmpty);
+      expect(result.errors, hasLength(1));
+      expect(await SdCardSyncService.getSyncedFiles(), hasLength(1));
+    });
+  });
+
+  group('코덱을 읽지 못할 때', () {
+    test('BLE 계층은 pcm8로 추측하지 않는다', () async {
+      // 연결된 기기가 없으면 코덱을 읽을 수 없다.
+      await expectLater(BleService().getAudioCodec(), throwsStateError);
+    });
+
+    test('전송을 시작하지 않고 실패로 알린다', () async {
+      final device = FakeOmiDevice(const [], storageList: [100000, 0]);
+      final service = SdCardSyncService(
+        storage: device.storage,
+        readCodec: () async => throw StateError('no codec'),
+      );
+      final errors = <String>[];
+
+      await service.startSync(onError: errors.add);
+
+      expect(errors, [L10n.current.sdcard_sync_codecUnknownError]);
+      expect(device.storage.startReadCalls, isEmpty);
+      expect(device.storage.clearFileNumbers, isEmpty);
+      expect(service.isSyncing, isFalse);
+      // 확인 단계도 "대기 중인 데이터 없음"으로 숨기지 않는다.
+      await expectLater(service.checkForPendingData(), throwsA(anything));
+    });
+  });
+
   group('cancelSync', () {
     test('sends stopRead and marks the wal failed', () async {
       final fixture = File('test/fixtures/omi_sdcard_transfer.jsonl').readAsStringSync();
@@ -190,11 +274,7 @@ void main() {
     });
 
     test('a cancelled transfer cannot abort the sync that replaces it', () async {
-      final fixture = File('test/fixtures/omi_sdcard_transfer.jsonl').readAsStringSync();
-      final device = FakeOmiDevice.fromJsonl(
-        fixture,
-        storageList: [100000, 0],
-      );
+      final device = completeSdCardDevice();
       final service = SdCardSyncService(
         storage: device.storage,
         readCodec: () async => BleAudioCodec.opus,

@@ -315,10 +315,9 @@ class SdCardController extends ChangeNotifier {
       },
     );
 
-    if (syncedPath != null) {
-      await refreshSyncedFiles();
-      await refreshPending();
-    }
+    // 전송이 불완전하면 실패로 끝나도 받은 부분이 폰에 남으므로 목록은 항상 새로 읽는다.
+    await refreshSyncedFiles();
+    if (syncedPath != null) await refreshPending();
     return syncedPath;
   }
 

@@ -965,6 +965,14 @@
   "@sdcard_sync_summarizingProgress": {
     "description": "Progress label for a transcribed file waiting on its summary"
   },
+  "sdcard_sync_incompleteTransferError": "The transfer was incomplete. What was received is saved on the phone, and the recording was kept on the device.",
+  "@sdcard_sync_incompleteTransferError": {
+    "description": "Error shown when an SD-card transfer ended before all of the recording arrived, so the device copy was not deleted"
+  },
+  "sdcard_sync_codecUnknownError": "Could not read the device's audio format, so the sync was not started. Reconnect the device and try again.",
+  "@sdcard_sync_codecUnknownError": {
+    "description": "Error shown when the wearable's audio codec could not be read or is unknown, so SD-card sync was refused"
+  },
   "sdcard_sync_unknownError": "Unknown error",
   "@sdcard_sync_unknownError": {
     "description": "Fallback error text when a failed file's process state carries no error message"
@@ -2054,6 +2062,14 @@
   "sessionController_deepgramKeyNotConfiguredError": "Deepgram API key not configured",
   "@sessionController_deepgramKeyNotConfiguredError": {
     "description": "Error shown when importing a synced SD-card recording with cloud transcription and no Deepgram API key configured"
+  },
+  "sessionController_transcriptionInterruptedTitle": "Transcription disconnected",
+  "@sessionController_transcriptionInterruptedTitle": {
+    "description": "Title of the notification shown when the cloud transcription connection drops while recording"
+  },
+  "sessionController_transcriptionInterruptedBody": "Reconnecting. Recent audio is kept and will be transcribed once the connection is back.",
+  "@sessionController_transcriptionInterruptedBody": {
+    "description": "Body of the notification shown when the cloud transcription connection drops while recording"
   },
   "conversationDetail_dateTimeFormat": "{date} at {time}",
   "@conversationDetail_dateTimeFormat": {

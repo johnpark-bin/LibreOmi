@@ -1,0 +1,816 @@
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Instant,
+};
+
+use super::*;
+use crate::{
+    backend::{LlmBackend, LlmReply, LlmRequest, SttBackend, SttSink},
+    platform::PlatformError,
+    platform::PlatformResult,
+    protocol::StorageCommand,
+    recording::RecordingFile,
+};
+
+/// 켜고 끌 수 있는 온디바이스 추론. 먹인 오디오마다 조각 하나를 낸다.
+#[derive(Default)]
+struct Fake {
+    /// 전사기가 `Ready`를 보내지 않는다.
+    offline: AtomicBool,
+    no_llm: AtomicBool,
+    asked: AtomicBool,
+    /// 잡고 있는 동안 LLM이 답하지 않는다.
+    llm_gate: Mutex<()>,
+    /// 전사기가 오디오를 받기만 하고 조각을 내지 않는다.
+    slow: AtomicBool,
+    /// 녹음 파일에서 말을 찾지 못한다.
+    silent: AtomicBool,
+    /// 잡고 있는 동안 녹음 파일을 전사하지 않는다.
+    file_gate: Mutex<()>,
+    sink: Mutex<Option<Arc<SttSink>>>,
+    transcribed: Mutex<Vec<RecordingFile>>,
+}
+
+struct Live {
+    sink: Arc<SttSink>,
+    slow: bool,
+}
+
+fn segment(text: &str, at: i64) -> Segment {
+    Segment {
+        text: text.into(),
+        speaker_id: 0,
+        start: 0.0,
+        end: 0.0,
+        is_user: false,
+        start_at: Some(at),
+        end_at: Some(at + 500),
+    }
+}
+
+impl LiveTranscriber for Live {
+    fn format(&self) -> AudioFormat {
+        AudioFormat::Pcm16
+    }
+    fn feed(&mut self, audio: &[u8], at: i64) {
+        if self.slow {
+            return;
+        }
+        (self.sink)(SttEvent::Segment(segment(
+            &format!("{}바이트", audio.len()),
+            at,
+        )));
+    }
+    fn finish(&mut self) {
+        if self.slow {
+            return;
+        }
+        (self.sink)(SttEvent::Segment(segment("꼬리", now_ms())));
+        (self.sink)(SttEvent::Finished);
+    }
+}
+
+impl SttBackend for Arc<Fake> {
+    fn open_live(&self, _: &SttOptions, sink: SttSink) -> BackendResult<Box<dyn LiveTranscriber>> {
+        let sink = Arc::new(sink);
+        *lock(&self.sink) = Some(sink.clone());
+        if !self.offline.load(Relaxed) {
+            sink(SttEvent::Ready);
+        }
+        Ok(Box::new(Live {
+            sink,
+            slow: self.slow.load(Relaxed),
+        }))
+    }
+    fn transcribe(
+        &self,
+        recording: &RecordingFile,
+        _: &SttOptions,
+        _: &Cancel,
+    ) -> BackendResult<Vec<Segment>> {
+        lock(&self.transcribed).push(recording.clone());
+        drop(lock(&self.file_gate));
+        if self.silent.load(Relaxed) {
+            return Ok(Vec::new());
+        }
+        Ok(vec![segment("녹음", recording.started_at)])
+    }
+}
+
+impl LlmBackend for Arc<Fake> {
+    fn complete(&self, request: &LlmRequest, _: &Cancel) -> BackendResult<LlmReply> {
+        self.asked.store(true, Relaxed);
+        drop(lock(&self.llm_gate));
+        let text = if request.json_schema.is_some() {
+            r#"{"title": "제목", "summary": "요약", "memories": ["차를 좋아함"],
+                "tasks": [{"title": "전화하기", "due_date": null}]}"#
+        } else {
+            "세 시예요"
+        };
+        Ok(LlmReply {
+            text: text.into(),
+            ..LlmReply::default()
+        })
+    }
+    fn max_input_chars(&self) -> usize {
+        100_000
+    }
+}
+
+struct FakeDevice(Arc<Fake>);
+
+impl OnDevice for FakeDevice {
+    fn stt(&self, _: &str) -> BackendResult<Box<dyn SttBackend>> {
+        Ok(Box::new(self.0.clone()))
+    }
+    fn llm(&self, _: &str) -> BackendResult<Box<dyn LlmBackend>> {
+        if self.0.no_llm.load(Relaxed) {
+            return Err(BackendError::NotConfigured("llm model"));
+        }
+        Ok(Box::new(self.0.clone()))
+    }
+}
+
+#[derive(Default)]
+struct Secrets(Mutex<HashMap<String, String>>);
+
+impl SecretStore for Secrets {
+    fn get(&self, key: &str) -> PlatformResult<Option<String>> {
+        Ok(lock(&self.0).get(key).cloned())
+    }
+    fn set(&self, key: &str, value: &str) -> PlatformResult<()> {
+        lock(&self.0).insert(key.into(), value.into());
+        Ok(())
+    }
+}
+
+struct Folder(PathBuf);
+
+impl VaultFolder for Folder {
+    fn read(&self, path: &str) -> PlatformResult<Option<Vec<u8>>> {
+        Ok(fs::read(self.0.join(path)).ok())
+    }
+    fn write(&self, path: &str, bytes: &[u8]) -> PlatformResult<()> {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap())
+            .and_then(|()| fs::write(path, bytes))
+            .map_err(|e| PlatformError::Failed(e.to_string()))
+    }
+    fn delete(&self, path: &str) -> PlatformResult<()> {
+        fs::remove_file(self.0.join(path)).map_err(|e| PlatformError::Failed(e.to_string()))
+    }
+}
+
+struct Rig {
+    dir: tempfile::TempDir,
+    fake: Arc<Fake>,
+    events: Arc<Mutex<Vec<Event>>>,
+    engine: Engine,
+}
+
+fn open(dir: &Path, fake: &Arc<Fake>, events: &Arc<Mutex<Vec<Event>>>) -> Engine {
+    let events = events.clone();
+    let platform = Platform {
+        secrets: Box::new(Secrets::default()),
+        vault: Box::new(Folder(dir.join("vault"))),
+        on_device: Box::new(FakeDevice(fake.clone())),
+        listener: Box::new(move |e| lock(&events).push(e)),
+    };
+    Engine::open(&dir.join("app"), platform).unwrap()
+}
+
+impl Rig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (fake, events) = (Arc::default(), Arc::default());
+        let engine = open(dir.path(), &fake, &events);
+        Self {
+            dir,
+            fake,
+            events,
+            engine,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.engine.shutdown();
+        self.engine = open(self.dir.path(), &self.fake, &self.events);
+    }
+
+    fn wait(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        let started = Instant::now();
+        while !done(self) {
+            assert!(started.elapsed() < Duration::from_secs(5), "{what}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_state(&self, state: State) {
+        self.wait(&format!("{state:?}"), |r| {
+            r.engine.snapshot().state == state
+        });
+    }
+
+    fn wait_event(&self, event: &Event) {
+        self.wait(&format!("{event:?}"), |r| lock(&r.events).contains(event));
+    }
+
+    fn wait_jobs_done(&self) {
+        self.wait("jobs", |r| {
+            r.engine.with_store(|s| s.jobs()).unwrap().is_empty()
+        });
+    }
+
+    fn conversations(&self) -> Vec<Conversation> {
+        self.engine
+            .with_store(|s| {
+                s.conversation_ids()?
+                    .iter()
+                    .map(|id| Ok(s.conversation(id)?.unwrap()))
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    fn recording_files(&self) -> usize {
+        fs::read_dir(self.dir.path().join("app/recordings"))
+            .unwrap()
+            .count()
+    }
+}
+
+fn texts(c: &Conversation) -> Vec<&str> {
+    c.segments.iter().map(|s| s.text.as_str()).collect()
+}
+
+#[test]
+fn a_session_becomes_a_summarized_conversation_with_a_note() {
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            vault_folder: "v".into(),
+            ..Settings::default()
+        })
+        .unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    assert!(matches!(
+        rig.engine.start(Source::PhoneMic, None),
+        Err(EngineError::Busy)
+    ));
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.wait("segment", |r| r.engine.snapshot().segments.len() == 1);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| !r.conversations().is_empty());
+    rig.wait_jobs_done();
+
+    let [c] = &rig.conversations()[..] else {
+        panic!()
+    };
+    assert_eq!(texts(c), ["3200바이트", "꼬리"]);
+    assert_eq!((c.title.as_str(), c.summary.as_str()), ("제목", "요약"));
+    assert_eq!(c.source, Some(Source::PhoneMic));
+    assert_eq!(Some(c.created_at), c.segments[0].start_at);
+    assert_eq!(c.segments[0].end, 0.5);
+    let (memories, tasks) = rig
+        .engine
+        .with_store(|s| Ok((s.memories()?, s.tasks()?)))
+        .unwrap();
+    assert_eq!((memories.len(), tasks.len()), (1, 1));
+    let notes: Vec<_> = walk(&rig.dir.path().join("vault"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].to_string_lossy().ends_with("제목.md"));
+}
+
+#[test]
+fn an_edit_beats_a_waiting_summary_and_reprocessing_replaces_it() {
+    let rig = Rig::new();
+    let no_llm = &rig.fake.no_llm;
+    no_llm.store(true, Relaxed);
+    rig.engine
+        .save_settings(&Settings {
+            vault_folder: "v".into(),
+            ..Settings::default()
+        })
+        .unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("saved", |r| !r.conversations().is_empty());
+    rig.wait("held", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.len() == 1 && jobs[0].held
+    });
+    let id = rig.conversations()[0].id.clone();
+
+    rig.engine
+        .edit_conversation(&id, "고친 제목", "고친 요약")
+        .unwrap();
+    no_llm.store(false, Relaxed);
+    rig.engine.retry_jobs().unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(rig.conversations()[0].title, "고친 제목");
+    let notes = walk(&rig.dir.path().join("vault"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].to_string_lossy().ends_with("고친 제목.md"));
+
+    rig.engine.reprocess(&id).unwrap();
+    rig.wait_jobs_done();
+    let c = &rig.conversations()[0];
+    assert_eq!((c.title.as_str(), c.summary.as_str()), ("제목", "요약"));
+}
+
+#[test]
+fn an_edit_beats_a_running_summary() {
+    let rig = Rig::new();
+    let gate = lock(&rig.fake.llm_gate);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("summarizing", |r| r.fake.asked.load(Relaxed));
+    let id = rig.conversations()[0].id.clone();
+    rig.engine
+        .edit_conversation(&id, "고친 제목", "고친 요약")
+        .unwrap();
+    // 새 작업이 끝나면 앞선 요약도 끝난 것이다. 작업 스레드가 하나다.
+    drop(gate);
+    rig.engine
+        .shared
+        .store()
+        .put_job("summarize", "없는 대화", "", now_ms())
+        .unwrap();
+    rig.engine.shared.wake();
+    rig.wait_jobs_done();
+    assert_eq!(rig.conversations()[0].title, "고친 제목");
+}
+
+#[test]
+fn a_job_that_kills_the_app_is_not_repeated_at_once() {
+    let rig = Rig::new();
+    let gate = lock(&rig.fake.llm_gate);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 3_200]);
+    rig.engine.stop();
+    rig.wait("summarizing", |r| r.fake.asked.load(Relaxed));
+    // 여기서 죽으면 다음 실행이 보는 대기열이다.
+    let jobs = rig.engine.with_store(|s| s.jobs()).unwrap();
+    assert_eq!((jobs.len(), jobs[0].attempts), (1, 1));
+    assert!(jobs[0].next_attempt_at > now_ms() + 30_000);
+    drop(gate);
+    rig.wait_jobs_done();
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            out.extend(walk(&entry.path()));
+        } else {
+            out.push(entry.path());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_short_gap_is_replayed_and_a_long_one_is_transcribed_later() {
+    let rig = Rig::new();
+    rig.fake.offline.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 320]);
+    rig.engine.mic_pcm(&[0; 640]);
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Ready);
+    rig.wait("replayed", |r| r.engine.snapshot().segments.len() == 2);
+    assert_eq!(rig.recording_files(), 0);
+
+    sink(SttEvent::Interrupted("test".into()));
+    rig.wait("down", |r| r.engine.snapshot().link == Link::Down);
+    // 12초. 도착 시각은 거의 같지만 한 청크가 6초다.
+    for _ in 0..3 {
+        rig.engine.mic_pcm(&vec![0; 6 * 32_000]);
+    }
+    rig.wait("spilled", |r| r.recording_files() == 1);
+    sink(SttEvent::Ready);
+    rig.wait("transcribed", |r| r.engine.snapshot().segments.len() == 3);
+    assert_eq!(rig.conversations().len(), 0, "진행 중인 대화에 들어간다");
+    rig.wait("file removed", |r| r.recording_files() == 0);
+    assert_eq!(lock(&rig.fake.transcribed).len(), 1);
+
+    // 끊긴 채 멈춰도 남은 오디오로 대화가 만들어진다.
+    sink(SttEvent::Interrupted("test".into()));
+    rig.wait("down", |r| r.engine.snapshot().link == Link::Down);
+    rig.engine.save_now().unwrap();
+    rig.engine.mic_pcm(&[0; 32_000]);
+    rig.engine.stop();
+    rig.wait("both saved", |r| r.conversations().len() == 2);
+    rig.wait_jobs_done();
+    let all = rig.conversations();
+    assert!(all.iter().any(|c| texts(c) == ["녹음"]));
+}
+
+#[test]
+fn audio_sent_into_a_dead_connection_is_not_lost() {
+    let rig = Rig::new();
+    let mut audio = AudioPath::new(rig.dir.path().into());
+    audio.reset(AudioFormat::Pcm16);
+    let sink: Arc<SttSink> = Arc::new(Box::new(|_| {}));
+    let mut dead = Live { sink, slow: false };
+    for second in 0..5 {
+        audio.feed(&mut dead, &[second; 32_000], i64::from(second) * 1_000);
+    }
+    audio.transcribed_until(2_000);
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let closed = audio.reclaim("c1", Source::Omi, &store).unwrap();
+    assert_eq!(closed, None);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let out = seen.clone();
+    let sink: Arc<SttSink> = Arc::new(Box::new(move |e| {
+        if let SttEvent::Segment(s) = e {
+            lock(&out).push(s.start_at.unwrap());
+        }
+    }));
+    audio.replay(&mut Live { sink, slow: false });
+    assert_eq!(*lock(&seen), [2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn an_interrupted_run_is_recovered() {
+    let mut rig = Rig::new();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.mic_pcm(&[0; 320]);
+    rig.wait("segment", |r| r.engine.snapshot().segments.len() == 1);
+    fs::write(rig.dir.path().join("app/recordings/x.part"), "x").unwrap();
+    rig.restart();
+    assert_eq!(rig.engine.snapshot().state, State::Idle);
+    let [c] = &rig.conversations()[..] else {
+        panic!()
+    };
+    assert_eq!(texts(c), ["320바이트"]);
+    assert_eq!(c.source, Some(Source::PhoneMic));
+    assert_eq!(rig.recording_files(), 0);
+    rig.wait_jobs_done();
+}
+
+#[test]
+fn a_missing_model_holds_the_summary_until_retried() {
+    let rig = Rig::new();
+    rig.fake.no_llm.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.stop();
+    rig.wait("held", |r| {
+        r.engine
+            .with_store(|s| s.jobs())
+            .unwrap()
+            .iter()
+            .any(|j| j.held)
+    });
+    assert_eq!(rig.conversations()[0].title, "");
+    rig.fake.no_llm.store(false, Relaxed);
+    rig.engine.retry_jobs().unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(rig.conversations()[0].title, "제목");
+}
+
+#[test]
+fn a_spoken_question_is_answered_and_kept_in_chat() {
+    let rig = Rig::new();
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::StartRequested);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Asking);
+    rig.engine.mic_pcm(&[0; 320]);
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::Answer {
+        question: "320바이트".into(),
+        answer: "세 시예요".into(),
+    });
+    rig.wait_state(State::Listening);
+    let chat = rig.engine.with_store(|s| s.chat(10)).unwrap();
+    let chat: Vec<_> = chat.iter().map(|m| (m.is_user, m.text.as_str())).collect();
+    assert_eq!(chat, [(true, "320바이트"), (false, "세 시예요")]);
+}
+
+#[test]
+fn unknown_codecs_are_refused_and_opus_is_decoded() {
+    let rig = Rig::new();
+    for codec in [None, Some(1), Some(99)] {
+        assert!(matches!(
+            rig.engine.start(Source::Omi, codec),
+            Err(EngineError::UnsupportedCodec)
+        ));
+    }
+    rig.engine.start(Source::Omi, Some(20)).unwrap();
+    rig.wait_state(State::Listening);
+    let mut encoder =
+        opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let frame = encoder.encode_vec(&[0; 160], 400).unwrap();
+    for index in [1u8, 2, 5] {
+        rig.engine
+            .audio_packet(&[&[index, 0, 0][..], &frame].concat());
+    }
+    rig.wait("segments", |r| r.engine.snapshot().segments.len() == 3);
+    let snapshot = rig.engine.snapshot();
+    assert_eq!(snapshot.segments[0].text, "320바이트");
+    assert_eq!(snapshot.packet_gaps, 1);
+}
+
+#[test]
+fn an_sd_transfer_becomes_a_conversation_once() {
+    let rig = Rig::new();
+    let list: Vec<u8> = [88_000i32, 0]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    let pending = Engine::sd_pending(&list, Some(20)).unwrap();
+    assert!(matches!(
+        Engine::sd_pending(&list, None),
+        Err(EngineError::UnsupportedCodec)
+    ));
+    rig.engine.sd_start(pending).unwrap();
+    let read = StorageCommand::Read { file: 1, offset: 0 }.encode();
+    rig.wait_event(&Event::SdCommand(read));
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    let clear = Event::SdClear(StorageCommand::Clear { file: 1 }.encode());
+    rig.wait_event(&clear);
+    rig.wait("conversation", |r| r.conversations().len() == 1);
+    assert_eq!(rig.conversations()[0].source, Some(Source::Sdcard));
+
+    // 지우기를 쓰지 못했다. 같은 데이터를 다시 받지 않고 지우기만 한다.
+    rig.engine.sd_cleared(false);
+    lock(&rig.events).clear();
+    rig.engine.sd_start(pending).unwrap();
+    rig.wait_event(&clear);
+    assert!(
+        !lock(&rig.events)
+            .iter()
+            .any(|e| matches!(e, Event::SdCommand(_)))
+    );
+    // 지운 뒤에는 크기가 같아도 새 녹음이다.
+    rig.engine.sd_cleared(true);
+    rig.engine.sd_start(pending).unwrap();
+    rig.wait("read again", |r| {
+        lock(&r.events)
+            .iter()
+            .any(|e| matches!(e, Event::SdCommand(_)))
+    });
+    assert_eq!(rig.conversations().len(), 1);
+}
+
+#[test]
+fn a_failed_sd_transfer_tells_the_device_to_stop() {
+    let rig = Rig::new();
+    let list: Vec<u8> = [88_000i32, 0]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    let pending = Engine::sd_pending(&list, Some(20)).unwrap();
+    rig.engine.sd_start(pending).unwrap();
+    rig.engine.sd_packet(&[9]);
+    rig.wait_event(&Event::SdFailed(SdError::Device(9)));
+    let events = lock(&rig.events);
+    let stop = Event::SdCommand(StorageCommand::Stop.encode());
+    assert!(events.contains(&stop));
+    assert!(!events.iter().any(|e| matches!(e, Event::SdClear(_))));
+}
+
+#[test]
+fn an_audio_test_without_a_session_reads_the_source_format() {
+    let rig = Rig::new();
+    rig.engine.audio_test_start(Source::PhoneMic);
+    rig.engine.mic_pcm(&[1; 320]);
+    assert_eq!(rig.engine.audio_test_stop().unwrap(), [257; 160]);
+}
+
+fn kept_ms(rig: &Rig) -> i64 {
+    lock(&rig.fake.transcribed)
+        .iter()
+        .map(|r| r.duration_ms().unwrap())
+        .sum()
+}
+
+/// 인식기가 밀린 온디바이스 세션. 0.1초씩 `seconds`초를 보냈다.
+fn behind(seconds: usize) -> Rig {
+    let rig = Rig::new();
+    rig.fake.slow.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    for _ in 0..seconds * 10 {
+        rig.engine.mic_pcm(&[0; 3_200]);
+    }
+    rig
+}
+
+fn interrupt(rig: &Rig) {
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Interrupted("behind".into()));
+    rig.wait("down", |r| r.engine.snapshot().link == Link::Down);
+}
+
+#[test]
+fn stopping_a_recognizer_that_is_behind_keeps_its_audio() {
+    let rig = behind(24);
+    interrupt(&rig);
+    let gate = lock(&rig.fake.file_gate);
+    rig.engine.stop();
+    rig.wait("job", |r| lock(&r.fake.transcribed).len() == 1);
+    assert_eq!(kept_ms(&rig), 24_000);
+    drop(gate);
+    rig.wait("conversation", |r| r.conversations().len() == 1);
+}
+
+#[test]
+fn a_recognizer_that_fails_while_audio_is_spilled_loses_nothing() {
+    let rig = behind(24);
+    interrupt(&rig);
+    let gate = lock(&rig.fake.file_gate);
+    for _ in 0..120 {
+        rig.engine.mic_pcm(&[0; 3_200]);
+    }
+    rig.wait("spilled", |r| r.recording_files() == 1);
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Failed(BackendError::Retryable("oom".into())));
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    let recordings = rig.engine.with_store(|s| s.recordings()).unwrap();
+    assert_eq!(recordings.len(), 2);
+    assert_eq!(recordings[0].conversation_id, recordings[1].conversation_id);
+    let ms: i64 = recordings
+        .iter()
+        .map(|r| {
+            RecordingFile {
+                path: rig.dir.path().join("app/recordings").join(&r.path),
+                format: AudioFormat::Pcm16,
+                started_at: r.started_at,
+            }
+            .duration_ms()
+            .unwrap()
+        })
+        .sum();
+    assert_eq!(ms, 36_000);
+    drop(gate);
+    rig.wait("conversation", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+    assert_eq!(texts(&rig.conversations()[0]), ["녹음", "녹음"]);
+}
+
+#[test]
+fn a_late_recording_is_not_doubled_after_a_restart() {
+    let mut rig = Rig::new();
+    rig.fake.offline.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    for _ in 0..3 {
+        rig.engine.mic_pcm(&[0; 6 * 32_000]);
+    }
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Ready);
+    rig.wait("late", |r| r.engine.snapshot().segments.len() == 1);
+    rig.restart();
+    assert_eq!(texts(&rig.conversations()[0]), ["녹음"]);
+}
+
+#[test]
+fn a_late_recording_does_not_replace_an_edited_title() {
+    let rig = Rig::new();
+    let id = "c1";
+    let add = |text, at| {
+        rig.engine
+            .with_store(|s| {
+                let segments = vec![segment(text, at)];
+                merge_conversation(s, id, segments, Source::Omi, Backend::OnDevice)
+            })
+            .unwrap();
+        rig.engine.jobs_changed();
+        rig.wait_jobs_done();
+    };
+    add("앞", 1_000);
+    rig.engine
+        .edit_conversation(id, "고친 제목", "고친 요약")
+        .unwrap();
+    add("뒤", 5_000);
+    let c = rig.conversations().remove(0);
+    assert_eq!(texts(&c), ["앞", "뒤"]);
+    assert_eq!(
+        (c.title.as_str(), c.summary.as_str()),
+        ("고친 제목", "고친 요약")
+    );
+    // 다시 요약하라고 하면 바뀐다.
+    rig.engine.reprocess(id).unwrap();
+    rig.wait("resummarized", |r| r.conversations()[0].title == "제목");
+}
+
+#[test]
+fn merging_keeps_segments_an_earlier_save_left_behind() {
+    let rig = Rig::new();
+    rig.engine
+        .with_store(|s| {
+            s.append_live_segment("c1", &segment("앞말", 1_000))?;
+            let late = vec![segment("녹음", 5_000)];
+            merge_conversation(s, "c1", late, Source::Omi, Backend::OnDevice)
+        })
+        .unwrap();
+    assert_eq!(texts(&rig.conversations()[0]), ["앞말", "녹음"]);
+}
+
+#[test]
+fn an_sd_recording_without_speech_is_kept() {
+    let rig = Rig::new();
+    rig.fake.silent.store(true, Relaxed);
+    let list: Vec<u8> = [88_000i32, 0]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    let pending = Engine::sd_pending(&list, Some(20)).unwrap();
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    rig.wait("held", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.len() == 1 && jobs[0].held && jobs[0].last_error.is_some()
+    });
+    assert_eq!(rig.recording_files(), 1);
+}
+
+#[test]
+fn a_kept_recording_can_be_deleted_by_the_user() {
+    let rig = Rig::new();
+    rig.fake.silent.store(true, Relaxed);
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+    };
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    rig.wait("held", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.iter().any(|j| j.held)
+    });
+    let id = rig.engine.with_store(|s| s.recordings()).unwrap()[0]
+        .id
+        .clone();
+    rig.engine.delete_recording(&id).unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(rig.recording_files(), 0);
+    assert!(rig.conversations().is_empty());
+}
+
+#[test]
+fn testing_the_llm_sends_one_question_with_the_saved_settings() {
+    use crate::{
+        backend::http::fake::{ok, serve},
+        settings::{CloudLlm, Usage},
+    };
+    let server = serve(|r| match r.json()["model"].as_str() {
+        Some("m") => ok(serde_json::json!({
+            "choices": [{"message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 1},
+        })),
+        _ => (404, String::new(), "{}".into()),
+    });
+    let rig = Rig::new();
+    let mut settings = Settings {
+        llm: Backend::Cloud,
+        cloud_llm: CloudLlm::Custom,
+        custom_llm_url: server.url.clone(),
+        custom_llm_model: "m".into(),
+        ..Settings::default()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    rig.engine.test_llm().unwrap();
+    // 시험도 요금이 나오므로 센다.
+    let usage = rig.engine.with_store(|s| Usage::load(s)).unwrap();
+    assert_eq!(usage.llm_tokens["m"], (5, 1));
+
+    settings.custom_llm_model = "nope".into();
+    rig.engine.save_settings(&settings).unwrap();
+    assert!(matches!(
+        rig.engine.test_llm(),
+        Err(EngineError::Backend(BackendError::Permanent(_)))
+    ));
+    assert_eq!(server.lines().len(), 2);
+}

@@ -87,6 +87,12 @@ class _FakeTranscriber implements StreamingTranscriber {
   bool started = false;
   bool stopped = false;
 
+  /// 온디바이스 전사기처럼 정지할 때 내보내는 마지막 발화.
+  String? tail;
+
+  /// 정지 직전에 기다릴 것. 완료되지 않으면 멈춰 버린 워커를 흉내 낸다.
+  Future<void>? stopGate;
+
   @override
   Stream<TranscriptSegment> get segments => _segments.stream;
 
@@ -103,6 +109,9 @@ class _FakeTranscriber implements StreamingTranscriber {
 
   @override
   Future<void> stop() async {
+    await stopGate;
+    final tail = this.tail;
+    if (tail != null) await emit(tail);
     stopped = true;
     await _segments.close();
     await _errors.close();
@@ -224,6 +233,7 @@ void main() {
     AudioEncoding transcriberEncoding = AudioEncoding.opus,
     Future<void> Function()? onStartRequested,
     SessionDelay? delay,
+    Duration transcriberStopTimeout = const Duration(seconds: 30),
   }) async {
     db = await openTestDb();
     timers = _FakeTimers();
@@ -261,6 +271,7 @@ void main() {
       // The trailing-audio wait must not cost the test 1.5 real seconds.
       delay: delay ?? (_) async {},
       onStartRequested: onStartRequested,
+      transcriberStopTimeout: transcriberStopTimeout,
     );
   }
 
@@ -643,6 +654,89 @@ void main() {
       expect(enqueued.single.id, conversationId);
       final stored = await ConversationRepo(db).byId(conversationId);
       expect(stored!.segments, hasLength(1));
+    });
+
+    test('the last utterance a transcriber emits while stopping is saved', () async {
+      session = await buildSession();
+      await startListening();
+      await transcriber.emit('one');
+      final conversationId = session.currentConversation!.id;
+      transcriber.tail = 'tail';
+
+      await session.stop();
+
+      final stored = await ConversationRepo(db).byId(conversationId);
+      expect(stored!.segments.map((s) => s.text), ['one', 'tail']);
+      expect(enqueued, hasLength(1));
+    });
+
+    test('an utterance that only arrives while stopping is still saved', () async {
+      session = await buildSession();
+      await startListening();
+      transcriber.tail = 'only';
+
+      await session.stop();
+
+      expect(enqueued.single.segments.single.text, 'only');
+      expect(session.state, SessionState.idle);
+      expect(timers.latest!.isActive, isFalse, reason: 'no silence timeout survives a stop');
+    });
+
+    test('a transcriber that never finishes stopping does not block the save', () async {
+      session = await buildSession(
+        transcriberStopTimeout: const Duration(milliseconds: 20),
+      );
+      await startListening();
+      await transcriber.emit('one');
+      transcriber.stopGate = Completer<void>().future;
+
+      await session.stop();
+
+      expect(enqueued.single.segments.single.text, 'one');
+      expect(session.state, SessionState.idle);
+    });
+
+    test('a second stop while the first is running saves only once', () async {
+      session = await buildSession();
+      await startListening();
+      await transcriber.emit('one');
+      final gate = Completer<void>();
+      transcriber.stopGate = gate.future;
+
+      final first = session.stop();
+      final second = session.stop();
+      gate.complete();
+      await Future.wait([first, second]);
+
+      expect(enqueued, hasLength(1));
+      expect(session.state, SessionState.idle);
+    });
+
+    test('a query is abandoned when its wait ends while the session is stopping', () async {
+      final waiting = Completer<void>();
+      final release = Completer<void>();
+      session = await buildSession(
+        delay: (_) async {
+          waiting.complete();
+          await release.future;
+        },
+      );
+      await startListening();
+      await session.handleButton(ButtonEvent.singleTap);
+      await transcriber.emit('a question');
+      final query = session.handleButton(ButtonEvent.singleTap);
+      await waiting.future;
+
+      final gate = Completer<void>();
+      transcriber.stopGate = gate.future;
+      final stopping = session.stop();
+      release.complete();
+      await query;
+      gate.complete();
+      await stopping;
+
+      expect(llm.questions, isEmpty);
+      expect(session.state, SessionState.idle);
     });
 
     test('stopping with nothing recorded saves nothing', () async {

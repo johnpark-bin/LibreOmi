@@ -23,10 +23,18 @@
 |------|------|-----------|
 | Rust 코어 + Kotlin·Swift 앱으로 재작성 (2026-12-24 소유자 결정, 진행 중) | 코어를 앱, 자체 서버, 데스크톱이 공유한다. 성능 때문이 아니다. 전환이 끝날 때까지 Flutter/Dart 구현을 유지하고 아래 두 행은 그 구현에 적용된다 | [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) §7 |
 | 동시성은 isolate 메시지 전달 | 메모리를 공유하지 않아 잠금이 필요 없다 | `test/transcription/isolate_channel_test.dart`, `sherpa_worker_test.dart`, `offline_worker_test.dart` |
-| 백그라운드는 포그라운드 서비스로 메인 isolate 유지 | BLE 콜백과 상태를 한 isolate에 둔다 ([`03-architecture.md`](03-architecture.md) §5) | `test/platform/`, 화면을 끈 실기기 확인 |
+| 백그라운드는 포그라운드 서비스로 메인 isolate 유지 | BLE 콜백과 상태를 한 isolate에 둔다 ([`03-architecture-flutter.md`](03-architecture-flutter.md) §5) | `test/platform/`, 화면을 끈 실기기 확인 |
 
-§3과 §4의 원칙(상태 소유자, 중복 요청, 진행 표시, 로그, 검증 계층)은 새 구조에도 적용한다. isolate와
-`sqflite`처럼 Dart에 묶인 수단은 재작성 계획의 RW-04가 새 구조의 수단으로 바꿔 적는다.
+§3과 §4의 원칙(상태 소유자, 중복 요청, 진행 표시, 로그, 검증 계층)은 새 구조에도 적용한다. Dart에 묶인
+수단은 다음으로 바뀐다. 자세한 규칙은 [`03-architecture.md`](03-architecture.md) §3에 있다.
+
+| Flutter 구현 | 새 구조 |
+|--------------|---------|
+| 메인 isolate의 비동기 스트림 | 엔진 스레드 하나가 명령을 도착 순서대로 처리 |
+| 워커 isolate, `compute` | 역할이 정해진 스레드와 채널. 비동기 런타임은 서버에만 둔다 |
+| `sqflite` | `rusqlite`. 쿼리와 마이그레이션은 `crates/core/src/store.rs`에만 있다 |
+| `core/log.dart` | `log` 크레이트의 `key=value` 한 줄 |
+| `flutter test`의 unit·widget | `cargo test`, Android 앱의 단위 테스트와 에뮬레이터 확인 |
 
 ## 3. 실행 구조
 

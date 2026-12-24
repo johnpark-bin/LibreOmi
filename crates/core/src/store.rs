@@ -1,0 +1,1208 @@
+//! SQLite 저장소. 스키마와 쿼리는 모두 여기에 있다. 스펙: docs/specs/storage.md.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::model::*;
+
+/// 순서대로 적용한다. 이미 배포한 항목은 고치지 않고 뒤에 덧붙인다.
+const MIGRATIONS: &[&str] = &[
+    "
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY NOT NULL,
+    created_at INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    transcript TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    source TEXT,
+    stt_backend TEXT,
+    llm_backend TEXT
+);
+CREATE INDEX conversations_by_time ON conversations (created_at DESC, id DESC);
+CREATE TABLE memories (
+    id TEXT PRIMARY KEY NOT NULL,
+    content TEXT NOT NULL,
+    category TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    source_conversation_id TEXT
+);
+CREATE INDEX memories_by_time ON memories (created_at DESC, id DESC);
+CREATE INDEX memories_by_conversation ON memories (source_conversation_id);
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    due_date INTEGER,
+    created_at INTEGER NOT NULL,
+    source_conversation_id TEXT,
+    is_completed INTEGER NOT NULL,
+    notification_id INTEGER NOT NULL
+);
+CREATE INDEX tasks_by_order ON tasks (is_completed, due_date, created_at DESC);
+CREATE INDEX tasks_by_conversation ON tasks (source_conversation_id);
+CREATE TABLE chat_messages (
+    seq INTEGER PRIMARY KEY NOT NULL,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT,
+    text TEXT NOT NULL,
+    is_user INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE live_segments (
+    seq INTEGER PRIMARY KEY NOT NULL,
+    conversation_id TEXT NOT NULL,
+    segment TEXT NOT NULL
+);
+CREATE INDEX live_segments_by_conversation ON live_segments (conversation_id, seq);
+CREATE TABLE recordings (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversation_id TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    codec TEXT NOT NULL,
+    source TEXT NOT NULL,
+    started_at INTEGER NOT NULL
+);
+CREATE TABLE jobs (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (kind, target)
+);
+CREATE INDEX jobs_due ON jobs (kind, held, next_attempt_at, created_at);
+CREATE TABLE vault_notes (
+    conversation_id TEXT PRIMARY KEY NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    hash TEXT NOT NULL,
+    recreate INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+",
+    "
+ALTER TABLE conversations ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("stored JSON is invalid: {0}")]
+    Json(#[from] serde_json::Error),
+    /// 더 새로운 앱이 만든 데이터다. 열면 망가뜨릴 수 있다.
+    #[error("database schema {0} is newer than this app supports")]
+    TooNew(u32),
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// 재시도하는 작업. `(kind, target)`마다 하나만 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    pub id: String,
+    pub kind: String,
+    pub target: String,
+    pub payload: String,
+    pub attempts: u32,
+    pub next_attempt_at: i64,
+    /// 자동 재시도를 멈추고 사용자를 기다린다.
+    pub held: bool,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultNote {
+    pub conversation_id: String,
+    pub path: String,
+    pub hash: String,
+    /// 사용자가 지웠어도 다음에 쓸 때 다시 만든다.
+    pub recreate: bool,
+}
+
+/// 아직 전사하지 않은 오디오 파일. 전사가 끝나면 `conversation_id`의 대화에 합친다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    pub id: String,
+    pub conversation_id: String,
+    pub path: String,
+    pub codec: String,
+    pub source: Source,
+    pub started_at: i64,
+}
+
+pub struct Store {
+    pub(crate) conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version as usize > MIGRATIONS.len() {
+            return Err(StoreError::TooNew(version));
+        }
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", i as u32 + 1)?;
+            tx.commit()?;
+        }
+        Ok(Self { conn })
+    }
+
+    /// 여러 쓰기를 한 트랜잭션으로 묶는다. `f`가 실패하면 모두 되돌린다.
+    pub fn transaction<T>(&mut self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = f(self).and_then(|value| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(value)
+        });
+        if result.is_err() {
+            // 원래 오류를 돌려주는 것이 먼저다.
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    // --- 대화 -----------------------------------------------------------------
+
+    pub fn save_conversation(&self, c: &Conversation) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO conversations (id, created_at, title, summary, transcript,
+                     duration_ms, source, stt_backend, llm_backend)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT (id) DO UPDATE SET created_at = ?2, title = ?3, summary = ?4,
+                     transcript = ?5, duration_ms = ?6, source = ?7, stt_backend = ?8,
+                     llm_backend = ?9",
+            )?
+            .execute(params![
+                c.id,
+                c.created_at,
+                c.title,
+                c.summary,
+                serde_json::to_string(&c.segments)?,
+                duration_ms(&c.segments),
+                c.source.map(Source::as_str),
+                c.stt_backend.map(Backend::as_str),
+                c.llm_backend.map(Backend::as_str),
+            ])?;
+        Ok(())
+    }
+
+    /// 새것부터. `query`가 비어 있지 않으면 제목, 요약, 전사문에서 찾는다.
+    pub fn conversations(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ConversationSummary>> {
+        // ponytail: 검색은 전체를 훑는다. 수만 건에서 느려지면 FTS5로 바꾼다.
+        self.rows(
+            "SELECT id, created_at, title, summary, duration_ms, source FROM conversations
+             WHERE ?1 = '' OR instr(lower(title), ?1) OR instr(lower(summary), ?1)
+                 OR EXISTS (SELECT 1 FROM json_each(iif(transcript = '', '[]', transcript))
+                            WHERE instr(lower(value ->> 'text'), ?1))
+             ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
+            params![query.trim().to_lowercase(), limit, offset],
+            |r| {
+                Ok(ConversationSummary {
+                    id: r.get(0)?,
+                    created_at: r.get(1)?,
+                    title: r.get(2)?,
+                    summary: r.get(3)?,
+                    duration_ms: r.get(4)?,
+                    source: text_enum(r, 5, Source::parse)?,
+                })
+            },
+        )
+    }
+
+    pub fn conversation(&self, id: &str) -> Result<Option<Conversation>> {
+        let found = self
+            .conn
+            .prepare_cached(
+                "SELECT id, created_at, title, summary, transcript, source, stt_backend,
+                     llm_backend FROM conversations WHERE id = ?1",
+            )?
+            .query_row([id], |r| {
+                let transcript: String = r.get(4)?;
+                Ok((
+                    transcript,
+                    Conversation {
+                        id: r.get(0)?,
+                        created_at: r.get(1)?,
+                        title: r.get(2)?,
+                        summary: r.get(3)?,
+                        segments: Vec::new(),
+                        source: text_enum(r, 5, Source::parse)?,
+                        stt_backend: text_enum(r, 6, Backend::parse)?,
+                        llm_backend: text_enum(r, 7, Backend::parse)?,
+                    },
+                ))
+            })
+            .optional()?;
+        let Some((transcript, mut conversation)) = found else {
+            return Ok(None);
+        };
+        if !transcript.is_empty() {
+            conversation.segments = serde_json::from_str(&transcript)?;
+        }
+        Ok(Some(conversation))
+    }
+
+    /// 전사 조각은 건드리지 않는다. 요약하는 동안 조각이 더 합쳐졌을 수 있다.
+    /// 사용자가 고친 제목과 요약은 두고, 빈 결과로 있던 것을 지우지 않는다.
+    pub fn update_insights(
+        &self,
+        id: &str,
+        title: &str,
+        summary: &str,
+        llm_backend: Backend,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET title = iif(edited OR ?2 = '', title, ?2),
+                 summary = iif(edited OR ?3 = '', summary, ?3), llm_backend = ?4 WHERE id = ?1",
+            params![id, title, summary, llm_backend.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
+    pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET title = ?2, summary = ?3, edited = 1 WHERE id = ?1",
+            params![id, title, summary],
+        )?;
+        self.conn.execute(
+            "DELETE FROM jobs WHERE kind = 'summarize' AND target = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// 고친 제목과 요약도 다음 요약으로 바꿔도 된다.
+    pub fn allow_new_summary(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE conversations SET edited = 0 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn conversation_ids(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT id FROM conversations ORDER BY created_at, id",
+            [],
+            |r| r.get(0),
+        )
+    }
+
+    /// 대화와 그 대기 작업을 지운다. 거기서 나온 메모리와 태스크는 사용자 데이터라 남긴다.
+    pub fn delete_conversation(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM jobs WHERE target = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM live_segments WHERE conversation_id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM conversations WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- 진행 중인 대화와 미전사 녹음 ------------------------------------------
+
+    /// 조각이 올 때마다 남긴다. 프로세스가 죽어도 다음 실행이 대화를 마무리한다.
+    pub fn append_live_segment(&self, conversation_id: &str, segment: &Segment) -> Result<()> {
+        self.conn
+            .prepare_cached("INSERT INTO live_segments (conversation_id, segment) VALUES (?1, ?2)")?
+            .execute([conversation_id, &serde_json::to_string(segment)?])?;
+        Ok(())
+    }
+
+    pub fn live_segments(&self, conversation_id: &str) -> Result<Vec<Segment>> {
+        let rows: Vec<String> = self.rows(
+            "SELECT segment FROM live_segments WHERE conversation_id = ?1 ORDER BY seq",
+            [conversation_id],
+            |r| r.get(0),
+        )?;
+        Ok(rows
+            .iter()
+            .map(|t| serde_json::from_str(t))
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn clear_live_segments(&self, conversation_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM live_segments WHERE conversation_id = ?1",
+            [conversation_id],
+        )?;
+        Ok(())
+    }
+
+    /// 마무리하지 못한 대화들.
+    pub fn live_conversation_ids(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT conversation_id FROM live_segments GROUP BY conversation_id ORDER BY MIN(seq)",
+            [],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn save_recording(&self, r: &Recording) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO recordings
+                 (id, conversation_id, path, codec, source, started_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                r.id,
+                r.conversation_id,
+                r.path,
+                r.codec,
+                r.source.as_str(),
+                r.started_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn recordings(&self) -> Result<Vec<Recording>> {
+        self.rows(
+            "SELECT id, conversation_id, path, codec, source, started_at FROM recordings
+             ORDER BY started_at, id",
+            [],
+            |r| {
+                Ok(Recording {
+                    id: r.get(0)?,
+                    conversation_id: r.get(1)?,
+                    path: r.get(2)?,
+                    codec: r.get(3)?,
+                    source: text_enum(r, 4, Source::parse)?.unwrap_or(Source::Omi),
+                    started_at: r.get(5)?,
+                })
+            },
+        )
+    }
+
+    /// 녹음 기록과 그 대기 작업을 지운다. 파일은 호출한 쪽이 지운다.
+    pub fn delete_recording(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM jobs WHERE target = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM recordings WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- 메모리 ---------------------------------------------------------------
+
+    pub fn save_memory(&self, m: &Memory) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO memories
+                     (id, content, category, created_at, source_conversation_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                m.id,
+                m.content,
+                m.category,
+                m.created_at,
+                m.source_conversation_id
+            ])?;
+        Ok(())
+    }
+
+    pub fn memories(&self) -> Result<Vec<Memory>> {
+        self.rows(
+            "SELECT id, content, category, created_at, source_conversation_id FROM memories
+             ORDER BY created_at DESC, id DESC",
+            [],
+            memory_row,
+        )
+    }
+
+    pub fn memories_from(&self, conversation_id: &str) -> Result<Vec<Memory>> {
+        self.rows(
+            "SELECT id, content, category, created_at, source_conversation_id FROM memories
+             WHERE source_conversation_id = ?1 ORDER BY created_at, rowid",
+            [conversation_id],
+            memory_row,
+        )
+    }
+
+    pub fn update_memory(&self, id: &str, content: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE memories SET content = ?2 WHERE id = ?1",
+            [id, content],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_memory(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM memories WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn has_similar_memory(&self, content: &str) -> Result<bool> {
+        let existing: Vec<String> = self.rows("SELECT content FROM memories", [], |r| r.get(0))?;
+        Ok(similar_to_any(content, &existing))
+    }
+
+    // --- 태스크 ---------------------------------------------------------------
+
+    pub fn save_task(&self, t: &Task) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO tasks (id, title, description, due_date, created_at,
+                     source_conversation_id, is_completed, notification_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                t.id,
+                t.title,
+                t.description,
+                t.due_date,
+                t.created_at,
+                t.source_conversation_id,
+                t.is_completed,
+                t.notification_id
+            ])?;
+        Ok(())
+    }
+
+    /// 미완료, 기한이 빠른 것, 새것 순서. 기한이 없는 것은 있는 것보다 앞에 온다.
+    pub fn tasks(&self) -> Result<Vec<Task>> {
+        self.rows(
+            "SELECT id, title, description, due_date, created_at, source_conversation_id,
+                 is_completed, notification_id FROM tasks
+             ORDER BY is_completed, due_date, created_at DESC",
+            [],
+            task_row,
+        )
+    }
+
+    pub fn tasks_from(&self, conversation_id: &str) -> Result<Vec<Task>> {
+        self.rows(
+            "SELECT id, title, description, due_date, created_at, source_conversation_id,
+                 is_completed, notification_id FROM tasks
+             WHERE source_conversation_id = ?1 ORDER BY created_at, rowid",
+            [conversation_id],
+            task_row,
+        )
+    }
+
+    pub fn task(&self, id: &str) -> Result<Option<Task>> {
+        Ok(self
+            .rows(
+                "SELECT id, title, description, due_date, created_at, source_conversation_id,
+                     is_completed, notification_id FROM tasks WHERE id = ?1",
+                [id],
+                task_row,
+            )?
+            .pop())
+    }
+
+    pub fn set_task_completed(&self, id: &str, completed: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET is_completed = ?2 WHERE id = ?1",
+            params![id, completed],
+        )?;
+        Ok(())
+    }
+
+    /// 겹치지 않는 알림 번호. 가져온 태스크가 쓰는 번호는 건너뛴다.
+    pub fn next_notification_id(&self) -> Result<i64> {
+        let mut id: i64 = self.get("notification_id")?.unwrap_or(0);
+        loop {
+            id = id % i64::from(i32::MAX) + 1;
+            if !self
+                .conn
+                .prepare_cached("SELECT 1 FROM tasks WHERE notification_id = ?1")?
+                .exists([id])?
+            {
+                self.put("notification_id", &id)?;
+                return Ok(id);
+            }
+        }
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// 끝낸 태스크와 같은 제목은 다시 만들 수 있다.
+    pub fn has_similar_open_task(&self, title: &str) -> Result<bool> {
+        let existing: Vec<String> =
+            self.rows("SELECT title FROM tasks WHERE is_completed = 0", [], |r| {
+                r.get(0)
+            })?;
+        Ok(similar_to_any(title, &existing))
+    }
+
+    // --- 채팅 -----------------------------------------------------------------
+
+    /// 이미 있는 ID를 다시 저장하면 내용만 바꾸고 순서는 지킨다.
+    pub fn save_chat(&self, m: &ChatMessage) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO chat_messages (id, conversation_id, text, is_user, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (id) DO UPDATE SET conversation_id = ?2, text = ?3, is_user = ?4,
+                     created_at = ?5",
+            )?
+            .execute(params![
+                m.id,
+                m.conversation_id,
+                m.text,
+                m.is_user,
+                m.created_at
+            ])?;
+        Ok(())
+    }
+
+    /// 가장 최근 `limit`건을 저장한 순서대로.
+    pub fn chat(&self, limit: u32) -> Result<Vec<ChatMessage>> {
+        self.rows(
+            "SELECT id, conversation_id, text, is_user, created_at FROM
+                 (SELECT * FROM chat_messages ORDER BY seq DESC LIMIT ?1) ORDER BY seq",
+            [limit],
+            |r| {
+                Ok(ChatMessage {
+                    id: r.get(0)?,
+                    conversation_id: r.get(1)?,
+                    text: r.get(2)?,
+                    is_user: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            },
+        )
+    }
+
+    pub fn delete_chat(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM chat_messages WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn clear_chat(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM chat_messages", [])?;
+        Ok(())
+    }
+
+    // --- 작업 대기열 ----------------------------------------------------------
+
+    /// 같은 대상의 작업이 있으면 새 내용으로 처음부터 다시 시작한다.
+    pub fn put_job(&self, kind: &str, target: &str, payload: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO jobs (id, kind, target, payload, next_attempt_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (kind, target) DO UPDATE SET id = ?1, payload = ?4, attempts = 0,
+                 next_attempt_at = ?5, held = 0, last_error = NULL",
+            params![new_id(), kind, target, payload, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn jobs(&self) -> Result<Vec<Job>> {
+        self.rows(
+            "SELECT id, kind, target, payload, attempts, next_attempt_at, held, last_error,
+                 created_at FROM jobs ORDER BY created_at, rowid",
+            [],
+            job_row,
+        )
+    }
+
+    pub fn next_due_job(&self, kind: &str, now: i64) -> Result<Option<Job>> {
+        Ok(self
+            .rows(
+                "SELECT id, kind, target, payload, attempts, next_attempt_at, held, last_error,
+                     created_at FROM jobs
+                 WHERE held = 0 AND next_attempt_at <= ?1 AND kind = ?2
+                 ORDER BY next_attempt_at, created_at, rowid LIMIT 1",
+                params![now, kind],
+                job_row,
+            )?
+            .pop())
+    }
+
+    /// 자동으로 다시 할 작업 중 가장 이른 시각.
+    pub fn next_job_at(&self, kind: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(next_attempt_at) FROM jobs WHERE held = 0 AND kind = ?1",
+            [kind],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// 작업을 시작하기 전에 실패한 것으로 적어 둔다. 추론이 앱을 통째로 죽여도 다음 실행이 곧바로
+    /// 같은 작업을 되풀이하지 않는다.
+    pub fn start_job(&self, id: &str, attempts: u32, retry_at: i64, held: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET attempts = ?2, next_attempt_at = ?3, held = ?4 WHERE id = ?1",
+            params![id, attempts, retry_at, held],
+        )?;
+        Ok(())
+    }
+
+    pub fn retry_job(
+        &self,
+        id: &str,
+        attempts: u32,
+        next_attempt_at: i64,
+        held: bool,
+        error: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET attempts = ?2, next_attempt_at = ?3, held = ?4, last_error = ?5
+             WHERE id = ?1",
+            params![id, attempts, next_attempt_at, held, error],
+        )?;
+        Ok(())
+    }
+
+    /// 네트워크가 돌아왔다. 기다리던 작업만 당기고 멈춘 작업과 시도 횟수는 그대로 둔다.
+    pub fn hurry_jobs(&self, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET next_attempt_at = ?1 WHERE held = 0 AND next_attempt_at > ?1",
+            [now],
+        )?;
+        Ok(())
+    }
+
+    /// 멈춘 작업까지 모두 지금 다시 하게 한다.
+    pub fn release_jobs(&self, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET attempts = 0, held = 0, next_attempt_at = ?1",
+            [now],
+        )?;
+        Ok(())
+    }
+
+    /// 실행하는 동안 같은 대상이 다시 등록됐으면 ID가 달라져 남는다.
+    /// 작업을 하는 동안 취소되거나 새 작업으로 바뀌었으면 거짓이다.
+    pub fn has_job(&self, id: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1)";
+        Ok(self.conn.query_row(sql, [id], |r| r.get(0))?)
+    }
+
+    pub fn finish_job(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM jobs WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- Markdown 노트 기록 ---------------------------------------------------
+
+    pub fn vault_note(&self, conversation_id: &str) -> Result<Option<VaultNote>> {
+        Ok(self
+            .rows(
+                "SELECT conversation_id, path, hash, recreate FROM vault_notes
+                 WHERE conversation_id = ?1",
+                [conversation_id],
+                |r| {
+                    Ok(VaultNote {
+                        conversation_id: r.get(0)?,
+                        path: r.get(1)?,
+                        hash: r.get(2)?,
+                        recreate: r.get(3)?,
+                    })
+                },
+            )?
+            .pop())
+    }
+
+    pub fn save_vault_note(&self, note: &VaultNote) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO vault_notes (conversation_id, path, hash, recreate) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (conversation_id) DO UPDATE SET path = ?2, hash = ?3, recreate = ?4",
+            params![note.conversation_id, note.path, note.hash, note.recreate],
+        )?;
+        Ok(())
+    }
+
+    pub fn vault_path_owner(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT conversation_id FROM vault_notes WHERE path = ?1",
+                [path],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// 폴더를 바꾸면 이전 폴더의 기록은 의미가 없다.
+    pub fn clear_vault_notes(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM vault_notes", [])?;
+        Ok(())
+    }
+
+    pub fn recreate_vault_notes(&self) -> Result<()> {
+        self.conn
+            .execute("UPDATE vault_notes SET recreate = 1", [])?;
+        Ok(())
+    }
+
+    // --- 단일 값 --------------------------------------------------------------
+
+    pub fn get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        let text: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    pub fn put<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO kv (key, value) VALUES (?1, ?2)",
+            [key, &serde_json::to_string(value)?],
+        )?;
+        Ok(())
+    }
+
+    fn rows<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let rows = statement.query_map(params, read)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// 모르는 값은 버리지 않고 `None`으로 읽는다. 화면에 "알 수 없음"으로 보이면 충분하다.
+fn text_enum<T>(
+    r: &Row<'_>,
+    index: usize,
+    parse: fn(&str) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    Ok(r.get::<_, Option<String>>(index)?
+        .as_deref()
+        .and_then(parse))
+}
+
+fn memory_row(r: &Row<'_>) -> rusqlite::Result<Memory> {
+    Ok(Memory {
+        id: r.get(0)?,
+        content: r.get(1)?,
+        category: r.get(2)?,
+        created_at: r.get(3)?,
+        source_conversation_id: r.get(4)?,
+    })
+}
+
+fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        description: r.get(2)?,
+        due_date: r.get(3)?,
+        created_at: r.get(4)?,
+        source_conversation_id: r.get(5)?,
+        is_completed: r.get(6)?,
+        notification_id: r.get(7)?,
+    })
+}
+
+fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
+    Ok(Job {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        target: r.get(2)?,
+        payload: r.get(3)?,
+        attempts: r.get(4)?,
+        next_attempt_at: r.get(5)?,
+        held: r.get(6)?,
+        last_error: r.get(7)?,
+        created_at: r.get(8)?,
+    })
+}
+
+/// 이미 있는 것과 같거나 그 일부면 새로 더할 내용이 없다. 있는 것보다 자세하면 새것이다.
+/// 빈 문자열은 항상 걸러진다.
+fn similar_to_any(candidate: &str, existing: &[String]) -> bool {
+    let normalize = |s: &str| s.trim().to_lowercase();
+    let candidate = normalize(candidate);
+    candidate.is_empty() || existing.iter().any(|e| normalize(e).contains(&candidate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store {
+        Store::open_in_memory().unwrap()
+    }
+
+    fn conversation(id: &str, created_at: i64) -> Conversation {
+        Conversation {
+            id: id.into(),
+            created_at,
+            title: format!("제목 {id}"),
+            summary: "요약".into(),
+            segments: vec![Segment {
+                text: "안녕하세요".into(),
+                speaker_id: 1,
+                start: 0.5,
+                end: 2.0,
+                is_user: true,
+                start_at: Some(created_at),
+                end_at: Some(created_at + 1_500),
+            }],
+            source: Some(Source::Omi),
+            stt_backend: Some(Backend::Cloud),
+            llm_backend: None,
+        }
+    }
+
+    fn memory(id: &str, content: &str, created_at: i64) -> Memory {
+        Memory {
+            id: id.into(),
+            content: content.into(),
+            category: "fact".into(),
+            created_at,
+            source_conversation_id: Some("c1".into()),
+        }
+    }
+
+    fn task(id: &str, due_date: Option<i64>, created_at: i64) -> Task {
+        Task {
+            id: id.into(),
+            title: format!("task {id}"),
+            description: None,
+            due_date,
+            created_at,
+            source_conversation_id: None,
+            is_completed: false,
+            notification_id: notification_id_for(created_at),
+        }
+    }
+
+    fn chat(id: &str, created_at: i64) -> ChatMessage {
+        ChatMessage {
+            id: id.into(),
+            conversation_id: None,
+            text: id.into(),
+            is_user: true,
+            created_at,
+        }
+    }
+
+    #[test]
+    fn reopening_keeps_data_and_a_newer_schema_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let first = Store::open(&path).unwrap();
+        first.save_conversation(&conversation("c1", 1)).unwrap();
+        drop(first);
+        let again = Store::open(&path).unwrap();
+        assert!(again.conversation("c1").unwrap().is_some());
+        again
+            .conn
+            .pragma_update(None, "user_version", MIGRATIONS.len() as u32 + 1)
+            .unwrap();
+        drop(again);
+        assert!(matches!(Store::open(&path), Err(StoreError::TooNew(_))));
+    }
+
+    #[test]
+    fn an_empty_result_does_not_erase_a_title() {
+        let s = store();
+        s.save_conversation(&conversation("c1", 1)).unwrap();
+        s.update_insights("c1", "새 제목", "새 요약", Backend::Cloud)
+            .unwrap();
+        s.update_insights("c1", "", "", Backend::Cloud).unwrap();
+        let c = s.conversation("c1").unwrap().unwrap();
+        assert_eq!(
+            (c.title.as_str(), c.summary.as_str()),
+            ("새 제목", "새 요약")
+        );
+    }
+
+    #[test]
+    fn a_failed_transaction_leaves_nothing() {
+        let mut s = store();
+        let result: Result<()> = s.transaction(|s| {
+            s.save_conversation(&conversation("c1", 1))?;
+            Err(StoreError::TooNew(0))
+        });
+        assert!(result.is_err());
+        assert!(s.conversation("c1").unwrap().is_none());
+        s.transaction(|s| s.save_conversation(&conversation("c1", 1)))
+            .unwrap();
+        assert!(s.conversation("c1").unwrap().is_some());
+    }
+
+    #[test]
+    fn conversations_round_trip_replace_and_page() {
+        let s = store();
+        for i in 1..=3 {
+            s.save_conversation(&conversation(&format!("c{i}"), i))
+                .unwrap();
+        }
+        assert_eq!(
+            s.conversation("c2").unwrap().unwrap(),
+            conversation("c2", 2)
+        );
+        assert!(s.conversation("없음").unwrap().is_none());
+
+        let ids = |limit, offset| {
+            let page = s.conversations("", limit, offset).unwrap();
+            page.into_iter().map(|c| c.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(2, 0), ["c3", "c2"]);
+        assert_eq!(ids(2, 2), ["c1"]);
+        assert_eq!(s.conversations("", 1, 0).unwrap()[0].duration_ms, 1_500);
+
+        let mut changed = conversation("c2", 2);
+        changed.title = "새 제목".into();
+        changed.llm_backend = Some(Backend::Server);
+        s.save_conversation(&changed).unwrap();
+        assert_eq!(s.conversation("c2").unwrap().unwrap(), changed);
+        assert_eq!(s.conversation_ids().unwrap(), ["c1", "c2", "c3"]);
+    }
+
+    #[test]
+    fn search_covers_title_summary_and_transcript() {
+        let s = store();
+        let mut c = conversation("c1", 1);
+        c.title = "Weekly Sync".into();
+        s.save_conversation(&c).unwrap();
+        s.save_conversation(&Conversation {
+            segments: vec![],
+            ..conversation("c2", 2)
+        })
+        .unwrap();
+        for (query, hits) in [
+            (" weekly ", 1),
+            ("요약", 2),
+            ("안녕", 1),
+            // JSON의 키 이름은 내용이 아니다.
+            ("speaker_id", 0),
+            ("%", 0),
+        ] {
+            assert_eq!(
+                s.conversations(query, 10, 0).unwrap().len(),
+                hits,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn live_segments_and_recordings_survive_until_cleared() {
+        let s = store();
+        let segment = conversation("c1", 1).segments.remove(0);
+        for id in ["c1", "c2", "c1"] {
+            s.append_live_segment(id, &segment).unwrap();
+        }
+        assert_eq!(s.live_conversation_ids().unwrap(), ["c1", "c2"]);
+        assert_eq!(s.live_segments("c1").unwrap(), [segment.clone(), segment]);
+        s.clear_live_segments("c1").unwrap();
+        s.delete_conversation("c2").unwrap();
+        assert!(s.live_conversation_ids().unwrap().is_empty());
+
+        let recording = Recording {
+            id: "r1".into(),
+            conversation_id: "c1".into(),
+            path: "r1.rec".into(),
+            codec: "opus".into(),
+            source: Source::Sdcard,
+            started_at: 5,
+        };
+        s.save_recording(&recording).unwrap();
+        s.put_job("transcribe", "r1", "", 1).unwrap();
+        assert_eq!(s.recordings().unwrap(), [recording]);
+        s.delete_recording("r1").unwrap();
+        assert!(s.recordings().unwrap().is_empty() && s.jobs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_conversation_drops_its_jobs_but_keeps_what_came_from_it() {
+        let s = store();
+        s.save_conversation(&conversation("c1", 1)).unwrap();
+        s.save_memory(&memory("m1", "차를 마신다", 1)).unwrap();
+        s.put_job("summarize", "c1", "", 1).unwrap();
+        s.put_job("summarize", "c2", "", 1).unwrap();
+        s.delete_conversation("c1").unwrap();
+        assert!(s.conversation("c1").unwrap().is_none());
+        assert_eq!(s.memories_from("c1").unwrap().len(), 1);
+        let left: Vec<_> = s.jobs().unwrap().into_iter().map(|j| j.target).collect();
+        assert_eq!(left, ["c2"]);
+    }
+
+    #[test]
+    fn memories() {
+        let s = store();
+        s.save_memory(&memory("m1", "User likes Green Tea", 1))
+            .unwrap();
+        s.save_memory(&memory("m2", "User lives in Seoul", 2))
+            .unwrap();
+        assert_eq!(s.memories().unwrap()[0].id, "m2");
+        for (candidate, similar) in [
+            (" user LIKES green tea ", true),
+            ("green tea", true),
+            ("User likes green tea and mochi", false),
+            ("  ", true),
+            ("User has a cat", false),
+        ] {
+            assert_eq!(
+                s.has_similar_memory(candidate).unwrap(),
+                similar,
+                "{candidate}"
+            );
+        }
+        s.update_memory("m1", "User likes coffee").unwrap();
+        assert!(!s.has_similar_memory("green tea").unwrap());
+        s.delete_memory("m1").unwrap();
+        assert_eq!(s.memories().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tasks_are_ordered_and_only_open_ones_block_duplicates() {
+        let s = store();
+        for t in [
+            task("late", Some(200), 1),
+            task("soon", Some(100), 1),
+            task("undated-old", None, 1),
+            task("undated-new", None, 2),
+            task("done", Some(1), 1),
+        ] {
+            s.save_task(&t).unwrap();
+        }
+        s.set_task_completed("done", true).unwrap();
+        let ids: Vec<_> = s.tasks().unwrap().into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["undated-new", "undated-old", "soon", "late", "done"]);
+        assert!(s.has_similar_open_task("TASK SOON").unwrap());
+        assert!(!s.has_similar_open_task("task done").unwrap());
+        assert!(s.task("done").unwrap().unwrap().is_completed);
+        s.delete_task("done").unwrap();
+        assert!(s.task("done").unwrap().is_none());
+    }
+
+    #[test]
+    fn notification_ids_stay_non_negative() {
+        assert_eq!(notification_id_for(-1), 0x7fff_ffff);
+        assert_eq!(
+            notification_id_for(1_700_000_000_000),
+            1_700_000_000_000 % (1 << 31)
+        );
+    }
+
+    #[test]
+    fn chat_keeps_insertion_order() {
+        let s = store();
+        // 같은 밀리초이거나 시계가 뒤로 가도 저장한 순서가 이긴다.
+        for (id, at) in [("a", 5), ("b", 5), ("c", 1)] {
+            s.save_chat(&chat(id, at)).unwrap();
+        }
+        let mut edited = chat("a", 9);
+        edited.text = "고침".into();
+        s.save_chat(&edited).unwrap();
+        let texts = |limit| {
+            let all = s.chat(limit).unwrap();
+            all.into_iter().map(|m| m.text).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(10), ["고침", "b", "c"]);
+        assert_eq!(texts(2), ["b", "c"]);
+        s.delete_chat("b").unwrap();
+        assert_eq!(texts(10), ["고침", "c"]);
+        s.clear_chat().unwrap();
+        assert!(texts(10).is_empty());
+    }
+
+    #[test]
+    fn jobs_are_unique_per_target_and_held_ones_wait() {
+        let s = store();
+        s.put_job("summarize", "c1", "old", 10).unwrap();
+        s.put_job("summarize", "c2", "", 5).unwrap();
+        s.put_job("transcribe", "c1", "", 20).unwrap();
+        assert!(s.next_due_job("summarize", 4).unwrap().is_none());
+        assert_eq!(s.next_job_at("summarize").unwrap(), Some(5));
+        let due = s.next_due_job("summarize", 10).unwrap().unwrap();
+        assert_eq!(due.target, "c2");
+        s.retry_job(&due.id, 3, 99, true, "boom").unwrap();
+        let held = &s.jobs().unwrap()[0];
+        assert_eq!((held.attempts, held.held), (3, true));
+        assert_eq!(held.last_error.as_deref(), Some("boom"));
+
+        // 실행 중에 새 내용이 들어오면 끝난 옛 작업이 새 작업을 지우지 않는다.
+        let running = s.next_due_job("summarize", 10).unwrap().unwrap();
+        assert_eq!(running.payload, "old");
+        s.put_job("summarize", "c1", "new", 11).unwrap();
+        s.finish_job(&running.id).unwrap();
+        let next = s.next_due_job("summarize", 11).unwrap().unwrap();
+        assert_eq!((next.payload.as_str(), next.attempts), ("new", 0));
+
+        s.release_jobs(12).unwrap();
+        assert!(s.jobs().unwrap().iter().all(|j| !j.held && j.attempts == 0));
+        assert_eq!(s.next_job_at("summarize").unwrap(), Some(12));
+    }
+
+    #[test]
+    fn vault_notes_and_values() {
+        let s = store();
+        let note = VaultNote {
+            conversation_id: "c1".into(),
+            path: "a.md".into(),
+            hash: "1".into(),
+            recreate: false,
+        };
+        s.save_vault_note(&note).unwrap();
+        let moved = VaultNote {
+            path: "b.md".into(),
+            ..note
+        };
+        s.save_vault_note(&moved).unwrap();
+        assert_eq!(s.vault_note("c1").unwrap(), Some(moved));
+        assert_eq!(s.vault_path_owner("a.md").unwrap(), None);
+        assert_eq!(s.vault_path_owner("b.md").unwrap().as_deref(), Some("c1"));
+        s.clear_vault_notes().unwrap();
+        assert_eq!(s.vault_note("c1").unwrap(), None);
+
+        assert_eq!(s.get::<u32>("n").unwrap(), None);
+        s.put("n", &1).unwrap();
+        s.put("n", &2).unwrap();
+        assert_eq!(s.get::<u32>("n").unwrap(), Some(2));
+    }
+
+    /// docs/10 §3: 목록과 대기열 쿼리가 전체 정렬 없이 인덱스를 탄다.
+    #[test]
+    fn list_queries_use_indexes() {
+        let s = store();
+        for sql in [
+            "SELECT id FROM conversations ORDER BY created_at DESC, id DESC LIMIT 50 OFFSET 50",
+            "SELECT id FROM memories ORDER BY created_at DESC, id DESC LIMIT 100",
+            "SELECT id FROM tasks ORDER BY is_completed, due_date, created_at DESC LIMIT 100",
+            "SELECT id FROM chat_messages ORDER BY seq DESC LIMIT 500",
+            "SELECT id FROM jobs WHERE held = 0 AND next_attempt_at <= 5 AND kind = 'note'
+                 ORDER BY next_attempt_at, created_at, rowid LIMIT 1",
+        ] {
+            let plan: Vec<String> = s
+                .rows(&format!("EXPLAIN QUERY PLAN {sql}"), [], |r| r.get(3))
+                .unwrap();
+            assert!(
+                !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+                "{sql}: {plan:?}"
+            );
+        }
+    }
+}

@@ -55,7 +55,7 @@ Exit criteria: overnight (8 h) session on a Samsung phone captures conversations
 
 ## M3 — Core refactor and tests
 
-Goal: dissolve `AppProvider` into the architecture in `03-architecture.md` so later work is testable.
+Goal: dissolve `AppProvider` into the architecture in `03-architecture-flutter.md` so later work is testable.
 
 | ID | Item | Size | Acceptance |
 |----|------|------|------------|
