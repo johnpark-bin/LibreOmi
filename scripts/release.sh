@@ -42,16 +42,6 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# `flutter` is pinned by mise.toml; going through `mise exec` means this script uses the same
-# SDK as CI and as the checklist in docs/08, whatever is first on the caller's PATH.
-flutter() {
-    if command -v mise >/dev/null 2>&1; then
-        mise exec -- flutter "$@"
-    else
-        command flutter "$@"
-    fi
-}
-
 pubspec_version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' pubspec.yaml | head -n1)"
 if [ -z "$pubspec_version" ]; then
     echo "error: could not read 'version:' out of pubspec.yaml" >&2
@@ -75,17 +65,9 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "    warning: the working tree has uncommitted changes; the build will include them"
 fi
 
-echo "==> flutter pub get"
-flutter pub get
-
-# Two ABIs on purpose. x86_64 exists only for emulators, and shipping it in a Release would
-# add ~70 MiB of sherpa-onnx native code that no Omi user can run.
-echo "==> flutter build apk --release --split-per-abi"
-flutter build apk --release --split-per-abi \
-    --target-platform android-arm64,android-arm
-
-echo "==> flutter build appbundle --release"
-flutter build appbundle --release
+# 도구 점검, 패키지 복원, 빌드 옵션은 build.sh가 정한다.
+./build.sh build --platform android --mode release --format apk
+./build.sh build --platform android --mode release --format aab
 
 apk_dir="build/app/outputs/flutter-apk"
 aab="build/app/outputs/bundle/release/app-release.aab"
