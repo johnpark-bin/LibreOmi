@@ -24,8 +24,11 @@
 
 1. **온디바이스 전사 기본 모델은 아직 정식 릴리스로 쓸 수 없다.** Nano 지원(#4481)과 특징 추출
    수정(#4535)이 sherpa-onnx v2.0.4(2026-12-09) 뒤에 병합됐다. 다음 릴리스를 쓰거나 커밋
-   `d8a2715fa3caee34853981eba59081e05d67419b` 이후를 직접 빌드한다. RW-24를 시작할 때도 릴리스가
-   없으면 대안 모델로 시작한다.
+   `d8a2715fa3caee34853981eba59081e05d67419b` 이후를 직접 빌드한다. **그래서 앱은 대안인 Nemotron으로
+   시작했다.** 2026-12-24에 [릴리스 목록](https://github.com/k2-fsa/sherpa-onnx/releases)의 최신 정식
+   버전은 여전히 v2.0.4였고, 위 커밋은 그보다 44개 앞에 있다
+   ([비교](https://github.com/k2-fsa/sherpa-onnx/compare/v2.0.4...d8a2715fa3caee34853981eba59081e05d67419b)).
+   다음 정식 릴리스가 나오면 다시 고른다.
 2. **Cohere 모델은 스트리밍을 하지 않는다.** VAD로 자른 발화가 끝날 때마다 자막이 나온다. 말하는
    도중의 자막이 꼭 필요하면 온디바이스는 대안 모델을 쓴다.
 3. **Gemini 실시간 세션은 10분까지다.** 코어의 클라우드 클라이언트가 끊김 없이 다시 연결해야 한다.
@@ -87,7 +90,10 @@ E2B를 기본으로 둔 이유는 대상 폰의 RAM과 GPU를 아직 모르기 �
 **런타임은 LiteRT-LM으로 한다.** Kotlin API가 안정 상태이고 Maven에 `litertlm-android` 0.21.0이 있다.
 공식 Rust API는 없고 `litert-lm` 크레이트는 제3자의 2025-11 릴리스가 마지막이다. 그래서 LLM도 Kotlin에서
 부른다. GPU를 쓰려면 매니페스트에 `libvndksupport.so`와 `libOpenCL.so`를 `required="false"`로 선언한다.
-JSON 스키마 강제 출력은 공식 Android 문서에서 찾지 못했다. 파싱 실패를 전제로 재시도를 둔다.
+JSON 스키마 강제 출력은 Kotlin API의
+[`ResponseFormat`](https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/ResponseFormat.kt)으로
+된다(2026-12-24, macOS의 GPU와 CPU에서 동작 확인). Android GPU에서는 미확인이라, 거부되면 스키마 없이 한 번 더
+요청한다.
 
 llama.cpp도 Gemma 4를 돌리지만 E2B Q4 GGUF가 3.35 GB로 더 크고 JNI 계층을 직접 관리해야 한다. ONNX
 Runtime GenAI는 조사하지 못했다.
@@ -288,7 +294,8 @@ Gemini 값은 가격표의 분당 환산(입력 $0.0038 + 출력 $0.0026, 파일
 ## 7. 내려받을 파일
 
 크기와 SHA-256은 배포처의 API(GitHub 릴리스 자산의 `digest`, Hugging Face의 LFS 해시)가 알려 준 값이다.
-파일을 받아 직접 계산하지는 않았다. 2026-12-24에 모든 주소가 응답하고 크기가 같은 것을 확인했다.
+2026-12-24에 모든 주소가 응답하고 크기가 같은 것을 확인했다. 전사 대안, VAD, 온디바이스 LLM 기본은 같은
+날 받아서 계산한 해시도 같았다. 나머지는 직접 계산하지 않았다.
 Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 같은 이름으로 교체될 수 있으므로,
 해시가 다르면 설치를 거부하고 목록을 갱신한다.
 
@@ -298,12 +305,21 @@ Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 
 |------|------|------|
 | 전사 기본 | 515,904,224 | `9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2> |
 | 전사 대안 | 475,271,763 | `c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2> |
-| VAD (전사 기본에 필요) | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx> |
+| VAD (전사 기본과 대안에 필요) | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx> |
 | LLM 기본 | 2,481,831,936 | `3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415`<br><https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm> |
 | LLM 대안 | 3,486,040,064 | `5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d`<br><https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm> |
 
 전사 기본 압축 파일에서 필요한 것은 `cohere-encoder.int8.onnx`, `cohere-decoder.int8.onnx`,
-`tokens.txt`다. 대안의 파일 구성은 받아서 확인한다.
+`tokens.txt`다. 대안은 `encoder.int8.onnx`(657,601,403바이트), `decoder.int8.onnx`(14,978,075),
+`joiner.int8.onnx`(9,504,438), `tokens.txt`(131,440)이고 설치하면 약 683 MB다. LLM은 처음 열 때 가중치
+캐시를 만든다. macOS에서 E2B의 캐시는 GPU와 CPU 각각 약 790 MB였다.
+
+런타임은 앱 안에 넣는다. sherpa-onnx의 AAR은 Maven Central에 없어 Gradle의 `fetchSherpa`가 받는다.
+
+| 런타임 | 크기(바이트) | SHA-256과 주소 |
+|------|------|------|
+| sherpa-onnx 2.0.4 (onnxruntime 정적 포함) | 42,076,452 | `0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar> |
+| LiteRT-LM 0.21.0 | Google Maven | `com.google.ai.edge.litertlm:litertlm-android:0.21.0` |
 
 ### 7.2 자체 서버
 
@@ -421,7 +437,10 @@ whisper-cli -m ggml-large-v3-turbo-q8_0.bin -l ko -f "$EVAL/ko-quiet-01.wav"
 
 ## 9. 측정 결과
 
-§8의 평가 음성으로는 아직 측정하지 않았다. 폰은 연결돼 있지 않다.
+정확도, 폰의 속도와 메모리는 아직 측정하지 않았다. 폰은 연결돼 있지 않다. 2026-12-24에 앱의 온디바이스 코드를
+macOS(M4 Pro)에서 돌려 파일과 설정이 맞는 것만 확인했다. Nemotron은 배포 파일에 든 한국어 문장을 이어 붙인
+23.8초를 조각 셋으로 나눠 3.9초에 전사했고(모델을 여는 시간 포함), E2B는 스키마에 맞는 JSON을 냈다. 폰의 값으로
+쓰지 않는다.
 
 2026-12-24에 M4 Pro 24 GB에서 서버의 Cohere 2B Q8이 도는지만 확인했다. macOS `say`로 만든 지어낸 문장이라
 정확도 근거로 쓰지 않는다. 한국어 22.6초(5문장)와 영어 11.9초(3문장)를 언어 지정과 자동으로 각각 전사해

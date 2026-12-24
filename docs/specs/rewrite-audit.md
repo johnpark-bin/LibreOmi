@@ -259,21 +259,21 @@
 | `test/services/deepgram/deepgram_parser_test.dart` | 14건. 중간·최종 결과, 화자 묶기 고정(DF-C27), 이상한 형식, 과금 분, 접속 주소 | RW-14 | |
 | `test/transcription/deepgram_streaming_test.dart` | 11건. 조각 순서, 오류 전달, 정지 뒤 무시, 인코딩 대응. 끊김과 재연결은 확인하지 않는다(DF-C02) | RW-14 | |
 | `test/transcription/deepgram_prerecorded_test.dart` | 9건. 요청 형식, 화자 분리, 사용량, 실패 메시지에 키가 없음, 빈 결과, 연결 정리 | RW-14 | |
-| `test/transcription/isolate_channel_test.dart` | 7건. 왕복, 이벤트가 응답보다 먼저 옴, 오류 전달, 닫기, 워커 사망 | RW-24 | |
-| `test/transcription/sherpa_streaming_test.dart` | 17건. 모델 위치와 언어, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | |
-| `test/transcription/sherpa_worker_test.dart` | 15건. PCM 변환, 끝점마다 조각 하나, 빈 텍스트, 시각 계산, 정지 때 꼬리 배출, 초기화 | RW-24 | |
-| `test/transcription/offline_batch_test.dart` | 22건. 모델·언어 보정, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | |
-| `test/transcription/offline_worker_test.dart` | 18건. 발화별 디코드, 시각 계산, 오류 뒤 계속 처리, flush와 정지, 모델별 설정, 파일 이름 해석 | RW-24 | |
+| `test/transcription/isolate_channel_test.dart` | 7건. 왕복, 이벤트가 응답보다 먼저 옴, 오류 전달, 닫기, 워커 사망 | RW-24 | 폐기: 아이솔레이트가 없다 |
+| `test/transcription/sherpa_streaming_test.dart` | 17건. 모델 위치와 언어, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | `SpeechStreamTest` |
+| `test/transcription/sherpa_worker_test.dart` | 15건. PCM 변환, 끝점마다 조각 하나, 빈 텍스트, 시각 계산, 정지 때 꼬리 배출, 초기화 | RW-24 | `SpeechStreamTest` |
+| `test/transcription/offline_batch_test.dart` | 22건. 모델·언어 보정, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | `SpeechStreamTest` |
+| `test/transcription/offline_worker_test.dart` | 18건. 발화별 디코드, 시각 계산, 오류 뒤 계속 처리, flush와 정지, 모델별 설정, 파일 이름 해석 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/offline_file_transcriber_test.dart` | 8건. 청크 크기, flush 뒤 정지, 형식 거부, 모델 없음, 조각 없는 오류. 일부만 성공한 경우는 확인하지 않는다(DF-C05) | RW-24 | |
-| `test/transcription/vad_test.dart` | 10건. 샘플과 시각 변환, 기본값, 버퍼와 최대 발화의 관계 | RW-24 | |
-| `test/transcription/model_catalog_test.dart` | 26건. ID 중복, 주소와 폴더 이름 일치, 필요한 파일, 알 수 없는 값의 기본값 | RW-24 | |
-| `test/transcription/model_store_test.dart` | 20건. 설치, 진행률, 취소, 실패 때 기존 모델 유지, 동시 설치, 빈 파일, 임시 파일 정리, 옛 위치 이전 | RW-24 | |
-| `test/transcription/model_store_network_test.dart` | 1건. 실제 주소에서 받아 크기까지 확인(`LIBREOMI_NETWORK_TESTS=1`) | RW-24 | |
-| `test/transcription/offline_file_transcriber_native_test.dart` | 2건. 실제 Whisper와 VAD로 WAV를 전사해 조각이 있고 시간순인지 확인 | RW-24 | |
-| `test/transcription/offline_worker_native_test.dart` | 2건. 2분 음성을 시계가 아니라 침묵에서 자르는지 확인 | RW-24 | |
-| `test/transcription/sense_voice_native_test.dart` | 2건. 한 모델로 한국어와 영어를 한 세션에서 전사 | RW-24 | |
-| `test/transcription/sherpa_korean_native_test.dart` | 2건. 한국어 스트리밍 모델이 열리고 멈추지 않는지 확인 | RW-24 | |
-| `test/transcription/sherpa_native_test.dart` | 3건. 실제 워커로 샘플 WAV를 전사하고 전사기 인터페이스로 조각을 받음 | RW-24 | |
+| `test/transcription/vad_test.dart` | 10건. 샘플과 시각 변환, 기본값, 버퍼와 최대 발화의 관계 | RW-24 | `SpeechStreamTest` |
+| `test/transcription/model_catalog_test.dart` | 26건. ID 중복, 주소와 폴더 이름 일치, 필요한 파일, 알 수 없는 값의 기본값 | RW-24 | 폐기: 목록이 상수 셋이다 |
+| `test/transcription/model_store_test.dart` | 20건. 설치, 진행률, 취소, 실패 때 기존 모델 유지, 동시 설치, 빈 파일, 임시 파일 정리, 옛 위치 이전 | RW-24 | `ModelStoreTest` |
+| `test/transcription/model_store_network_test.dart` | 1건. 실제 주소에서 받아 크기까지 확인(`LIBREOMI_NETWORK_TESTS=1`) | RW-24 | `InferenceDeviceTest` |
+| `test/transcription/offline_file_transcriber_native_test.dart` | 2건. 실제 Whisper와 VAD로 WAV를 전사해 조각이 있고 시간순인지 확인 | RW-24 | `NativeInferenceTest`, `InferenceDeviceTest` |
+| `test/transcription/offline_worker_native_test.dart` | 2건. 2분 음성을 시계가 아니라 침묵에서 자르는지 확인 | RW-24 | `NativeInferenceTest` |
+| `test/transcription/sense_voice_native_test.dart` | 2건. 한 모델로 한국어와 영어를 한 세션에서 전사 | RW-24 | 폐기: 쓰지 않는 모델 |
+| `test/transcription/sherpa_korean_native_test.dart` | 2건. 한국어 스트리밍 모델이 열리고 멈추지 않는지 확인 | RW-24 | `NativeInferenceTest` |
+| `test/transcription/sherpa_native_test.dart` | 3건. 실제 워커로 샘플 WAV를 전사하고 전사기 인터페이스로 조각을 받음 | RW-24 | `NativeInferenceTest` |
 | `test/support/localized_app.dart` | 도우미. 화면 테스트에 문자열과 언어 설정을 넣는다. 코어와 무관하다 | RW-20 | |
 
 # B. 앱 영역
