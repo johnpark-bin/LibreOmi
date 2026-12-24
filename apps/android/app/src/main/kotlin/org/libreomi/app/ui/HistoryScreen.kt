@@ -1,0 +1,297 @@
+package org.libreomi.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import org.libreomi.app.AppData
+import org.libreomi.app.R
+import uniffi.libreomi.ConversationSummary
+import uniffi.libreomi.Topic
+
+/** 검색어에 맞는 목록. `more`면 뒤에 더 있다. */
+data class HistoryPage(val query: String, val items: List<ConversationSummary>, val more: Boolean)
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+class HistoryModel(private val data: AppData) : ViewModel() {
+    val query = MutableStateFlow("")
+    private val pages = MutableStateFlow(1)
+
+    /** null이면 고르는 중이 아니다. */
+    val selected = MutableStateFlow<Set<String>?>(null)
+
+    val page: Flow<HistoryPage> = combine(
+        query.map { it.trim() }.debounce { if (it.isEmpty()) 0L else SEARCH_DELAY_MS }.distinctUntilChanged(),
+        pages,
+        ::Pair,
+    ).flatMapLatest { (query, pages) ->
+        // 쪽을 이어 붙이지 않고 늘려 읽는다. 그사이 목록이 바뀌어도 빠지거나 겹치지 않는다.
+        val limit = pages * PAGE
+        data.watch(Topic.CONVERSATIONS) { conversations(query, limit.toUInt(), 0u) }
+            .map { HistoryPage(query, it, it.size == limit) }
+    }
+
+    fun search(text: String) {
+        query.value = text
+        pages.value = 1
+    }
+
+    fun more(shown: Int) {
+        if (shown == pages.value * PAGE) pages.value++
+    }
+
+    fun toggle(id: String) {
+        val now = selected.value.orEmpty()
+        selected.value = if (id in now) now - id else now + id
+    }
+
+    /** 아직 읽지 않은 쪽까지 고른다. */
+    suspend fun selectAll() {
+        val query = query.value.trim()
+        selected.value = data.io { conversations(query, UInt.MAX_VALUE, 0u) }.map { it.id }.toSet()
+    }
+
+    suspend fun deleteSelected() {
+        val ids = selected.value.orEmpty()
+        selected.value = null
+        data.io { ids.forEach { deleteConversation(it) } }
+    }
+
+    companion object {
+        const val PAGE = 50
+        private const val SEARCH_DELAY_MS = 250L
+    }
+}
+
+@Composable
+fun HistoryScreen() {
+    val ui = LocalUi.current
+    val model = viewModel { HistoryModel(ui.data) }
+    val list = rememberLoad("history") { model.page }
+    val query by model.query.collectAsStateWithLifecycle()
+    val selected by model.selected.collectAsStateWithLifecycle()
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val selecting = selected != null
+
+    fun stopSearching() {
+        searching = false
+        model.search("")
+    }
+    BackHandler(searching) { stopSearching() }
+    BackHandler(selecting) { model.selected.value = null }
+
+    Screen(
+        selected?.let { stringResource(R.string.history_selected, it.size) } ?: stringResource(R.string.tab_history),
+        canGoBack = false,
+        navigation = if (selecting) {
+            { IconAction(Icons.Default.Close, R.string.common_cancel) { model.selected.value = null } }
+        } else {
+            null
+        },
+        actions = {
+            if (selecting) {
+                IconAction(Icons.Default.SelectAll, R.string.history_select_all) { ui.act.run { model.selectAll() } }
+                IconAction(Icons.Default.Delete, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
+                    deleting = true
+                }
+            } else {
+                IconAction(Icons.Default.Search, R.string.common_search) {
+                    if (searching) stopSearching() else searching = true
+                }
+                IconAction(Icons.Default.Checklist, R.string.history_select) { model.selected.value = emptySet() }
+                IconAction(Icons.AutoMirrored.Filled.Chat, R.string.chat_title) { ui.go(Routes.CHAT) }
+            }
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (searching) SearchField(query, model::search, ::stopSearching)
+            HeldJobsCard()
+            LoadContent(list) { page ->
+                when {
+                    page.items.isNotEmpty() -> ConversationList(page, model, selected)
+                    page.query.isNotEmpty() -> Placeholder(
+                        Icons.Default.SearchOff,
+                        stringResource(R.string.history_no_results, page.query),
+                        stringResource(R.string.history_no_results_hint),
+                    )
+                    else -> Placeholder(
+                        Icons.Default.History,
+                        stringResource(R.string.history_empty),
+                        stringResource(R.string.history_empty_hint),
+                    ) { MainButton(R.string.history_go_live) { ui.go(Routes.LIVE) } }
+                }
+            }
+        }
+    }
+    if (deleting) {
+        ConfirmDialog(
+            stringResource(R.string.history_delete_title),
+            stringResource(R.string.history_delete_many, selected.orEmpty().size),
+            R.string.common_delete,
+            onDismiss = { deleting = false },
+        ) { ui.act.run(R.string.common_deleted) { model.deleteSelected() } }
+    }
+}
+
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit, onClose: () -> Unit) = OutlinedTextField(
+    query,
+    onChange,
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    label = { Text(stringResource(R.string.history_search_hint)) },
+    leadingIcon = { Icon(Icons.Default.Search, null) },
+    trailingIcon = { IconAction(Icons.Default.Close, R.string.history_search_close, onClick = onClose) },
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+)
+
+/** 사용자가 손봐야 하는 작업이 있을 때만 나온다. */
+@Composable
+private fun HeldJobsCard() {
+    val ui = LocalUi.current
+    val held = rememberJobs().valueOrNull().orEmpty().count { it.held }
+    if (held == 0) return
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        NoticeCard(Icons.Default.Warning, stringResource(R.string.queue_held_count, held)) {
+            TextAction(R.string.common_view) { ui.go(Routes.QUEUE) }
+        }
+    }
+}
+
+@Composable
+private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: Set<String>?) {
+    val ui = LocalUi.current
+    val state = rememberLazyListState()
+    LaunchedEffect(page) {
+        if (!page.more) return@LaunchedEffect
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { if (it >= page.items.size - 10) model.more(page.items.size) }
+    }
+    // 새 검색은 처음부터 보인다.
+    LaunchedEffect(page.query) { state.scrollToItem(0) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state,
+        PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(page.items, key = { it.id }) { conversation ->
+            val open = { ui.go(Routes.conversation(conversation.id)) }
+            if (selected == null) {
+                SwipeToDelete({ deleting = conversation.id }) {
+                    ConversationCard(conversation, null, open) { model.toggle(conversation.id) }
+                }
+            } else {
+                val toggle = { model.toggle(conversation.id) }
+                ConversationCard(conversation, conversation.id in selected, toggle, toggle)
+            }
+        }
+    }
+    deleting?.let { id ->
+        ConfirmDialog(
+            stringResource(R.string.history_delete_title),
+            stringResource(R.string.history_delete_one),
+            R.string.common_delete,
+            onDismiss = { deleting = null },
+        ) { ui.act.run(R.string.common_deleted) { ui.data.io { deleteConversation(id) } } }
+    }
+}
+
+@Composable
+private fun ConversationCard(
+    conversation: ConversationSummary,
+    checked: Boolean?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val resources = LocalResources.current
+    AppCard {
+        Row(
+            Modifier.combinedClickable(
+                onLongClickLabel = stringResource(R.string.history_select),
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ).semantics { if (checked != null) selected = checked }.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (checked != null) Checkbox(checked, null)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    conversation.title.ifBlank { stringResource(R.string.untitled) },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (conversation.summary.isNotBlank()) {
+                    Text(
+                        conversation.summary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Hint(
+                    listOfNotNull(
+                        Clock(resources).past(conversation.createdAt),
+                        resources.duration(conversation.durationMs),
+                        conversation.source?.let { stringResource(it.label()) },
+                    ).joinToString(" · "),
+                )
+            }
+        }
+    }
+}
