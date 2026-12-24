@@ -1,7 +1,8 @@
 # 스펙: 업스트림 신기능 후보
 
-[`../15-feature-expansion-plan.md`](../15-feature-expansion-plan.md) FX-01의 산출물이다. 소유자가 §3의
-"결정" 열을 채우면(FQ-8), 고른 항목만 FX-51부터 작업이 된다. 결정 전에는 어떤 항목도 구현하지 않는다.
+[`../15-feature-expansion-plan.md`](../15-feature-expansion-plan.md) FX-01의 산출물이다. 소유자가 2026-12-25에
+UF-01, UF-02, UF-03의 이식과 C-1의 수정을 승인했고 나머지는 권고대로 확정했다(FQ-8). 이식할 항목만 FX-51부터
+작업이 된다.
 
 - 확인 날짜: 2026-12-24 (일부 자료는 자정을 넘겨 읽었다). 주소는 모두 이때 확인했다.
 - 비교 기준: [`../01-upstream-analysis.md`](../01-upstream-analysis.md)의 분석 시점(2026-02-17) 이후.
@@ -27,14 +28,14 @@
 임시 테스트로 재현했다. 시계가 맞지 않은 레코드 하나와 정상 레코드 둘을 함께 보내면 녹음은 하나도 나오지 않고,
 셋 다 지우라는 명령이 나간다.
 
-| ID | 달라진 것 | 이 앱에 미치는 영향 | 권하는 처리 |
-|----|-----------|---------------------|-------------|
-| C-1 | 3.0.26은 기기의 시계가 맞지 않은 동안에도 녹음을 저장하고, 그 레코드의 시각을 현지 시각이 아닌 다른 표기로 적는다. 3.0.21은 그런 소리를 저장하지 않는다 ([`sd_card.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/sd_card.c), [`custody.h`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core/custody.h)) | **녹음을 잃는다.** `ring.rs`는 이 시각을 경계가 어긋난 것으로 보고 그 요청의 나머지를 버린 뒤, 완료 때 거기까지 지우라고 기기에 알린다. 같은 요청에 든 정상 녹음도 함께 사라질 수 있다 | 펌웨어를 올리기 전에 고친다. 표기를 해석하고, 받지 못한 레코드는 지우라고 하지 않는다. `ring.rs`의 단위 테스트로 검증할 수 있다. 크기 S |
-| C-2 | 3.0.23부터는 연결돼 있어도 앱이 오디오를 구독하지 않으면 기기가 저장한다. 3.0.21은 버린다 ([`transport.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core/transport.c)) | FX-12의 일시 중지 동안 연결만 유지하면 그 소리가 밀린 녹음으로 쌓였다가 나중에 옮겨진다. 연결 직후 구독하기 전의 짧은 소리도 쌓이므로 밀린 녹음이 0이 아닌 때가 잦아진다 | FX-12의 설계와 문구, FX-11의 표시 기준에 반영한다. 근본 해결은 UF-04다 |
-| C-3 | 출고 때의 부트로더를 쓰는 CV1은 3.0.20·3.0.21에서 무선 갱신을 받지 못한다고 한다 ([#26199](https://github.com/BasedHardware/omi/pull/26199), [#27953](https://github.com/BasedHardware/omi/pull/27953)) | 소유자의 기기가 새 펌웨어를 받을 수 있는지 **모른다.** 새 펌웨어가 필요한 후보는 모두 여기에 걸린다 | 갱신을 시도하기 전에 밀린 녹음을 모두 옮기고 C-1을 고친다 |
-| C-4 | 3.0.20·3.0.21은 옮기는 중에 연결이 자주 끊기면 같은 구간을 다시 보낼 수 있고, 배터리가 약한 기기는 전송 때문에 꺼지기를 되풀이할 수 있다고 한다. 공식 앱은 읽는 크기를 조절하고, 중복을 걸러 내고, 쉬었다 다시 한다 ([#27953](https://github.com/BasedHardware/omi/pull/27953)) | 이 앱은 요청을 나눠 읽고 같은 실행 안에서는 이어받는다. 앱이 다시 시작된 뒤의 중복 제거와 되풀이 끊김의 쉬는 시간은 없다 | 실기기에서 중복이나 되풀이가 보이면 고친다 |
-| C-5 | 3.0.23부터 부팅에 거듭 실패한 기기는 오디오 서비스가 없는 복구 상태로 뜬다 ([GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md)) | 앱은 Omi가 아닌 기기라고 알린다. 녹음은 되지 않고 이유가 틀리게 보인다 | 드문 일이다. 펌웨어를 올린 뒤에 문구만 고친다 |
-| C-6 | 3.0.23부터 기기 음소거가 재부팅 뒤에도 남는다 ([3.0.24 노트](https://github.com/BasedHardware/omi/releases/tag/Omi_CV1_v3.0.24)) | 공식 앱에서 음소거한 채 이 앱에 연결하면 소리가 오지 않고 저장도 되지 않는데, 이유를 보일 방법이 없다 | UF-04와 함께 음소거 상태를 읽는다 |
+| ID | 달라진 것 | 이 앱에 미치는 영향 | 권하는 처리 | 결정 |
+|----|-----------|---------------------|-------------|------|
+| C-1 | 3.0.26은 기기의 시계가 맞지 않은 동안에도 녹음을 저장하고, 그 레코드의 시각을 현지 시각이 아닌 다른 표기로 적는다. 3.0.21은 그런 소리를 저장하지 않는다 ([`sd_card.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/sd_card.c), [`custody.h`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core/custody.h)) | **녹음을 잃는다.** `ring.rs`는 이 시각을 경계가 어긋난 것으로 보고 그 요청의 나머지를 버린 뒤, 완료 때 거기까지 지우라고 기기에 알린다. 같은 요청에 든 정상 녹음도 함께 사라질 수 있다 | 펌웨어를 올리기 전에 고친다. 표기를 해석하고, 받지 못한 레코드는 지우라고 하지 않는다. `ring.rs`의 단위 테스트로 검증할 수 있다. 크기 S | 수정(2026-12-25) |
+| C-2 | 3.0.23부터는 연결돼 있어도 앱이 오디오를 구독하지 않으면 기기가 저장한다. 3.0.21은 버린다 ([`transport.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.26/omi/firmware/omi/src/lib/core/transport.c)) | FX-12의 일시 중지 동안 연결만 유지하면 그 소리가 밀린 녹음으로 쌓였다가 나중에 옮겨진다. 연결 직후 구독하기 전의 짧은 소리도 쌓이므로 밀린 녹음이 0이 아닌 때가 잦아진다 | FX-12의 설계와 문구, FX-11의 표시 기준에 반영한다. 근본 해결은 UF-04다 | 권고대로(2026-12-25) |
+| C-3 | 출고 때의 부트로더를 쓰는 CV1은 3.0.20·3.0.21에서 무선 갱신을 받지 못한다고 한다 ([#26199](https://github.com/BasedHardware/omi/pull/26199), [#27953](https://github.com/BasedHardware/omi/pull/27953)) | 소유자의 기기가 새 펌웨어를 받을 수 있는지 **모른다.** 새 펌웨어가 필요한 후보는 모두 여기에 걸린다 | 갱신을 시도하기 전에 밀린 녹음을 모두 옮기고 C-1을 고친다 | 권고대로(2026-12-25) |
+| C-4 | 3.0.20·3.0.21은 옮기는 중에 연결이 자주 끊기면 같은 구간을 다시 보낼 수 있고, 배터리가 약한 기기는 전송 때문에 꺼지기를 되풀이할 수 있다고 한다. 공식 앱은 읽는 크기를 조절하고, 중복을 걸러 내고, 쉬었다 다시 한다 ([#27953](https://github.com/BasedHardware/omi/pull/27953)) | 이 앱은 요청을 나눠 읽고 같은 실행 안에서는 이어받는다. 앱이 다시 시작된 뒤의 중복 제거와 되풀이 끊김의 쉬는 시간은 없다 | 실기기에서 중복이나 되풀이가 보이면 고친다 | 권고대로(2026-12-25) |
+| C-5 | 3.0.23부터 부팅에 거듭 실패한 기기는 오디오 서비스가 없는 복구 상태로 뜬다 ([GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md)) | 앱은 Omi가 아닌 기기라고 알린다. 녹음은 되지 않고 이유가 틀리게 보인다 | 드문 일이다. 펌웨어를 올린 뒤에 문구만 고친다 | 권고대로(2026-12-25) |
+| C-6 | 3.0.23부터 기기 음소거가 재부팅 뒤에도 남는다 ([3.0.24 노트](https://github.com/BasedHardware/omi/releases/tag/Omi_CV1_v3.0.24)) | 공식 앱에서 음소거한 채 이 앱에 연결하면 소리가 오지 않고 저장도 되지 않는데, 이유를 보일 방법이 없다 | UF-04와 함께 음소거 상태를 읽는다 | 권고대로(2026-12-25) |
 
 영향이 없는 것으로 확인한 변경: 두 번 누르기 알림과 저장소 위치 응답은 뒤에 값이 붙어 길어졌지만, 이 앱의
 파서는 앞부분만 읽는다. 저장소 용량 값의 형식은 3.0.21과 3.0.26이 같다.
@@ -62,25 +63,25 @@
 
 | ID | 하는 일 | 출처 | 1 | 2 | 3 | 4 | 5 | 6 | 영향받는 코드 | 크기 | 권고 | 결정 |
 |----|---------|------|---|---|---|---|---|---|---------------|------|------|------|
-| UF-01 | 맞장구, 토막말, 잡음뿐인 짧은 대화를 가려내 하루에 한 줄로 접는다 | [#23853](https://github.com/BasedHardware/omi/pull/23853) | ○ | ○ | ○ | ○ | ○ | △ | `insights.rs`, `store.rs`, `vault.rs`, `HistoryScreen.kt` | M | **이식** | 미정 |
-| UF-02 | 사람 이름과 전문 용어를 적어 두면 전사와 요약에 쓴다 | [#28576](https://github.com/BasedHardware/omi/pull/28576), [#28090](https://github.com/BasedHardware/omi/pull/28090) | ○ | ○ | ○ | ○ | ○ | ○ | `settings.rs`, `insights.rs`, `backend/deepgram.rs`, 설정 화면 | M | **이식** | 미정 |
-| UF-03 | 하루 넘게 기기에서 소리도 밀린 녹음도 오지 않으면 알린다 | [1.0.603 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.603.json) | ○ | ○ | ○ | ○ | ○ | ○ | `DeviceAlerts.kt`, `Notifications.kt` | S | **이식** | 미정 |
-| UF-04 | 일시 중지하면 기기도 음소거해 연결이 끊긴 동안에도 녹음하지 않는다 | [3.0.24 노트](https://github.com/BasedHardware/omi/releases/tag/Omi_CV1_v3.0.24), [GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md) | ○ | ○ | × | ○ | ○ | △ | `protocol.rs`, `BleController.kt`, `Recorder.kt` | S | 보류 | 미정 |
-| UF-05 | 하루 전체를 몇 문장으로 요약한다 | [#27272](https://github.com/BasedHardware/omi/pull/27272) | ○ | ○ | ○ | ○ | ○ | △ | `insights.rs`, `engine/jobs.rs`, `vault.rs` | M | 보류 | 미정 |
-| UF-06 | 화자에게 이름을 붙이고, 배운 목소리로 다음 대화의 화자를 알아본다 | [omibutfree #2](https://github.com/kbdevs/omibutfree/pull/2)(미병합), [공식 설명](https://github.com/BasedHardware/omi/blob/main/docs/doc/how-omi-works/capture-and-transcription.mdx) | ○ | △ | △ | ○ | ○ | ○ | `model.rs`, `store.rs`, `vault.rs`, `inference/`, 대화 화면 | L | 보류 | 미정 |
-| UF-07 | 폰 캘린더의 일정과 시간이 겹치는 대화에 일정 이름을 붙인다 | [#27967](https://github.com/BasedHardware/omi/pull/27967) | ○ | ○ | ○ | ? | ○ | ○ | 매니페스트, `K/platform/`, `model.rs`, `vault.rs` | M | 보류 | 미정 |
-| UF-08 | 대화의 소리를 남겨 두고 전사를 따라가며 다시 듣는다 | [1.0.554 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.554.json) | ○ | ○ | ○ | △ | ○ | ○ | `recording.rs`, `store.rs`, `ConversationScreen.kt` | L | 보류 | 미정 |
-| UF-09 | 실시간으로 듣는 동안에도 기기에 사본을 두고, 폰이 저장한 뒤에 지운다 | [#20450](https://github.com/BasedHardware/omi/pull/20450) | ○ | ○ | × | △ | ○ | ○ | `ring.rs`, `session.rs`, `BleController.kt` | L | 보류 | 미정 |
-| UF-10 | 폰이 뜨거우면 온디바이스 전사를 늦춘다 | [#27893](https://github.com/BasedHardware/omi/pull/27893) | ○ | ○ | ○ | ? | ○ | ○ | `SpeechStream.kt`, `LocalInference.kt` | S | 보류 | 미정 |
-| UF-11 | 기기가 센 마이크·전송·저장 오류 수를 보인다 | [GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md) | ○ | ○ | × | △ | ○ | △ | `protocol.rs`, `DeviceScreen.kt` | S | 보류 | 미정 |
-| UF-12 | 끝맺지 않은 약속을 하루 세 개까지 되묻는다 | [#23683](https://github.com/BasedHardware/omi/pull/23683) | ○ | ○ | ○ | × | ○ | ○ | `insights.rs`, `TasksScreen.kt` | M | 제외 | 미정 |
-| UF-13 | 이어지는 대화 여럿을 한 사건으로 묶는다 | [1.0.603 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.603.json), [#26698](https://github.com/BasedHardware/omi/pull/26698) | ○ | ○ | ○ | △ | ○ | × | `insights.rs`, `vault.rs` | L | 제외 | 미정 |
-| UF-14 | MCP에서 전사 원문을 낱말로 찾고 긴 대화를 개요부터 읽는다 | [#25527](https://github.com/BasedHardware/omi/pull/25527), [#25497](https://github.com/BasedHardware/omi/pull/25497) | ○ | ○ | ○ | ○ | ○ | × | FX-31의 새 모듈 | S | 제외 | 미정 |
-| UF-15 | 다른 앱의 전사 파일(SRT, VTT, TXT)을 가져온다 | [#20647](https://github.com/BasedHardware/omi/pull/20647) | ○ | ○ | ○ | × | ○ | ○ | `backup.rs`, `Backup.kt` | M | 제외 | 미정 |
-| UF-16 | 앱에서 기기의 펌웨어를 갱신한다 | [갱신 안내](https://github.com/BasedHardware/omi/blob/main/docs/doc/get_started/Flash_device.mdx) | △ | △ | ? | △ | ○ | ○ | 새 전송 모듈, `DeviceScreen.kt` | L | 제외 | 미정 |
-| UF-17 | 소리가 멈추면 연결을 스스로 다시 맺는다 | [#27665](https://github.com/BasedHardware/omi/pull/27665) | ○ | ○ | × | △ | ○ | ○ | `BleController.kt`, `Recorder.kt` | S | 제외 | 미정 |
-| UF-18 | 배터리, 할 일, 최근 대화를 홈 화면 위젯에 보인다 | [1.0.553 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.553.json) | ○ | △ | ○ | △ | ○ | × | FX-13의 위젯 | M | 제외 | 미정 |
-| UF-19 | 언어에 맞는 온디바이스 전사 모델을 고른다 | [#26985](https://github.com/BasedHardware/omi/pull/26985) | ○ | ○ | ○ | × | △ | ○ | `ModelCatalog.kt` | S | 제외 | 미정 |
+| UF-01 | 맞장구, 토막말, 잡음뿐인 짧은 대화를 가려내 하루에 한 줄로 접는다 | [#23853](https://github.com/BasedHardware/omi/pull/23853) | ○ | ○ | ○ | ○ | ○ | △ | `insights.rs`, `store.rs`, `vault.rs`, `HistoryScreen.kt` | M | **이식** | 이식(2026-12-25) |
+| UF-02 | 사람 이름과 전문 용어를 적어 두면 전사와 요약에 쓴다 | [#28576](https://github.com/BasedHardware/omi/pull/28576), [#28090](https://github.com/BasedHardware/omi/pull/28090) | ○ | ○ | ○ | ○ | ○ | ○ | `settings.rs`, `insights.rs`, `backend/deepgram.rs`, 설정 화면 | M | **이식** | 이식(2026-12-25) |
+| UF-03 | 하루 넘게 기기에서 소리도 밀린 녹음도 오지 않으면 알린다 | [1.0.603 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.603.json) | ○ | ○ | ○ | ○ | ○ | ○ | `DeviceAlerts.kt`, `Notifications.kt` | S | **이식** | 이식(2026-12-25) |
+| UF-04 | 일시 중지하면 기기도 음소거해 연결이 끊긴 동안에도 녹음하지 않는다 | [3.0.24 노트](https://github.com/BasedHardware/omi/releases/tag/Omi_CV1_v3.0.24), [GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md) | ○ | ○ | × | ○ | ○ | △ | `protocol.rs`, `BleController.kt`, `Recorder.kt` | S | 보류 | 보류(2026-12-25) |
+| UF-05 | 하루 전체를 몇 문장으로 요약한다 | [#27272](https://github.com/BasedHardware/omi/pull/27272) | ○ | ○ | ○ | ○ | ○ | △ | `insights.rs`, `engine/jobs.rs`, `vault.rs` | M | 보류 | 보류(2026-12-25) |
+| UF-06 | 화자에게 이름을 붙이고, 배운 목소리로 다음 대화의 화자를 알아본다 | [omibutfree #2](https://github.com/kbdevs/omibutfree/pull/2)(미병합), [공식 설명](https://github.com/BasedHardware/omi/blob/main/docs/doc/how-omi-works/capture-and-transcription.mdx) | ○ | △ | △ | ○ | ○ | ○ | `model.rs`, `store.rs`, `vault.rs`, `inference/`, 대화 화면 | L | 보류 | 보류(2026-12-25) |
+| UF-07 | 폰 캘린더의 일정과 시간이 겹치는 대화에 일정 이름을 붙인다 | [#27967](https://github.com/BasedHardware/omi/pull/27967) | ○ | ○ | ○ | ? | ○ | ○ | 매니페스트, `K/platform/`, `model.rs`, `vault.rs` | M | 보류 | 보류(2026-12-25) |
+| UF-08 | 대화의 소리를 남겨 두고 전사를 따라가며 다시 듣는다 | [1.0.554 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.554.json) | ○ | ○ | ○ | △ | ○ | ○ | `recording.rs`, `store.rs`, `ConversationScreen.kt` | L | 보류 | 보류(2026-12-25) |
+| UF-09 | 실시간으로 듣는 동안에도 기기에 사본을 두고, 폰이 저장한 뒤에 지운다 | [#20450](https://github.com/BasedHardware/omi/pull/20450) | ○ | ○ | × | △ | ○ | ○ | `ring.rs`, `session.rs`, `BleController.kt` | L | 보류 | 보류(2026-12-25) |
+| UF-10 | 폰이 뜨거우면 온디바이스 전사를 늦춘다 | [#27893](https://github.com/BasedHardware/omi/pull/27893) | ○ | ○ | ○ | ? | ○ | ○ | `SpeechStream.kt`, `LocalInference.kt` | S | 보류 | 보류(2026-12-25) |
+| UF-11 | 기기가 센 마이크·전송·저장 오류 수를 보인다 | [GATT 지도](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md) | ○ | ○ | × | △ | ○ | △ | `protocol.rs`, `DeviceScreen.kt` | S | 보류 | 보류(2026-12-25) |
+| UF-12 | 끝맺지 않은 약속을 하루 세 개까지 되묻는다 | [#23683](https://github.com/BasedHardware/omi/pull/23683) | ○ | ○ | ○ | × | ○ | ○ | `insights.rs`, `TasksScreen.kt` | M | 제외 | 제외(2026-12-25) |
+| UF-13 | 이어지는 대화 여럿을 한 사건으로 묶는다 | [1.0.603 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.603.json), [#26698](https://github.com/BasedHardware/omi/pull/26698) | ○ | ○ | ○ | △ | ○ | × | `insights.rs`, `vault.rs` | L | 제외 | 제외(2026-12-25) |
+| UF-14 | MCP에서 전사 원문을 낱말로 찾고 긴 대화를 개요부터 읽는다 | [#25527](https://github.com/BasedHardware/omi/pull/25527), [#25497](https://github.com/BasedHardware/omi/pull/25497) | ○ | ○ | ○ | ○ | ○ | × | FX-31의 새 모듈 | S | 제외 | 제외(2026-12-25) |
+| UF-15 | 다른 앱의 전사 파일(SRT, VTT, TXT)을 가져온다 | [#20647](https://github.com/BasedHardware/omi/pull/20647) | ○ | ○ | ○ | × | ○ | ○ | `backup.rs`, `Backup.kt` | M | 제외 | 제외(2026-12-25) |
+| UF-16 | 앱에서 기기의 펌웨어를 갱신한다 | [갱신 안내](https://github.com/BasedHardware/omi/blob/main/docs/doc/get_started/Flash_device.mdx) | △ | △ | ? | △ | ○ | ○ | 새 전송 모듈, `DeviceScreen.kt` | L | 제외 | 제외(2026-12-25) |
+| UF-17 | 소리가 멈추면 연결을 스스로 다시 맺는다 | [#27665](https://github.com/BasedHardware/omi/pull/27665) | ○ | ○ | × | △ | ○ | ○ | `BleController.kt`, `Recorder.kt` | S | 제외 | 제외(2026-12-25) |
+| UF-18 | 배터리, 할 일, 최근 대화를 홈 화면 위젯에 보인다 | [1.0.553 변경 기록](https://github.com/BasedHardware/omi/blob/main/app/changelog/releases/1.0.553.json) | ○ | △ | ○ | △ | ○ | × | FX-13의 위젯 | M | 제외 | 제외(2026-12-25) |
+| UF-19 | 언어에 맞는 온디바이스 전사 모델을 고른다 | [#26985](https://github.com/BasedHardware/omi/pull/26985) | ○ | ○ | ○ | × | △ | ○ | `ModelCatalog.kt` | S | 제외 | 제외(2026-12-25) |
 
 `K`는 `apps/android/app/src/main/kotlin/org/libreomi/app/`이다.
 
@@ -159,7 +160,5 @@
 
 ## 6. 미결 사항
 
-- FQ-8: §3.2의 "결정" 열.
 - 소유자의 기기가 새 펌웨어를 받을 수 있는지(C-3). UF-04, UF-09, UF-11이 여기에 걸린다.
 - 소유자가 폰 캘린더에 일정을 적는지(UF-07).
-- C-1을 기능 이식과 따로 언제 고칠지. 펌웨어를 올릴 생각이면 먼저 해야 한다.
