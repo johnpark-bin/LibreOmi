@@ -111,6 +111,12 @@ pub static CATALOG: &[Model] = &[
         role: Some(Role::Llm),
         files: &[],
     },
+    Model {
+        id: "antigravity",
+        name: "Gemini 4 Hydrogen (요약, 이 Mac의 Antigravity에 맡김)",
+        role: Some(Role::Llm),
+        files: &[],
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Model> {

@@ -218,7 +218,7 @@ impl Llama {
                 (None, Some((id, reason))) if id == agent.id => {
                     format!("마지막 요청 실패: {reason}")
                 }
-                _ => "준비됨. 요약할 글이 업체로 나간다".into(),
+                _ => agent.notice().into(),
             },
         };
     }

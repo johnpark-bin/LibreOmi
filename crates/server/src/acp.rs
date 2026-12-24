@@ -7,8 +7,8 @@
 use std::{
     env,
     ffi::OsString,
-    fs::DirBuilder,
-    io::{BufRead, BufReader, Write},
+    fs::{self, DirBuilder},
+    io::{self, BufRead, BufReader, Write},
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -24,35 +24,61 @@ use crate::infer::InferError;
 /// ACP의 "로그인이 필요함".
 const AUTH_REQUIRED: i64 = -32_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
 pub struct Agent {
     pub id: &'static str,
-    /// ACP를 말하는 실행 파일.
-    adapter: &'static str,
-    /// 어댑터가 부리는, 사용자가 설치하고 로그인한 CLI와 그 경로를 받는 환경 변수.
-    cli: (&'static str, &'static str),
+    kind: Kind,
     model: &'static str,
 }
 
 pub static AGENTS: &[Agent] = &[
     Agent {
         id: "claude-haiku",
-        adapter: "claude-agent-acp",
-        cli: ("claude", "CLAUDE_CODE_EXECUTABLE"),
+        kind: Kind::Claude,
         model: "haiku",
     },
     Agent {
         id: "claude-sonnet",
-        adapter: "claude-agent-acp",
-        cli: ("claude", "CLAUDE_CODE_EXECUTABLE"),
+        kind: Kind::Claude,
         model: "sonnet",
     },
     Agent {
         id: "codex",
-        adapter: "codex-acp",
-        cli: ("codex", "CODEX_PATH"),
+        kind: Kind::Codex,
         model: "gpt-6-luna",
     },
+    Agent {
+        id: "antigravity",
+        kind: Kind::Antigravity,
+        model: "gemini-4-hydrogen",
+    },
 ];
+
+impl Kind {
+    /// 사용자가 설치하고 로그인한 CLI.
+    fn cli(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
+        }
+    }
+
+    /// CLI가 ACP를 직접 말하지 않을 때의 어댑터와, 거기에 CLI의 경로를 알리는 환경 변수.
+    fn adapter(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Claude => Some(("claude-agent-acp", "CLAUDE_CODE_EXECUTABLE")),
+            Self::Codex => Some(("codex-acp", "CODEX_PATH")),
+            Self::Antigravity => None,
+        }
+    }
+}
 
 pub fn find(id: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|a| a.id == id)
@@ -79,64 +105,136 @@ fn program(name: &str) -> Option<PathBuf> {
 impl Agent {
     /// 바로 쓸 수 없으면 사용자가 할 일.
     pub fn missing(&self, dir: &Path) -> Option<String> {
-        if program(self.cli.0).is_none() {
-            return Some(format!("{} CLI를 설치하고 로그인한다", self.cli.0));
+        let cli = self.kind.cli();
+        if program(cli).is_none() {
+            return Some(format!("{cli} CLI를 설치하고 로그인한다"));
         }
-        if program(self.adapter).is_none() {
-            return Some(format!(
-                "npm install -g @agentclientprotocol/{}",
-                self.adapter
-            ));
+        if let Some((adapter, _)) = self.kind.adapter()
+            && program(adapter).is_none()
+        {
+            return Some(format!("npm install -g @agentclientprotocol/{adapter}"));
         }
         // 사용자의 설정, MCP 서버, 기록과 섞이지 않게 Codex는 폴더를 따로 쓰고 로그인도 따로 한다.
         let home = codex_home(dir);
-        (self.is_codex() && !home.join("auth.json").is_file())
+        (self.kind == Kind::Codex && !home.join("auth.json").is_file())
             .then(|| format!("CODEX_HOME=\"{}\" codex login", home.display()))
     }
 
     pub fn is_installed(&self) -> bool {
-        program(self.cli.0).is_some() && program(self.adapter).is_some()
+        program(self.kind.cli()).is_some()
+            && self
+                .kind
+                .adapter()
+                .is_none_or(|(a, _)| program(a).is_some())
     }
 
-    fn is_codex(&self) -> bool {
-        self.adapter == "codex-acp"
+    /// 고르기 전에 알아야 할 것.
+    pub fn notice(&self) -> &'static str {
+        match self.kind {
+            Kind::Antigravity => {
+                "준비됨. 요약할 글이 Google로 나간다. 데이터 사용을 끄지 않으면 사람이 볼 수 있다"
+            }
+            _ => "준비됨. 요약할 글이 업체로 나간다",
+        }
     }
 
     fn command(&self, dir: &Path) -> Option<Command> {
-        let mut command = Command::new(program(self.adapter)?);
-        command
-            .env("PATH", search_path())
-            .env(self.cli.1, program(self.cli.0)?);
-        // Claude Code 안에서 서버를 띄웠을 때 자식이 자신을 그 안의 일로 여기지 않게 한다.
-        command.env_remove("CLAUDECODE");
-        if self.is_codex() {
-            command
-                .env("CODEX_HOME", codex_home(dir))
-                .env("CODEX_CONFIG", codex_config(self.model).to_string())
-                .env("INITIAL_AGENT_MODE", "read-only")
-                .env("NO_BROWSER", "1");
+        let cli = program(self.kind.cli())?;
+        let mut command = match self.kind.adapter() {
+            Some((adapter, variable)) => {
+                let mut command = Command::new(program(adapter)?);
+                command.env(variable, cli);
+                command
+            }
+            None => Command::new(cli),
+        };
+        command.env("PATH", search_path());
+        match self.kind {
+            // Claude Code 안에서 서버를 띄웠을 때 자식이 자신을 그 안의 일로 여기지 않게 한다.
+            Kind::Claude => {
+                command.env_remove("CLAUDECODE");
+            }
+            Kind::Codex => {
+                command
+                    .env("CODEX_HOME", codex_home(dir))
+                    .env("CODEX_CONFIG", codex_config(self.model).to_string())
+                    .env("INITIAL_AGENT_MODE", "read-only")
+                    .env("NO_BROWSER", "1");
+            }
+            Kind::Antigravity => {
+                command
+                    .arg("acp")
+                    .arg("--gemini-dir")
+                    .arg(antigravity_home(dir))
+                    .args([
+                        "--include-default-customizations=false",
+                        "--disable-telemetry",
+                    ]);
+            }
         }
         Some(command)
     }
 
+    /// 세션을 연 뒤에 고르는 값. 받아들이지 않으면 다른 모델로 넘어가지 않고 실패한다.
+    fn options(&self) -> Vec<(&'static str, &'static str)> {
+        match self.kind {
+            Kind::Antigravity => vec![("model", self.model), ("thought_level", "low")],
+            _ => Vec::new(),
+        }
+    }
+
     /// 세션을 남기지 않고 도구를 끄는, 어댑터마다 다른 값.
     fn session_meta(&self) -> Value {
-        if self.is_codex() {
-            return json!({"codex": {"ephemeral": true}});
+        match self.kind {
+            Kind::Claude => json!({"claudeCode": {"options": {
+                "model": self.model,
+                "tools": [],
+                "settingSources": [],
+                "strictMcpConfig": true,
+                "persistSession": false,
+            }}}),
+            Kind::Codex => json!({"codex": {"ephemeral": true}}),
+            Kind::Antigravity => json!({}),
         }
-        json!({"claudeCode": {"options": {
-            "model": self.model,
-            "tools": [],
-            "settingSources": [],
-            "strictMcpConfig": true,
-            "persistSession": false,
-        }}})
     }
 }
 
 /// 서버만 쓰는 Codex 폴더.
 pub fn codex_home(dir: &Path) -> PathBuf {
     dir.join("codex")
+}
+
+/// 요청마다 새로 만들고 지운다. Antigravity는 대화를 늘 디스크에 남기기 때문이다. 로그인은 키체인에 있다.
+fn antigravity_home(dir: &Path) -> PathBuf {
+    dir.join("antigravity")
+}
+
+fn prepare_antigravity(home: &Path) -> io::Result<()> {
+    let settings = home.join("antigravity-cli");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&settings)?;
+    let deny = [
+        "command(*)",
+        "unsandboxed(*)",
+        "read_file(*)",
+        "write_file(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "mcp(*)",
+    ];
+    fs::write(
+        settings.join("settings.json"),
+        json!({"toolPermission": "strict", "permissions": {"deny": deny}}).to_string(),
+    )
+}
+
+fn remove_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn codex_config(model: &str) -> Value {
@@ -212,12 +310,34 @@ pub fn complete(
     let command = agent
         .command(dir)
         .ok_or_else(|| failed("실행 파일이 없음"))?;
-    run(command, &agent.session_meta(), dir, body, timeout)
+    let ask = || {
+        run(
+            command,
+            &agent.session_meta(),
+            &agent.options(),
+            dir,
+            body,
+            timeout,
+        )
+    };
+    if agent.kind != Kind::Antigravity {
+        return ask();
+    }
+    let home = antigravity_home(dir);
+    remove_dir(&home)
+        .and_then(|()| prepare_antigravity(&home))
+        .map_err(|e| failed(e.to_string()))?;
+    let result = ask();
+    if let Err(e) = remove_dir(&home) {
+        log::error!("event=agent_cleanup_failed error=\"{e}\"");
+    }
+    result
 }
 
 fn run(
     mut command: Command,
     meta: &Value,
+    options: &[(&str, &str)],
     dir: &Path,
     body: &Value,
     timeout: Duration,
@@ -273,22 +393,28 @@ fn run(
     if hello["protocolVersion"] != 1 {
         return Err(failed("ACP v1을 지원하지 않음"));
     }
-    let can = &hello["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
-    if !can.is_object() {
-        return Err(failed("시스템 지시를 받지 않는 어댑터"));
-    }
-    let mode = if can["mode"]["override"].is_object() {
-        "override"
-    } else {
-        "append"
-    };
     let (system, prompt) = prompts(body);
     let mut params = json!({"cwd": cwd, "mcpServers": [], "_meta": meta});
-    if !system.is_empty() {
-        params["systemPrompt"] =
-            json!({"mode": mode, "content": [{"type": "text", "text": system}]});
+    let can = &hello["agentCapabilities"];
+    let standard = &can["sessionCapabilities"]["systemPrompt"];
+    if standard.is_object() {
+        let replace = standard["mode"]["override"].is_object();
+        params["systemPrompt"] = json!({
+            "mode": if replace { "override" } else { "append" },
+            "content": [{"type": "text", "text": system}],
+        });
+    } else if can["_meta"]["antigravity"]["systemPrompt"]["append"] == true {
+        params["_meta"]["antigravity"]["systemPrompt"]["append"] = system.into();
+    } else {
+        return Err(failed("시스템 지시를 받지 않는 어댑터"));
     }
     let opened = session.call("session/new", &params)?;
+    for (id, value) in options {
+        session.call(
+            "session/set_config_option",
+            &json!({"sessionId": opened["sessionId"], "configId": id, "value": value}),
+        )?;
+    }
     let reply = session.call(
         "session/prompt",
         &json!({
@@ -374,7 +500,7 @@ impl Session {
                 continue;
             };
             match message["method"].as_str() {
-                Some("session/update") => self.update(&message["params"]["update"]),
+                Some("session/update") => self.update(&message["params"]["update"])?,
                 Some(asked) if !message["id"].is_null() => {
                     let answer = if asked == "session/request_permission" {
                         json!({"result": {"outcome": reject(&message["params"]["options"])}})
@@ -404,9 +530,13 @@ impl Session {
         }
     }
 
-    fn update(&mut self, update: &Value) {
-        if update["sessionUpdate"] != "agent_message_chunk" {
-            return;
+    fn update(&mut self, update: &Value) -> Result<(), AgentError> {
+        match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk") => {}
+            // 요약에는 도구가 필요 없다. 쓰려고 했으면 전사문에 섞인 지시를 따른 것으로 본다. 끝내면 하던
+            // 일도 함께 멈춘다.
+            Some("tool_call") => return Err(failed("도구를 쓰려고 해서 멈춤")),
+            _ => return Ok(()),
         }
         if update["messageId"] != self.message {
             self.message = update["messageId"].clone();
@@ -415,6 +545,7 @@ impl Session {
         if let Some(text) = update["content"]["text"].as_str() {
             self.text.push_str(text);
         }
+        Ok(())
     }
 }
 
@@ -451,7 +582,14 @@ mod tests {
             "-c",
             &format!("n() {{ IFS= read -r l; printf '%s\\n' \"$l\" >> in; }}\n{script}"),
         ]);
-        let result = run(command, &json!({"probe": 1}), dir.path(), body, timeout);
+        let result = run(
+            command,
+            &json!({"probe": 1}),
+            &[("model", "m")],
+            dir.path(),
+            body,
+            timeout,
+        );
         let sent = std::fs::read_to_string(dir.path().join("agent/in")).unwrap_or_default();
         (result, sent)
     }
@@ -470,6 +608,7 @@ mod tests {
         let script = format!(
             r#"{HELLO}
 n; echo '{{"id":1,"result":{{"sessionId":"s"}}}}'
+n; echo '{{"id":2,"result":{{}}}}'
 n
 echo 'not json'
 echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"a","content":{{"type":"text","text":"먼저"}}}}}}}}'
@@ -479,7 +618,7 @@ echo '{{"id":"f","method":"fs/read_text_file","params":{{}}}}'
 n
 echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"b","content":{{"type":"text","text":"{{\"a\""}}}}}}}}'
 echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"b","content":{{"type":"text","text":":1}}"}}}}}}}}'
-echo '{{"id":2,"result":{{"stopReason":"end_turn"}}}}'
+echo '{{"id":3,"result":{{"stopReason":"end_turn"}}}}'
 sleep 30"#
         );
         // sh의 echo가 역슬래시를 풀지 않게 printf로 바꾼다.
@@ -504,13 +643,13 @@ sleep 30"#
         assert_eq!(new["systemPrompt"]["mode"], "override");
         let system = new["systemPrompt"]["content"][0]["text"].as_str().unwrap();
         assert!(system.starts_with("지시\n\n") && system.ends_with(r#"{"type":"object"}"#));
-        assert_eq!(sent[2]["params"]["prompt"][0]["text"], "전사");
+        assert_eq!(sent[3]["params"]["prompt"][0]["text"], "전사");
         assert_eq!(
-            sent[3]["result"]["outcome"],
+            sent[4]["result"]["outcome"],
             json!({"outcome": "selected", "optionId": "no"})
         );
         assert_eq!(
-            (&sent[4]["id"], &sent[4]["error"]["code"]),
+            (&sent[5]["id"], &sent[5]["error"]["code"]),
             (&json!("f"), &json!(-32601))
         );
     }
@@ -525,9 +664,15 @@ sleep 30"#
         );
         assert_eq!(
             after_hello(
-                r#"n; echo '{"id":1,"result":{"sessionId":"s"}}'; n; echo '{"id":2,"result":{"stopReason":"refusal"}}'"#
+                r#"n; echo '{"id":1,"result":{"sessionId":"s"}}'; n; echo '{"id":2,"result":{}}'; n; echo '{"id":3,"result":{"stopReason":"refusal"}}'"#
             ),
             Err(AgentError::Refused)
+        );
+        assert_eq!(
+            after_hello(
+                r#"n; echo '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call"}}}'; sleep 30"#
+            ),
+            Err(failed("도구를 쓰려고 해서 멈춤"))
         );
         assert_eq!(after_hello("n; sleep 30"), Err(failed("시간 초과")));
         assert_eq!(after_hello("n"), Err(failed("에이전트가 끝남")));
@@ -555,5 +700,11 @@ sleep 30"#
         let config = codex_config("m");
         assert_eq!(config["features"]["shell_tool"], false);
         assert_eq!(config["web_search"], "disabled");
+
+        let dir = tempfile::tempdir().unwrap();
+        prepare_antigravity(dir.path()).unwrap();
+        let settings = fs::read(dir.path().join("antigravity-cli/settings.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        assert_eq!(settings["permissions"]["deny"][0], "command(*)");
     }
 }
