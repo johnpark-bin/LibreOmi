@@ -13,6 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use sha2::{Digest, Sha256};
@@ -26,6 +27,9 @@ use crate::{
 
 /// `SecretStore`에 두는 이름. 값은 토큰이 아니라 그 SHA-256이다.
 const TOKEN_HASH: &str = "mcp_token_hash";
+
+/// 도구 호출 하나가 저장소를 읽는 시한. 다른 호출은 그동안 줄을 선다.
+const QUERY_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
@@ -68,7 +72,22 @@ struct Shared {
     address: IpAddr,
     store: Mutex<Store>,
     secrets: Arc<dyn SecretStore>,
+    limits: Arc<Limits>,
+    query_time: Duration,
+}
+
+/// 저장소가 쿼리를 하는 동안 들여다보는 것.
+#[derive(Default)]
+struct Limits {
     stopped: AtomicBool,
+    deadline: Mutex<Option<Instant>>,
+}
+
+impl Limits {
+    fn exceeded(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+            || lock(&self.deadline).is_some_and(|at| Instant::now() >= at)
+    }
 }
 
 impl Mcp {
@@ -96,26 +115,12 @@ impl Mcp {
         }
         close(running.take());
 
-        let shared = Arc::new(Shared {
-            address: address.ip(),
-            store: Mutex::new(Store::open_read_only(&self.database)?),
-            secrets: self.secrets.clone(),
-            stopped: AtomicBool::new(false),
-        });
+        let store = Store::open_read_only(&self.database)?;
+        let shared = Shared::new(address.ip(), store, self.secrets.clone(), QUERY_TIME)?;
         let socket = TcpListener::bind(address)?;
         socket.set_nonblocking(true)?;
         let address = socket.local_addr()?;
-        let (woken, wake) = io::pipe()?;
-        let listener = thread::Builder::new().name("mcp".into()).spawn({
-            let shared = shared.clone();
-            move || http::listen(&socket, &woken, &shared)
-        })?;
-        *running = Some(Running {
-            address,
-            shared,
-            wake,
-            listener,
-        });
+        *running = Some(Running::spawn(address, socket, shared)?);
         log::info!("event=mcp_started");
         Ok(address)
     }
@@ -158,7 +163,43 @@ impl Drop for Mcp {
     }
 }
 
+impl Running {
+    fn spawn(address: SocketAddr, socket: TcpListener, shared: Arc<Shared>) -> io::Result<Self> {
+        let (woken, wake) = io::pipe()?;
+        let listener = thread::Builder::new().name("mcp".into()).spawn({
+            let shared = shared.clone();
+            move || http::listen(&socket, &woken, &shared)
+        })?;
+        Ok(Self {
+            address,
+            shared,
+            wake,
+            listener,
+        })
+    }
+}
+
 impl Shared {
+    fn new(
+        address: IpAddr,
+        mut store: Store,
+        secrets: Arc<dyn SecretStore>,
+        query_time: Duration,
+    ) -> Result<Arc<Self>, StoreError> {
+        let limits = Arc::new(Limits::default());
+        store.interrupt_when({
+            let limits = limits.clone();
+            move || limits.exceeded()
+        })?;
+        Ok(Arc::new(Self {
+            address,
+            store: Mutex::new(store),
+            secrets,
+            limits,
+            query_time,
+        }))
+    }
+
     fn authorize(&self, token: &str) -> PlatformResult<bool> {
         let stored = self.secrets.get(TOKEN_HASH)?.unwrap_or_default();
         Ok(stored.as_bytes().ct_eq(hash(token).as_bytes()).into())
@@ -172,7 +213,7 @@ impl Shared {
 
 fn close(running: Option<Running>) {
     let Some(running) = running else { return };
-    running.shared.stopped.store(true, Ordering::Relaxed);
+    running.shared.limits.stopped.store(true, Ordering::Relaxed);
     drop(running.wake);
     // 수신 스레드가 패닉했어도 소켓은 닫혔다.
     let _ = running.listener.join();
@@ -202,7 +243,189 @@ fn hash(token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{Read, Write},
+        net::{TcpStream, UdpSocket},
+        os::fd::OwnedFd,
+    };
+
+    use serde_json::json;
+
     use super::*;
+    use crate::model::{Conversation, Segment};
+
+    /// 정한 횟수만큼 읽힌 뒤 토큰이 폐기된 것처럼 군다.
+    struct Secrets {
+        hash: Mutex<Option<String>>,
+        reads_left: Mutex<usize>,
+    }
+
+    impl SecretStore for Secrets {
+        fn get(&self, _: &str) -> PlatformResult<Option<String>> {
+            let mut left = lock(&self.reads_left);
+            if *left == 0 {
+                return Ok(None);
+            }
+            *left -= 1;
+            Ok(lock(&self.hash).clone())
+        }
+        fn set(&self, _: &str, value: &str) -> PlatformResult<()> {
+            *lock(&self.hash) = (!value.is_empty()).then(|| value.to_owned());
+            Ok(())
+        }
+    }
+
+    fn conversation(id: usize) -> Conversation {
+        let segment = Segment {
+            text: "비밀 이야기".into(),
+            speaker_id: 0,
+            start: 0.0,
+            end: 1.0,
+            is_user: false,
+            start_at: None,
+            end_at: None,
+        };
+        Conversation {
+            id: id.to_string(),
+            created_at: id as i64,
+            title: String::new(),
+            summary: String::new(),
+            segments: vec![segment; 20],
+            source: None,
+            stt_backend: None,
+            llm_backend: None,
+        }
+    }
+
+    fn mcp(reads: usize) -> (Mcp, String, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("a.db");
+        let mut store = Store::open(&database).unwrap();
+        store
+            .transaction(|s| (0..500).try_for_each(|i| s.save_conversation(&conversation(i))))
+            .unwrap();
+        let secrets = Arc::new(Secrets {
+            hash: Mutex::new(None),
+            reads_left: Mutex::new(reads),
+        });
+        let mcp = Mcp::new(database, secrets);
+        let token = mcp.issue_token().unwrap();
+        mcp.start(loopback()).unwrap();
+        (mcp, token, dir)
+    }
+
+    fn loopback() -> SocketAddr {
+        "127.0.0.1:0".parse().unwrap()
+    }
+
+    fn address(mcp: &Mcp) -> SocketAddr {
+        lock(&mcp.running).as_ref().unwrap().address
+    }
+
+    /// 답 전체. 답 없이 닫히면 비어 있다.
+    fn search(address: SocketAddr, token: &str, query: &str) -> String {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "search_conversations", "arguments": { "query": query } } })
+        .to_string();
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Type: application/json\r\nMCP-Protocol-Version: 2025-06-18\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut reply = String::new();
+        let _ = stream.read_to_string(&mut reply);
+        reply
+    }
+
+    /// OS가 수신 소켓을 닫은 것처럼, 받을 수 없는 소켓으로 바꿔 놓는다. Linux는 소켓을 강제로 닫을 때 자고
+    /// 있는 `poll`을 깨우므로(`tcp_abort`) 여기서도 깨어나는 경우만 본다.
+    #[test]
+    fn a_dead_listener_reads_as_off_and_can_be_started_again() {
+        let (mcp, token, _dir) = mcp(usize::MAX);
+        let at = address(&mcp);
+        let old = lock(&mcp.running).take().unwrap();
+        let shared = old.shared.clone();
+        close(Some(old));
+        let broken = UdpSocket::bind(loopback()).unwrap();
+        broken.send_to(b"x", broken.local_addr().unwrap()).unwrap();
+        let broken = TcpListener::from(OwnedFd::from(broken));
+        *lock(&mcp.running) = Some(Running::spawn(at, broken, shared).unwrap());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while mcp.status().unwrap().address.is_some() {
+            assert!(Instant::now() < deadline, "the listener never gave up");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(mcp.start(at).unwrap(), at);
+        assert!(search(at, &token, "비밀").starts_with("HTTP/1.1 200"));
+    }
+
+    /// 헤더에서, 저장소를 얻은 뒤, 답을 쓰기 직전에 본다. 어느 사이에 폐기돼도 내보내지 않는다.
+    #[test]
+    fn a_token_revoked_midway_gets_no_data() {
+        for reads in 0..3 {
+            let (mcp, token, _dir) = mcp(reads);
+            let reply = search(address(&mcp), &token, "비밀");
+            assert!(reply.starts_with("HTTP/1.1 401"), "{reads}: {reply}");
+            assert!(!reply.contains("비밀"), "{reads}: {reply}");
+        }
+        let (mcp, token, _dir) = mcp(3);
+        assert!(search(address(&mcp), &token, "비밀").contains("비밀"));
+    }
+
+    #[test]
+    fn requests_waiting_for_the_store_do_not_outlive_stop_or_revoke() {
+        for stop in [true, false] {
+            let (mcp, token, _dir) = mcp(usize::MAX);
+            let at = address(&mcp);
+            let shared = lock(&mcp.running).as_ref().unwrap().shared.clone();
+            let busy = lock(&shared.store);
+            let waiting = thread::spawn(move || search(at, &token, "비밀"));
+            thread::sleep(Duration::from_millis(300));
+            if stop {
+                mcp.stop();
+            } else {
+                mcp.revoke_token().unwrap();
+            }
+            drop(busy);
+            let reply = waiting.join().unwrap();
+            let expected = if stop { "" } else { "HTTP/1.1 401" };
+            assert!(reply.starts_with(expected), "{reply}");
+            assert!(!stop || reply.is_empty(), "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_slow_search_is_cut_short_with_advice() {
+        let (mcp, token, _dir) = mcp(usize::MAX);
+        let old = lock(&mcp.running).take().unwrap();
+        close(Some(old));
+        let store = Store::open_read_only(&mcp.database).unwrap();
+        let ip = loopback().ip();
+        let shared = Shared::new(ip, store, mcp.secrets.clone(), Duration::ZERO).unwrap();
+        let socket = TcpListener::bind(loopback()).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let at = socket.local_addr().unwrap();
+        *lock(&mcp.running) = Some(Running::spawn(at, socket, shared).unwrap());
+        let reply = search(at, &token, "없는말");
+        assert!(reply.contains("took too long"), "{reply}");
+        assert!(reply.contains(r#""isError":true"#), "{reply}");
+    }
+
+    #[test]
+    fn stopping_interrupts_a_running_query() {
+        let (mcp, _, _dir) = mcp(usize::MAX);
+        let shared = lock(&mcp.running).as_ref().unwrap().shared.clone();
+        let find =
+            || lock(&shared.store).find_conversations(&["없는말".into()], 0, (i64::MAX, ""), 9);
+        assert!(find().is_ok());
+        mcp.stop();
+        assert!(find().unwrap_err().is_interrupted());
+    }
 
     #[test]
     fn only_tailscale_ranges_are_tailnet() {

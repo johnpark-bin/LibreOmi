@@ -300,6 +300,27 @@ fn requests_without_the_token_are_refused() {
 }
 
 #[test]
+fn a_token_revoked_before_the_body_arrives_is_refused() {
+    let s = server();
+    let params = json!({ "name": "get_transcript", "arguments": { "id": "c1" } });
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+    let body = body.to_string();
+    let head = s.head(&[
+        ("Authorization", &format!("Bearer {}", s.token)),
+        ("Content-Type", "application/json"),
+        ("MCP-Protocol-Version", "2025-06-18"),
+        ("Content-Length", &body.len().to_string()),
+    ]);
+    let mut stream = TcpStream::connect(s.address).unwrap();
+    stream.write_all(format!("{head}\r\n").as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    s.mcp.revoke_token().unwrap();
+    stream.write_all(body.as_bytes()).unwrap();
+    let (status, _, body) = read(&mut stream);
+    assert_eq!((status, body), (401, Value::Null));
+}
+
+#[test]
 fn the_http_boundary_refuses_what_it_does_not_serve() {
     let s = server();
     let bearer = format!("Bearer {}", s.token);
@@ -365,9 +386,9 @@ fn slow_clients_are_cut_off_and_do_not_block_others() {
 }
 
 #[test]
-fn too_many_connections_are_dropped_until_one_ends() {
+fn too_many_connections_from_one_peer_are_dropped_until_one_ends() {
     let s = server();
-    let mut held: Vec<_> = (0..16)
+    let mut held: Vec<_> = (0..12)
         .map(|_| TcpStream::connect(s.address).unwrap())
         .collect();
     let mut extra = TcpStream::connect(s.address).unwrap();

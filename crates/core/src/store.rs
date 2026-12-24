@@ -140,6 +140,16 @@ pub enum StoreError {
     /// 더 새로운 앱이 만든 데이터다. 열면 망가뜨릴 수 있다.
     #[error("database schema {0} is newer than this app supports")]
     TooNew(u32),
+    /// 읽기 전용으로는 옮길 수 없다. 엔진이 먼저 열어 옮긴다.
+    #[error("database schema {0} has not been migrated yet")]
+    NotMigrated(u32),
+}
+
+impl StoreError {
+    pub(crate) fn is_interrupted(&self) -> bool {
+        matches!(self, Self::Sqlite(e)
+            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted))
+    }
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -206,7 +216,19 @@ impl Store {
         if version as usize > MIGRATIONS.len() {
             return Err(StoreError::TooNew(version));
         }
+        if (version as usize) < MIGRATIONS.len() {
+            return Err(StoreError::NotMigrated(version));
+        }
         Ok(Self { conn })
+    }
+
+    /// 쿼리를 하는 동안 자주 `stop`을 불러, 참이면 [`StoreError::is_interrupted`]인 오류로 그만둔다.
+    pub(crate) fn interrupt_when(
+        &mut self,
+        stop: impl FnMut() -> bool + Send + 'static,
+    ) -> Result<()> {
+        // 명령 1,000개는 1밀리초 안팎이다.
+        Ok(self.conn.progress_handler(1_000, Some(stop))?)
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -1547,6 +1569,29 @@ mod tests {
             .find_memories(&["Ärzte".into()], (i64::MAX, ""), 9)
             .unwrap();
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn a_read_only_store_needs_the_current_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        std::fs::write(&path, b"").unwrap();
+        assert!(matches!(
+            Store::open_read_only(&path),
+            Err(StoreError::NotMigrated(0))
+        ));
+        drop(Store::open(&path).unwrap());
+        let s = Store::open_read_only(&path).unwrap();
+        assert!(s.save_conversation(&conversation("a", 1)).is_err());
+        let newer = MIGRATIONS.len() as u32 + 1;
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", newer)
+            .unwrap();
+        assert!(matches!(
+            Store::open_read_only(&path),
+            Err(StoreError::TooNew(_))
+        ));
     }
 
     /// 하루 종일 녹음한 1년치에서 검색을 잰다: 대화 1만 건, 대화마다 조각 100개.

@@ -16,6 +16,8 @@ const PAGE_CHARS: usize = 8_000;
 /// 목록의 요약은 고를 만큼만 보인다.
 const CARD_SUMMARY_CHARS: usize = 300;
 const MAX_QUERY_CHARS: usize = 200;
+/// 낱말마다 기간 안의 전사를 모두 훑는다.
+const MAX_QUERY_WORDS: usize = 8;
 
 #[derive(Debug)]
 pub(super) enum CallError {
@@ -26,12 +28,17 @@ pub(super) enum CallError {
 enum Failure {
     /// 모델이 읽고 고쳐 다시 부를 수 있는 오류.
     Input(String),
+    /// 시한을 넘겼다. 좁혀서 다시 부를 수 있다.
+    TimedOut,
     Store,
 }
 
 impl From<StoreError> for Failure {
     /// 오류 글에는 깨진 JSON의 조각이 들어갈 수 있어 남기지 않는다.
-    fn from(_: StoreError) -> Self {
+    fn from(e: StoreError) -> Self {
+        if e.is_interrupted() {
+            return Self::TimedOut;
+        }
         Self::Store
     }
 }
@@ -55,7 +62,7 @@ pub(super) fn definitions() -> Value {
     let id =
         json!({ "type": "string", "description": "Conversation id from a list or search result." });
     let query = json!({ "type": "string", "description":
-        "Words separated by spaces. All must occur, as case-insensitive substrings. Nothing is translated: search in the language that was spoken (usually Korean or English). For Korean, use word stems without particles." });
+        "Up to 8 words separated by spaces. All must occur, as case-insensitive substrings. Nothing is translated: search in the language that was spoken (usually Korean or English). For Korean, use word stems without particles." });
     let start = when("Earliest start time, inclusive.");
     let end = when("Latest start time. A date includes that whole day, a date-time is exclusive.");
     let tool = |name: &str, description: String, properties: Value, required: Value| {
@@ -152,6 +159,10 @@ pub(super) fn call(store: &Store, name: &Value, arguments: &Value) -> Result<Val
             log::info!("event=mcp_call tool={name} ms={ms} result=invalid");
             (message, true)
         }
+        Err(Failure::TimedOut) => {
+            log::info!("event=mcp_call tool={name} ms={ms} result=timeout");
+            (TOO_SLOW.to_owned(), true)
+        }
         Err(Failure::Store) => {
             log::warn!("event=mcp_call tool={name} ms={ms} result=store_error");
             return Err(CallError::Store);
@@ -159,6 +170,9 @@ pub(super) fn call(store: &Store, name: &Value, arguments: &Value) -> Result<Val
     };
     Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": failed }))
 }
+
+const TOO_SLOW: &str =
+    "This took too long and was stopped. Narrow the period with start and end, or use fewer words.";
 
 fn arguments<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     let empty = json!({});
@@ -197,7 +211,16 @@ fn words(query: &str) -> Result<Vec<String>, Failure> {
             "query must be at most {MAX_QUERY_CHARS} characters"
         )));
     }
-    Ok(query.split_whitespace().map(str::to_lowercase).collect())
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if words.len() > MAX_QUERY_WORDS {
+        return Err(input(format!(
+            "query must be at most {MAX_QUERY_WORDS} words"
+        )));
+    }
+    Ok(words)
 }
 
 /// 날짜만 있으면 그날의 시작이고, `end`면 다음 날의 시작이다.
@@ -316,7 +339,7 @@ fn matches(segments: &[Segment], words: &[String]) -> Value {
         .iter()
         .enumerate()
         .filter(|(_, s)| {
-            let text = s.text.to_lowercase();
+            let text = s.text.to_ascii_lowercase();
             words.iter().any(|w| text.contains(w))
         })
         .take(3)
@@ -751,6 +774,11 @@ mod tests {
             ("search_conversations", json!({})),
             ("search_conversations", json!({ "query": "  " })),
             ("search_conversations", json!({ "query": "가".repeat(201) })),
+            (
+                "search_conversations",
+                json!({ "query": "a b c d e f g h i" }),
+            ),
+            ("list_memories", json!({ "query": "a b c d e f g h i" })),
             ("get_conversation", json!({})),
             ("get_conversation", json!({ "id": "없음" })),
             ("get_transcript", json!({ "id": "없음" })),
@@ -765,6 +793,17 @@ mod tests {
         }
         assert!(call(&store, &"delete_conversation".into(), &json!({})).is_err());
         assert!(call(&store, &Value::Null, &json!({})).is_err());
+    }
+
+    #[test]
+    fn matches_keep_capitals_outside_ascii() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .save_conversation(&conversation("a", 1, &["École"]))
+            .unwrap();
+        let found = ok(&store, "search_conversations", json!({ "query": "École" }));
+        let matches = &found["conversations"][0]["matches"];
+        assert_eq!(column(matches, "text"), ["École"]);
     }
 
     /// 알리는 도구와 부를 수 있는 도구가 같고, 모두 읽기 전용이며 인용된 자료라고 알린다.

@@ -3,7 +3,7 @@
 use std::{
     io::{self, PipeReader, Read, Write},
     net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Weak, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -16,7 +16,10 @@ use serde_json::Value;
 
 use super::{Shared, lock, rpc};
 
-const MAX_CONNECTIONS: usize = 16;
+const MAX_CONNECTIONS: usize = 36;
+/// 상대 주소 하나가 쥘 수 있는 연결. 토큰 없는 기기 하나가 자리를 다 차지하지 못하게 한다. 클라이언트가
+/// 도구 여럿을 나란히 부를 만큼은 남긴다.
+const MAX_PER_PEER: usize = 12;
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_BODY: usize = 64 * 1024;
@@ -29,8 +32,7 @@ pub(super) struct Reply(pub u16, pub Option<Value>);
 
 /// `woken`의 반대쪽이 닫힐 때까지 받는다. 돌아오면 부른 쪽이 `socket`을 닫는다.
 pub(super) fn listen(socket: &TcpListener, woken: &PipeReader, shared: &Arc<Shared>) {
-    // 살아 있는 연결 스레드마다 하나씩 쥔다.
-    let slots = Arc::new(());
+    let mut open = Vec::new();
     loop {
         // 주기적으로 깨어나 확인하면 폰이 잠들지 못한다. 연결이나 종료가 올 때까지 잔다.
         let mut fds = [
@@ -48,17 +50,28 @@ pub(super) fn listen(socket: &TcpListener, woken: &PipeReader, shared: &Arc<Shar
         let (stream, peer) = match socket.accept() {
             Ok(accepted) => accepted,
             Err(e) => {
-                // 파일 번호가 모자라면 연결이 대기열에 남아 `poll`이 바로 돌아온다. 헛돌지 않게 쉰다.
-                if e.kind() != io::ErrorKind::WouldBlock {
-                    thread::sleep(Duration::from_millis(100));
+                match Errno::from_io_error(&e) {
+                    Some(Errno::AGAIN | Errno::INTR | Errno::CONNABORTED) => {}
+                    // 연결이 대기열에 남아 `poll`이 바로 돌아온다. 헛돌지 않게 쉰다.
+                    Some(Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM) => {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    // Android는 주소가 사라지면 수신 소켓을 닫는다. 끝내야 꺼진 것으로 보이고 다시 켤 수 있다.
+                    _ => {
+                        log::warn!("event=mcp_listener_failed kind={:?}", e.kind());
+                        return;
+                    }
                 }
                 continue;
             }
         };
-        if !shared.accepts_peer(peer.ip()) || Arc::strong_count(&slots) > MAX_CONNECTIONS {
+        if !shared.accepts_peer(peer.ip()) {
             continue;
         }
-        let (shared, slot) = (shared.clone(), slots.clone());
+        let Some(slot) = take_slot(&mut open, peer.ip()) else {
+            continue;
+        };
+        let shared = shared.clone();
         // 스레드를 만들지 못하면 연결이 닫힌다. 클라이언트가 다시 시도한다.
         let _ = thread::Builder::new()
             .name("mcp-request".into())
@@ -70,17 +83,24 @@ pub(super) fn listen(socket: &TcpListener, woken: &PipeReader, shared: &Arc<Shar
     }
 }
 
+/// 연결 스레드가 쥐고 있는 동안만 자리로 센다. 자리가 없으면 `None`.
+fn take_slot(open: &mut Vec<(IpAddr, Weak<()>)>, peer: IpAddr) -> Option<Arc<()>> {
+    open.retain(|(_, slot)| slot.strong_count() > 0);
+    let same = open.iter().filter(|(ip, _)| *ip == peer).count();
+    if open.len() >= MAX_CONNECTIONS || same >= MAX_PER_PEER {
+        return None;
+    }
+    let slot = Arc::new(());
+    open.push((peer, Arc::downgrade(&slot)));
+    Some(slot)
+}
+
 fn serve(stream: TcpStream, shared: &Shared) -> io::Result<()> {
     // macOS에서는 받은 소켓이 수신 소켓의 논블로킹을 물려받는다.
     stream.set_nonblocking(false)?;
     let mut input = Timed::new(&stream, READ_TIME);
-    let reply = match read_request(&mut input, shared) {
-        Ok(request) => {
-            if shared.stopped.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            rpc::handle(&lock(&shared.store), &request)
-        }
+    let reply = match read_request(&mut input, shared).and_then(|r| answer(&r, shared)) {
+        Ok(reply) => reply,
         Err(Refused::Status(status)) => Reply(status, None),
         Err(Refused::Io(e)) if e.kind() == io::ErrorKind::TimedOut => Reply(408, None),
         Err(Refused::Io(e)) => return Err(e),
@@ -91,6 +111,32 @@ fn serve(stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let rest = Timed::new(&stream, Duration::from_secs(1));
     io::copy(&mut rest.take(1024 * 1024), &mut io::sink())?;
     Ok(())
+}
+
+/// 본문이나 저장소를 기다리는 사이에 꺼지거나 토큰이 폐기됐을 수 있다. 읽기 전과 내보내기 직전에 다시 본다.
+fn answer(request: &Request, shared: &Shared) -> Result<Reply, Refused> {
+    let store = lock(&shared.store);
+    check_access(&request.token, shared)?;
+    *lock(&shared.limits.deadline) = Some(Instant::now() + shared.query_time);
+    let reply = rpc::handle(&store, request);
+    drop(store);
+    check_access(&request.token, shared)?;
+    Ok(reply)
+}
+
+/// 꺼졌으면 답 없이 닫는다.
+fn check_access(token: &str, shared: &Shared) -> Result<(), Refused> {
+    if shared.limits.stopped.load(Ordering::Relaxed) {
+        return Err(Refused::Io(io::ErrorKind::ConnectionAborted.into()));
+    }
+    match shared.authorize(token) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Refused::Status(401)),
+        Err(_) => {
+            log::warn!("event=mcp_secret_unavailable");
+            Err(Refused::Status(503))
+        }
+    }
 }
 
 /// 읽기와 쓰기마다 남은 시간만큼만 기다린다. 소켓의 시간 제한은 호출마다 새로 시작하기 때문이다.
@@ -157,6 +203,7 @@ impl From<io::Error> for Refused {
 
 /// 인증을 통과한 POST 하나.
 pub(super) struct Request {
+    token: String,
     pub version: Option<String>,
     pub method: Option<String>,
     pub name: Option<String>,
@@ -168,7 +215,10 @@ fn read_request(input: &mut impl Read, shared: &Shared) -> Result<Request, Refus
     let mut buffer = Vec::new();
     let (mut request, length, body_at) = loop {
         let mut chunk = [0; 4096];
-        let read = input.read(&mut chunk)?;
+        let read = match input.read(&mut chunk) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
         if read == 0 {
             return Err(Refused::Io(io::ErrorKind::UnexpectedEof.into()));
         }
@@ -223,14 +273,7 @@ fn check_head(head: &httparse::Request, shared: &Shared) -> Result<(Request, usi
         .and_then(|v| v.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map_or("", |(_, token)| token.trim());
-    match shared.authorize(token) {
-        Ok(true) => {}
-        Ok(false) => return refuse(401),
-        Err(_) => {
-            log::warn!("event=mcp_secret_unavailable");
-            return refuse(503);
-        }
-    }
+    check_access(token, shared)?;
     if head.method != Some("POST") {
         return refuse(405);
     }
@@ -255,6 +298,7 @@ fn check_head(head: &httparse::Request, shared: &Shared) -> Result<(Request, usi
     }
     let owned = |name| header(name).map(|v| v.map(str::to_owned));
     let request = Request {
+        token: token.to_owned(),
         version: owned("mcp-protocol-version")?,
         method: owned("mcp-method")?,
         name: owned("mcp-name")?,
@@ -310,6 +354,67 @@ fn write_reply(out: &mut impl Write, Reply(status, body): &Reply) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_peer_cannot_take_every_connection() {
+        let peer = |n: u8| IpAddr::from([100, 64, 0, n]);
+        let mut open = Vec::new();
+        let mut held = Vec::new();
+        for _ in 0..100 {
+            held.extend(take_slot(&mut open, peer(1)));
+        }
+        assert_eq!(held.len(), MAX_PER_PEER);
+        assert!(take_slot(&mut open, peer(2)).is_some());
+        for n in 3..100 {
+            held.extend(take_slot(&mut open, peer(n)));
+        }
+        assert_eq!(held.len(), MAX_CONNECTIONS);
+        held.clear();
+        assert!(take_slot(&mut open, peer(1)).is_some());
+    }
+
+    /// 신호에 끊긴 읽기는 다시 한다. 첫 읽기와 본문 모두.
+    #[test]
+    fn interrupted_reads_are_retried() {
+        struct Interrupted(Vec<&'static [u8]>, bool);
+        impl Read for Interrupted {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let part = self.0.remove(0);
+                buf[..part.len()].copy_from_slice(part);
+                Ok(part.len())
+            }
+        }
+        struct Token;
+        impl crate::platform::SecretStore for Token {
+            fn get(&self, _: &str) -> crate::platform::PlatformResult<Option<String>> {
+                Ok(Some(super::super::hash("t")))
+            }
+            fn set(&self, _: &str, _: &str) -> crate::platform::PlatformResult<()> {
+                Ok(())
+            }
+        }
+        let store = crate::store::Store::open_in_memory().unwrap();
+        let ip = "127.0.0.1".parse().unwrap();
+        let shared = Shared::new(ip, store, Arc::new(Token), READ_TIME).unwrap();
+        let mut input = Interrupted(
+            vec![
+                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n",
+                b"Authorization: Bearer t\r\nContent-Type: application/json\r\n",
+                b"Content-Length: 4\r\n\r\n{",
+                b" }",
+                b"\n",
+            ],
+            false,
+        );
+        let Ok(request) = read_request(&mut input, &shared) else {
+            panic!("the request was refused");
+        };
+        assert_eq!(request.body, b"{ }\n");
+    }
 
     #[test]
     fn host_must_name_this_server() {
