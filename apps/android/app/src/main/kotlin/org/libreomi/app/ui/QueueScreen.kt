@@ -18,13 +18,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.libreomi.app.R
 import uniffi.libreomi.Job
+import uniffi.libreomi.Source
 import uniffi.libreomi.Topic
+import uniffi.libreomi.WaitingRecording
 
 @Composable
 fun rememberJobs(): LoadModel<List<Job>> {
@@ -42,18 +48,25 @@ fun Job.label(): Int = when (kind) {
 /** 손봐야 하는 것부터, 그다음 곧 할 것부터. */
 fun queueOrder(jobs: List<Job>): List<Job> = jobs.sortedWith(compareBy({ !it.held }, { it.nextAttemptAt }))
 
+private class Queue(val jobs: List<Job>, val titles: Map<String, String>, val recordings: Map<String, WaitingRecording>)
+
 @Composable
 fun QueueScreen() {
     val ui = LocalUi.current
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val model = rememberLoad("queue") {
         ui.data.watch(Topic.JOBS, Topic.CONVERSATIONS) {
-            queueOrder(jobs()) to conversations("", UInt.MAX_VALUE, 0u).associate { it.id to it.title }
+            Queue(
+                queueOrder(jobs()),
+                conversations("", UInt.MAX_VALUE, 0u).associate { it.id to it.title },
+                recordings().associateBy { it.id },
+            )
         }
     }
     Screen(stringResource(R.string.queue_title)) { padding ->
         Column(Modifier.padding(padding)) {
-            LoadContent(model) { (jobs, titles) ->
-                if (jobs.isEmpty()) {
+            LoadContent(model) { queue ->
+                if (queue.jobs.isEmpty()) {
                     Placeholder(
                         Icons.Default.CheckCircle,
                         stringResource(R.string.queue_empty),
@@ -73,16 +86,26 @@ fun QueueScreen() {
                                 }
                             }
                         }
-                        items(jobs, key = { it.id }) { JobCard(it, titles[it.target]) }
+                        items(queue.jobs, key = { it.id }) { job ->
+                            JobCard(job, queue.titles[job.target], queue.recordings[job.target]) { deleting = job.target }
+                        }
                     }
                 }
             }
         }
     }
+    deleting?.let { id ->
+        ConfirmDialog(
+            stringResource(R.string.queue_delete_title),
+            stringResource(R.string.queue_delete_body),
+            R.string.common_delete,
+            onDismiss = { deleting = null },
+        ) { ui.act.run(R.string.common_deleted) { ui.data.io { deleteRecording(id) } } }
+    }
 }
 
 @Composable
-private fun JobCard(job: Job, title: String?) = AppCard {
+private fun JobCard(job: Job, title: String?, recording: WaitingRecording?, onDelete: () -> Unit) = AppCard {
     val problem = job.problem()
     Row(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
         Icon(
@@ -92,6 +115,11 @@ private fun JobCard(job: Job, title: String?) = AppCard {
         )
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(job.label()), style = MaterialTheme.typography.titleMedium)
+            if (recording != null) {
+                val at = Clock(LocalResources.current).full(recording.startedAt)
+                val shown = if (recording.source == Source.SDCARD) stringResource(R.string.date_estimated, at) else at
+                Hint("$shown · ${stringResource(recording.source.label())}")
+            }
             if (title != null) Hint(title.ifBlank { stringResource(R.string.untitled) })
             if (problem != null) {
                 Text(stringResource(problem.text))
@@ -110,4 +138,5 @@ private fun JobCard(job: Job, title: String?) = AppCard {
             )
         }
     }
+    if (recording != null) Actions { TextAction(R.string.queue_delete, danger = true, onClick = onDelete) }
 }

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
@@ -14,6 +16,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
@@ -39,10 +42,10 @@ import org.libreomi.app.inference.ModelState
 import uniffi.libreomi.Backend
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
+import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.ModelStatus
 import uniffi.libreomi.SecretKey
-import uniffi.libreomi.ServerInfo
 import uniffi.libreomi.Settings
 
 @Composable
@@ -155,6 +158,7 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
                 save { copy(customLlmUrl = it) }
             }
             SettingField(R.string.field_model, settings.customLlmModel) { save { copy(customLlmModel = it) } }
+            ModelPicker(settings, secrets) { save { copy(customLlmModel = it) } }
         } else {
             SettingField(R.string.field_model, settings.cloudLlmModel, hint = R.string.processing_model_default) {
                 save { copy(cloudLlmModel = it) }
@@ -165,6 +169,11 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
             Hint(stringResource(R.string.secret_shared), Modifier.padding(16.dp))
         } else {
             SecretField(key, key in secrets, optional = settings.cloudLlm == CloudLlm.CUSTOM)
+        }
+        val inputs = listOf(settings.cloudLlm, settings.cloudLlmModel, settings.customLlmUrl, settings.customLlmModel, secrets)
+        val complete = gaps(settings.copy(stt = Backend.ON_DEVICE), secrets) { true }.isEmpty()
+        ConnectionTest(complete, inputs, { testLlm() }, R.string.llm_test_hint) {
+            NoticeCard(Icons.Default.CheckCircle, stringResource(R.string.llm_test_ok), OkColor)
         }
     }
 
@@ -177,55 +186,102 @@ private val PRESETS = listOf(
 
 @Composable
 private fun ServerSection(settings: Settings, secrets: Set<SecretKey>, save: (Settings.() -> Settings) -> Unit) {
-    val ui = LocalUi.current
-    val scope = rememberCoroutineScope()
-    var testing by remember { mutableStateOf(false) }
-    // 주소나 토큰을 바꾸면 앞의 결과는 의미가 없다.
-    var result by remember(settings.serverUrl, secrets) { mutableStateOf<Result<ServerInfo>?>(null) }
     val hasToken = SecretKey.SERVER_TOKEN in secrets
     Section(R.string.backend_server) {
         SettingField(R.string.server_address, settings.serverUrl, url = true, hint = R.string.server_address_hint) {
             save { copy(serverUrl = it) }
         }
         SecretField(SecretKey.SERVER_TOKEN, hasToken)
-        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-            SideButton(
-                R.string.server_test,
-                Modifier.fillMaxWidth(),
-                !testing && hasToken && settings.serverUrl.isNotBlank(),
-            ) {
-                scope.launch {
-                    testing = true
-                    result = try {
-                        Result.success(ui.data.io { testServer() })
-                    } catch (e: CoreException) {
-                        Result.failure(e)
-                    } finally {
-                        testing = false
-                    }
-                }
-            }
-            if (testing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        ConnectionTest(hasToken && settings.serverUrl.isNotBlank(), listOf(settings.serverUrl, secrets), { testServer() }) { info ->
+            NoticeCard(
+                Icons.Default.CheckCircle,
+                stringResource(R.string.server_ok, info.name, info.version),
+                OkColor,
+                listOf(
+                    stringResource(R.string.server_stt, info.stt.describe()),
+                    stringResource(R.string.server_llm, info.llm.describe()),
+                ).joinToString("\n"),
+            )
         }
-        result?.let { ServerResult(it) }
     }
 }
 
+/** 저장한 값으로 시험하고 결과를 그 자리에 남긴다. [inputs]가 바뀌면 앞의 결과는 의미가 없으므로 지운다. */
 @Composable
-private fun ServerResult(result: Result<ServerInfo>) = Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-    result.onSuccess { info ->
-        NoticeCard(
-            Icons.Default.CheckCircle,
-            stringResource(R.string.server_ok, info.name, info.version),
-            OkColor,
-            listOf(
-                stringResource(R.string.server_stt, info.stt.describe()),
-                stringResource(R.string.server_llm, info.llm.describe()),
-            ).joinToString("\n"),
+private fun <T> ConnectionTest(
+    enabled: Boolean,
+    inputs: List<Any>,
+    test: Core.() -> T,
+    hint: Int? = null,
+    success: @Composable (T) -> Unit,
+) {
+    val data = LocalUi.current.data
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    var result by remember(inputs) { mutableStateOf<Result<T>?>(null) }
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+        SideButton(R.string.server_test, Modifier.fillMaxWidth(), !testing && enabled) {
+            scope.launch {
+                testing = true
+                result = null
+                result = try {
+                    Result.success(data.io(test))
+                } catch (e: CoreException) {
+                    Result.failure(e)
+                } finally {
+                    testing = false
+                }
+            }
+        }
+        hint?.let { Hint(stringResource(it)) }
+        if (testing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        result?.onSuccess { success(it) }?.onFailure {
+            val problem = (it as CoreException).problem()
+            NoticeCard(Icons.Default.Warning, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
+        }
+    }
+}
+
+/** 직접 입력한 주소가 내놓는 모델에서 고른다. */
+@Composable
+private fun ModelPicker(settings: Settings, secrets: Set<SecretKey>, onPick: (String) -> Unit) {
+    val ui = LocalUi.current
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var models by remember(settings.customLlmUrl, secrets) { mutableStateOf<List<String>?>(null) }
+    Column(Modifier.padding(horizontal = 8.dp)) {
+        TextAction(R.string.processing_models_load, enabled = !loading && settings.customLlmUrl.isNotBlank()) {
+            scope.launch {
+                loading = true
+                try {
+                    val found = ui.data.io { customLlmModels() }
+                    if (found.isEmpty()) ui.act.show(R.string.processing_models_empty) else models = found
+                } catch (e: CoreException) {
+                    ui.act.show(e.problem().toText())
+                } finally {
+                    loading = false
+                }
+            }
+        }
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+    }
+    models?.let { found ->
+        val close = { models = null }
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text(stringResource(R.string.field_model)) },
+            text = {
+                LazyColumn {
+                    items(modelChoices(settings.customLlmModel, found)) { model ->
+                        RadioLine(model, null, model == settings.customLlmModel) {
+                            close()
+                            onPick(model)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextAction(R.string.common_cancel, onClick = close) },
         )
-    }.onFailure {
-        val problem = (it as CoreException).problem()
-        NoticeCard(Icons.Default.Warning, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
     }
 }
 

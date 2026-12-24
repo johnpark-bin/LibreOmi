@@ -73,6 +73,10 @@ fun gaps(settings: Settings, secrets: Set<SecretKey>, ready: (ModelKind) -> Bool
 fun ModelManager.isReady(kind: ModelKind, id: String, states: Map<String, ModelState>): Boolean =
     models.chosen(kind, id)?.let { states[it.id] } == ModelState.Ready
 
+/** 불러온 모델 목록. 서버가 알려 주지 않아도 지금 쓰는 모델은 고를 수 있어야 한다. */
+fun modelChoices(current: String, found: List<String>): List<String> =
+    (listOf(current) + found).filter { it.isNotBlank() }.distinct()
+
 /** 값이 있는 비밀. 키를 바꾸면 코어가 대기열을 다시 시작하므로 그때 다시 읽는다. */
 @Composable
 fun rememberSecrets(): LoadModel<Set<SecretKey>> {

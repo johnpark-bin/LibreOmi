@@ -45,6 +45,7 @@ class ModelDownloads(
 
     override val models = CATALOG.map { it.info }
     override val states = store.states
+    override val orphans = store.orphans
 
     init {
         scope.launch {
@@ -75,8 +76,7 @@ class ModelDownloads(
     }
 
     override fun delete(id: String) {
-        if (store.state(id) == null) return
-        work.cancelUniqueWork(workName(id))
+        if (store.state(id) != null) work.cancelUniqueWork(workName(id)) else if (id !in store.orphans.value) return
         scope.launch { store.delete(id) }
     }
 

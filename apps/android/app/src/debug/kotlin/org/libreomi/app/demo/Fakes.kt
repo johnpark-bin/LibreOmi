@@ -108,7 +108,7 @@ object DemoDevice : DeviceController {
     override fun startSd() {
         work = Demo.scope.launch {
             for (step in 0..40) {
-                sd.value = SdState.Syncing(step / 40f)
+                sd.value = SdState.Syncing(step / 40f, if (step < 2) null else (40 - step) * 5)
                 delay(150)
                 if (Demo.fail && step == 10) {
                     sd.value = SdState.Failed(SdFailureReason.STALLED)
@@ -122,6 +122,10 @@ object DemoDevice : DeviceController {
     override fun cancelSd() {
         work?.cancel()
         sd.value = SdState.Pending(754, 6_032_000)
+    }
+
+    override fun clearSd() {
+        sd.value = if (Demo.fail) SdState.Failed(SdFailureReason.DEVICE) else SdState.Empty
     }
 }
 
@@ -197,6 +201,7 @@ object DemoModels : ModelManager {
         ModelInfo("demo-llm", ModelKind.LLM, "Demo Summary 2B", 2_580_000_000, true),
     )
     override val states = MutableStateFlow(emptyMap<String, ModelState>())
+    override val orphans = MutableStateFlow(mapOf("demo-retired-model" to 310_000_000L))
     private val work = mutableMapOf<String, Job>()
 
     private fun set(id: String, state: ModelState) = states.update { it + (id to state) }
@@ -223,7 +228,9 @@ object DemoModels : ModelManager {
         set(id, ModelState.Missing)
     }
 
-    override fun delete(id: String) = set(id, ModelState.Missing)
+    override fun delete(id: String) {
+        if (id in orphans.value) orphans.update { it - id } else set(id, ModelState.Missing)
+    }
 }
 
 /** 지어낸 기록. 내보내기 형식 v1이다. */
@@ -239,7 +246,7 @@ fun demoBackup(now: Long): String {
         val (title, summary) = topics[i % topics.size]
         val at = now - hour - i * 9 * hour
         val transcript = """[{\"text\":\"이번 주말에 도서관 앞에서 만날까요?\",\"speaker_id\":0,\"start\":0.0,\"end\":4.0,\"is_user\":false},{\"text\":\"Sounds good. Let's meet at ten.\",\"speaker_id\":1,\"start\":5.0,\"end\":${90 + i * 7}.0,\"is_user\":false}]"""
-        """{"id":"demo-$i","created_at":$at,"title":"$title","summary":"$summary","transcript":"$transcript","source":"${if (i % 3 == 0) "phone_mic" else "omi"}"}"""
+        """{"id":"demo-$i","created_at":$at,"title":"$title","summary":"$summary","transcript":"$transcript","source":"${listOf("phone_mic", "sdcard", "omi")[i % 3]}"}"""
     }
     val memories = listOf("견과류보다 과일 간식을 좋아한다.", "Plants tomatoes every spring.", "아침 일찍 만나는 약속을 좋아한다.")
         .withIndex().joinToString(",") { (i, text) ->

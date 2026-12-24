@@ -151,6 +151,43 @@ class SdSyncTest {
     }
 
     @Test
+    fun `기기만 비우면 받다 만 것을 잊고 다음 녹음을 처음부터 받는다`() {
+        val device = Device(stopAt = 44_000)
+        sync.attach(device)
+        waitFor { it is SdState.Pending }
+        sync.start()
+        waitFor { it is SdState.Syncing && it.progress >= 0.5f }
+        sync.clear() // 옮기는 중에는 비우지 않는다.
+        sync.detach(returning = false)
+        waitFor { it == SdState.Unavailable }
+        sync.attach(device)
+        waitFor { it is SdState.Pending }
+        assertEquals(88_000, device.total)
+
+        sync.clear()
+        waitFor { it == SdState.Empty }
+        assertEquals(listOf<Byte>(1, 1, 0, 0, 0, 0), device.commands.first { it[0] == 1.toByte() })
+        assertTrue(core.recordings().isEmpty())
+        // 크기가 같아도 새 녹음이다.
+        val next = Device()
+        sync.attach(next)
+        waitFor { it is SdState.Pending }
+        sync.start()
+        waitFor { it == SdState.Done }
+        assertEquals(0, ByteBuffer.wrap(next.commands.first { it[0] == 0.toByte() }.toByteArray(), 2, 4).int)
+    }
+
+    @Test
+    fun `남은 시간은 이번에 받은 속도로 센다`() {
+        assertEquals(30, secondsLeft(10_000, 0f, 0.25f))
+        // 절반에서 이어받았다. 앞서 받은 몫을 이번 속도로 치지 않는다.
+        assertEquals(10, secondsLeft(10_000, 0.5f, 0.75f))
+        assertEquals(0, secondsLeft(10_000, 0f, 1f))
+        assertEquals(null, secondsLeft(0, 0f, 0.5f))
+        assertEquals(null, secondsLeft(10_000, 0.5f, 0.5f))
+    }
+
+    @Test
     fun `모르는 코덱은 옮기지 않는다`() {
         val device = Device(codec = 1u)
         sync.attach(device)

@@ -200,6 +200,22 @@ class ModelStoreTest {
     }
 
     @Test
+    fun `목록에서 빠진 모델의 폴더를 찾아 지운다`() = runBlocking {
+        for (path in listOf("old/a.bin", "old/cache/b.bin", "m/m.bin", ".tmp/old/0.part", ".tmp/m/0.part")) {
+            root.resolve(path).apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(10))
+        }
+        val store = store(model(plain()))
+        store.restore(emptySet())
+        assertEquals(mapOf("old" to 20L), store.orphans.value)
+        assertFalse(root.resolve(".tmp/old").exists())
+        assertTrue(root.resolve(".tmp/m/0.part").exists())
+        store.delete("old")
+        assertTrue(store.orphans.value.isEmpty())
+        assertFalse(root.resolve("old").exists())
+        assertTrue(root.resolve("m/m.bin").exists())
+    }
+
+    @Test
     fun `아무것도 받은 적 없는 앱도 켜진다`() = runBlocking {
         val store = store(model(plain()))
         store.restore(emptySet())

@@ -48,6 +48,7 @@
     <string name="date_days_ago">%1$d일 전</string>
     <string name="date_pattern_day">M월 d일</string>
     <string name="date_pattern_year">yyyy년 M월 d일</string>
+    <string name="date_estimated">%1$s (추정)</string>
     <string name="duration_hours">%1$d시간 %2$d분</string>
     <string name="duration_minutes">%1$d분 %2$d초</string>
     <string name="duration_seconds">%1$d초</string>
@@ -184,6 +185,7 @@
     <string name="sd_start">동기화</string>
     <string name="sd_syncing">동기화 중… %1$d%%</string>
     <string name="sd_syncing_hint">Omi를 휴대폰 가까이에 두세요.</string>
+    <string name="sd_time_left">약 %1$s 남음</string>
     <string name="sd_done">옮겼습니다. 전사는 대기열에서 이어집니다.</string>
     <string name="sd_failed_hint">녹음은 기기에 그대로 있습니다.</string>
     <string name="sd_error_disconnected">옮기는 중에 Omi 연결이 끊겼습니다.</string>
@@ -191,6 +193,10 @@
     <string name="sd_error_incomplete">녹음의 일부만 받았습니다.</string>
     <string name="sd_error_device">Omi가 SD 카드 오류를 알렸습니다.</string>
     <string name="sd_error_disk">휴대폰에 저장하지 못했습니다. 저장 공간을 확인하세요.</string>
+    <string name="sd_clear">Omi의 녹음 지우기</string>
+    <string name="sd_clear_title">Omi에 있는 녹음을 지울까요?</string>
+    <string name="sd_clear_body">SD 카드에서 아직 옮기지 않은 녹음이 모두 사라집니다. 되돌릴 수 없습니다. 휴대폰으로 이미 옮긴 녹음은 남습니다.</string>
+    <string name="sd_clear_confirm">지우기</string>
 
     <!-- 오디오 시험 -->
     <string name="audio_title">오디오 시험</string>
@@ -227,6 +233,7 @@
     <string name="conversation_summary">요약</string>
     <string name="conversation_no_summary">아직 요약이 없습니다.</string>
     <string name="conversation_transcript">전사문</string>
+    <string name="conversation_time_estimated">Omi는 SD 카드에 녹음 시각을 남기지 않아 날짜와 시각은 추정한 값입니다.</string>
     <string name="conversation_no_transcript">전사문이 없습니다.</string>
     <string name="conversation_stt">전사 %1$s</string>
     <string name="conversation_llm">요약 %1$s</string>
@@ -329,6 +336,10 @@
     <string name="processing_custom">직접 입력(OpenAI 호환)</string>
     <string name="processing_custom_hint">OpenAI 호환 주소. 대개 /v1로 끝납니다</string>
     <string name="processing_model_default">비워 두면 기본 모델을 씁니다</string>
+    <string name="processing_models_load">모델 목록 불러오기</string>
+    <string name="processing_models_empty">서비스가 모델 목록을 주지 않았습니다. 이름을 직접 입력하세요.</string>
+    <string name="llm_test_hint">저장한 설정으로 짧은 질문 하나를 보냅니다. 서비스 요금이 조금 나올 수 있습니다.</string>
+    <string name="llm_test_ok">답을 받았습니다. 키, 주소, 모델을 쓸 수 있습니다.</string>
     <string name="processing_note">바꾼 구성은 다음 녹음부터 씁니다. 대기 중인 작업도 새 구성으로 처리합니다.</string>
     <string name="gap_stt_key">클라우드 전사에 쓸 API 키가 없습니다.</string>
     <string name="gap_llm_key">클라우드 요약에 쓸 API 키가 없습니다.</string>
@@ -379,6 +390,9 @@
     <string name="models_ready">쓸 수 있음</string>
     <string name="models_delete_title">%1$s 모델을 삭제할까요?</string>
     <string name="models_delete_body">휴대폰에서 모델을 지웁니다. 나중에 다시 받을 수 있습니다.</string>
+    <string name="models_orphans">더 쓰지 않는 모델</string>
+    <string name="models_orphans_hint">이 버전의 앱에서 쓸 수 없는 모델입니다. 지우면 저장 공간이 늘어납니다.</string>
+    <string name="models_orphan_delete_body">휴대폰에서 모델을 지웁니다. 이 버전에서는 다시 받을 수 없습니다.</string>
     <string name="models_error_network">내려받기가 끊겼습니다. 다시 시도하면 받은 곳부터 잇습니다.</string>
     <string name="models_error_space">저장 공간이 모자랍니다.</string>
     <string name="models_error_corrupt">파일이 손상됐습니다. 다시 받으세요.</string>
@@ -419,9 +433,12 @@
     <string name="queue_held_reason">작업이 실패해 멈췄습니다.</string>
     <string name="queue_retry_reason">지난 시도가 실패했습니다.</string>
     <string name="queue_note_edited">앱 밖에서 고친 노트라 덮어쓰지 않았습니다.</string>
-    <string name="queue_no_speech">이 녹음에서 말을 찾지 못했습니다. 기기의 원본은 이미 지웠으므로 녹음을 여기에 남겨 두었습니다. 다시 시도하거나 다른 전사 방식을 고르세요.</string>
+    <string name="queue_no_speech">이 녹음에서 말을 찾지 못했습니다. 기기의 원본은 이미 지웠으므로 녹음을 여기에 남겨 두었습니다. 다시 시도하거나 다른 전사 방식을 고르세요. 필요 없으면 삭제할 수 있습니다.</string>
     <string name="queue_retry_all">모두 다시 시도</string>
     <string name="queue_retrying">다시 시도하고 있습니다</string>
+    <string name="queue_delete">녹음 삭제</string>
+    <string name="queue_delete_title">이 녹음을 삭제할까요?</string>
+    <string name="queue_delete_body">전사하지 않고 지웁니다. 되돌릴 수 없습니다.</string>
 
     <!-- 백업 -->
     <string name="backup_export">백업 내보내기</string>

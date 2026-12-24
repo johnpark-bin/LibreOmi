@@ -1,6 +1,7 @@
 package org.libreomi.app.ui
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -40,6 +41,7 @@ import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.demo.demoBackup
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ImportMode
+import uniffi.libreomi.SdPending
 import uniffi.libreomi.SecretKey
 
 /**
@@ -212,6 +214,55 @@ class ScreensTest {
         compose.onNodeWithText("Download Demo Transcribe Nano?").assertDoesNotExist()
         compose.onAllNodesWithContentDescription("Back").onFirst().performClick()
         waitFor(hasText("On-device models"))
+    }
+
+    @Test
+    fun unusedModelsCanBeDeleted() {
+        open()
+        tab("Settings")
+        tap("On-device models")
+        waitFor(hasText("demo-retired-model"))
+        compose.onAllNodesWithText("Delete").onLast().performScrollTo().performClick()
+        waitFor(hasText("Delete demo-retired-model?"))
+        compose.onAllNodesWithText("Delete").onLast().performClick()
+        compose.waitUntilDoesNotExist(hasText("demo-retired-model"), 10_000)
+    }
+
+    @Test
+    fun aWaitingRecordingIsDeletedOnlyAfterAsking() {
+        val core = app.graph.core
+        // 가져오기는 앞선 실행이 남긴 녹음을 지우지 않는다.
+        core.recordings().forEach { core.deleteRecording(it.id) }
+        core.sdStart(SdPending(20u, 0u, 88_000u, 11u))
+        val block = ByteArray(440).also { it[0] = 80 }
+        repeat(200) { core.onSdPacket(block) }
+        core.onSdPacket(byteArrayOf(100))
+        compose.waitUntil(10_000) { core.recordings().size == 1 }
+        core.sdCleared(true)
+        open()
+        tab("Settings")
+        waitFor(hasText("Processing queue"))
+        compose.onNodeWithText("Processing queue").performScrollTo().performClick()
+        waitFor(hasText("(estimated) · SD card", substring = true))
+        tap("Delete recording")
+        tap("Cancel")
+        assertEquals(1, core.recordings().size)
+        tap("Delete recording")
+        tap("Delete")
+        compose.waitUntil(10_000) { core.recordings().isEmpty() }
+        waitFor(hasText("Nothing is waiting"))
+    }
+
+    @Test
+    fun openingTheAppClearsAnswersButNotDeviceAlerts() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        app.graph.notifications.answer("q", "a")
+        app.graph.notifications.disconnected()
+        fun channels() = manager.activeNotifications.map { it.notification.channelId }.toSet()
+        compose.waitUntil(5_000) { channels() == setOf("ai_responses", "device") }
+        open()
+        compose.waitUntil(5_000) { channels() == setOf("device") }
+        app.graph.notifications.clearDisconnected()
     }
 
     @Test

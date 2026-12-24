@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import org.libreomi.app.R
 import uniffi.libreomi.Conversation
 import uniffi.libreomi.Job
+import uniffi.libreomi.Source
 import uniffi.libreomi.Topic
 
 /** 상세. 요약이 끝나거나 전사가 합쳐지면 열어 둔 채로 바뀐다. */
@@ -132,7 +133,10 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
                     Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                Hint(Clock(resources).full(conversation.createdAt))
+                val at = Clock(resources).full(conversation.createdAt)
+                val estimated = conversation.source == Source.SDCARD
+                Hint(if (estimated) stringResource(R.string.date_estimated, at) else at)
+                if (estimated) Hint(stringResource(R.string.conversation_time_estimated))
                 Hint(
                     listOfNotNull(
                         resources.duration((end * 1000).toLong()),

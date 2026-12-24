@@ -42,6 +42,11 @@ class ModelStore(
     private val mutableStates = MutableStateFlow(catalog.associate { it.id to onDisk(it) })
     val states: StateFlow<Map<String, ModelState>> = mutableStates.asStateFlow()
 
+    private val mutableOrphans = MutableStateFlow(emptyMap<String, Long>())
+
+    /** 목록에서 빠진 모델이 남긴 폴더와 크기. `restore`가 찾는다. */
+    val orphans: StateFlow<Map<String, Long>> = mutableOrphans.asStateFlow()
+
     fun state(id: String): ModelState? = states.value[id]
 
     /** 내려받기가 곧 시작된다. 이미 설치됐으면 그대로 둔다. */
@@ -77,16 +82,31 @@ class ModelStore(
     /** 받던 것을 버린다. 설치된 모델은 남는다. 진행 중인 `install`은 먼저 취소해야 한다. */
     suspend fun discard(id: String) = cleanUp(id) { temp(id).deleteRecursively() }
 
-    suspend fun delete(id: String) = cleanUp(id) {
-        // 지우다 멈춰도 반쯤 남은 폴더가 모델 자리에 있지 않게 먼저 옮긴다.
-        temp(id).deleteRecursively()
-        temp(id).mkdirs()
-        root.resolve(id).renameTo(temp(id).resolve("deleted"))
-        temp(id).deleteRecursively()
+    suspend fun delete(id: String) {
+        if (id in orphans.value) {
+            withContext(Dispatchers.IO) { root.resolve(id).deleteRecursively() }
+            return findOrphans()
+        }
+        cleanUp(id) {
+            // 지우다 멈춰도 반쯤 남은 폴더가 모델 자리에 있지 않게 먼저 옮긴다.
+            temp(id).deleteRecursively()
+            temp(id).mkdirs()
+            root.resolve(id).renameTo(temp(id).resolve("deleted"))
+            temp(id).deleteRecursively()
+        }
+    }
+
+    private suspend fun findOrphans() = withContext(Dispatchers.IO) {
+        val folders = root.listFiles { file -> file.isDirectory && !file.name.startsWith('.') && file.name !in locks }
+        mutableOrphans.value = folders.orEmpty().sortedBy { it.name }
+            .associate { folder -> folder.name to folder.walk().filter { it.isFile }.sumOf { it.length() } }
     }
 
     /** 앱을 다시 켰을 때 부른다. `pending`은 아직 끝나지 않은 내려받기다. */
     suspend fun restore(pending: Set<String>) {
+        findOrphans()
+        // 목록에서 빠져 이어받을 수 없는 조각.
+        root.resolve(".tmp").listFiles { file -> file.name !in locks }?.forEach { it.deleteRecursively() }
         for (model in catalog) {
             if (model.id in pending) {
                 if (state(model.id) == ModelState.Missing) queued(model.id)

@@ -32,6 +32,9 @@ interface DeviceController {
     fun checkSd()
     fun startSd()
     fun cancelSd()
+
+    /** 옮기지 않고 기기의 녹음을 지운다. 되돌릴 수 없으므로 화면이 먼저 묻는다. */
+    fun clearSd()
 }
 
 data class DeviceState(
@@ -80,7 +83,9 @@ sealed interface SdState {
     data object Checking : SdState
     data object Empty : SdState
     data class Pending(val seconds: Int, val bytes: Long) : SdState
-    data class Syncing(val progress: Float) : SdState
+
+    /** [secondsLeft]는 속도를 알 만큼 받기 전에는 null이다. */
+    data class Syncing(val progress: Float, val secondsLeft: Int? = null) : SdState
 
     /** 옮겼다. 전사는 대기열이 한다. */
     data object Done : SdState
@@ -104,4 +109,5 @@ object NoDevice : DeviceController {
     override fun checkSd() = Unit
     override fun startSd() = Unit
     override fun cancelSd() = Unit
+    override fun clearSd() = Unit
 }

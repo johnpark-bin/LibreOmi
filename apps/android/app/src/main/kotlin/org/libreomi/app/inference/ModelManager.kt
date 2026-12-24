@@ -32,6 +32,9 @@ interface ModelManager {
     /** 모델 ID마다의 상태. */
     val states: StateFlow<Map<String, ModelState>>
 
+    /** 이 버전의 목록에 없는 모델 폴더와 그 크기. `delete`로 지운다. */
+    val orphans: StateFlow<Map<String, Long>>
+
     /** 화면을 떠나도 이어진다. 끊긴 내려받기는 받은 곳부터 잇는다. */
     fun download(id: String)
     fun cancel(id: String)

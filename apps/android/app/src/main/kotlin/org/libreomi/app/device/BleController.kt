@@ -324,6 +324,7 @@ class BleController(
     override fun checkSd() = sync.check()
     override fun startSd() = sync.start()
     override fun cancelSd() = sync.cancel()
+    override fun clearSd() = sync.clear()
 
     private inner class Storage(private val link: GattLink, codec: Int?) : SdPort {
         override val codec = codec?.toUByte()

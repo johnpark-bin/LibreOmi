@@ -34,7 +34,8 @@ fun ModelsScreen() {
     val states by manager.states.collectAsStateWithLifecycle()
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var downloading by rememberSaveable { mutableStateOf<String?>(null) }
-    if (manager.models.isEmpty()) {
+    val orphans by manager.orphans.collectAsStateWithLifecycle()
+    if (manager.models.isEmpty() && orphans.isEmpty()) {
         Screen(stringResource(R.string.models_title)) { padding ->
             Column(Modifier.padding(padding)) {
                 Placeholder(
@@ -56,6 +57,17 @@ fun ModelsScreen() {
                 ModelCard(model, states[model.id] ?: ModelState.Missing, { downloading = model.id }) { deleting = model.id }
             }
         }
+        if (orphans.isNotEmpty()) {
+            Heading(R.string.models_orphans)
+            Hint(stringResource(R.string.models_orphans_hint))
+            for ((id, bytes) in orphans) {
+                AppCard {
+                    Line(id, LocalResources.current.megabytes(bytes)) {
+                        TextAction(R.string.common_delete, danger = true) { deleting = id }
+                    }
+                }
+            }
+        }
     }
     manager.models.find { it.id == downloading }?.let { model ->
         val context = LocalContext.current
@@ -72,6 +84,14 @@ fun ModelsScreen() {
             danger = false,
             onDismiss = { downloading = null },
         ) { manager.download(model.id) }
+    }
+    deleting?.takeIf { it in orphans }?.let { id ->
+        ConfirmDialog(
+            stringResource(R.string.models_delete_title, id),
+            stringResource(R.string.models_orphan_delete_body),
+            R.string.common_delete,
+            onDismiss = { deleting = null },
+        ) { manager.delete(id) }
     }
     manager.models.find { it.id == deleting }?.let { model ->
         ConfirmDialog(

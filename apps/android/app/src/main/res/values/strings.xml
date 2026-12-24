@@ -48,6 +48,7 @@
     <string name="date_days_ago">%1$d days ago</string>
     <string name="date_pattern_day">MMM d</string>
     <string name="date_pattern_year">MMM d, yyyy</string>
+    <string name="date_estimated">%1$s (estimated)</string>
     <string name="duration_hours">%1$dh %2$dm</string>
     <string name="duration_minutes">%1$dm %2$ds</string>
     <string name="duration_seconds">%1$ds</string>
@@ -184,6 +185,7 @@
     <string name="sd_start">Sync</string>
     <string name="sd_syncing">Syncing… %1$d%%</string>
     <string name="sd_syncing_hint">Keep Omi close to the phone.</string>
+    <string name="sd_time_left">About %1$s left</string>
     <string name="sd_done">Synced. Transcription continues in the queue.</string>
     <string name="sd_failed_hint">The recordings are still on the device.</string>
     <string name="sd_error_disconnected">Omi disconnected during the sync.</string>
@@ -191,6 +193,10 @@
     <string name="sd_error_incomplete">Only part of the recordings arrived.</string>
     <string name="sd_error_device">Omi reported an SD card error.</string>
     <string name="sd_error_disk">Couldn\'t save to this phone. Check the free space.</string>
+    <string name="sd_clear">Erase recordings on Omi</string>
+    <string name="sd_clear_title">Erase the recordings on Omi?</string>
+    <string name="sd_clear_body">Everything on the SD card that has not been synced is lost. This can\'t be undone. Recordings already on this phone stay.</string>
+    <string name="sd_clear_confirm">Erase</string>
 
     <!-- 오디오 시험 -->
     <string name="audio_title">Audio test</string>
@@ -227,6 +233,7 @@
     <string name="conversation_summary">Summary</string>
     <string name="conversation_no_summary">There is no summary yet.</string>
     <string name="conversation_transcript">Transcript</string>
+    <string name="conversation_time_estimated">Omi doesn\'t record the time on the SD card, so the date and times are estimates.</string>
     <string name="conversation_no_transcript">There is no transcript.</string>
     <string name="conversation_stt">Transcribed: %1$s</string>
     <string name="conversation_llm">Summarized: %1$s</string>
@@ -329,6 +336,10 @@
     <string name="processing_custom">Other (OpenAI-compatible)</string>
     <string name="processing_custom_hint">OpenAI-compatible base address, usually ending in /v1</string>
     <string name="processing_model_default">Leave empty for the default model</string>
+    <string name="processing_models_load">Load model list</string>
+    <string name="processing_models_empty">The service didn\'t list any models. Type the name instead.</string>
+    <string name="llm_test_hint">Sends one short question with the saved settings. The service may charge for it.</string>
+    <string name="llm_test_ok">The service answered. The key, address and model work.</string>
     <string name="processing_note">Changes apply from the next recording. Waiting items are processed with the new settings.</string>
     <string name="gap_stt_key">There is no API key for cloud transcription.</string>
     <string name="gap_llm_key">There is no API key for cloud summaries.</string>
@@ -379,6 +390,9 @@
     <string name="models_ready">Ready to use</string>
     <string name="models_delete_title">Delete %1$s?</string>
     <string name="models_delete_body">The model is removed from this phone. You can download it again.</string>
+    <string name="models_orphans">No longer used</string>
+    <string name="models_orphans_hint">This version of the app can\'t use these models. Delete them to free up space.</string>
+    <string name="models_orphan_delete_body">The model is removed from this phone. It can\'t be downloaded again in this version.</string>
     <string name="models_error_network">The download was interrupted. Try again to continue from where it stopped.</string>
     <string name="models_error_space">There isn\'t enough free space.</string>
     <string name="models_error_corrupt">The file was damaged. Download it again.</string>
@@ -419,9 +433,12 @@
     <string name="queue_held_reason">This item failed and stopped.</string>
     <string name="queue_retry_reason">The last try failed.</string>
     <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
-    <string name="queue_no_speech">No speech was found in this recording. The device copy is already cleared, so the recording is kept here. Try again or choose another transcription method.</string>
+    <string name="queue_no_speech">No speech was found in this recording. The device copy is already cleared, so the recording is kept here. Try again, choose another transcription method, or delete it.</string>
     <string name="queue_retry_all">Try all again</string>
     <string name="queue_retrying">Trying again</string>
+    <string name="queue_delete">Delete recording</string>
+    <string name="queue_delete_title">Delete this recording?</string>
+    <string name="queue_delete_body">It is deleted without being transcribed. This can\'t be undone.</string>
 
     <!-- 백업 -->
     <string name="backup_export">Export backup</string>

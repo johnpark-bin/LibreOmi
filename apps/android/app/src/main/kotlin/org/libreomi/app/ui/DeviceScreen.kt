@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
 import uniffi.libreomi.Source
 import uniffi.libreomi.State
@@ -159,6 +161,7 @@ fun SdCardScreen() {
     val ui = LocalUi.current
     val controller = ui.services.device
     val state by controller.sd.collectAsStateWithLifecycle()
+    var clearing by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (state !is SdState.Syncing) controller.checkSd() }
     CardScreen(stringResource(R.string.sd_title)) {
         when (val now = state) {
@@ -188,6 +191,9 @@ fun SdCardScreen() {
                     val percent = (now.progress * 100).toInt().coerceIn(0, 100)
                     Text(stringResource(R.string.sd_syncing, percent), style = MaterialTheme.typography.titleMedium)
                     LinearProgressIndicator({ now.progress }, Modifier.fillMaxWidth())
+                    now.secondsLeft?.let {
+                        Hint(stringResource(R.string.sd_time_left, LocalResources.current.duration(it * 1000L)))
+                    }
                     Hint(stringResource(R.string.sd_syncing_hint))
                     SideButton(R.string.common_cancel, Modifier.fillMaxWidth()) { controller.cancelSd() }
                 }
@@ -204,6 +210,20 @@ fun SdCardScreen() {
             ) { TextAction(R.string.common_retry) { controller.checkSd() } }
         }
         Hint(stringResource(R.string.sd_about))
+        val reachable = when (val now = state) {
+            SdState.Unavailable, SdState.Checking, is SdState.Syncing -> false
+            is SdState.Failed -> now.reason != SdFailureReason.DISCONNECTED
+            else -> true
+        }
+        if (reachable) TextAction(R.string.sd_clear, danger = true) { clearing = true }
+    }
+    if (clearing) {
+        ConfirmDialog(
+            stringResource(R.string.sd_clear_title),
+            stringResource(R.string.sd_clear_body),
+            R.string.sd_clear_confirm,
+            onDismiss = { clearing = false },
+        ) { controller.clearSd() }
     }
 }
 

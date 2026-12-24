@@ -77,6 +77,12 @@ class ScreenLogicTest {
     }
 
     @Test
+    fun theModelInUseCanAlwaysBePicked() {
+        assertEquals(listOf("mine", "a"), modelChoices("mine", listOf("a", "mine", "a")))
+        assertEquals(listOf("a"), modelChoices("", listOf("a")))
+    }
+
+    @Test
     fun addressesAreChecked() {
         for ((input, expected) in mapOf(
             " " to UrlCheck.EMPTY,
