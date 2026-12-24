@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import org.libreomi.app.App
+import org.libreomi.app.device.canConnect
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
 import uniffi.libreomi.Source
@@ -25,7 +26,12 @@ class RecordingService : Service() {
 
     /** 이미 떠 있어도 다시 불러 유형과 알림을 바꾼다. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val source = if (intent?.getBooleanExtra(PHONE_MIC, false) == true) Source.PHONE_MIC else Source.OMI
+        if (intent == null) {
+            // 녹음하던 프로세스가 죽어 시스템이 다시 띄웠다. 앱이 깨어나 위젯과 알림을 바로잡는 것으로 됐다.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val source = if (intent.getBooleanExtra(PHONE_MIC, false)) Source.PHONE_MIC else Source.OMI
         val notifications = (application as App).graph.notifications
         val ok = try {
             ServiceCompat.startForeground(
@@ -42,7 +48,7 @@ class RecordingService : Service() {
         }
         if (ok) hold() else stopSelf()
         started?.complete(ok)
-        return START_NOT_STICKY
+        return if (ok) START_STICKY else START_NOT_STICKY
     }
 
     /** 녹음은 몇 시간이고 이어진다. 서비스가 끝날 때 놓는다. */
@@ -74,8 +80,14 @@ class RecordingService : Service() {
             val result = CompletableDeferred<Boolean>().also { started = it }
             val intent = Intent(context, RecordingService::class.java).putExtra(PHONE_MIC, source == Source.PHONE_MIC)
             return try {
-                // startForegroundService는 startForeground가 거절되면 앱을 죽인다. 뒤에서 막히는 조건은 같다.
-                context.startService(intent)
+                try {
+                    context.startService(intent)
+                } catch (e: IllegalStateException) {
+                    // 앱이 죽어 있을 때 위젯이나 알림을 누르면 이쪽만 허용된다. startForeground가 거절되면 앱을
+                    // 죽이므로 권한이 있을 때만 쓴다. 폰 마이크는 뒤에서 시작할 수 없다.
+                    if (source != Source.OMI || !context.canConnect()) throw e
+                    context.startForegroundService(intent)
+                }
                 withTimeoutOrNull(5_000) { result.await() } == true
             } catch (e: IllegalStateException) {
                 Log.w(AndroidLog.TAG, "task=service.start result=blocked error=${e.javaClass.simpleName}")

@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#4B32C3</color>
-    <!-- Theme.kt의 surface와 같아야 한다. -->
+    <!-- 아래는 Theme.kt의 같은 역할과 같아야 한다. -->
     <color name="background">#FCF8FF</color>
+    <color name="widget_background">#F1ECF4</color>
+    <color name="widget_text">#1C1B20</color>
+    <color name="widget_text_quiet">#47464F</color>
+    <color name="widget_accent">#5341CD</color>
+    <color name="widget_on">#5341CD</color>
+    <color name="widget_on_content">#FFFFFF</color>
+    <color name="widget_off">#C62828</color>
+    <color name="widget_off_content">#FFFFFF</color>
+    <color name="widget_ripple">#33000000</color>
 </resources>

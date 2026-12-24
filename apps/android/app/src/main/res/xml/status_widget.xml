@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 상태는 앱이 밀어 넣는다. 30분 주기는 녹음하던 프로세스가 죽었을 때 옛 상태가 남지 않게 하는 안전망이다. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/widget_status"
+    android:minHeight="56dp"
+    android:minResizeHeight="48dp"
+    android:minResizeWidth="48dp"
+    android:minWidth="250dp"
+    android:previewLayout="@layout/widget_status"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="1"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    tools:targetApi="s" />

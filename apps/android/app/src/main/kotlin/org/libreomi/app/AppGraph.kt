@@ -25,6 +25,7 @@ import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
 import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
+import org.libreomi.app.widget.StatusWidgets
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.OnDevice
@@ -57,12 +58,14 @@ class AppGraph(val context: Application) {
     private val ble = BleController(context, core, data, scope)
     val device: DeviceController = ble
     val session: SessionController = Recorder(context, core, data, ble, notifications, foreground, scope)
+    val widgets = StatusWidgets(context, data, session, device)
 
     /** 화면이 없어도 해야 하는 일을 시작한다. */
     fun start() {
         vault.follow(data.settings, scope)
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }
+        scope.launch { widgets.follow() }
         scope.launch {
             // 기기를 잊으면 꺼 둘 것이 없다. 언어가 바뀌면 다시 쓴다.
             combine(session.paused, data.settings) { paused, it -> (paused && it.savedDeviceId.isNotEmpty()) to it.appLanguage }

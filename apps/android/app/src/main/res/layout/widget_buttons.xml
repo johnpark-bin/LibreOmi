@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 켜기와 끄기는 색과 그림이 함께 다르다. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content">
+
+    <ImageButton
+        android:id="@+id/widget_on"
+        style="@style/Widget.LibreOmi.Button"
+        android:background="@drawable/widget_on"
+        android:contentDescription="@string/paused_turn_on"
+        android:src="@drawable/ic_mic"
+        android:tint="@color/widget_on_content" />
+
+    <ImageButton
+        android:id="@+id/widget_off"
+        style="@style/Widget.LibreOmi.Button"
+        android:background="@drawable/widget_off"
+        android:contentDescription="@string/widget_turn_off"
+        android:src="@drawable/ic_circle_stop"
+        android:tint="@color/widget_off_content"
+        android:visibility="gone" />
+</FrameLayout>

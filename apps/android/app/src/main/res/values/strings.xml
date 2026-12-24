@@ -640,4 +640,17 @@
     <string name="notify_storage_failed">Could not save the recording</string>
     <string name="notify_open_app">Open the app to see why.</string>
     <string name="notify_task_due">This task is due.</string>
+
+    <!-- 홈 화면 위젯. 자리가 좁아 짧게 적는다 -->
+    <string name="widget_description">Turn recording on or off and see your Omi</string>
+    <string name="widget_turn_off">Turn off recording</string>
+    <string name="widget_open">Open LibreOmi</string>
+    <string name="widget_waiting">Waiting for Omi</string>
+    <string name="widget_off">Recording is off</string>
+    <string name="widget_problem">Can\'t record</string>
+    <string name="widget_problem_hint">Tap to see why</string>
+    <string name="widget_connected">Omi connected</string>
+    <string name="widget_disconnected">Omi not connected</string>
+    <string name="widget_last_seen">Omi last seen %1$s</string>
+    <string name="widget_no_device">No Omi set up</string>
 </resources>
