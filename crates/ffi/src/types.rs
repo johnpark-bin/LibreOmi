@@ -167,6 +167,7 @@ pub struct Conversation {
     pub stt_backend: Option<Backend>,
     pub llm_backend: Option<Backend>,
     pub topics: Vec<String>,
+    pub fragment: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -177,6 +178,7 @@ pub struct ConversationSummary {
     pub summary: String,
     pub duration_ms: i64,
     pub source: Option<Source>,
+    pub fragment: bool,
 }
 
 #[uniffi::remote(Record)]

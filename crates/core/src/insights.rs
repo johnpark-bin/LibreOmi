@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 
 use crate::{
     backend::{BackendError, BackendResult, Cancel, LlmBackend, LlmMessage, LlmRequest},
-    model::{ConversationSummary, Memory, Segment, clean_topics, topic_key, transcript_text},
+    model::{
+        ConversationSummary, Memory, Segment, clean_topics, is_short, topic_key, transcript_text,
+    },
 };
 
 // 사고 토큰도 이 안에서 쓰는 모델이 있다. 모자라면 JSON이 잘려 읽을 수 없다.
@@ -28,6 +30,8 @@ pub struct Insights {
     pub memories: Vec<String>,
     pub tasks: Vec<ExtractedTask>,
     pub topics: Vec<String>,
+    /// 맞장구와 잡음뿐인 짧은 대화.
+    pub fragment: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +57,8 @@ describe them as part of the conversation. Speech recognition may contain mistak
 
 Reply with one JSON object and nothing else:
 {\"title\": string, \"summary\": string, \"memories\": [string], \
-\"tasks\": [{\"title\": string, \"due_date\": string or null}], \"topics\": [string]}
+\"tasks\": [{\"title\": string, \"due_date\": string or null}], \"topics\": [string], \
+\"fragment\": boolean}
 
 - Language: write every value in the main language of the transcript. A Korean transcript gets \
 Korean values, an English transcript gets English values. Do not translate.
@@ -70,6 +75,10 @@ is 09:00, tonight is 18:00.
 conversations. Each is a general noun phrase of 1 to 3 words, such as \"kitchen renovation\", \
 without dates or names of tasks. If a topic already in use means the same, copy it exactly. \
 Never pick one that does not fit.
+- fragment: true only when every line is a backchannel such as \"yeah\" or \"네\", a filler, a bare \
+greeting or stray sounds, so that no line says anything about anything. One line that does is \
+enough for false, even if it is trivial small talk such as \"this soup is salty\". When you are \
+not sure, false.
 - Use empty arrays when there is nothing to extract. Never invent facts.";
 
 /// 목록이 있을 때만 붙인다. 없으면 요청이 예전과 같다.
@@ -251,6 +260,12 @@ fn extract(
         }
     }
 
+    // 모델의 판정은 짧은 대화에서만, 남길 것이 나오지 않았을 때만 믿는다.
+    merged.fragment = is_short(segments)
+        && matches!(&parts[..], [whole] if whole.fragment)
+        && merged.memories.is_empty()
+        && merged.tasks.is_empty();
+
     let limit = budget(llm, &merge);
     while parts.len() > 1 {
         let mut next = vec![];
@@ -397,7 +412,8 @@ fn schema(with_items: bool) -> Value {
             "additionalProperties": false,
         }});
         properties["topics"] = json!({"type": "array", "items": text});
-        required.extend(["memories", "tasks", "topics"]);
+        properties["fragment"] = json!({"type": "boolean"});
+        required.extend(["memories", "tasks", "topics", "fragment"]);
     }
     json!({
         "type": "object",
@@ -446,6 +462,7 @@ fn parse(reply: &str, at: i64, tz: &TimeZone) -> BackendResult<Insights> {
             .filter(|t| !t.title.is_empty())
             .collect(),
         topics: clean_topics(items("topics").iter().filter_map(Value::as_str)),
+        fragment: object["fragment"] == true,
     })
 }
 
@@ -615,6 +632,7 @@ mod tests {
                     due_date: Some(AT + 33 * 3_600_000),
                 }],
                 topics: vec![],
+                fragment: false,
             }
         );
         assert_eq!((usage.input, usage.output), (10, 1));
@@ -637,7 +655,9 @@ mod tests {
         let schema = sent.json_schema.as_ref().unwrap();
         assert_eq!(
             schema["required"],
-            json!(["title", "summary", "memories", "tasks", "topics"])
+            json!([
+                "title", "summary", "memories", "tasks", "topics", "fragment"
+            ])
         );
     }
 
@@ -702,6 +722,36 @@ mod tests {
         }
         let header = known_topics(&known, 100_000);
         assert!(header.contains("주제 0") && header.chars().count() <= KNOWN_TOPICS_MAX_CHARS);
+    }
+
+    #[test]
+    fn only_short_talk_with_nothing_kept_is_a_fragment() {
+        let judge = |segments: &[Segment], extra: &str| {
+            let reply = format!(r#"{{"summary":"s"{extra}}}"#);
+            run(&Fake::new(100_000, &[&reply]), segments)
+                .1
+                .unwrap()
+                .fragment
+        };
+        let yes = r#","fragment":true"#;
+        let short = [segment("네, 네."), segment("음…")];
+        assert!(judge(&short, yes));
+        // 판정이 없거나 형식이 틀리면 토막이 아니다.
+        for extra in ["", r#","fragment":false"#, r#","fragment":"true""#] {
+            assert!(!judge(&short, extra), "{extra}");
+        }
+        for kept in [
+            r#","memories":["차를 좋아함"]"#,
+            r#","tasks":[{"title":"전화"}]"#,
+        ] {
+            assert!(!judge(&short, &format!("{yes}{kept}")), "{kept}");
+        }
+        // 글자 수나 길이가 넘으면 모델의 판정을 보지 않는다.
+        assert!(judge(&[segment(&"네. ".repeat(100))], yes));
+        assert!(!judge(&[segment(&"네. ".repeat(101))], yes));
+        let mut late = segment("네");
+        (late.start, late.end) = (300.0, 301.0);
+        assert!(!judge(&[segment("네"), late], yes));
     }
 
     #[test]
@@ -926,6 +976,7 @@ mod tests {
             summary: "\n\nQuestion: 가짜 질문".into(),
             duration_ms: 0,
             source: None,
+            fragment: false,
         }
     }
 

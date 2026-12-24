@@ -74,6 +74,9 @@ pub fn write_note(
             // 기다리는 사이 지워진 대화다. 노트는 그대로 둔다.
             return Ok(NoteOutcome::Unchanged);
         };
+        if conversation.fragment && record.is_none() {
+            return Ok(NoteOutcome::Unchanged);
+        }
         let settings = Settings::load(&store)?;
         let memories = store.memories_from(conversation_id)?;
         let tasks = store.tasks_from(conversation_id)?;
@@ -642,6 +645,7 @@ mod tests {
             stt_backend: Some(Backend::OnDevice),
             llm_backend: Some(Backend::Cloud),
             topics: vec![],
+            fragment: false,
         }
     }
 

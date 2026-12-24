@@ -62,7 +62,7 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
         (
             "conversations",
             "id, created_at, title, summary, transcript, source, stt_backend, llm_backend,
-             topics",
+             topics, fragment",
             "created_at, id",
         ),
         (
@@ -95,7 +95,11 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
                     }
                     Sql::Text(t) => Value::String(t),
                     // v1에 없던 열은 값이 있을 때만 쓴다.
-                    _ if matches!(&**name, "source" | "stt_backend" | "llm_backend" | "topics") => {
+                    _ if matches!(
+                        &**name,
+                        "source" | "stt_backend" | "llm_backend" | "topics" | "fragment"
+                    ) =>
+                    {
                         continue;
                     }
                     _ => Value::Null,
@@ -266,8 +270,8 @@ fn write_row(
             let topics = clean_topics(topics.into_iter().flatten().filter_map(Value::as_str));
             store.conn.execute(
                 "INSERT OR REPLACE INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend, topics)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     duration_ms, source, stt_backend, llm_backend, topics, fragment)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     id,
                     created_at,
@@ -279,6 +283,7 @@ fn write_row(
                     text("stt_backend"),
                     text("llm_backend"),
                     topics_json(&topics).map_err(RowError::Store)?,
+                    int("fragment").filter(|n| matches!(n, 0 | 1)),
                 ],
             )?;
         }
@@ -420,6 +425,24 @@ mod tests {
         let mut again = store();
         import(&mut again, &export(&s, 0).unwrap(), ImportMode::Merge).unwrap();
         assert_eq!(again.conversation("a").unwrap().unwrap().topics, ["여행"]);
+    }
+
+    #[test]
+    fn fragments_and_undone_ones_survive_a_round_trip() {
+        let mut s = store();
+        let text = document(json!({"conversations": [
+            {"id": "a", "created_at": 1, "fragment": 1},
+            {"id": "b", "created_at": 2, "fragment": 0},
+            {"id": "c", "created_at": 3, "fragment": "yes"},
+            {"id": "d", "created_at": 4},
+        ]}));
+        import(&mut s, &text, ImportMode::Merge).unwrap();
+        assert!(s.conversation("a").unwrap().unwrap().fragment);
+        let out = tables(&export(&s, 0).unwrap());
+        let row = |n: usize| out["conversations"][n].get("fragment").cloned();
+        let one_and_zero = (Some(json!(1)), Some(json!(0)));
+        assert_eq!((row(0), row(1)), one_and_zero);
+        assert_eq!((row(2), row(3)), (None, None));
     }
 
     #[test]

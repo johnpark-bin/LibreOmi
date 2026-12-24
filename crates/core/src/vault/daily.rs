@@ -244,7 +244,17 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
     let korean = entries
         .iter()
         .any(|e| language_of(&e.conversation) == NoteLanguage::Korean);
-    let [timeline, shared, todo, memory, untitled, no_summary, sd] = if korean {
+    let [
+        timeline,
+        shared,
+        todo,
+        memory,
+        untitled,
+        no_summary,
+        sd,
+        short,
+        unit,
+    ] = if korean {
         [
             "시간순",
             "이어진 주제",
@@ -253,6 +263,8 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
             "제목 없음",
             "아직 요약이 없습니다.",
             "SD 카드",
+            "짧은 대화",
+            "건",
         ]
     } else {
         [
@@ -263,6 +275,8 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
             "Untitled",
             "No summary yet.",
             "SD card",
+            "Short conversations",
+            "",
         ]
     };
     let weekday = date.weekday().to_monday_zero_offset() as usize;
@@ -274,6 +288,10 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
     let mut blocks = vec![format!("# {date} ({weekday})")];
 
     let clock = |ms: i64| local(ms, tz).strftime("%H:%M").to_string();
+    let target = |c: &Conversation, path: &str| {
+        let dated = local(c.created_at, tz).strftime("%Y-%m-%d %H%M");
+        link_target(path, &dated.to_string())
+    };
     let link = |e: &Entry| {
         let c = &e.conversation;
         let Some(path) = &e.path else {
@@ -284,20 +302,29 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
                 title
             };
         };
-        let dated = local(c.created_at, tz).strftime("%Y-%m-%d %H%M");
         // 링크 안에서는 이스케이프가 듣지 않는다.
         let alias = c.title.replace(|ch| "[]|\\`".contains(ch), " ");
         let alias = one_line(&alias.replace(char::is_control, " ").replace("%%", " "));
         let alias = if alias.is_empty() { untitled } else { &alias };
-        format!("[[{}|{alias}]]", link_target(path, &dated.to_string()))
+        format!("[[{}|{alias}]]", target(c, path))
     };
 
     let mut lines = Vec::new();
+    let mut fragments = Vec::new();
     // 처음 나온 순서의 (주제, 그 주제의 대화).
     let mut topics: Vec<(&str, Vec<&Entry>)> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for e in entries {
         let c = &e.conversation;
+        if c.fragment {
+            // 토막이 되기 전에 쓴 노트는 남아 있다.
+            let at = clock(c.created_at);
+            fragments.push(match &e.path {
+                Some(path) => format!("[[{}|{at}]]", target(c, path)),
+                None => at,
+            });
+            continue;
+        }
         let end = c.segments.iter().filter_map(|s| s.end_at).max();
         let end = end.unwrap_or(c.created_at + duration_ms(&c.segments));
         let mut line = format!("- {}–{} {}", clock(c.created_at), clock(end), link(e));
@@ -325,6 +352,10 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
             blocks.push(format!("## {name}\n\n{}", lines.join(between)));
         }
     };
+    if !fragments.is_empty() {
+        let (n, at) = (fragments.len(), fragments.join(", "));
+        lines.push(format!("- {short} {n}{unit}: {at}"));
+    }
     section(timeline, &lines, "\n");
 
     let groups: Vec<String> = topics
@@ -450,6 +481,52 @@ mod tests {
         assert_eq!(write(&s, &dir), NoteOutcome::Unchanged);
         assert_eq!(dir.text(PATH), expected);
         assert_eq!(day(&s, &dir, "2026-06-23").unwrap(), NoteOutcome::Unchanged);
+    }
+
+    #[test]
+    fn fragments_fold_into_one_line_after_the_timeline() {
+        let ids = ["a", "b", "c"];
+        let s = store(&[
+            at("a", "맞장구", 0, &["책"]),
+            at("b", "독서 모임", 1, &["책"]),
+            at("c", "잡음", 5, &[]),
+        ]);
+        let dir = Dir::new();
+        note(&s, &dir, "a");
+        let mark = |id: &str, is: bool| s.lock().unwrap().set_fragment(id, is).unwrap();
+        for id in ["a", "c"] {
+            mark(id, true);
+        }
+        for id in ids {
+            note(&s, &dir, id);
+        }
+        write(&s, &dir);
+        let text = dir.text(PATH);
+        // 토막이 되기 전에 쓴 노트는 남아 링크로 이어진다.
+        assert!(
+            text.contains(
+                "## 시간순\n\n- 10:00–10:40 [[2026-06-21 1000 독서 모임|독서 모임]] #topic/책\n    \
+                 - 요약 한 줄\n- 짧은 대화 2건: [[2026-06-21 0900 맞장구|09:00]], 14:00\n\n%%"
+            ),
+            "{text}"
+        );
+        let has_note = |id: &str| s.lock().unwrap().vault_note(id).unwrap().is_some();
+        assert_eq!(ids.map(has_note), [true, true, false]);
+
+        // 모두 토막인 날.
+        mark("b", true);
+        write(&s, &dir);
+        assert!(dir.text(PATH).contains("## 시간순\n\n- 짧은 대화 3건: "));
+
+        mark("c", false);
+        note(&s, &dir, "c");
+        write(&s, &dir);
+        let text = dir.text(PATH);
+        assert!(
+            text.contains("14:00–14:40 [[2026-06-21 1400 잡음|잡음]]"),
+            "{text}"
+        );
+        assert!(text.contains("짧은 대화 2건"));
     }
 
     #[test]

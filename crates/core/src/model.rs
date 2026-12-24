@@ -109,6 +109,18 @@ pub struct Conversation {
     pub llm_backend: Option<Backend>,
     /// [`clean_topics`]를 거친 1–3개. 요약하기 전이거나 모델이 내지 않았으면 비어 있다.
     pub topics: Vec<String>,
+    /// 맞장구와 잡음뿐이라 노트를 쓰지 않는 대화. [`crate::store::Store::save_conversation`]은 바꾸지 않는다.
+    pub fragment: bool,
+}
+
+const FRAGMENT_MAX_LETTERS: usize = 100;
+const FRAGMENT_MAX_MS: i64 = 5 * 60_000;
+
+/// 토막이라는 판정을 받아들일 만큼 짧은가. 모델이 틀려도 긴 대화의 노트는 빠지지 않는다.
+pub fn is_short(segments: &[Segment]) -> bool {
+    let chars = segments.iter().flat_map(|s| s.text.chars());
+    chars.filter(|c| c.is_alphanumeric()).count() <= FRAGMENT_MAX_LETTERS
+        && duration_ms(segments) <= FRAGMENT_MAX_MS
 }
 
 const MAX_TOPICS: usize = 3;
@@ -175,6 +187,7 @@ pub struct ConversationSummary {
     pub summary: String,
     pub duration_ms: i64,
     pub source: Option<Source>,
+    pub fragment: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

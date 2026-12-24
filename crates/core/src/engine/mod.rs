@@ -397,6 +397,20 @@ impl Engine {
         Ok(())
     }
 
+    /// 토막 표시를 바꾸고 노트를 맞춘다. 거짓이면 다시 요약해도 토막이 되지 않는다.
+    pub fn set_fragment(&self, id: &str, fragment: bool) -> store::Result<()> {
+        self.shared.store().transaction(|s| {
+            s.set_fragment(id, fragment)?;
+            if !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, id, "", now_ms())?;
+            }
+            Ok(())
+        })?;
+        self.shared.changed(&[Topic::Conversations]);
+        self.jobs_changed();
+        Ok(())
+    }
+
     /// 지금 설정으로 다시 요약한다. 고친 제목과 요약도 새 결과로 바뀐다.
     pub fn reprocess(&self, id: &str) -> store::Result<()> {
         self.shared.store().transaction(|s| {
@@ -693,6 +707,7 @@ fn merge_conversation(
         stt_backend: Some(stt),
         llm_backend: None,
         topics: Vec::new(),
+        fragment: false,
     });
     conversation.segments.extend(segments);
     conversation.segments.sort_by_key(|s| s.start_at);
@@ -706,6 +721,8 @@ fn merge_conversation(
         }
     }
     store.save_conversation(&conversation)?;
+    // 더해진 말은 아직 판정하지 않았다. 요약이 멈춰 있어도 노트에서 빠지지 않게 한다.
+    store.judge_fragment(id, false)?;
     store.put_job(SUMMARIZE, id, "", now)?;
     if !Settings::load(store)?.vault_folder.is_empty() {
         store.put_job(NOTE, id, "", now)?;

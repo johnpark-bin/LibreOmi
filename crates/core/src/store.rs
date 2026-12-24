@@ -104,13 +104,17 @@ CREATE TABLE vault_writes (
     body BLOB
 );
 ",
+    // 1이면 토막, 0이면 사용자가 토막이 아니라고 했다. NULL이면 판정이 없거나 토막이 아니다.
+    "
+ALTER TABLE conversations ADD COLUMN fragment INTEGER;
+",
 ];
 
 /// 원문 JSON에서 먼저 찾아 대부분의 행을 거르고, 걸린 행만 풀어 `text`에 있는지 확인한다. 키 이름과 같은
 /// 검색어(`text` 등)는 걸러지지 않아 느리지만 결과는 같다.
 // ponytail: 기간 안의 대화를 모두 훑는다. 측정값과 색인을 넣을 기준은 docs/specs/mcp.md에 있다.
 const FIND_CONVERSATIONS: &str = "
-SELECT id, created_at, title, summary, duration_ms, source, topics FROM conversations
+SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1, topics FROM conversations
 WHERE created_at >= ?1 AND (created_at, id) < (?2, ?3)
     AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(topics) AS topic
                                WHERE replace(replace(lower(topic.value), ' ', ''), '-', '') = ?6))
@@ -305,7 +309,8 @@ impl Store {
     ) -> Result<Vec<ConversationSummary>> {
         // ponytail: 검색은 전체를 훑는다. 수만 건에서 느려지면 FTS5로 바꾼다.
         self.rows(
-            "SELECT id, created_at, title, summary, duration_ms, source FROM conversations
+            "SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1
+             FROM conversations
              WHERE ?1 = '' OR instr(lower(title), ?1) OR instr(lower(summary), ?1)
                  OR EXISTS (SELECT 1 FROM json_each(iif(transcript = '', '[]', transcript))
                             WHERE instr(lower(value ->> 'text'), ?1))
@@ -331,7 +336,7 @@ impl Store {
         let found: Vec<(ConversationSummary, Option<String>)> = self.rows(
             FIND_CONVERSATIONS,
             params![from, before.0, before.1, terms, limit, topic],
-            |r| Ok((summary_row(r)?, r.get(6)?)),
+            |r| Ok((summary_row(r)?, r.get(7)?)),
         )?;
         found
             .into_iter()
@@ -347,7 +352,7 @@ impl Store {
             .conn
             .prepare_cached(
                 "SELECT id, created_at, title, summary, transcript, source, stt_backend,
-                     llm_backend, topics FROM conversations WHERE id = ?1",
+                     llm_backend, topics, fragment IS 1 FROM conversations WHERE id = ?1",
             )?
             .query_row([id], |r| {
                 let transcript: String = r.get(4)?;
@@ -365,6 +370,7 @@ impl Store {
                         stt_backend: text_enum(r, 6, Backend::parse)?,
                         llm_backend: text_enum(r, 7, Backend::parse)?,
                         topics: Vec::new(),
+                        fragment: r.get(9)?,
                     },
                 ))
             })
@@ -407,6 +413,38 @@ impl Store {
         Ok(())
     }
 
+    /// 모델의 판정. 사용자가 되돌렸거나 제목과 요약을 고친 대화는 토막으로 만들지 않는다.
+    pub fn judge_fragment(&self, id: &str, fragment: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET fragment = iif(?2 AND NOT edited, 1, NULL)
+             WHERE id = ?1 AND fragment IS NOT 0",
+            params![id, fragment],
+        )?;
+        Ok(())
+    }
+
+    /// 사용자의 결정.
+    pub fn set_fragment(&self, id: &str, fragment: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET fragment = ?2 WHERE id = ?1",
+            params![id, fragment],
+        )?;
+        Ok(())
+    }
+
+    /// 노트를 쓴 적이 없고 곧 요약이 끝나 토막인지 정해질 대화다. 멈춘 요약은 기다리지 않는다.
+    pub fn awaits_judgement(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM conversations c JOIN jobs j ON j.target = c.id
+                 WHERE c.id = ?1 AND c.fragment IS NULL AND NOT c.edited
+                     AND j.kind = 'summarize' AND NOT j.held)
+                 AND NOT EXISTS (SELECT 1 FROM vault_notes WHERE conversation_id = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM vault_writes WHERE target = ?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// 최근 대화 200건이 쓴 주제를 자주 쓴 것부터.
     pub fn used_topics(&self, limit: u32) -> Result<Vec<String>> {
         self.rows(
@@ -419,10 +457,12 @@ impl Store {
         )
     }
 
-    /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
+    /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다. 고칠 만큼 뜻이 있는
+    /// 대화이므로 토막 표시도 푼다.
     pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> Result<()> {
         self.conn.execute(
-            "UPDATE conversations SET title = ?2, summary = ?3, edited = 1 WHERE id = ?1",
+            "UPDATE conversations SET title = ?2, summary = ?3, edited = 1,
+                 fragment = nullif(fragment, 1) WHERE id = ?1",
             params![id, title, summary],
         )?;
         self.conn.execute(
@@ -1042,6 +1082,7 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
         summary: r.get(3)?,
         duration_ms: r.get(4)?,
         source: text_enum(r, 5, Source::parse)?,
+        fragment: r.get(6)?,
     })
 }
 
@@ -1128,6 +1169,7 @@ mod tests {
             stt_backend: Some(Backend::Cloud),
             llm_backend: None,
             topics: vec![],
+            fragment: false,
         }
     }
 
@@ -1204,6 +1246,63 @@ mod tests {
         assert_eq!(s.vault_note("c1").unwrap().unwrap().path, "a.md");
         s.set_topics("c1", &["여행".into()]).unwrap();
         assert_eq!(s.conversation("c1").unwrap().unwrap().topics, ["여행"]);
+    }
+
+    /// 스키마 3의 파일을 연다. 있던 대화는 판정이 없는 대화가 된다.
+    #[test]
+    fn a_version_three_file_is_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let old = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..3] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO conversations
+                 (id, created_at, title, summary, transcript, duration_ms, topics)
+                 VALUES ('c1', 1, '제목', '요약', '[]', 0, '[\"여행\"]');
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        drop(old);
+        let s = Store::open(&path).unwrap();
+        let c = s.conversation("c1").unwrap().unwrap();
+        assert_eq!((c.title.as_str(), c.fragment), ("제목", false));
+        assert_eq!(c.topics, ["여행"]);
+        s.judge_fragment("c1", true).unwrap();
+        assert!(s.conversation("c1").unwrap().unwrap().fragment);
+    }
+
+    #[test]
+    fn a_users_decision_beats_the_model() {
+        let s = store();
+        s.save_conversation(&conversation("c1", 1)).unwrap();
+        let is = || {
+            let listed = s.conversations("", 1, 0).unwrap()[0].fragment;
+            assert_eq!(s.conversation("c1").unwrap().unwrap().fragment, listed);
+            listed
+        };
+        s.judge_fragment("c1", true).unwrap();
+        assert!(is());
+        // 조각이 더해져도 표시는 판정이 바꾼다.
+        s.save_conversation(&conversation("c1", 1)).unwrap();
+        assert!(is());
+        s.judge_fragment("c1", false).unwrap();
+        assert!(!is());
+
+        s.judge_fragment("c1", true).unwrap();
+        s.edit_conversation("c1", "제목", "요약").unwrap();
+        s.judge_fragment("c1", true).unwrap();
+        assert!(!is());
+        s.allow_new_summary("c1").unwrap();
+        s.judge_fragment("c1", true).unwrap();
+        assert!(is());
+
+        s.set_fragment("c1", false).unwrap();
+        s.judge_fragment("c1", true).unwrap();
+        assert!(!is());
+        s.set_fragment("c1", true).unwrap();
+        assert!(is());
     }
 
     #[test]
