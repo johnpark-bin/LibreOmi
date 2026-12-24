@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::*;
@@ -103,6 +103,34 @@ CREATE TABLE vault_writes (
 ",
 ];
 
+/// 원문 JSON에서 먼저 찾아 대부분의 행을 거르고, 걸린 행만 풀어 `text`에 있는지 확인한다. 키 이름과 같은
+/// 검색어(`text` 등)는 걸러지지 않아 느리지만 결과는 같다.
+// ponytail: 기간 안의 대화를 모두 훑는다. 측정값과 색인을 넣을 기준은 docs/specs/mcp.md에 있다.
+const FIND_CONVERSATIONS: &str = "
+SELECT id, created_at, title, summary, duration_ms, source FROM conversations
+WHERE created_at >= ?1 AND (created_at, id) < (?2, ?3)
+    AND NOT EXISTS (
+        SELECT 1 FROM json_each(?4) AS term
+        WHERE NOT (instr(lower(title), term.value) OR instr(lower(summary), term.value)
+            OR (instr(lower(transcript), trim(json_quote(term.value), '\"'))
+                AND EXISTS (SELECT 1 FROM json_each(iif(transcript = '', '[]', transcript)) AS s
+                            WHERE instr(lower(s.value ->> 'text'), term.value)))))
+ORDER BY created_at DESC, id DESC LIMIT ?5";
+
+const FIND_MEMORIES: &str = "
+SELECT id, content, category, created_at, source_conversation_id FROM memories
+WHERE (created_at, id) < (?1, ?2)
+    AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS term
+                    WHERE NOT instr(lower(content), term.value))
+ORDER BY created_at DESC, id DESC LIMIT ?4";
+
+const FIND_TASKS: &str = "
+SELECT id, title, description, due_date, created_at, source_conversation_id, is_completed,
+    notification_id FROM tasks
+WHERE (?1 IS NULL OR is_completed = ?1) AND (?2 IS NULL OR due_date >= ?2)
+    AND (?3 IS NULL OR due_date < ?3)
+ORDER BY is_completed, due_date, created_at DESC, rowid LIMIT ?4 OFFSET ?5";
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("database error: {0}")]
@@ -168,6 +196,17 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
+    }
+
+    /// 엔진이 이미 연 파일을 읽기만 하는 두 번째 연결. 느린 검색이 녹음의 쓰기를 막지 않는다.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version as usize > MIGRATIONS.len() {
+            return Err(StoreError::TooNew(version));
+        }
+        Ok(Self { conn })
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -245,16 +284,23 @@ impl Store {
                             WHERE instr(lower(value ->> 'text'), ?1))
              ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
             params![query.trim().to_lowercase(), limit, offset],
-            |r| {
-                Ok(ConversationSummary {
-                    id: r.get(0)?,
-                    created_at: r.get(1)?,
-                    title: r.get(2)?,
-                    summary: r.get(3)?,
-                    duration_ms: r.get(4)?,
-                    source: text_enum(r, 5, Source::parse)?,
-                })
-            },
+            summary_row,
+        )
+    }
+
+    /// 새것부터, `from` 이후이고 `before`보다 앞선 대화. 앞 쪽의 마지막 `(시각, ID)`를 `before`로 주면
+    /// 그사이 새 대화가 생겨도 빠지거나 겹치지 않는다. `terms`는 모두 들어 있어야 한다.
+    pub fn find_conversations(
+        &self,
+        terms: &[String],
+        from: i64,
+        before: (i64, &str),
+        limit: u32,
+    ) -> Result<Vec<ConversationSummary>> {
+        self.rows(
+            FIND_CONVERSATIONS,
+            params![from, before.0, before.1, lowercase_json(terms)?, limit],
+            summary_row,
         )
     }
 
@@ -495,6 +541,20 @@ impl Store {
         )
     }
 
+    /// 새것부터, `before`보다 앞선 것. `terms`는 모두 들어 있어야 한다.
+    pub fn find_memories(
+        &self,
+        terms: &[String],
+        before: (i64, &str),
+        limit: u32,
+    ) -> Result<Vec<Memory>> {
+        self.rows(
+            FIND_MEMORIES,
+            params![before.0, before.1, lowercase_json(terms)?, limit],
+            memory_row,
+        )
+    }
+
     pub fn memories_from(&self, conversation_id: &str) -> Result<Vec<Memory>> {
         self.rows(
             "SELECT id, content, category, created_at, source_conversation_id FROM memories
@@ -552,6 +612,24 @@ impl Store {
                  is_completed, notification_id FROM tasks
              ORDER BY is_completed, due_date, created_at DESC",
             [],
+            task_row,
+        )
+    }
+
+    /// [`Store::tasks`]와 같은 순서. 기한으로 좁히면 기한이 없는 태스크는 빠진다.
+    // ponytail: 순서에 빈 기한이 섞여 있어 건너뛰기로 쪽을 나눈다. 쪽을 넘기는 사이 태스크가 바뀌면
+    // 하나가 빠지거나 겹칠 수 있다. 문제가 되면 `(기한, 시각, rowid)`를 커서로 쓴다.
+    pub fn find_tasks(
+        &self,
+        completed: Option<bool>,
+        due_from: Option<i64>,
+        due_until: Option<i64>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Task>> {
+        self.rows(
+            FIND_TASKS,
+            params![completed, due_from, due_until, limit, offset],
             task_row,
         )
     }
@@ -909,6 +987,23 @@ pub(crate) fn topics_json(topics: &[String]) -> Result<Option<String>> {
         return Ok(None);
     }
     Ok(Some(serde_json::to_string(topics)?))
+}
+
+/// SQL의 `json_each`에 넘길 검색어. SQLite의 `lower`는 ASCII만 바꾸므로 한글은 그대로 비교된다.
+fn lowercase_json(terms: &[String]) -> Result<String> {
+    let lower: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
+    Ok(serde_json::to_string(&lower)?)
+}
+
+fn summary_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
+    Ok(ConversationSummary {
+        id: r.get(0)?,
+        created_at: r.get(1)?,
+        title: r.get(2)?,
+        summary: r.get(3)?,
+        duration_ms: r.get(4)?,
+        source: text_enum(r, 5, Source::parse)?,
+    })
 }
 
 /// 모르는 값은 버리지 않고 `None`으로 읽는다. 화면에 "알 수 없음"으로 보이면 충분하다.
@@ -1357,6 +1452,18 @@ mod tests {
     #[test]
     fn list_queries_use_indexes() {
         let s = store();
+        // 인자를 묶지 않은 채 계획만 읽는다.
+        let plan = |sql: &str| -> Vec<String> {
+            let mut statement = s
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            statement
+                .raw_query()
+                .mapped(|r| r.get(3))
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
         for sql in [
             "SELECT id FROM conversations ORDER BY created_at DESC, id DESC LIMIT 50 OFFSET 50",
             "SELECT id FROM memories ORDER BY created_at DESC, id DESC LIMIT 100",
@@ -1364,14 +1471,105 @@ mod tests {
             "SELECT id FROM chat_messages ORDER BY seq DESC LIMIT 500",
             "SELECT id FROM jobs WHERE held = 0 AND next_attempt_at <= 5 AND kind = 'note'
                  ORDER BY next_attempt_at, created_at, rowid LIMIT 1",
+            FIND_CONVERSATIONS,
+            FIND_MEMORIES,
+            FIND_TASKS,
         ] {
-            let plan: Vec<String> = s
-                .rows(&format!("EXPLAIN QUERY PLAN {sql}"), [], |r| r.get(3))
-                .unwrap();
+            let plan = plan(sql);
             assert!(
                 !plan.iter().any(|step| step.contains("TEMP B-TREE")),
                 "{sql}: {plan:?}"
             );
         }
+        // 기간과 쪽의 시작을 인덱스에서 바로 찾는다. 훑으면 뒤쪽일수록 느려진다.
+        let plan = plan(FIND_CONVERSATIONS);
+        assert!(
+            plan[0].contains("SEARCH conversations USING INDEX conversations_by_time"),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn find_conversations_needs_every_term_and_pages_by_position() {
+        let s = store();
+        for (id, at, title, text) in [
+            ("a", 1, "병원 예약", "내일 \"세 시\"에 가요"),
+            ("b", 2, "", "병원 이야기만 했다"),
+            ("c", 2, "Lunch", "예약은 Hospital 옆 식당"),
+        ] {
+            let mut c = conversation(id, at);
+            (c.title, c.summary) = (title.into(), String::new());
+            c.segments.truncate(1);
+            c.segments[0].text = text.into();
+            s.save_conversation(&c).unwrap();
+        }
+        let find = |query: &str, from, before| -> Vec<String> {
+            let terms: Vec<String> = query.split_whitespace().map(Into::into).collect();
+            let found = s.find_conversations(&terms, from, before, 10).unwrap();
+            found.into_iter().map(|c| c.id).collect()
+        };
+        let end = (i64::MAX, "");
+        assert_eq!(find("", 0, end), ["c", "b", "a"]);
+        assert_eq!(find("병원", 0, end), ["b", "a"]);
+        assert_eq!(find("병원 예약", 0, end), ["a"]);
+        assert_eq!(find("hospital LUNCH", 0, end), ["c"]);
+        // 저장된 JSON에서는 따옴표 앞에 역슬래시가 붙는다.
+        assert_eq!(find("\"세 시\"에", 0, end), ["a"]);
+        // JSON의 키와 값은 찾지 않는다.
+        assert!(find("speaker_id", 0, end).is_empty());
+        assert_eq!(find("", 0, (2, "c")), ["b", "a"]);
+        assert_eq!(find("", 2, end), ["c", "b"]);
+        assert_eq!(find("", 0, (2, "")), ["a"]);
+    }
+
+    /// 하루 종일 녹음한 1년치에서 검색을 잰다: 대화 1만 건, 대화마다 조각 100개.
+    /// `cargo test --release -p libreomi-core --lib search_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "측정용이다. 통과와 실패를 가리지 않는다"]
+    fn search_speed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let mut s = Store::open(&path).unwrap();
+        s.transaction(|s| {
+            for i in 0..10_000 {
+                let mut c = conversation(&format!("{i:05}"), i * 3_000_000);
+                let segment = c.segments[0].clone();
+                c.segments = (0..100)
+                    .map(|n| Segment {
+                        text: format!("그래서 {n}번째 회의에서 이야기한 일정은 다음 주로 미루고 자료는 {i}일까지 보내 주세요"),
+                        start_at: Some(i * 3_000_000 + n),
+                        end_at: Some(i * 3_000_000 + n + 1),
+                        ..segment.clone()
+                    })
+                    .collect();
+                s.save_conversation(&c)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(s);
+        println!(
+            "db={}MB",
+            std::fs::metadata(&path).unwrap().len() / 1_000_000
+        );
+        let s = Store::open_read_only(&path).unwrap();
+        for (name, query, from) in [
+            ("없는 말", "냉장고", 0),
+            ("없는 말 둘", "냉장고 세탁기", 0),
+            ("한 대화에만", "7777일까지", 0),
+            ("흔한 말", "회의", 0),
+            ("키와 같은 없는 말", "speaker_id", 0),
+            ("최근 30일의 없는 말", "냉장고", 9_178 * 3_000_000),
+        ] {
+            let terms: Vec<String> = query.split_whitespace().map(Into::into).collect();
+            let at = std::time::Instant::now();
+            let found = s
+                .find_conversations(&terms, from, (i64::MAX, ""), 20)
+                .unwrap();
+            println!("{name}: {}ms, {}건", at.elapsed().as_millis(), found.len());
+        }
+        let at = std::time::Instant::now();
+        s.conversations("냉장고", 20, 0).unwrap();
+        println!("앱의 기존 검색: {}ms", at.elapsed().as_millis());
     }
 }
