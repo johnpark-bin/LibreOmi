@@ -6,6 +6,27 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+libreomi-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+earshot = "2"
+futures-util = { version = "0.3", default-features = false }
+jiff = "1"
+log = "0.4"
+ratatui = "0.30"
+rustix = { version = "1", features = ["fs"] }
+sha2 = "0.11"
+subtle = "2.6"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+ureq = { version = "3.6", features = ["json"] }
+uuid = "1"
+
+[dev-dependencies]
+opus = "0.4"
+tokio = { version = "1", features = ["test-util"] }
+tungstenite = "0.30"
 
 [lints]
 workspace = true
