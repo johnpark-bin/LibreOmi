@@ -178,5 +178,5 @@ echo "==> gh release create $tag --draft"
 gh release create "$tag" "${artifacts[@]}" \
     --draft \
     --title "LibreOmi $build_name" \
-    --notes "See CHANGELOG.md. Draft created by scripts/release.sh; edit the notes before publishing."
+    --generate-notes
 echo "==> Draft release created. Review it on GitHub, then publish manually."
