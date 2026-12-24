@@ -120,6 +120,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/specs/processing-backends.md`](docs/specs/processing-backends.md) | 전사·LLM 백엔드 계약 |
 | [`docs/specs/markdown-vault.md`](docs/specs/markdown-vault.md) | Markdown 저장 계약 |
 | [`docs/specs/device-status.md`](docs/specs/device-status.md) | 기기 상태(배터리, 저장소)의 값과 표시 계약 |
+| [`docs/specs/upstream-features.md`](docs/specs/upstream-features.md) | 업스트림 신기능 후보표와 펌웨어 호환성 이슈 |
 | [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
 | [`docs/specs/server.md`](docs/specs/server.md) | 자체 서버와 관리 화면의 동작 계약 |
 | [`docs/manual/server.md`](docs/manual/server.md) | 자체 서버 설치와 사용법 |
