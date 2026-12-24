@@ -228,6 +228,13 @@ void main() {
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 20));
 
+  /// 고정 시간으로는 바쁜 컴퓨터에서 DB 쓰기를 다 기다리지 못한다. 끝내 안 되면 뒤의 단언이 실패한다.
+  Future<void> settleUntil(bool Function() done) async {
+    for (var i = 0; i < 250 && !done(); i++) {
+      await settle();
+    }
+  }
+
   Future<RecordingSession> buildSession({
     Object? llmFailure,
     AudioEncoding transcriberEncoding = AudioEncoding.opus,
@@ -429,7 +436,7 @@ void main() {
       expect(session.currentSegments, hasLength(1));
 
       timers.fireSilence();
-      await settle();
+      await settleUntil(() => states.length >= 2);
 
       expect(states, [SessionState.finalizing, SessionState.listening]);
       expect(session.state, SessionState.listening);
