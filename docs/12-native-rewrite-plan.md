@@ -328,7 +328,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 ### 8.3 B — Rust 코어
 
 #### RW-10 · 워크스페이스, 툴체인, 빌드 진입점
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: RW-04
 - **할 일**: Cargo 워크스페이스를 만들고 Rust 버전을 `mise.toml`에 고정한다. `build.sh`에 코어와
   서버 대상을 넣고 `test`가 Rust 테스트까지 돌리게 한다. [`specs/build-entrypoint.md`](specs/build-entrypoint.md),
@@ -336,18 +336,18 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **완료 조건**: 새 클론에서 `mise install` 뒤 한 명령으로 Rust 빌드와 테스트가 돈다. Android용
   교차 컴파일이 된다. 기존 Flutter 명령이 그대로 동작한다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test`, `./build.sh build`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: 2026-12-24, macOS arm64. `./scripts/build_test.sh` 57건, `./build.sh test --target core` 통과, `./build.sh test --target app` 864건 통과, `./build.sh build` APK 생성, `./build.sh build --target core`로 arm64 `.so` 생성.
+- **남은 쟁점**: 선행 RW-04보다 먼저 뼈대를 만들었다. 크레이트 경계는 RW-04가 확정한다.
 
 #### RW-11 · 프로토콜과 오디오
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: RW-10, RW-02 (실기기 픽스처)
 - **할 일**: 패킷 파서, 저장소 패킷, 헤더 제거, Opus 디코드, WAV를 코어로 옮긴다.
 - **완료 조건**: `test/device/omi_gatt_test.dart`, `fixture_replay_test.dart`, `test/audio/`가 확인하던
   것을 Rust 테스트가 확인한다. 픽스처 재생 결과가 Dart 기준값과 같다.
 - **검증**: §7.2 "같은 입력, 같은 출력".
-- **검증 근거**: —
-- **남은 쟁점**: 부록 B-1(440바이트 패킷)의 결론
+- **검증 근거**: `crates/core/src/{protocol,audio,capture}.rs`와 단위 테스트 20건. `crates/core/tests/replay.rs`가 픽스처 3개(237줄)의 해석 결과를 Dart 파서가 낸 `tests/golden/`과 비교해 일치.
+- **남은 쟁점**: 코드는 끝났고 실기기 픽스처(RW-02)로 재생하는 확인만 남았다. 440바이트 패킷의 마지막 레코드(부록 B-1)는 관찰된 동작 그대로 두었다. 뒤 작업은 합성 픽스처 기준으로 진행한다.
 
 #### RW-12 · 저장소와 내보내기
 - **상태**: 대기

@@ -28,7 +28,8 @@ usage() {
 옵션
   --platform <android|ios>   대상 플랫폼 (기본 android, ios는 macOS에서 build·clean·test만)
   --mode <dev|release>       빌드 모드 (기본 dev)
-  --target <app>             빌드 대상 (기본 app, 현재 유일한 대상)
+  --target <app|core|server> 대상 (기본 app). core와 server는 Rust이고 build·test만 받는다.
+                             test에서 생략하면 전부 실행한다
   --format <형식>            android: apk(기본), aab(release 전용) / ios: app
   --device <ID>              run·install 대상 기기 (adb devices의 ID, 한 대면 생략 가능)
   --scope <intermediate|output|all>   clean 범위
@@ -38,7 +39,8 @@ usage() {
   build android   mise.toml의 Flutter·JDK, Android SDK
   build ios       macOS, mise.toml의 Flutter, Xcode, CocoaPods
   run·install     adb, 기기. 산출물이 최신이 아니면 build android 요구사항도 필요
-  test            mise.toml의 Flutter
+  test            mise.toml의 Flutter와 Rust 중 고른 대상에 필요한 것
+  core·server     mise.toml의 Rust. build core는 cargo-ndk와 Android NDK도 필요
   clean           없음
 Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 도구는 설치하지 않는다.
 
@@ -47,6 +49,8 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   android release apk   build/app/outputs/flutter-apk/app-{arm64-v8a,armeabi-v7a}-release.apk
   android release aab   build/app/outputs/bundle/release/app-release.aab
   ios app               build/ios/iphoneos/Runner.app (서명 없음, 설치 불가)
+  core                  target/jniLibs/arm64-v8a/liblibreomi.so
+  server                target/{debug,release}/libreomi-server
 
 예시
   ./build.sh build
@@ -55,15 +59,18 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   ./build.sh run --device R3CN30XXXXX
   ./build.sh install --mode release
   ./build.sh test --type unit
+  ./build.sh test --target core
+  ./build.sh build --target server --mode release
   ./build.sh clean --scope output --mode dev
 EOF
 }
 
 test_usage() {
     cat <<'EOF'
-사용법: ./build.sh test [--target app] [--type <유형>] [--platform <android|ios>]
+사용법: ./build.sh test [--target <app|core|server>] [--type <유형>] [--platform <android|ios>]
 
-기본값은 전체 스위트다. 모든 스위트가 호스트에서 도는 공통 Dart 테스트이므로
+기본값은 전체 스위트다. core와 server는 rustfmt 검사, clippy(경고도 실패), cargo test를 돌린다.
+--type과 --platform은 app에만 적용되고, 대상 없이 주면 app만 실행한다. app의 모든 스위트가 호스트에서 도는 공통 Dart 테스트이므로
 --platform을 생략하거나 어느 값을 줘도 같은 테스트를 한 번만 실행한다.
 
 유형
@@ -145,9 +152,23 @@ case "$platform" in
     ""|android|ios) ;;
     *) die "지원하지 않는 플랫폼: $platform (가능한 값: android, ios)" 2 ;;
 esac
-case "${target:=app}" in
+if [ -z "$target" ]; then
+    # 유형과 플랫폼은 Flutter 스위트의 구분이라, 주어지면 그 대상을 뜻한다.
+    if [ "$command_name" = test ] && [ -z "$test_type$platform" ]; then target=all; else target=app; fi
+fi
+case "$target" in
     app) ;;
-    *) die "알 수 없는 대상: $target (가능한 값: app)" 2 ;;
+    all) [ "$command_name" = test ] || die "알 수 없는 대상: all (가능한 값: app, core, server)" 2 ;;
+    core|server)
+        case "$command_name" in
+            build|test) ;;
+            *) die "$target 대상은 build와 test만 지원합니다. 정리는 cargo clean을 씁니다." 2 ;;
+        esac
+        reject --platform "$platform"
+        reject --format "$format"
+        reject --type "$test_type"
+        ;;
+    *) die "알 수 없는 대상: $target (가능한 값: app, core, server)" 2 ;;
 esac
 case "${mode:=dev}" in
     dev|release) ;;
@@ -203,6 +224,14 @@ require_java() {
         sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n1 || true)"
     [ "$got" = "$want" ] ||
         die "JDK 버전이 맞지 않습니다. 요구: $want, 감지: ${got:-없음}. 해결: mise trust && mise install"
+}
+
+require_rust() {
+    local want got
+    want="$(sed -n 's/^rust = .*version = "\([^"]*\)".*/\1/p' mise.toml)"
+    got="$(with_tools rustc --version 2>/dev/null | cut -d' ' -f2 || true)"
+    [ "$got" = "$want" ] ||
+        die "Rust 버전이 맞지 않습니다. 요구: $want, 감지: ${got:-없음}. 해결: mise trust && mise install"
 }
 
 android_sdk() {
@@ -284,6 +313,7 @@ is_fresh() {
 
 do_build() {
     local source path lock_before=""
+    if [ "$target" != app ]; then build_rust; return; fi
     require_flutter
     if [ "$platform" = android ]; then
         require_java
@@ -325,6 +355,39 @@ do_build() {
     echo "$source $(artifact_fingerprint)" >"$stamp"
     echo "==> 산출물"
     artifacts
+}
+
+# --- Rust ---------------------------------------------------------------------
+
+ndk_version() { sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml; }
+
+build_rust() {
+    local ndk profile=debug flag=""
+    require_rust
+    if [ "$mode" = release ]; then profile=release; flag=--release; fi
+    if [ "$target" = server ]; then
+        # shellcheck disable=SC2086 # 빈 플래그는 인자로 넘기지 않는다.
+        with_tools cargo build --locked $flag -p libreomi-server
+        echo "==> 산출물"
+        echo "target/$profile/libreomi-server"
+        return
+    fi
+    ndk="$(android_sdk)/ndk/$(ndk_version)"
+    [ -d "$ndk" ] || die "Android NDK가 없습니다. 요구: ndk;$(ndk_version), 확인한 위치: $ndk. 해결: docs/04-android-platform-notes.md §1"
+    with_tools cargo ndk --version >/dev/null 2>&1 || die "cargo-ndk가 필요합니다. 해결: mise trust && mise install"
+    # shellcheck disable=SC2086
+    ANDROID_NDK_HOME="$ndk" with_tools cargo ndk -t arm64-v8a -P 26 -o target/jniLibs \
+        build --locked $flag -p libreomi-ffi
+    echo "==> 산출물"
+    echo target/jniLibs/arm64-v8a/liblibreomi.so
+}
+
+test_rust() {
+    require_rust
+    echo "==> Rust 검사: $*"
+    with_tools cargo fmt --check "$@" || die "rustfmt 검사가 실패했습니다. 해결: cargo fmt"
+    with_tools cargo clippy --locked --all-targets "$@" -- -D warnings || die "clippy가 실패했습니다."
+    with_tools cargo test --locked "$@" || die "Rust 테스트가 실패했습니다."
 }
 
 # --- 기기 ---------------------------------------------------------------------
@@ -462,6 +525,18 @@ missing_env() {
 }
 
 do_test() {
+    case "$target" in
+        core) test_rust -p libreomi-core -p libreomi-ffi ;;
+        server) test_rust -p libreomi-server ;;
+        app) test_app ;;
+        all)
+            test_rust -p libreomi-core -p libreomi-ffi -p libreomi-server
+            test_app
+            ;;
+    esac
+}
+
+test_app() {
     local file kind missing selected="" skipped=""
     case "$test_type" in
         ""|unit|widget|native|network) ;;

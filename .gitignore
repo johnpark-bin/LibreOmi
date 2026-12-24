@@ -65,3 +65,12 @@ lib/l10n/app_localizations*.dart
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Rust
+/target/
+
+# 새 앱 (apps/)
+.gradle/
+.kotlin/
+/apps/android/**/build/
+/apps/android/local.properties

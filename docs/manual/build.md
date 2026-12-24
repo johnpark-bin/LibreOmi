@@ -25,6 +25,10 @@ Android SDK는 [`docs/04-android-platform-notes.md`](../04-android-platform-note
 | Play용 App Bundle | `./build.sh build --mode release --format aab` |
 | iOS 빌드 확인 (macOS) | `./build.sh build --platform ios` |
 | 전체 테스트 | `./build.sh test` |
+| Rust 코어 테스트만 | `./build.sh test --target core` |
+| 서버 테스트만 | `./build.sh test --target server` |
+| 코어를 Android arm64로 빌드 | `./build.sh build --target core` |
+| 서버 빌드 | `./build.sh build --target server --mode release` |
 | 화면 테스트만 | `./build.sh test --type widget` |
 | 디버그 산출물 삭제 | `./build.sh clean --scope output` |
 | 릴리스 중간 파일과 APK 삭제 | `./build.sh clean --scope all --mode release` |

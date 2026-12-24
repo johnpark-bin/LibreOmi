@@ -42,13 +42,13 @@ Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는
 ```bash
 mise trust && mise install        # 클론마다 한 번
 mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한다
-./build.sh test                   # 전체 테스트
+./build.sh test                   # 전체 테스트 (Rust fmt·clippy·test + Flutter). --target core|server|app으로 나눈다
+./build.sh build --target core    # Rust 코어 Android arm64 교차 컴파일 (NDK 필요)
 ./build.sh build                  # Android 디버그 APK (Android SDK 필요)
 ./scripts/build_test.sh           # build.sh나 테스트 분류를 바꿨을 때
 ```
 
-Rust와 새 Android 앱의 검증 명령은 재작성 계획의 RW-10이 여기에 추가한다. 그 전에는 위 명령이
-전부다.
+새 Android 앱의 검증 명령은 재작성 계획의 RW-20이 여기에 추가한다.
 
 명령과 옵션은 `./build.sh --help`에, Android SDK 준비는
 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1에 있다.

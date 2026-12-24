@@ -1,0 +1,20 @@
+[package]
+name = "libreomi-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+opus = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+base64 = "0.22"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+
+[lints]
+workspace = true

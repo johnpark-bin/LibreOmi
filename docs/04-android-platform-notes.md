@@ -25,7 +25,7 @@ installed once per machine with `sdkmanager`:
 
 ```bash
 mise trust                                     # once per clone, before mise reads mise.toml
-mise install                                   # flutter 3.47.2 + temurin-17
+mise install                                   # flutter 3.47.2 + temurin-17 + rust + cargo-ndk
 
 brew install --cask android-commandlinetools   # bootstrap sdkmanager only
 
@@ -34,6 +34,7 @@ sdkmanager --sdk_root="$ANDROID_HOME" \
     "platform-tools" \
     "platforms;android-36" "build-tools;36.0.0" \
     "platforms;android-35" "build-tools;35.0.0" \
+    "ndk;28.2.13676358" \
     "cmdline-tools;22.0"
 
 # Note the inner quoting: JAVA_HOME must be expanded by mise, not by your outer shell.
@@ -44,6 +45,9 @@ mise exec -- flutter doctor -v
 
 Everything lands under `$HOME` or the Homebrew prefix; nothing is installed system-wide and no
 shell rc file is modified.
+
+The NDK version must equal `ANDROID_NDK_VERSION` in `mise.toml`; `./build.sh build --target core`
+uses it to cross-compile the Rust core.
 
 Four details are not obvious and cost time if rediscovered:
 
