@@ -342,6 +342,8 @@ Console용으로 바꾼 것이다. 한쪽을 바꾸면 같은 PR에서 다른 �
   내려받을 때만 네트워크를 쓴다.
 - 전사를 기다리는 오디오는 앱 전용 폴더에 두고 전사한 뒤 지운다.
 - 사용자가 고른 폴더에 대화를 Markdown으로 쓴다. 다른 앱이 읽을 수 있다.
+- 사용자가 켜면 Tailscale 주소에서 MCP 요청을 받는다. 토큰을 가진 클라이언트가 대화, 메모리, 태스크를 읽고 그
+  클라이언트의 업체로 보낼 수 있다. 기본은 꺼짐이고 바꾸는 도구는 없다.
 - `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다. 기기 간 이전에서도
   `res/xml/data_extraction_rules.xml`로 모두 뺀다.
 - 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다.

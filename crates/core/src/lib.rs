@@ -7,6 +7,7 @@ pub mod capture;
 pub mod device;
 pub mod engine;
 pub mod insights;
+pub mod mcp;
 pub mod model;
 pub mod path_rule;
 pub mod platform;

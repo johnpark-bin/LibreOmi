@@ -1,11 +1,12 @@
 //! 경계를 넘는 값. 코어의 타입은 `remote`로 그대로 내보인다.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, io::ErrorKind};
 
 use libreomi_core::{
     backend::BackendError,
     backup::BackupError,
     engine::EngineError,
+    mcp::McpError,
     platform::PlatformError,
     protocol::Codec,
     sdcard::{Pending, SdError},
@@ -259,6 +260,7 @@ pub struct Settings {
     pub saved_device_id: String,
     pub saved_device_name: String,
     pub recording_paused: bool,
+    pub mcp_enabled: bool,
     pub app_language: String,
     pub notify_battery: bool,
     pub notify_task_reminders: bool,
@@ -489,6 +491,42 @@ impl From<StoreError> for CoreError {
             reason: e.to_string(),
         }
     }
+}
+
+/// MCP를 켜지 못한 이유.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum McpFailure {
+    /// Tailscale의 주소가 아니거나 IP 주소로 읽을 수 없다.
+    #[error("not a tailnet address")]
+    NotTailnet,
+    /// 폰에 그 주소가 없다. Tailscale이 꺼졌거나 주소가 바뀌었다.
+    #[error("the address is not available")]
+    AddressUnavailable,
+    /// 다른 앱이 포트를 쓴다.
+    #[error("the port is in use")]
+    PortInUse,
+    #[error("{reason}")]
+    Other { reason: String },
+}
+
+impl From<McpError> for McpFailure {
+    fn from(e: McpError) -> Self {
+        match e {
+            McpError::NotTailnet => Self::NotTailnet,
+            McpError::Io(e) if e.kind() == ErrorKind::AddrNotAvailable => Self::AddressUnavailable,
+            McpError::Io(e) if e.kind() == ErrorKind::AddrInUse => Self::PortInUse,
+            e => Self::Other {
+                reason: e.to_string(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct McpStatus {
+    /// 클라이언트에 넣을 주소. 꺼져 있으면 `None`.
+    pub url: Option<String>,
+    pub has_token: bool,
 }
 
 impl From<PlatformError> for CoreError {

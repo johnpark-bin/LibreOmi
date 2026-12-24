@@ -7,16 +7,18 @@ mod on_device;
 mod platform;
 mod types;
 
-use std::{path::Path, sync::Arc};
+use std::{net::IpAddr, path::Path, sync::Arc};
 
 use libreomi_core::{
     capture::{CaptureEvent, Channel, link_line},
     device,
     engine::{self, Engine, now_ms},
+    mcp::{self, Mcp},
     model::new_id,
     protocol,
     sdcard::Pending,
     settings::Usage,
+    store,
 };
 
 pub use on_device::*;
@@ -137,6 +139,7 @@ pub fn backup_file_name() -> String {
 #[derive(uniffi::Object)]
 pub struct Core {
     engine: Engine,
+    mcp: Mcp,
 }
 
 #[uniffi::export]
@@ -152,9 +155,15 @@ impl Core {
         log: Arc<dyn LogSink>,
     ) -> Result<Self, CoreError> {
         platform::install_log(log);
+        let dir = Path::new(dir);
+        let mcp = Mcp::new(
+            dir.join(store::FILE_NAME),
+            platform::mcp_secrets(secrets.clone()),
+        );
         let platform = platform::adapt(secrets, vault, on_device, listener);
         Ok(Self {
-            engine: Engine::open(Path::new(dir), platform)?,
+            engine: Engine::open(dir, platform)?,
+            mcp,
         })
     }
 
@@ -450,6 +459,39 @@ impl Core {
         Ok(self.engine.export_notes()?)
     }
 
+    // --- MCP ---
+
+    /// 폰의 Tailscale 주소에 읽기 전용 MCP 서버를 연다. 주소는 VPN 인터페이스에서 고른 IP다. 이미 그
+    /// 주소에 열려 있으면 그대로 두고, 다른 주소면 옮긴다. 켬 여부를 설정에 남기는 일은 앱이 한다.
+    pub fn mcp_start(&self, address: &str) -> Result<(), McpFailure> {
+        let address: IpAddr = address.parse().map_err(|_| McpFailure::NotTailnet)?;
+        self.mcp.start((address, mcp::PORT).into())?;
+        Ok(())
+    }
+
+    /// 돌아오면 포트가 닫혀 있다.
+    pub fn mcp_stop(&self) {
+        self.mcp.stop();
+    }
+
+    /// 주소가 사라지면 서버가 스스로 꺼질 수 있다. 알리지 않으므로 망이 바뀌거나 화면을 열 때 읽는다.
+    pub fn mcp_status(&self) -> Result<McpStatus, CoreError> {
+        let status = self.mcp.status()?;
+        Ok(McpStatus {
+            url: status.url(),
+            has_token: status.has_token,
+        })
+    }
+
+    /// 새 토큰. 다시 볼 수 없고, 앞의 토큰은 바로 쓸 수 없게 된다.
+    pub fn mcp_issue_token(&self) -> Result<String, CoreError> {
+        Ok(self.mcp.issue_token()?)
+    }
+
+    pub fn mcp_revoke_token(&self) -> Result<(), CoreError> {
+        Ok(self.mcp.revoke_token()?)
+    }
+
     // --- SD 카드 ---
 
     /// 저장소 데이터 특성을 구독한 뒤에 부른다. `SdCommand`로 온 바이트를 그 특성에 쓴다.
@@ -475,6 +517,7 @@ impl Core {
 
     /// 하던 일을 멈추고 기다린다. 뒤에는 쓰지 않는다.
     pub fn shutdown(&self) {
+        self.mcp.stop();
         self.engine.shutdown();
     }
 }

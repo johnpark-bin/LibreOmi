@@ -10,12 +10,16 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 opus = "0.4"
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 base64 = "0.22"
 jiff = "1"
 # tungstenite는 trace 로그에 요청 전문을 남긴다. 거기에 업체 키가 들어 있다.
 log = { version = "0.4", features = ["max_level_debug"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+httparse = "1.10"
+rustix = { version = "1", features = ["event"] }
+sha2 = "0.11"
+subtle = "2.6"
 ureq = { version = "3.6", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 

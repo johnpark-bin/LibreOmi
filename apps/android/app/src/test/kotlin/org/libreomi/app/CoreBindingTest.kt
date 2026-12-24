@@ -1,12 +1,18 @@
 package org.libreomi.app
 
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URI
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +28,7 @@ import uniffi.libreomi.LocalLlmReply
 import uniffi.libreomi.LocalLlmRequest
 import uniffi.libreomi.LogLevel
 import uniffi.libreomi.LogSink
+import uniffi.libreomi.McpFailure
 import uniffi.libreomi.OnDevice
 import uniffi.libreomi.PathRuleException
 import uniffi.libreomi.PathRuleKind
@@ -49,7 +56,7 @@ class CoreBindingTest {
             override fun get(key: String) = secrets[key]
             override fun set(key: String, value: String) {
                 check(value != "거부") { "keystore" }
-                secrets[key] = value
+                if (value.isEmpty()) secrets.remove(key) else secrets[key] = value
             }
         },
         object : VaultFolder {
@@ -154,6 +161,41 @@ class CoreBindingTest {
         val refused = assertThrows(CoreException.Backend::class.java) { core.saveSettings(bad) }
         assertEquals(FailureKind.PERMANENT, refused.kind)
         assertEquals("", core.settings().dailyPathRule)
+    }
+
+    @Test
+    fun `MCP를 켜고 끄고 토큰을 다룬다`() {
+        assertFalse(core.settings().mcpEnabled)
+        for (address in listOf("192.168.0.2", "0.0.0.0", "pixel.ts.net", "")) {
+            assertThrows(McpFailure.NotTailnet::class.java) { core.mcpStart(address) }
+        }
+        // 이 기계의 주소가 아닌 tailnet 주소.
+        assertThrows(McpFailure.AddressUnavailable::class.java) { core.mcpStart("100.127.255.254") }
+        ServerSocket(7444, 1, InetAddress.getByName("127.0.0.1")).use {
+            assertThrows(McpFailure.PortInUse::class.java) { core.mcpStart("127.0.0.1") }
+        }
+        assertNull(core.mcpStatus().url)
+        assertFalse(core.mcpStatus().hasToken)
+
+        core.mcpStart("127.0.0.1")
+        val token = core.mcpIssueToken()
+        val status = core.mcpStatus()
+        assertEquals("http://127.0.0.1:7444/mcp", status.url)
+        assertTrue(status.hasToken)
+        assertFalse(secrets.values.any { token in it })
+        fun answer(): Int {
+            val connection = URI(status.url!!).toURL().openConnection() as HttpURLConnection
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            return connection.responseCode
+        }
+        // 토큰은 맞고 GET이라서 거절된다.
+        assertEquals(405, answer())
+        core.mcpRevokeToken()
+        assertEquals(401, answer())
+        assertFalse(core.mcpStatus().hasToken)
+        core.mcpStop()
+        assertNull(core.mcpStatus().url)
+        assertThrows(java.net.ConnectException::class.java) { answer() }
     }
 
     @Test
