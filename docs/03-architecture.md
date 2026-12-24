@@ -360,6 +360,9 @@ idle ──connect & keys ok──▶ listening ──single tap──▶ holdTo
   The state it returns to is the one it interrupted: `listening` normally, `holdToAsk`
   when a double tap saved in the middle of a query (the query is not abandoned), and
   `idle` when the session is stopping.
+- Stopping: the transcriber is stopped *before* the conversation is saved, because every
+  backend emits its last utterance while stopping. The wait is capped (30 s) so a wedged
+  worker cannot keep what was already transcribed from being saved.
 
 `RecordingSession` owns the machine above, the live segment list, the silence timeout, the
 button gestures and the hold-to-ask exchange. It does *not* own the pieces that need
