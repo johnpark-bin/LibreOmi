@@ -65,6 +65,8 @@ adb shell am instrument -w -e class org.libreomi.app.inference.InferenceDeviceTe
   org.libreomi.app.next.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+기기 테스트를 하는 동안 화면이 꺼지거나 잠기면 `ScreensTest`가 실패한다. 화면 자동 꺼짐 시간을 늘리고 잠금을 푼다.
+
 macOS에서는 `NativeInferenceTest`가 같은 코드를 돌린다. `LIBREOMI_MODELS`에 `<모델 ID>/<파일>`로 모델을 두고,
 `LIBREOMI_NATIVE_LIBS`에 sherpa-onnx의 `osx-arm64-jni` 배포판에 든 `libsherpa-onnx-jni.dylib`,
 `libonnxruntime.dylib`와 `litertlm-jvm` JAR에서 꺼내 `liblitertlm_jni.dylib`로 이름을 바꾼 파일을 둔다.

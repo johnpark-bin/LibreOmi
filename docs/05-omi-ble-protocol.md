@@ -45,6 +45,10 @@ UUID `19b10000-…` is also valid and more robust; do both.
   incrementing by 1) as a BLE health metric.
 - **MTU:** payload 80 B + 3 B header = 83 B notification. Android must call
   `requestMtu(512)` after connect (default 23 B truncates). iOS negotiates automatically.
+- **Silence (firmware with `CONFIG_OMI_ENABLE_T5838_AAD`):** after about 10 s of silence the firmware puts
+  the mic to sleep and sends no audio notifications until sound wakes it. A connected device that sends nothing is
+  therefore normal in a quiet room. Source: `omi.conf` and `mic.c` upstream. Observed 2026-12-24 on Omi CV 1,
+  firmware 3.0.21: MTU 498, codec `21`, first notification 132 bytes, about two minutes after subscribing.
 - Deepgram accepts the raw Opus frames directly with `encoding=opus&sample_rate=16000`;
   local STT requires decoding to PCM16 first.
 
