@@ -1,5 +1,571 @@
 <resources>
+    <!-- 공통 -->
     <string name="app_name">LibreOmi</string>
+    <string name="locale_tag">en</string>
+    <string name="common_back">Back</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_close">Close</string>
+    <string name="common_continue">Continue</string>
+    <string name="common_delete">Delete</string>
+    <string name="common_deleted">Deleted</string>
+    <string name="common_done">Done</string>
+    <string name="common_edit">Edit</string>
+    <string name="common_load_failed">Couldn\'t load</string>
+    <string name="common_loading">Loading…</string>
+    <string name="common_more">More options</string>
+    <string name="common_next">Next</string>
+    <string name="common_not_now">Not now</string>
+    <string name="common_open_failed">This phone has no app or screen for that.</string>
+    <string name="common_open_settings">Open settings</string>
+    <string name="common_retry">Try again</string>
+    <string name="common_save">Save</string>
+    <string name="common_saved">Saved</string>
+    <string name="common_search">Search</string>
+    <string name="common_unknown">Unknown</string>
+    <string name="common_view">View</string>
+    <string name="untitled">Untitled</string>
+    <string name="percent">%1$d%%</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="speaker">Speaker %1$d</string>
+    <string name="field_title">Title</string>
+    <string name="field_model">Model</string>
+    <string name="field_address">Address</string>
+    <string name="field_api_key">API key</string>
+    <string name="language_english">English</string>
+    <string name="language_korean">한국어</string>
+    <string name="source_omi">Omi</string>
+    <string name="source_phone">Phone microphone</string>
+    <string name="source_sd">SD card</string>
+    <string name="backend_on_device">On device</string>
+    <string name="backend_cloud">Cloud</string>
+    <string name="backend_server">Own server</string>
+
+    <!-- 날짜와 길이 -->
+    <string name="date_today">Today</string>
+    <string name="date_tomorrow">Tomorrow</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="date_today_at">Today %1$s</string>
+    <string name="date_days_ago">%1$d days ago</string>
+    <string name="date_pattern_day">MMM d</string>
+    <string name="date_pattern_year">MMM d, yyyy</string>
+    <string name="duration_hours">%1$dh %2$dm</string>
+    <string name="duration_minutes">%1$dm %2$ds</string>
+    <string name="duration_seconds">%1$ds</string>
+
+    <!-- 탭 -->
+    <string name="tab_live">Live</string>
+    <string name="tab_history">History</string>
+    <string name="tab_memories">Memories</string>
+    <string name="tab_tasks">Tasks</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- 실패 -->
+    <string name="failure_retryable">The network or the service had a problem. Try again in a moment.</string>
+    <string name="failure_permanent">The service refused the request. Check the key, address and model.</string>
+    <string name="failure_cancelled">Cancelled</string>
+    <string name="failure_not_configured">Something is missing in the processing settings.</string>
+    <string name="failure_no_key">There is no API key for the selected cloud service.</string>
+    <string name="failure_no_address">There is no server address.</string>
+    <string name="failure_no_token">There is no server token.</string>
+    <string name="failure_no_model">No model name is set.</string>
+    <string name="failure_no_stt_model">The on-device transcription model is not downloaded.</string>
+    <string name="failure_no_llm_model">The on-device summary model is not downloaded.</string>
+    <string name="failure_no_folder">LibreOmi can no longer reach the notes folder. Pick it again.</string>
+    <string name="error_storage">Couldn\'t read or write the data on this phone.</string>
+    <string name="error_busy">A recording is already running.</string>
+    <string name="error_codec">This device sends audio in a format LibreOmi can\'t transcribe.</string>
+    <string name="error_nothing_pending">There is nothing to sync.</string>
+    <string name="error_bad_backup">This is not a LibreOmi backup file.</string>
+    <string name="error_secret">Couldn\'t use Android\'s secure key storage. The key was not saved.</string>
+    <string name="error_stopped">LibreOmi is shutting down. Open it again.</string>
+
+    <!-- 권한 -->
+    <string name="permission_bluetooth_denied">Bluetooth permission is needed to find and connect to your Omi.</string>
+    <string name="permission_microphone_denied">Microphone permission is needed to record with the phone.</string>
+    <string name="permission_notifications_denied">Without notification permission you won\'t see answers and reminders.</string>
+    <string name="permission_blocked">%1$s Turn it on in app settings.</string>
+
+    <!-- 실시간 -->
+    <string name="live_start_title">Ready when you are</string>
+    <string name="live_start_body">Connect your Omi, or record with this phone.</string>
+    <string name="live_start">Start listening</string>
+    <string name="live_stop">Stop listening</string>
+    <string name="live_save_now">Save now</string>
+    <string name="live_phone_start">Record with this phone</string>
+    <string name="live_phone_hint">Records with the phone\'s own microphone.</string>
+    <string name="live_battery">Omi battery %1$d%%</string>
+    <string name="live_battery_low">Omi battery low, %1$d%%</string>
+    <string name="live_starting">Getting ready…</string>
+    <string name="live_starting_hint">Loading the transcriber can take a moment.</string>
+    <string name="live_stopping">Finishing…</string>
+    <string name="live_stopping_hint">Waiting for the last words, then saving.</string>
+    <string name="live_connecting">Connecting the transcriber…</string>
+    <string name="live_down">Transcription is disconnected</string>
+    <string name="live_down_hint">Recording continues. The audio is kept and transcribed later.</string>
+    <string name="live_listening">Listening</string>
+    <string name="live_listening_hint">Saves by itself after 2 minutes of silence.</string>
+    <string name="live_waiting">Waiting for speech…</string>
+    <string name="live_current">Current conversation</string>
+    <string name="live_segments">Segments: %1$d</string>
+    <string name="live_partial">In progress: %1$s</string>
+    <string name="live_gap_speech">Transcription isn\'t set up yet</string>
+    <string name="live_gap_summary">Conversations are saved without summaries</string>
+    <string name="overlay_asking">Listening to your question…</string>
+    <string name="overlay_hint">Press the button again to finish</string>
+    <string name="notice_saving">Saving the conversation</string>
+    <string name="notice_nothing_to_save">There is nothing to save yet</string>
+    <string name="notice_question_unheard">Couldn\'t hear a question</string>
+    <string name="notice_answer">An answer has arrived</string>
+    <string name="problem_not_connected">Omi is not connected.</string>
+    <string name="problem_microphone">Couldn\'t use the microphone. Another app may be using it.</string>
+    <string name="problem_service">Android didn\'t allow background recording to start. Start again with the app open.</string>
+    <string name="problem_storage">Couldn\'t save to this phone. Check the free space.</string>
+    <string name="problem_audio_kept">Recording continues, and the audio will be transcribed later.</string>
+
+    <!-- 기기 -->
+    <string name="device_omi">Omi device</string>
+    <string name="device_omi_hint">Connects over Bluetooth for hands-free recording.</string>
+    <string name="device_connected">Connected</string>
+    <string name="device_connecting">Connecting…</string>
+    <string name="device_reconnecting">Connection lost. Reconnecting when it is nearby.</string>
+    <string name="device_saved">Saved, not connected</string>
+    <string name="device_scan">Find device</string>
+    <string name="device_scan_stop">Stop searching</string>
+    <string name="device_scanning">Looking for devices nearby…</string>
+    <string name="device_scan_empty">No Omi found. Check that it is on and nearby, and that Bluetooth and, on Android 11 or older, location are on.</string>
+    <string name="device_found_detail">%1$s · signal %2$d dBm</string>
+    <string name="device_unknown">Unknown device</string>
+    <string name="device_connect">Connect</string>
+    <string name="device_disconnect">Disconnect</string>
+    <string name="device_settings">Device settings</string>
+    <string name="device_not_connected">No device connected</string>
+    <string name="device_not_connected_hint">Connect your Omi on the Live tab first.</string>
+    <string name="device_none">No saved device</string>
+    <string name="device_none_hint">Find and connect one on the Live tab</string>
+    <string name="device_forget">Forget</string>
+    <string name="device_forget_title">Forget this device?</string>
+    <string name="device_forget_body">LibreOmi disconnects and stops reconnecting to it. Your conversations stay.</string>
+    <string name="device_error_bluetooth_off">Bluetooth is off. Turn it on and try again.</string>
+    <string name="device_error_mtu">The Bluetooth link is too narrow for audio. Move closer and connect again.</string>
+    <string name="device_error_not_omi">This device is not an Omi.</string>
+    <string name="device_error_timeout">The device didn\'t answer. Bring it closer and try again.</string>
+    <string name="device_error_failed">Couldn\'t connect to the device.</string>
+    <string name="device_customize">Adjust</string>
+    <string name="device_mic_gain">Microphone gain</string>
+    <string name="device_mic_gain_hint">Raise it for distant or soft voices.</string>
+    <string name="device_gain_mute">Mute</string>
+    <string name="device_gain_max">Maximum</string>
+    <string name="device_gain_level">Level %1$d</string>
+    <string name="device_gain_quiet">Quiet</string>
+    <string name="device_gain_normal">Normal</string>
+    <string name="device_gain_high">High</string>
+    <string name="device_led">LED brightness</string>
+    <string name="device_write_failed">The device didn\'t accept the change.</string>
+    <string name="device_info">Device information</string>
+    <string name="device_name">Name</string>
+    <string name="device_battery">Battery</string>
+    <string name="device_model">Model</string>
+    <string name="device_firmware">Firmware</string>
+    <string name="device_hardware">Hardware</string>
+    <string name="device_maker">Manufacturer</string>
+    <string name="device_mtu">Bluetooth packet size (MTU)</string>
+    <string name="device_more">More</string>
+
+    <!-- SD 카드 -->
+    <string name="sd_title">SD card sync</string>
+    <string name="sd_hint">Bring over what Omi recorded while disconnected</string>
+    <string name="sd_about">Synced recordings wait in the processing queue and appear in History once transcribed.</string>
+    <string name="sd_unavailable">Connect an Omi with an SD card to sync its recordings.</string>
+    <string name="sd_checking">Checking the SD card…</string>
+    <string name="sd_check">Check again</string>
+    <string name="sd_empty">There are no recordings to sync.</string>
+    <string name="sd_pending">%1$s of audio (%2$s)</string>
+    <string name="sd_pending_hint">Recordings are erased from the device only after all of them arrive.</string>
+    <string name="sd_start">Sync</string>
+    <string name="sd_syncing">Syncing… %1$d%%</string>
+    <string name="sd_syncing_hint">Keep Omi close to the phone.</string>
+    <string name="sd_done">Synced. Transcription continues in the queue.</string>
+    <string name="sd_failed_hint">The recordings are still on the device.</string>
+    <string name="sd_error_disconnected">Omi disconnected during the sync.</string>
+    <string name="sd_error_stalled">Omi stopped sending data.</string>
+    <string name="sd_error_incomplete">Only part of the recordings arrived.</string>
+    <string name="sd_error_device">Omi reported an SD card error.</string>
+    <string name="sd_error_disk">Couldn\'t save to this phone. Check the free space.</string>
+
+    <!-- 오디오 시험 -->
+    <string name="audio_title">Audio test</string>
+    <string name="audio_hint">Record 3 seconds and play them back</string>
+    <string name="audio_body">Speak for 3 seconds, then listen. The recording is not saved or transcribed.</string>
+    <string name="audio_while_listening">What you say during the test is left out of the current conversation.</string>
+    <string name="audio_test_phone">Test the phone microphone</string>
+    <string name="audio_test_omi">Test Omi</string>
+    <string name="audio_omi_needs_connection">Connect Omi to test it.</string>
+    <string name="audio_recording">Recording… speak now</string>
+    <string name="audio_playing">Playing back…</string>
+    <string name="audio_failed">No audio came in. Check the microphone or the connection.</string>
+
+    <!-- 기록 -->
+    <string name="history_empty">No conversations yet</string>
+    <string name="history_empty_hint">Start listening to create your first conversation.</string>
+    <string name="history_go_live">Go to Live</string>
+    <string name="history_no_results">No results for “%1$s”</string>
+    <string name="history_no_results_hint">Titles, summaries and transcripts are searched.</string>
+    <string name="history_search_hint">Search conversations</string>
+    <string name="history_search_close">Close search</string>
+    <string name="history_select">Select</string>
+    <string name="history_select_all">Select all</string>
+    <string name="history_selected">%1$d selected</string>
+    <string name="history_delete_selected">Delete selected</string>
+    <string name="history_delete_title">Delete conversations?</string>
+    <string name="history_delete_one">The transcript and summary are deleted for good. Memories, tasks and notes from this conversation stay.</string>
+    <string name="history_delete_many">Selected: %1$d. Transcripts and summaries are deleted for good. Memories, tasks and notes stay.</string>
+
+    <!-- 대화 -->
+    <string name="conversation_title">Conversation</string>
+    <string name="conversation_missing">This conversation is gone</string>
+    <string name="conversation_missing_hint">It may have been deleted.</string>
+    <string name="conversation_summary">Summary</string>
+    <string name="conversation_no_summary">There is no summary yet.</string>
+    <string name="conversation_transcript">Transcript</string>
+    <string name="conversation_no_transcript">There is no transcript.</string>
+    <string name="conversation_stt">Transcribed: %1$s</string>
+    <string name="conversation_llm">Summarized: %1$s</string>
+    <string name="conversation_edit">Edit title and summary</string>
+    <string name="conversation_reprocess">Summarize again</string>
+    <string name="conversation_reprocess_body">The title and summary are replaced with new ones, including your edits. Memories and tasks you deleted may be created again.</string>
+    <string name="conversation_reprocess_started">Added to the queue</string>
+    <string name="conversation_remember">Add to memories</string>
+
+    <!-- 메모리 -->
+    <string name="memories_empty">No memories yet</string>
+    <string name="memories_empty_hint">Important facts from your conversations appear here. You can also add your own.</string>
+    <string name="memories_add">Add memory</string>
+    <string name="memories_edit">Edit memory</string>
+    <string name="memories_field">Content</string>
+    <string name="memories_saved">Memory saved</string>
+    <string name="memories_delete_title">Delete this memory?</string>
+
+    <!-- 태스크 -->
+    <string name="tasks_empty">No tasks yet</string>
+    <string name="tasks_empty_hint">Tasks from your conversations appear here. Try saying “I need to finish the report tonight”.</string>
+    <string name="tasks_pending">To do</string>
+    <string name="tasks_completed">Completed</string>
+    <string name="tasks_group">%1$s (%2$d)</string>
+    <string name="tasks_overdue">Overdue: %1$s</string>
+    <string name="tasks_add">Add task</string>
+    <string name="tasks_edit">Edit task</string>
+    <string name="tasks_delete_title">Delete this task?</string>
+    <string name="tasks_field_description">Description (optional)</string>
+    <string name="tasks_no_due">No due date</string>
+    <string name="tasks_set_due">Set due date</string>
+    <string name="tasks_change_due">Change due date</string>
+    <string name="tasks_clear_due">Remove due date</string>
+    <string name="tasks_due_hint">A reminder arrives at the due time if task reminders are on in Settings.</string>
+    <string name="tasks_time">Due time</string>
+
+    <!-- 채팅 -->
+    <string name="chat_title">Ask</string>
+    <string name="chat_context">Answers use your 20 newest memories and 5 newest conversations.</string>
+    <string name="chat_empty">Ask about your conversations</string>
+    <string name="chat_empty_hint">Questions you ask with the Omi button appear here too.</string>
+    <string name="chat_input">Question</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_thinking">Thinking…</string>
+    <string name="chat_me">You</string>
+    <string name="chat_ai">Answer</string>
+    <string name="chat_clear">Delete all messages</string>
+    <string name="chat_clear_title">Delete all messages?</string>
+    <string name="chat_clear_body">Every question and answer is deleted for good.</string>
+
+    <!-- 통계 -->
+    <string name="stats_title">Statistics</string>
+    <string name="stats_hint">Totals, cloud usage and estimated cost</string>
+    <string name="stats_totals">Totals</string>
+    <string name="stats_conversations">Conversations</string>
+    <string name="stats_week">Last 7 days</string>
+    <string name="stats_recorded">Recording time</string>
+    <string name="stats_words">Words</string>
+    <string name="stats_first">First conversation</string>
+    <string name="stats_none">None</string>
+    <string name="stats_tasks_done">%1$d of %2$d done</string>
+    <string name="stats_auto">From conversations</string>
+    <string name="stats_manual">Added by you</string>
+    <string name="stats_usage">Cloud usage</string>
+    <string name="stats_no_usage">No cloud usage yet. On-device and own-server processing are not counted.</string>
+    <string name="stats_minutes">%1$s min transcribed</string>
+    <string name="stats_tokens">%1$s tokens in, %2$s out</string>
+    <string name="stats_cost">Estimated cost</string>
+    <string name="stats_cost_hint">Estimated from list prices. Your bill may differ.</string>
+    <string name="stats_cost_unknown">The cost is unknown because a model has no price. Set one below.</string>
+    <string name="stats_reset">Reset usage</string>
+    <string name="stats_reset_title">Reset cloud usage?</string>
+    <string name="stats_reset_body">Transcribed minutes, tokens and the estimated cost go back to zero. Your conversations stay.</string>
+    <string name="stats_reset_done">Usage reset</string>
+    <string name="stats_prices">Summary model prices</string>
+    <string name="stats_prices_hint">US dollars per million tokens. A price you set replaces the built-in one.</string>
+    <string name="stats_price">%1$s in, %2$s out</string>
+    <string name="stats_price_default">Built-in price, if known</string>
+    <string name="stats_price_add">Add price</string>
+    <string name="stats_price_edit">Model price</string>
+    <string name="stats_price_input">Input price ($)</string>
+    <string name="stats_price_output">Output price ($)</string>
+    <string name="stats_prices_reset">Use built-in prices</string>
+
+    <!-- 처리 구성 -->
+    <string name="processing_title">Processing</string>
+    <string name="processing_open">Processing settings</string>
+    <string name="processing_preset">Where to process</string>
+    <string name="processing_on_device_hint">Everything stays on this phone. No key or network needed.</string>
+    <string name="processing_cloud_hint">Sends audio and transcripts to the service you choose, with your own key.</string>
+    <string name="processing_server_hint">Sends audio and transcripts to a Mac you run yourself.</string>
+    <string name="processing_stages">By step</string>
+    <string name="processing_stt">Transcription</string>
+    <string name="processing_llm">Summaries and answers</string>
+    <string name="processing_language">Spoken language</string>
+    <string name="processing_language_auto">Detect automatically</string>
+    <string name="processing_cloud_stt">Cloud transcription</string>
+    <string name="processing_cloud_llm">Cloud summaries and answers</string>
+    <string name="processing_provider">Service</string>
+    <string name="processing_custom">Other (OpenAI-compatible)</string>
+    <string name="processing_custom_hint">OpenAI-compatible base address, usually ending in /v1</string>
+    <string name="processing_model_default">Leave empty for the default model</string>
+    <string name="processing_note">Changes apply from the next recording. Waiting items are processed with the new settings.</string>
+    <string name="gap_stt_key">There is no API key for cloud transcription.</string>
+    <string name="gap_llm_key">There is no API key for cloud summaries.</string>
+    <string name="gap_llm_address">The summary service has no address or model name.</string>
+    <string name="gap_llm_server">Summaries need the server address and token.</string>
+    <string name="url_invalid">Enter an address starting with https:// or http://</string>
+    <string name="url_insecure">This address is not encrypted. Others on the network could read your audio and transcripts.</string>
+    <string name="secret_stored">Saved. It is not shown again; enter a new one to replace it.</string>
+    <string name="secret_optional">Leave empty if the service doesn\'t need one</string>
+    <string name="secret_from_gemini">Get one at aistudio.google.com</string>
+    <string name="secret_from_deepgram">Get one at console.deepgram.com</string>
+    <string name="secret_from_anthropic">Get one at platform.claude.com</string>
+    <string name="secret_from_server">Create one in the server\'s admin screen</string>
+    <string name="secret_shared">Uses the same API key as cloud transcription.</string>
+    <string name="secret_show">Show</string>
+    <string name="secret_hide">Hide</string>
+    <string name="secret_saved">Saved securely</string>
+    <string name="secret_delete_title">Delete %1$s?</string>
+    <string name="secret_delete_body">Processing that needs it stops until you enter it again.</string>
+    <string name="server_address">Server address</string>
+    <string name="server_address_hint">For example https://mac.example:7443</string>
+    <string name="server_token">Server token</string>
+    <string name="server_test">Test connection</string>
+    <string name="server_ok">Connected to %1$s (%2$s)</string>
+    <string name="server_stt">Transcription: %1$s</string>
+    <string name="server_llm">Summaries: %1$s</string>
+    <string name="server_no_model">no model selected on the server</string>
+    <string name="server_model_ready">%1$s, ready</string>
+    <string name="server_model_not_ready">%1$s, not ready</string>
+
+    <!-- 모델 -->
+    <string name="models_title">On-device models</string>
+    <string name="models_hint">Download or delete models</string>
+    <string name="models_about">Models are large. Wi-Fi is recommended. Downloads continue when you leave this screen.</string>
+    <string name="models_none">No models available</string>
+    <string name="models_none_hint">This version has no on-device models. Use the cloud or your own server.</string>
+    <string name="models_stt">Transcription model</string>
+    <string name="models_llm">Summary model</string>
+    <string name="models_recommended">Recommended</string>
+    <string name="models_not_downloaded">%1$s (not downloaded)</string>
+    <string name="models_download_size">%1$s download</string>
+    <string name="models_download">Download</string>
+    <string name="models_confirm_title">Download %1$s?</string>
+    <string name="models_confirm_body">The download is %1$s.</string>
+    <string name="models_confirm_metered">This network is metered, such as mobile data. You may be charged.</string>
+    <string name="models_progress">%1$s of %2$s (%3$d%%)</string>
+    <string name="models_installing">Checking and unpacking…</string>
+    <string name="models_ready">Ready to use</string>
+    <string name="models_delete_title">Delete %1$s?</string>
+    <string name="models_delete_body">The model is removed from this phone. You can download it again.</string>
+    <string name="models_error_network">The download was interrupted. Try again to continue from where it stopped.</string>
+    <string name="models_error_space">There isn\'t enough free space.</string>
+    <string name="models_error_corrupt">The file was damaged. Download it again.</string>
+    <string name="models_error_storage">Couldn\'t save to this phone.</string>
+
+    <!-- 노트 -->
+    <string name="notes_title">Markdown notes</string>
+    <string name="notes_about">Each conversation is written as one Markdown note in the folder you pick. Pick your Obsidian vault to use the notes there.</string>
+    <string name="notes_off">Off. Conversations are saved only in the app.</string>
+    <string name="notes_on">On</string>
+    <string name="notes_folder">Folder</string>
+    <string name="notes_pick">Pick a folder</string>
+    <string name="notes_change">Pick another folder</string>
+    <string name="notes_pick_failed">Couldn\'t get access to that folder. Pick another one.</string>
+    <string name="notes_lost_hint">Conversations are safe in the app. Notes are written once the folder is back.</string>
+    <string name="notes_ok">All notes are written.</string>
+    <string name="notes_writing">Notes being written: %1$d</string>
+    <string name="notes_failed">Notes not written: %1$d</string>
+    <string name="notes_export">Export all again</string>
+    <string name="notes_export_started">Writing all notes</string>
+    <string name="notes_export_hint">Fills in missing notes, including ones you deleted. Notes you edited are left alone.</string>
+    <string name="notes_turn_off">Stop writing notes</string>
+    <string name="notes_turn_off_body">New conversations won\'t be written to the folder. Existing notes stay.</string>
+
+    <!-- 대기열 -->
+    <string name="queue_title">Processing queue</string>
+    <string name="queue_about">Items that failed for a passing reason are retried by themselves. Stopped items need your attention.</string>
+    <string name="queue_empty">Nothing is waiting</string>
+    <string name="queue_empty_hint">Transcription, summaries and notes are all done.</string>
+    <string name="queue_transcribe">Transcribe a recording</string>
+    <string name="queue_summarize">Summarize a conversation</string>
+    <string name="queue_note">Write a note</string>
+    <string name="queue_waiting">Waiting its turn</string>
+    <string name="queue_next">Next try: %1$s (failures: %2$d)</string>
+    <string name="queue_held">Stopped</string>
+    <string name="queue_held_count">Stopped items: %1$d</string>
+    <string name="queue_waiting_count">Waiting items: %1$d</string>
+    <string name="queue_held_reason">This item failed and stopped.</string>
+    <string name="queue_retry_reason">The last try failed.</string>
+    <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
+    <string name="queue_retry_all">Try all again</string>
+    <string name="queue_retrying">Trying again</string>
+
+    <!-- 백업 -->
+    <string name="backup_export">Export backup</string>
+    <string name="backup_export_hint">Saves conversations, memories, tasks and questions as a readable JSON file</string>
+    <string name="backup_exporting">Exporting…</string>
+    <string name="backup_exported">Backup saved</string>
+    <string name="backup_write_failed">Couldn\'t write the file. It may be incomplete.</string>
+    <string name="backup_import">Import backup</string>
+    <string name="backup_import_hint">Reads a JSON file exported from LibreOmi</string>
+    <string name="backup_reading">Reading the file…</string>
+    <string name="backup_read_failed">Couldn\'t read the file.</string>
+    <string name="backup_conversations">Conversations: %1$d</string>
+    <string name="backup_memories">Memories: %1$d</string>
+    <string name="backup_tasks">Tasks: %1$d</string>
+    <string name="backup_chat">Questions and answers: %1$d</string>
+    <string name="backup_mode_hint">Merge keeps what you have and adds the file. Replace deletes everything here first.</string>
+    <string name="backup_merge">Merge</string>
+    <string name="backup_replace">Replace</string>
+    <string name="backup_replace_title">Replace everything?</string>
+    <string name="backup_replace_body">Every conversation, memory, task and message in the app is deleted before the file is read in. This can\'t be undone.</string>
+    <string name="backup_replace_confirm">Delete and replace</string>
+    <string name="backup_importing">Importing…</string>
+    <string name="backup_imported">Import finished</string>
+    <string name="backup_report">%1$d added, %2$d updated, %3$d skipped</string>
+    <string name="backup_skipped_reasons">Why items were skipped</string>
+    <string name="backup_failed">Something went wrong</string>
+
+    <!-- 설정 -->
+    <string name="settings_device">Device</string>
+    <string name="settings_processing">Processing</string>
+    <string name="settings_processing_mixed">Transcription: %1$s, summaries: %2$s</string>
+    <string name="settings_data">Data</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_blocked">Notifications are off</string>
+    <string name="settings_battery">Omi battery</string>
+    <string name="settings_battery_hint">Alerts at 50% and 20%</string>
+    <string name="settings_reminders">Task reminders</string>
+    <string name="settings_reminders_hint">Alerts when a task is due</string>
+    <string name="settings_exact">Exact reminders</string>
+    <string name="settings_exact_hint">Alerts at the exact minute</string>
+    <string name="settings_exact_needs">Needs the Alarms &amp; reminders permission</string>
+    <string name="settings_exact_body">Without the Alarms &amp; reminders permission, reminders may arrive a few minutes late. Turn it on for LibreOmi on the next screen.</string>
+    <string name="settings_exact_denied">Reminders stay approximate until the permission is on.</string>
+    <string name="settings_thinking">Question progress</string>
+    <string name="settings_thinking_hint">Shows a notification while an answer is being prepared</string>
+    <string name="settings_background">Background recording</string>
+    <string name="settings_general">General</string>
+    <string name="settings_language">App language</string>
+    <string name="settings_language_system">Follow the phone</string>
+    <string name="settings_about">About</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_developer">Developer</string>
+    <string name="settings_capture">Capture Bluetooth session</string>
+    <string name="settings_capture_hint">Saves raw packets, including audio, to the app\'s private folder for testing</string>
+
+    <!-- 배터리 -->
+    <string name="battery_title">Battery optimization</string>
+    <string name="battery_exempt">LibreOmi is exempt</string>
+    <string name="battery_active">Active, so recording may stop with the screen off</string>
+    <string name="battery_request_hint">Tap to ask Android for an exemption</string>
+    <string name="battery_exempted">LibreOmi is now exempt from battery optimization.</string>
+    <string name="battery_still_on">Battery optimization is still on.</string>
+    <string name="battery_declined">You can change this later in Settings.</string>
+    <string name="battery_guidance_action">How to</string>
+    <string name="battery_prompt_title">Keep recording with the screen off?</string>
+    <string name="battery_prompt_body">Android can suspend LibreOmi while the screen is off and cut a recording short. An exemption from battery optimization prevents that.</string>
+    <string name="battery_about">Some phone makers stop background apps even while they are recording. These steps keep LibreOmi running.</string>
+    <string name="battery_steps">Steps for this phone</string>
+    <string name="battery_more">Full guide</string>
+    <string name="battery_copy">Copy link</string>
+    <string name="battery_copied">Link copied</string>
+    <string-array name="battery_steps_samsung">
+        <item>Open Settings > Battery > Background usage limits.</item>
+        <item>Remove LibreOmi from “Sleeping apps” and “Deep sleeping apps”.</item>
+        <item>Add LibreOmi to “Never sleeping apps”.</item>
+    </string-array>
+    <string-array name="battery_steps_xiaomi">
+        <item>Open Settings > Apps > Manage apps > LibreOmi.</item>
+        <item>Set “Battery saver” to “No restrictions” and turn on “Autostart”.</item>
+        <item>In Recents, pull LibreOmi down and tap the lock icon.</item>
+    </string-array>
+    <string-array name="battery_steps_huawei">
+        <item>Open Settings > Battery > App launch.</item>
+        <item>Turn off “Manage automatically” for LibreOmi.</item>
+        <item>Turn on “Auto-launch”, “Secondary launch” and “Run in background”.</item>
+    </string-array>
+    <string-array name="battery_steps_oneplus">
+        <item>Open Settings > Battery > Battery optimization > LibreOmi.</item>
+        <item>Choose “Don\'t optimize”.</item>
+        <item>In Settings > Battery, turn off “Advanced optimization” or “Deep optimization”.</item>
+    </string-array>
+    <string-array name="battery_steps_oppo">
+        <item>Open Settings > Battery > App battery management > LibreOmi.</item>
+        <item>Turn off “Sleep in background” and allow background running.</item>
+        <item>Turn on “Auto-start” in Phone Manager or Security.</item>
+    </string-array>
+    <string-array name="battery_steps_realme">
+        <item>Open Settings > Battery > App battery management > LibreOmi.</item>
+        <item>Allow “Auto-launch” and background running.</item>
+        <item>In Recents, tap the lock icon on LibreOmi.</item>
+    </string-array>
+    <string-array name="battery_steps_vivo">
+        <item>Open Settings > Battery > High background power consumption.</item>
+        <item>Allow LibreOmi to run in the background.</item>
+        <item>Turn on “Auto-start” for LibreOmi in iManager.</item>
+    </string-array>
+    <string-array name="battery_steps_google">
+        <item>Open Settings > Apps > LibreOmi > App battery usage.</item>
+        <item>Choose “Unrestricted”.</item>
+        <item>Adaptive Battery can stay on.</item>
+    </string-array>
+    <string-array name="battery_steps_other">
+        <item>Open Settings > Apps > LibreOmi > Battery.</item>
+        <item>Choose “Unrestricted”.</item>
+        <item>If your phone has a task manager, lock LibreOmi there.</item>
+    </string-array>
+
+    <!-- 고지 -->
+    <string name="privacy_title">Privacy and permissions</string>
+    <string name="privacy_hint">What is collected, where it goes, permission status</string>
+    <string name="privacy_collects">What LibreOmi collects</string>
+    <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
+    <string name="privacy_sends">Where it goes</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: audio and transcripts go to the service you chose, with your key.\nOwn server: audio and transcripts go to the address you entered.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_stores">Where it is stored</string>
+    <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
+    <string name="privacy_control">Your control</string>
+    <string name="privacy_control_body">Export everything as a JSON file, or import one, in Settings > Data. Clearing the app\'s data or uninstalling removes everything in the app. Notes in your folder and exported files stay until you delete them.</string>
+    <string name="privacy_permissions">Permissions</string>
+    <string name="privacy_granted">Allowed</string>
+    <string name="privacy_not_granted">Not allowed</string>
+    <string name="privacy_not_needed">Not needed on this Android version</string>
+    <string name="privacy_automatic">Granted automatically</string>
+    <string name="privacy_bluetooth">Bluetooth</string>
+    <string name="privacy_bluetooth_body">Finds and connects to your Omi. It is never used to work out your location.</string>
+    <string name="privacy_bluetooth_legacy">Bluetooth (location permission)</string>
+    <string name="privacy_bluetooth_legacy_body">Finds and connects to your Omi. Android 11 and older require location permission for this. LibreOmi does not read your location.</string>
+    <string name="privacy_microphone_body">Used only while you record with the phone.</string>
+    <string name="privacy_notifications_body">Shows that recording is running, and tells you about answers and reminders.</string>
+    <string name="privacy_service">Background recording</string>
+    <string name="privacy_service_body">Keeps recording while the screen is off, with a notification always showing.</string>
+    <string name="privacy_exact_body">Optional. Delivers task reminders at the exact minute.</string>
+    <string name="privacy_battery_body">Optional. Exempt means some phones no longer stop a recording early.</string>
+    <string name="privacy_note">This screen doesn\'t ask for anything. Each permission is requested when you first use what needs it.</string>
+
     <!-- 온디바이스 -->
     <string name="model_download_channel">Model downloads</string>
     <string name="model_download_title">Downloading %1$s</string>
