@@ -625,7 +625,7 @@
 | KB-A45 | 의도적으로 바꿈 | 키가 없어도 대기열에 넣고 멈춰 둔다(DF-C17). `engine/mod.rs:merge_conversation` |
 | KB-A46 | 반영됨 | `session/Recorder.kt:onEvent`, `engine/jobs.rs:answer` |
 | KB-A47, DF-A25 | 의도적으로 바꿈 | 세션을 열지 않고 연결된 기기만 시험한다. 듣는 중이면 그 말이 빠진다고 알린다. `session/Recorder.kt:recordTest`, `ui/DeviceScreen.kt:AudioTestScreen` |
-| KB-A50, KB-A51, KB-A53 | 반영됨 | `session/Recorder.kt:linkChanged`, `device/DeviceAlerts.kt:DeviceAlerts`, `device/BleController.kt:disconnect`, `device/BleController.kt:forget` |
+| KB-A50, KB-A51, KB-A53 | 반영됨. 사용자가 녹음을 끈 동안(일시 중지)에는 자동으로 시작하지 않는다(FD-2, FX-12) | `session/Recorder.kt:linkChanged`, `device/DeviceAlerts.kt:DeviceAlerts`, `device/BleController.kt:disconnect`, `device/BleController.kt:forget` |
 | KB-A54 | 반영됨 | 앱이 앞으로 오면 답변과 리마인더 알림을 지우고 배지도 따라 없어진다. 녹음, 내려받기, 기기 알림은 남긴다. `platform/Notifications.kt:clearSeen`, `device/Policies.kt:BatteryAlert` |
 | KB-A55 | 의도적으로 바꿈 | 실패는 답변으로 저장하지 않고 다시 시도와 함께 보인다. `ui/ChatScreen.kt:ChatModel` |
 | KB-A56, DF-A16, DF-A18 | 반영됨 | `platform/Reminders.kt:follow`, `engine/mod.rs:import` |
