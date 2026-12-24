@@ -177,6 +177,17 @@
     <string name="device_more">더 보기</string>
 
     <!-- SD 카드 -->
+    <string name="storage_title">저장소</string>
+    <string name="storage_used">%1$s 사용</string>
+    <string name="storage_used_free">%1$s 사용, %2$s 남음 (약 %3$s 녹음)</string>
+    <string name="storage_pending">밀린 녹음 %1$s</string>
+    <string name="storage_clock">Omi의 시계가 맞지 않습니다</string>
+    <string name="storage_clock_hint">이대로는 휴대폰과 떨어져 있는 동안 녹음하지 않습니다. 연결을 끊었다가 다시 연결하면 시계를 맞춥니다.</string>
+    <string name="storage_low">Omi 저장 공간이 약 %1$s 분량 남았습니다</string>
+    <string name="storage_low_hint">꽉 차면 휴대폰과 떨어져 있는 동안의 녹음을 남기지 못할 수 있습니다. 밀린 녹음을 옮기면 비워집니다.</string>
+    <string name="device_last_values">마지막으로 읽은 값</string>
+    <string name="device_checked">확인한 때</string>
+    <string name="device_last_seen">마지막 확인 %1$s</string>
     <string name="sd_title">SD 카드 동기화</string>
     <string name="sd_hint">연결이 끊긴 동안 Omi가 녹음한 것을 가져옵니다</string>
     <string name="sd_about">옮긴 녹음은 처리 대기열에서 전사한 뒤 기록에 나옵니다.</string>

@@ -90,3 +90,25 @@ class DeviceOverviewTest {
         assertNull(shown.storage)
     }
 }
+
+class StorageNoticeTest {
+    private fun overview(pending: Int = 0, free: Int? = 100 * 3_600, clock: Boolean? = true, link: DeviceLink = DeviceLink.CONNECTED) =
+        DeviceOverview(link, 80, DeviceStorage(0uL, pending.toUInt(), free?.let { 1uL }, free?.toUInt(), clock))
+
+    @Test
+    fun `조금 밀린 녹음은 내세우지 않는다`() {
+        assertEquals(listOf(null, null, 60), listOf(0, 59, 60).map { overview(pending = it).backlogSeconds })
+        assertNull(DeviceOverview().backlogSeconds)
+    }
+
+    @Test
+    fun `남은 공간과 시계의 문제를 알린다`() {
+        assertNull(overview().storageWarning)
+        assertEquals(StorageWarning.LOW_SPACE, overview(free = 8 * 3_600 - 1).storageWarning)
+        assertNull(overview(free = 8 * 3_600).storageWarning)
+        assertEquals(StorageWarning.CLOCK, overview(free = 0, clock = false).storageWarning)
+        // 끊긴 동안의 시계는 다시 연결할 때 맞춘다. 모르는 값은 문제가 아니다.
+        assertNull(overview(clock = false, link = DeviceLink.RECONNECTING).storageWarning)
+        assertNull(overview(free = null, clock = null).storageWarning)
+    }
+}

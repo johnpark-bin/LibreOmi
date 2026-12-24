@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -14,7 +17,9 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceError
+import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.device.SdFailureReason
+import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.session.SessionProblem
 import uniffi.libreomi.Backend
@@ -140,6 +145,18 @@ fun Source.label(): Int = when (this) {
     Source.OMI -> R.string.source_omi
     Source.PHONE_MIC -> R.string.source_phone
     Source.SDCARD -> R.string.source_sd
+}
+
+/** 끊긴 기기에서 마지막으로 읽은 것. 이어진 적이 없으면 null. */
+@Composable
+fun lastSeen(overview: DeviceOverview): String? {
+    val at = overview.checkedAt ?: return null
+    val resources = LocalResources.current
+    return listOfNotNull(
+        stringResource(R.string.device_last_seen, Clock(resources).past(at)),
+        overview.battery?.let { stringResource(R.string.live_battery, it) },
+        overview.backlogSeconds?.let { stringResource(R.string.storage_pending, resources.duration(it * 1000L)) },
+    ).joinToString(" · ")
 }
 
 // --- 시각과 양 ----------------------------------------------------------------

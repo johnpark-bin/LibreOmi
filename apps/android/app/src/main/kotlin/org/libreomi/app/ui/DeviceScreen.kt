@@ -36,6 +36,7 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
+import uniffi.libreomi.DeviceStorage
 import uniffi.libreomi.Source
 import uniffi.libreomi.State
 
@@ -45,7 +46,24 @@ fun DeviceScreen() {
     val controller = ui.services.device
     val device by controller.state.collectAsStateWithLifecycle()
     val sd by controller.sd.collectAsStateWithLifecycle()
+    val overview by controller.overview.collectAsStateWithLifecycle()
     val info = device.info
+    val checkedAt = overview.checkedAt
+    if ((device.link != DeviceLink.CONNECTED || info == null) && checkedAt != null) {
+        CardScreen(stringResource(R.string.device_settings)) {
+            NoticeCard(
+                R.drawable.ic_bluetooth_off,
+                stringResource(R.string.device_not_connected),
+                detail = stringResource(R.string.device_not_connected_hint),
+            ) { TextAction(R.string.history_go_live) { ui.go(Routes.LIVE) } }
+            Section(R.string.device_last_values) {
+                Line(stringResource(R.string.device_checked), Clock(LocalResources.current).past(checkedAt))
+                overview.battery?.let { Line(stringResource(R.string.device_battery), stringResource(R.string.percent, it)) }
+                overview.storage?.let { StorageLine(it) }
+            }
+        }
+        return
+    }
     if (device.link != DeviceLink.CONNECTED || info == null) {
         Screen(stringResource(R.string.device_settings)) { padding ->
             Column(Modifier.padding(padding)) {
@@ -86,6 +104,7 @@ fun DeviceScreen() {
                 stringResource(R.string.device_battery),
                 device.battery?.let { stringResource(R.string.percent, it) } ?: stringResource(R.string.common_unknown),
             )
+            overview.storage?.let { StorageLine(it) { ui.go(Routes.SD_CARD) } }
             for ((label, value) in listOf(
                 R.string.device_model to info.model,
                 R.string.device_firmware to info.firmware,
@@ -104,6 +123,24 @@ fun DeviceScreen() {
         }
         SideButton(R.string.device_disconnect, Modifier.fillMaxWidth()) { controller.disconnect() }
     }
+}
+
+/** 쓴 양과 남은 양. 옛 펌웨어는 남은 양을 모른다. */
+@Composable
+private fun StorageLine(storage: DeviceStorage, onClick: (() -> Unit)? = null) {
+    val resources = LocalResources.current
+    val used = resources.megabytes(storage.usedBytes.toLong())
+    val free = storage.freeBytes?.let { resources.megabytes(it.toLong()) }
+    val lines = listOfNotNull(
+        if (free == null) {
+            stringResource(R.string.storage_used, used)
+        } else {
+            stringResource(R.string.storage_used_free, used, free, resources.duration((storage.freeSeconds?.toLong() ?: 0) * 1000))
+        },
+        storage.pendingSeconds.takeIf { it > 0u }
+            ?.let { stringResource(R.string.storage_pending, resources.duration(it.toLong() * 1000)) },
+    )
+    Line(stringResource(R.string.storage_title), lines.joinToString("\n"), onClick = onClick)
 }
 
 @Composable

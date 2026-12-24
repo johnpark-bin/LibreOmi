@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -52,8 +54,13 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.device.DeviceState
 import org.libreomi.app.device.ScanState
+import org.libreomi.app.device.SdState
+import org.libreomi.app.device.StorageWarning
+import org.libreomi.app.device.backlogSeconds
+import org.libreomi.app.device.storageWarning
 import org.libreomi.app.session.SessionProblem
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Link
@@ -66,6 +73,7 @@ import uniffi.libreomi.State
 fun LiveScreen() {
     val ui = LocalUi.current
     val device by ui.services.device.state.collectAsStateWithLifecycle()
+    val overview by ui.services.device.overview.collectAsStateWithLifecycle()
     val scan by ui.services.device.scan.collectAsStateWithLifecycle()
     val snapshot by ui.services.session.snapshot.collectAsStateWithLifecycle()
     val problem by ui.services.session.problem.collectAsStateWithLifecycle()
@@ -94,15 +102,23 @@ fun LiveScreen() {
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             // 목록과 함께 밀려 올라가지 않는다. 듣고 있는지는 늘 보여야 한다.
-            if (session != null || device.link == DeviceLink.CONNECTED) StatusCard(session, paused)
+            // 눕힌 화면은 낮아서, 듣는 중임을 보이는 카드만 남기고 나머지는 목록과 함께 민다.
+            val connected = device.link == DeviceLink.CONNECTED
+            val tall = LocalConfiguration.current.screenHeightDp >= 480
+            val pinStatus = session != null || (connected && tall)
+            if (pinStatus) StatusCard(session, paused)
+            if (connected && tall) BacklogCard(overview)
             LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                if (connected && !pinStatus) item("status") { StatusCard(null, paused) }
+                if (connected && !tall) item("backlog") { BacklogCard(overview) }
                 problem?.let { item("problem") { ProblemCard(it) } }
                 // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
                 if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
+                overview.storageWarning?.let { item("storage") { StorageWarningCard(it, overview) } }
                 if (session != null) {
                     session(session)
                 } else {
-                    idle(device, scan, paused)
+                    idle(device, overview, scan, paused)
                 }
                 item("end") { Spacer(Modifier.size(Space.hair)) }
             }
@@ -183,12 +199,58 @@ private fun GapsCard(gaps: List<Gap>) {
     }
 }
 
+/** 밀린 녹음이 있을 때만 나온다. 옮기는 동안에는 같은 자리에 진행률을 보인다. */
+@Composable
+private fun BacklogCard(overview: DeviceOverview) {
+    val ui = LocalUi.current
+    val resources = LocalResources.current
+    val transfer = overview.transfer
+    val open = { ui.go(Routes.SD_CARD) }
+    if (transfer is SdState.Syncing) {
+        AppCard {
+            Line(
+                stringResource(R.string.sd_syncing, (transfer.progress * 100).toInt().coerceIn(0, 100)),
+                transfer.secondsLeft?.let { stringResource(R.string.sd_time_left, resources.duration(it * 1000L)) },
+                onClick = open,
+            )
+            LinearProgressIndicator({ transfer.progress }, Modifier.fillMaxWidth().padding(horizontal = Space.l).padding(bottom = Space.m))
+        }
+        return
+    }
+    val seconds = overview.backlogSeconds ?: return
+    AppCard {
+        Line(
+            stringResource(R.string.storage_pending, resources.duration(seconds * 1000L)),
+            onClick = open,
+            trailing = { TextAction(R.string.sd_start) { ui.services.device.startSd() } },
+        )
+    }
+}
+
+@Composable
+private fun StorageWarningCard(warning: StorageWarning, overview: DeviceOverview) {
+    val ui = LocalUi.current
+    when (warning) {
+        StorageWarning.CLOCK -> NoticeCard(
+            R.drawable.ic_triangle_exclamation_point,
+            stringResource(R.string.storage_clock),
+            detail = stringResource(R.string.storage_clock_hint),
+        )
+        StorageWarning.LOW_SPACE -> NoticeCard(
+            R.drawable.ic_triangle_exclamation_point,
+            stringResource(R.string.storage_low, LocalResources.current.duration((overview.storage?.freeSeconds?.toLong() ?: 0) * 1000)),
+            detail = stringResource(R.string.storage_low_hint),
+        ) { TextAction(R.string.sd_title) { ui.go(Routes.SD_CARD) } }
+    }
+}
+
 // --- 쉬는 중 ------------------------------------------------------------------
 
-private fun LazyListScope.idle(device: DeviceState, scan: ScanState, paused: Boolean) {
+private fun LazyListScope.idle(device: DeviceState, overview: DeviceOverview, scan: ScanState, paused: Boolean) {
     // 연결돼 있으면 위의 상태 카드와 아래 버튼이 같은 일을 한다.
-    if (paused && device.link != DeviceLink.CONNECTED && device.id.isNotEmpty()) item("paused") { PausedCard() }
-    if (device.link != DeviceLink.CONNECTED) {
+    val off = paused && device.link != DeviceLink.CONNECTED && device.id.isNotEmpty()
+    if (off) item("paused") { PausedCard() }
+    if (device.link != DeviceLink.CONNECTED && !off) {
         item("intro") {
             Column(Modifier.padding(vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(stringResource(R.string.live_start_title), style = MaterialTheme.typography.titleLarge)
@@ -196,7 +258,7 @@ private fun LazyListScope.idle(device: DeviceState, scan: ScanState, paused: Boo
             }
         }
     }
-    item("omi") { OmiCard(device, scan) }
+    item("omi") { OmiCard(device, overview, scan) }
     if (device.link != DeviceLink.CONNECTED) {
         items(scan.found, key = { "found-${it.id}" }) { found ->
             val ui = LocalUi.current
@@ -216,7 +278,7 @@ private fun LazyListScope.idle(device: DeviceState, scan: ScanState, paused: Boo
 private val DeviceState.busy get() = link == DeviceLink.CONNECTING
 
 @Composable
-private fun OmiCard(device: DeviceState, scan: ScanState) {
+private fun OmiCard(device: DeviceState, overview: DeviceOverview, scan: ScanState) {
     val ui = LocalUi.current
     val controller = ui.services.device
     val scanNow = rememberPermission(Need.BLUETOOTH) { controller.startScan() }
@@ -242,6 +304,7 @@ private fun OmiCard(device: DeviceState, scan: ScanState) {
                 ),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
+            if (device.link != DeviceLink.CONNECTED) lastSeen(overview)?.let { Hint(it) }
             val error = device.error ?: scan.error
             if (error != null) Hint(stringResource(error.text()), color = MaterialTheme.colorScheme.error)
             if (device.busy || scan.running) LinearProgressIndicator(Modifier.fillMaxWidth())

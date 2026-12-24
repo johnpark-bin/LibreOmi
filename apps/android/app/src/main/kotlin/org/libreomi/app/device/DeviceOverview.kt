@@ -52,3 +52,24 @@ fun overviews(
         emit(DeviceOverview(device.link, last?.battery?.toInt(), last?.storage, transfer, last?.checkedAt))
     }
 }
+
+/** 잠깐 떨어졌다 돌아올 때마다 뜨지 않도록, 이보다 짧게 밀린 녹음은 앞에 내세우지 않는다. */
+private const val BACKLOG_SECONDS = 60u
+
+/** 8시간. 깨어 있는 하루의 절반쯤이다. 그 전에 옮길 틈이 있다. */
+private const val LOW_SPACE_SECONDS = 28_800u
+
+/** 앞에 내세울 만큼 밀린 녹음의 초. 없으면 null. */
+val DeviceOverview.backlogSeconds: Int?
+    get() = storage?.pendingSeconds?.takeIf { it >= BACKLOG_SECONDS }?.toInt()
+
+enum class StorageWarning { CLOCK, LOW_SPACE }
+
+/** 기기가 떨어져 있는 동안의 녹음을 남기지 못하게 되는 문제. */
+val DeviceOverview.storageWarning: StorageWarning?
+    get() = when {
+        // 연결할 때마다 시계를 맞추므로 끊긴 동안의 옛 값은 뜻이 없다.
+        link == DeviceLink.CONNECTED && storage?.clockValid == false -> StorageWarning.CLOCK
+        storage?.freeSeconds?.let { it < LOW_SPACE_SECONDS } == true -> StorageWarning.LOW_SPACE
+        else -> null
+    }

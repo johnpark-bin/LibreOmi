@@ -177,6 +177,17 @@
     <string name="device_more">More</string>
 
     <!-- SD 카드 -->
+    <string name="storage_title">Storage</string>
+    <string name="storage_used">%1$s used</string>
+    <string name="storage_used_free">%1$s used, %2$s free (about %3$s of recording)</string>
+    <string name="storage_pending">%1$s waiting to sync</string>
+    <string name="storage_clock">Omi\'s clock is wrong</string>
+    <string name="storage_clock_hint">Omi won\'t record while away from your phone. Disconnect and connect again to set the clock.</string>
+    <string name="storage_low">Omi has room for about %1$s more</string>
+    <string name="storage_low_hint">When it\'s full, Omi may not keep recordings made away from your phone. Syncing frees up space.</string>
+    <string name="device_last_values">Last known values</string>
+    <string name="device_checked">Checked</string>
+    <string name="device_last_seen">Last seen %1$s</string>
     <string name="sd_title">SD card sync</string>
     <string name="sd_hint">Bring over what Omi recorded while disconnected</string>
     <string name="sd_about">Synced recordings wait in the processing queue and appear in History once transcribed.</string>

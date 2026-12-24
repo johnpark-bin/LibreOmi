@@ -40,6 +40,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.libreomi.app.App
 import org.libreomi.app.demo.DemoActivity
+import org.libreomi.app.demo.DemoDevice
+import org.libreomi.app.demo.DemoSession
 import org.libreomi.app.demo.demoBackup
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ImportMode
@@ -63,6 +65,9 @@ class ScreensTest {
 
     @Before
     fun prepare() {
+        // 대역은 프로세스에 하나라 앞 시험의 상태가 남는다.
+        DemoDevice.forget()
+        DemoSession.paused.value = false
         val permissions = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 31) {
@@ -126,8 +131,43 @@ class ScreensTest {
         tap("Start listening")
         waitFor(hasText("Sounds good. Let's meet at ten in the morning."))
         tap("Stop listening")
-        waitFor(hasText("Start listening"))
+        // 사용자가 끄면 일시 중지라 시작 버튼이 다시 켜는 버튼이 된다(FD-2).
+        waitFor(hasText("Turn on recording"))
         compose.onNodeWithText("Disconnect").performClick()
+        waitFor(hasText("Saved, not connected"))
+    }
+
+    @Test
+    fun aBacklogIsOneTapAwayAndLastValuesRemain() {
+        open()
+        tap("Find device")
+        tap("Connect")
+        waitFor(hasText("12m 34s waiting to sync"))
+        tap("Sync")
+        waitFor(hasText("Syncing", substring = true))
+        compose.waitUntilDoesNotExist(hasText("waiting to sync", substring = true) or hasText("Syncing", substring = true), 15_000)
+        tap("Device settings")
+        waitFor(hasText("0 MB used, 486 MB free", substring = true))
+        compose.onAllNodesWithText("Disconnect").onLast().performScrollTo().performClick()
+        waitFor(hasText("Last known values"))
+        compose.onNodeWithText("18%").assertExists()
+        compose.onAllNodesWithContentDescription("Back").onFirst().performClick()
+        waitFor(hasText("Last seen Today", substring = true))
+    }
+
+    @Test
+    fun turningRecordingOffIsShownUntilTurnedOnAgain() {
+        open()
+        tap("Find device")
+        tap("Connect")
+        tap("Start listening")
+        tap("Stop listening")
+        waitFor(hasText("Recording is off"))
+        compose.onNodeWithText("Disconnect").performClick()
+        waitFor(hasText("Saved, not connected"))
+        compose.onNodeWithText("Recording is off").assertExists()
+        tap("Turn on recording")
+        compose.waitUntilDoesNotExist(hasText("Recording is off"), 5_000)
         waitFor(hasText("Ready when you are"))
     }
 
