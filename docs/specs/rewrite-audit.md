@@ -219,52 +219,52 @@
 
 | 파일 | 확인하는 것 | 옮길 작업 | 새 테스트 위치 |
 |------|-------------|-----------|----------------|
-| `test/core/clock_test.dart` | 4건. 실제 시계, 고정 시계, 누적 전진 | RW-10 | |
-| `test/core/ids_test.dart` | 2건. UUID v4 형식, 매번 다른 값 | RW-12 | |
-| `test/core/log_test.dart` | 3건. 태그 접두어, 호출 전 무출력 | RW-10 | |
-| `test/core/result_test.dart` | 7건. 성공·실패 값과 fold. 쓰는 곳이 없어 폐기 후보(DF-C47) | RW-10 | |
-| `test/core/models/conversation_test.dart` | 10건. 조각 JSON 왕복, 벽시계가 없거나 null인 옛 형식, 길이 계산의 우선순위와 음수 보정 | RW-12 | |
-| `test/device/omi_gatt_test.dart` | 67건. UUID 정규화, 코덱, MTU 경계 85/86, 저장소 목록·명령, 헤더 길이 경계, 버튼 값, 저장소 응답 세 종류, 끝 레코드 누락 고정(DF-C11), 기기 정보 디코드 | RW-11 | |
-| `test/device/fake_omi_device_test.dart` | 18건. 캡처 줄 왕복, 깨진 줄 건너뜀, 합성 픽스처 200패킷 재생, 스트림 시작 전 차단 | RW-11 | |
-| `test/device/fixture_replay_test.dart` | 5건. 프레임 200개의 순서와 헤더 제거, 100번 공백 감지, 오디오와 버튼의 상대 순서 | RW-11 | |
-| `test/device/ble_session_capture_test.dart` | 4건. 꺼짐, 이벤트당 한 줄, 중복 시작, 파일 열기 실패 | RW-21 | |
-| `test/device/device_manager_test.dart` | 12건. 스캔 전달, 성공 때만 기기 저장, 저장 기기 요청과 거부, 재연결 뒤 스트림 유지, 캡처 시작·정지 | RW-21 | |
-| `test/services/ble/connection_ownership_test.dart` | 3건. 소유자, 무소유, 다른 소유자일 때의 정리 범위 | RW-21 | |
-| `test/services/ble/gatt_retry_test.dart` | 15건. 133·257만 재시도, 오류 문자열에서 상태 추출, 재시도 횟수와 대기 수 일치 | RW-21 | |
-| `test/services/ble/reconnect_backoff_test.dart` | 9건. 5–60초 단계, 상한, 초기화, 지터 범위 | RW-21 | |
-| `test/audio/audio_routing_test.dart` | 4건. 인코딩 조합 네 가지 | RW-11 | |
-| `test/audio/audio_source_test.dart` | 1건. 청크 필드 보관 | RW-11 | |
-| `test/audio/omi_audio_source_test.dart` | 10건. 헤더 제거, 짧은 패킷, 정지·재시작, 공백 세기, uint16 순환, 로그 상한 | RW-11 | |
-| `test/audio/phone_mic_source_test.dart` | 6건. PCM16 청크, 준비 실패와 스트림 오류, 중복 시작, 정지 | RW-22 | |
-| `test/audio/wav_test.dart` | 6건. 44바이트 헤더, 왕복, 추가 청크, 잘린 파일, 지원하지 않는 형식 | RW-11 | |
-| `test/session/button_handler_test.dart` | 6건. 버튼과 명령 대응, 처리 중 이벤트 차단과 해제 | RW-13 | |
-| `test/session/silence_detector_test.dart` | 10건. 2분 기본값, 재설정, 만료, 취소, 해제 | RW-13 | |
-| `test/session/recording_session_test.dart` | 28건. 시작·정지 순서, 단계별 시작 실패, 침묵 저장, 질문 전체 전이, 답변 중 오디오 차단, 답변·대기 중 끊김, 더블탭, 픽스처 재생. 정지 때의 꼬리 발화와 저장 실패는 확인하지 않는다(DF-C01, DF-C07) | RW-13 | |
-| `test/session/conversation_finalizer_test.dart` | 10건. 임시 제목, 등록 실패에도 저장, 제목·요약 반영, 중복 제거, 리마인더 1회, 지워진 대화 | RW-13 | |
-| `test/session/sdcard_import_test.dart` | 10건. 프레임 분리, 잘린 끝, 길이 0, 파일 이름 시각, 전체 가져오기, 무음 실패, 임시 파일 삭제, 코덱 거부 | RW-13 | |
-| `test/services/finalization_queue_test.dart` | 15건. 대기 단계, 오류 분류, 중복 등록, 보류 행 교체, 성공 뒤 삭제, 최대 횟수, 한 행 실패의 격리 | RW-13 | |
-| `test/services/sdcard_transfer_test.dart` | 13건. 상태 코드, 바이트 계산, 모르는 길이 무시, 진행률과 남은 시간의 경계 | RW-26 | |
-| `test/services/sdcard_sync_service_test.dart` | 8건. 39프레임 저장, 취소와 정지 명령, 취소 뒤 재시도, 옛 파일 이전, 목록. 첫 시험은 100,000바이트를 신고하고 39프레임만 보내도 기기 삭제를 기대하므로 DF-C03을 고치면 입력을 바꿔야 한다 | RW-26 | |
-| `test/data/test_db.dart` | 도우미. 메모리 DB와 데스크톱용 SQLite 설정 | RW-12 | |
-| `test/data/db_test.dart` | 15건. v6 스키마, v1–v5에서 올리기, 재실행 안전, 새 설치와 올린 DB의 열 일치. 마이그레이션 부분은 A-7에 따라 폐기 후보 | RW-12 | |
-| `test/data/chat_repo_test.dart` | 14건. 같은 밀리초의 순서, 재저장 때 자리 유지, 한도에서 최신 유지, 삭제 | RW-12 | |
-| `test/data/conversation_repo_test.dart` | 7건. 왕복, 정렬과 한도, 덮어쓰기, 삭제, 맥락 문자열 형식 | RW-12 | |
-| `test/data/memory_repo_test.dart` | 8건. 왕복, 정렬, 수정, 중복 판정 네 경우 | RW-12 | |
-| `test/data/task_repo_test.dart` | 11건. 왕복, 세 단계 정렬, 완료 처리, 알림 ID 대체값, 완료된 것을 뺀 중복 판정 | RW-12 | |
-| `test/data/finalization_repo_test.dart` | 7건. 왕복, 처리 대상 조건, 시도 갱신과 기존 시각 유지 | RW-12 | |
-| `test/data/export_import_test.dart` | 17건. 파일 이름, 왕복, 추가·교체 방식, 대기열 제외, 잘못된 문서와 행, 버전 없는 파일, 채팅 순서 | RW-12 | |
-| `test/intelligence/llm_client_test.dart` | 9건. 결과 해석, 빠진 값의 기본값, 잘못된 태스크와 기한 | RW-14 | |
-| `test/intelligence/openai_client_test.dart` | 23건. 상태 코드별 분류, 주소 조합, JSON 모드 거부 뒤 한 번 재시도, 코드 펜스와 앞 문장, 사용량 형식 오류, 연결 시험 | RW-14 | |
-| `test/services/llm_endpoint_test.dart` | 18건. 주소 정규화, 프리셋 찾기, JSON 객체 추출 | RW-14 | |
-| `test/services/deepgram/deepgram_parser_test.dart` | 14건. 중간·최종 결과, 화자 묶기 고정(DF-C27), 이상한 형식, 과금 분, 접속 주소 | RW-14 | |
-| `test/transcription/deepgram_streaming_test.dart` | 11건. 조각 순서, 오류 전달, 정지 뒤 무시, 인코딩 대응. 끊김과 재연결은 확인하지 않는다(DF-C02) | RW-14 | |
-| `test/transcription/deepgram_prerecorded_test.dart` | 9건. 요청 형식, 화자 분리, 사용량, 실패 메시지에 키가 없음, 빈 결과, 연결 정리 | RW-14 | |
+| `test/core/clock_test.dart` | 4건. 실제 시계, 고정 시계, 누적 전진 | RW-10 | 폐기: 시각을 인자로 받는다 |
+| `test/core/ids_test.dart` | 2건. UUID v4 형식, 매번 다른 값 | RW-12 | 폐기: `uuid` 크레이트가 만든다 |
+| `test/core/log_test.dart` | 3건. 태그 접두어, 호출 전 무출력 | RW-10 | 폐기: `log` 크레이트를 쓴다 |
+| `test/core/result_test.dart` | 7건. 성공·실패 값과 fold. 쓰는 곳이 없어 폐기 후보(DF-C47) | RW-10 | 폐기(DF-C47) |
+| `test/core/models/conversation_test.dart` | 10건. 조각 JSON 왕복, 벽시계가 없거나 null인 옛 형식, 길이 계산의 우선순위와 음수 보정 | RW-12 | `model.rs` |
+| `test/device/omi_gatt_test.dart` | 67건. UUID 정규화, 코덱, MTU 경계 85/86, 저장소 목록·명령, 헤더 길이 경계, 버튼 값, 저장소 응답 세 종류, 끝 레코드 누락 고정(DF-C11), 기기 정보 디코드 | RW-11 | `protocol.rs`. UUID 정규화는 폐기 |
+| `test/device/fake_omi_device_test.dart` | 18건. 캡처 줄 왕복, 깨진 줄 건너뜀, 합성 픽스처 200패킷 재생, 스트림 시작 전 차단 | RW-11 | `capture.rs`, `replay.rs` |
+| `test/device/fixture_replay_test.dart` | 5건. 프레임 200개의 순서와 헤더 제거, 100번 공백 감지, 오디오와 버튼의 상대 순서 | RW-11 | `replay.rs` |
+| `test/device/ble_session_capture_test.dart` | 4건. 꺼짐, 이벤트당 한 줄, 중복 시작, 파일 열기 실패 | RW-21 | 없음: `BleCapture`의 파일 쓰기 |
+| `test/device/device_manager_test.dart` | 12건. 스캔 전달, 성공 때만 기기 저장, 저장 기기 요청과 거부, 재연결 뒤 스트림 유지, 캡처 시작·정지 | RW-21 | 없음: 스캔, 기기 저장, 재연결 뒤 구독 |
+| `test/services/ble/connection_ownership_test.dart` | 3건. 소유자, 무소유, 다른 소유자일 때의 정리 범위 | RW-21 | 폐기: 원하는 기기가 하나다 |
+| `test/services/ble/gatt_retry_test.dart` | 15건. 133·257만 재시도, 오류 문자열에서 상태 추출, 재시도 횟수와 대기 수 일치 | RW-21 | `PoliciesTest` |
+| `test/services/ble/reconnect_backoff_test.dart` | 9건. 5–60초 단계, 상한, 초기화, 지터 범위 | RW-21 | `PoliciesTest` |
+| `test/audio/audio_routing_test.dart` | 4건. 인코딩 조합 네 가지 | RW-11 | `engine/tests.rs` |
+| `test/audio/audio_source_test.dart` | 1건. 청크 필드 보관 | RW-11 | 폐기: 청크 클래스가 없다 |
+| `test/audio/omi_audio_source_test.dart` | 10건. 헤더 제거, 짧은 패킷, 정지·재시작, 공백 세기, uint16 순환, 로그 상한 | RW-11 | `protocol.rs`, `engine/tests.rs` |
+| `test/audio/phone_mic_source_test.dart` | 6건. PCM16 청크, 준비 실패와 스트림 오류, 중복 시작, 정지 | RW-22 | 없음: `Microphone` |
+| `test/audio/wav_test.dart` | 6건. 44바이트 헤더, 왕복, 추가 청크, 잘린 파일, 지원하지 않는 형식 | RW-11 | `audio.rs` |
+| `test/session/button_handler_test.dart` | 6건. 버튼과 명령 대응, 처리 중 이벤트 차단과 해제 | RW-13 | `session.rs` |
+| `test/session/silence_detector_test.dart` | 10건. 2분 기본값, 재설정, 만료, 취소, 해제 | RW-13 | `session.rs` |
+| `test/session/recording_session_test.dart` | 28건. 시작·정지 순서, 단계별 시작 실패, 침묵 저장, 질문 전체 전이, 답변 중 오디오 차단, 답변·대기 중 끊김, 더블탭, 픽스처 재생. 정지 때의 꼬리 발화와 저장 실패는 확인하지 않는다(DF-C01, DF-C07) | RW-13 | `session.rs`, `engine/tests.rs` |
+| `test/session/conversation_finalizer_test.dart` | 10건. 임시 제목, 등록 실패에도 저장, 제목·요약 반영, 중복 제거, 리마인더 1회, 지워진 대화 | RW-13 | `engine/tests.rs`, `store.rs`. 없음: 빈 제목(KB-C36) |
+| `test/session/sdcard_import_test.dart` | 10건. 프레임 분리, 잘린 끝, 길이 0, 파일 이름 시각, 전체 가져오기, 무음 실패, 임시 파일 삭제, 코덱 거부 | RW-13 | `recording.rs`, `engine/tests.rs`. 없음: 무음(KB-C44) |
+| `test/services/finalization_queue_test.dart` | 15건. 대기 단계, 오류 분류, 중복 등록, 보류 행 교체, 성공 뒤 삭제, 최대 횟수, 한 행 실패의 격리 | RW-13 | `engine/jobs.rs`, `store.rs`, `backend/http.rs` |
+| `test/services/sdcard_transfer_test.dart` | 13건. 상태 코드, 바이트 계산, 모르는 길이 무시, 진행률과 남은 시간의 경계 | RW-26 | `sdcard.rs`. 없음: 남은 시간(KB-C41) |
+| `test/services/sdcard_sync_service_test.dart` | 8건. 39프레임 저장, 취소와 정지 명령, 취소 뒤 재시도, 옛 파일 이전, 목록. 첫 시험은 100,000바이트를 신고하고 39프레임만 보내도 기기 삭제를 기대하므로 DF-C03을 고치면 입력을 바꿔야 한다 | RW-26 | `sdcard.rs`, `SdSyncTest` |
+| `test/data/test_db.dart` | 도우미. 메모리 DB와 데스크톱용 SQLite 설정 | RW-12 | 폐기: 테스트마다 `store.rs`가 연다 |
+| `test/data/db_test.dart` | 15건. v6 스키마, v1–v5에서 올리기, 재실행 안전, 새 설치와 올린 DB의 열 일치. 마이그레이션 부분은 A-7에 따라 폐기 후보 | RW-12 | `store.rs` |
+| `test/data/chat_repo_test.dart` | 14건. 같은 밀리초의 순서, 재저장 때 자리 유지, 한도에서 최신 유지, 삭제 | RW-12 | `store.rs` |
+| `test/data/conversation_repo_test.dart` | 7건. 왕복, 정렬과 한도, 덮어쓰기, 삭제, 맥락 문자열 형식 | RW-12 | `store.rs`, `insights.rs` |
+| `test/data/memory_repo_test.dart` | 8건. 왕복, 정렬, 수정, 중복 판정 네 경우 | RW-12 | `store.rs` |
+| `test/data/task_repo_test.dart` | 11건. 왕복, 세 단계 정렬, 완료 처리, 알림 ID 대체값, 완료된 것을 뺀 중복 판정 | RW-12 | `store.rs` |
+| `test/data/finalization_repo_test.dart` | 7건. 왕복, 처리 대상 조건, 시도 갱신과 기존 시각 유지 | RW-12 | `store.rs` |
+| `test/data/export_import_test.dart` | 17건. 파일 이름, 왕복, 추가·교체 방식, 대기열 제외, 잘못된 문서와 행, 버전 없는 파일, 채팅 순서 | RW-12 | `backup.rs` |
+| `test/intelligence/llm_client_test.dart` | 9건. 결과 해석, 빠진 값의 기본값, 잘못된 태스크와 기한 | RW-14 | `insights.rs` |
+| `test/intelligence/openai_client_test.dart` | 23건. 상태 코드별 분류, 주소 조합, JSON 모드 거부 뒤 한 번 재시도, 코드 펜스와 앞 문장, 사용량 형식 오류, 연결 시험 | RW-14 | `backend/openai.rs`, `backend/http.rs`. 없음: 연결 시험(KB-C62) |
+| `test/services/llm_endpoint_test.dart` | 18건. 주소 정규화, 프리셋 찾기, JSON 객체 추출 | RW-14 | `backend/openai.rs`, `insights.rs` |
+| `test/services/deepgram/deepgram_parser_test.dart` | 14건. 중간·최종 결과, 화자 묶기 고정(DF-C27), 이상한 형식, 과금 분, 접속 주소 | RW-14 | `backend/deepgram.rs`, `backend/http.rs` |
+| `test/transcription/deepgram_streaming_test.dart` | 11건. 조각 순서, 오류 전달, 정지 뒤 무시, 인코딩 대응. 끊김과 재연결은 확인하지 않는다(DF-C02) | RW-14 | `backend/deepgram.rs`, `backend/live.rs` |
+| `test/transcription/deepgram_prerecorded_test.dart` | 9건. 요청 형식, 화자 분리, 사용량, 실패 메시지에 키가 없음, 빈 결과, 연결 정리 | RW-14 | `backend/deepgram.rs` |
 | `test/transcription/isolate_channel_test.dart` | 7건. 왕복, 이벤트가 응답보다 먼저 옴, 오류 전달, 닫기, 워커 사망 | RW-24 | 폐기: 아이솔레이트가 없다 |
 | `test/transcription/sherpa_streaming_test.dart` | 17건. 모델 위치와 언어, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/sherpa_worker_test.dart` | 15건. PCM 변환, 끝점마다 조각 하나, 빈 텍스트, 시각 계산, 정지 때 꼬리 배출, 초기화 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/offline_batch_test.dart` | 22건. 모델·언어 보정, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/offline_worker_test.dart` | 18건. 발화별 디코드, 시각 계산, 오류 뒤 계속 처리, flush와 정지, 모델별 설정, 파일 이름 해석 | RW-24 | `SpeechStreamTest` |
-| `test/transcription/offline_file_transcriber_test.dart` | 8건. 청크 크기, flush 뒤 정지, 형식 거부, 모델 없음, 조각 없는 오류. 일부만 성공한 경우는 확인하지 않는다(DF-C05) | RW-24 | |
+| `test/transcription/offline_file_transcriber_test.dart` | 8건. 청크 크기, flush 뒤 정지, 형식 거부, 모델 없음, 조각 없는 오류. 일부만 성공한 경우는 확인하지 않는다(DF-C05) | RW-24 | 없음: `on_device.rs`의 부분 실패와 멈춤(DF-C05) |
 | `test/transcription/vad_test.dart` | 10건. 샘플과 시각 변환, 기본값, 버퍼와 최대 발화의 관계 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/model_catalog_test.dart` | 26건. ID 중복, 주소와 폴더 이름 일치, 필요한 파일, 알 수 없는 값의 기본값 | RW-24 | 폐기: 목록이 상수 셋이다 |
 | `test/transcription/model_store_test.dart` | 20건. 설치, 진행률, 취소, 실패 때 기존 모델 유지, 동시 설치, 빈 파일, 임시 파일 정리, 옛 위치 이전 | RW-24 | `ModelStoreTest` |
@@ -274,7 +274,7 @@
 | `test/transcription/sense_voice_native_test.dart` | 2건. 한 모델로 한국어와 영어를 한 세션에서 전사 | RW-24 | 폐기: 쓰지 않는 모델 |
 | `test/transcription/sherpa_korean_native_test.dart` | 2건. 한국어 스트리밍 모델이 열리고 멈추지 않는지 확인 | RW-24 | `NativeInferenceTest` |
 | `test/transcription/sherpa_native_test.dart` | 3건. 실제 워커로 샘플 WAV를 전사하고 전사기 인터페이스로 조각을 받음 | RW-24 | `NativeInferenceTest` |
-| `test/support/localized_app.dart` | 도우미. 화면 테스트에 문자열과 언어 설정을 넣는다. 코어와 무관하다 | RW-20 | |
+| `test/support/localized_app.dart` | 도우미. 화면 테스트에 문자열과 언어 설정을 넣는다. 코어와 무관하다 | RW-20 | 폐기: Compose 테스트가 리소스를 쓴다 |
 
 # B. 앱 영역
 
@@ -479,29 +479,223 @@
 
 | 파일 | 확인하는 것 | 옮길 작업 | 새 테스트 위치 |
 |------|-------------|-----------|----------------|
-| `test/widget_test.dart` | 정상: 빈 설정으로 앱이 뜨고 제목이 보인다. | RW-20 | |
-| `test/support/localized_app.dart` | 테스트 도우미. 언어를 정해 화면을 띄우고 화면 밖 문자열 언어도 맞춘다. | RW-20 | |
-| `test/l10n/arb_parity_test.dart` | 두 언어의 키와 자리표시자 일치, 영어 설명 존재, 번역 누락. | RW-20 | |
-| `test/l10n/korean_rendering_test.dart` | 정상: 한국어 렌더링. 전이: 설정 변경이 재시작 없이 적용. 경계: 지원하지 않는 언어는 영어. | RW-20 | |
-| `test/l10n/no_hardcoded_strings_test.dart` | `lib/pages`의 고정 영어 문장과 낡은 예외 목록. 한 단어와 다른 폴더는 보지 않는다. | RW-20 | |
-| `test/pages/controller_harness.dart` | 테스트 도우미. BLE, DB, 플러그인 없이 컨트롤러 넷을 대역으로 만든다. | RW-23 | |
-| `test/pages/first_run_routing_test.dart` | 새 설치는 고지 화면, 표시 기록 뒤에는 홈, 기록을 지우면 다시 고지. | RW-20 | |
-| `test/pages/home_page_test.dart` | 전이: 연결 전 화면에서 연결 화면으로. 듣기 상태에 따른 버튼. 스캔 버튼은 확인하지 않는다. | RW-22 | |
-| `test/pages/models_page_test.dart` | 정상: 미설치·설치 표시, 확인 후 삭제, 진행률. 실패: 오류 뒤 원래 행으로. 전이: 취소. | RW-24 | |
-| `test/pages/permissions_rationale_page_test.dart` | 요청하지 않음, 허용·거부·영구 거부·알 수 없음 표시. 경계: API 30 문구, 배터리 세 상태. 실패: 조회 예외, 설정 저장 실패에도 계속. 첫 실행과 재진입의 차이. | RW-20 | |
-| `test/pages/battery_guidance_page_test.dart` | 단계와 주소 표시, 주소 복사. 경계: 모르는 제조사. 실패: 조회 실패는 일반 안내. 진행 표시. | RW-21 | |
-| `test/pages/settings_page_test.dart` | Deepgram 모델, 로컬 언어와 모델 선택의 표시 조건, 배터리 상태와 요청·실패, 정확 알람의 허용·거부·조회 실패, 고지 다시 열기. | RW-20, 배터리·알람은 RW-21, RW-22 | |
-| `test/pages/sdcard_sync_page_test.dart` | 미지원 화면, 파일 목록과 합계, 처리, 완료 카드가 원본 삭제 뒤에도 남음, 실패와 재시도, 취소, 삭제 확인. | RW-26 | |
-| `test/controllers/chat_controller_test.dart` | 정상: 질문과 답 저장과 순서, 버튼 답변 기록, 지우기. 경계: 빈 입력. 실패: LLM 오류를 답변으로 저장, 키 없음. | RW-14, RW-23 | |
-| `test/controllers/device_controller_test.dart` | 전이: 연결 뒤 자동 시작, 끊김 때 유예가 중지보다 먼저, 직접 해제는 유예 없음, 백오프 단계. 경계: 배터리 50·20과 재무장, SD 지원 유무, 배지. | RW-21 | |
-| `test/controllers/library_controller_test.dart` | 조회·추가·수정·삭제, 메모리 공백 제거, 태스크 삭제·완료 때 리마인더 취소, 완료 해제 때 재예약, 내보내기 네 묶음. | RW-12, 리마인더는 RW-22 | |
-| `test/controllers/sdcard_controller_test.dart` | 정상: 기록된 전송 끝까지, 처리 뒤 원본 삭제. 실패: 원본 유지, 시작 실패 뒤 재시도, 저장소 비우기 실패. 전이: 취소, 지원이 새로 생길 때만 갱신, 결과 카드 정리. | RW-26 | |
-| `test/controllers/session_controller_test.dart` | 전이: 서비스가 세션보다 먼저, 실패 때 되돌림, 중지 두 번, 겹친 시작, 유예 만료. 자막 갱신, 답변의 채팅 기록, 오디오 시험 정리. 폰 마이크 경로는 없다. | RW-13, 서비스 순서는 RW-21 | |
-| `test/platform/background_reasons_test.dart` | 유형 순서와 빈 값, 시간 표기 경계, 알림 출처 우선순위, 30초 제한과 즉시 갱신·초기화. | RW-21 | |
-| `test/platform/background_runner_test.dart` | 아무 일도 안 하는 구현과 대역의 기록, 시작 실패 흉내. | RW-21 | |
-| `test/platform/battery_optimization_test.dart` | 제조사 대응과 일반 안내, 설치당 한 번과 동시 호출, 허용·거부·해당 없음. | RW-21 | |
-| `test/platform/exact_alarm_test.dart` | 켰고 허용됐을 때만 정확, 꺼졌으면 조회 안 함, 매번 다시 조회, 설정에서 돌아온 상태. | RW-22 | |
-| `test/platform/permissions_test.dart` | API 30·31·32·33 경계별 요청 권한, 여러 권한 합산, 조회는 요청하지 않음, 설정 열기. | RW-20, BLE는 RW-21 | |
-| `test/services/notification_channels_test.dart` | 채널 넷과 중요도, 세션 채널의 조용함과 고정, 그룹, 없는 소리 파일 금지, 단색 아이콘. | RW-22 | |
-| `test/services/notification_ids_test.dart` | 재시작과 DB 왕복 뒤 같은 ID, 31비트 양수 경계, 1970년 이전, 저장된 열 우선과 옛 행 대체. | RW-12 | |
-| `test/services/settings_service_test.dart` | 기본값과 왕복, 깨진 값 대체, 평문 키 이전과 부분 실패·재시도, 보안 저장소 실패, 옛 모델 키, 주소 정규화, 단가와 비용의 "모름". 평문 이전은 새 앱에 필요 없다. | RW-12, 키 저장은 RW-20 | |
+| `test/widget_test.dart` | 정상: 빈 설정으로 앱이 뜨고 제목이 보인다. | RW-20 | `ScreensTest` |
+| `test/support/localized_app.dart` | 테스트 도우미. 언어를 정해 화면을 띄우고 화면 밖 문자열 언어도 맞춘다. | RW-20 | 폐기: Compose 테스트가 리소스를 쓴다 |
+| `test/l10n/arb_parity_test.dart` | 두 언어의 키와 자리표시자 일치, 영어 설명 존재, 번역 누락. | RW-20 | 린트 `MissingTranslation`, `ExtraTranslation` |
+| `test/l10n/korean_rendering_test.dart` | 정상: 한국어 렌더링. 전이: 설정 변경이 재시작 없이 적용. 경계: 지원하지 않는 언어는 영어. | RW-20 | `ScreensTest`. 없음: 실행 중 언어 전환 |
+| `test/l10n/no_hardcoded_strings_test.dart` | `lib/pages`의 고정 영어 문장과 낡은 예외 목록. 한 단어와 다른 폴더는 보지 않는다. | RW-20 | 없음: 린트 `HardcodedText`는 XML만 본다 |
+| `test/pages/controller_harness.dart` | 테스트 도우미. BLE, DB, 플러그인 없이 컨트롤러 넷을 대역으로 만든다. | RW-23 | `Fakes.kt` |
+| `test/pages/first_run_routing_test.dart` | 새 설치는 고지 화면, 표시 기록 뒤에는 홈, 기록을 지우면 다시 고지. | RW-20 | `ScreensTest` |
+| `test/pages/home_page_test.dart` | 전이: 연결 전 화면에서 연결 화면으로. 듣기 상태에 따른 버튼. 스캔 버튼은 확인하지 않는다. | RW-22 | `ScreensTest` |
+| `test/pages/models_page_test.dart` | 정상: 미설치·설치 표시, 확인 후 삭제, 진행률. 실패: 오류 뒤 원래 행으로. 전이: 취소. | RW-24 | `ScreensTest`, `ModelStoreTest` |
+| `test/pages/permissions_rationale_page_test.dart` | 요청하지 않음, 허용·거부·영구 거부·알 수 없음 표시. 경계: API 30 문구, 배터리 세 상태. 실패: 조회 예외, 설정 저장 실패에도 계속. 첫 실행과 재진입의 차이. | RW-20 | `ScreensTest`. 없음: 권한 상태별 표시 |
+| `test/pages/battery_guidance_page_test.dart` | 단계와 주소 표시, 주소 복사. 경계: 모르는 제조사. 실패: 조회 실패는 일반 안내. 진행 표시. | RW-21 | 없음: 제조사 대응과 주소 복사 |
+| `test/pages/settings_page_test.dart` | Deepgram 모델, 로컬 언어와 모델 선택의 표시 조건, 배터리 상태와 요청·실패, 정확 알람의 허용·거부·조회 실패, 고지 다시 열기. | RW-20, 배터리·알람은 RW-21, RW-22 | `ScreenLogicTest`, `ScreensTest`. 없음: 배터리와 정확 알람 |
+| `test/pages/sdcard_sync_page_test.dart` | 미지원 화면, 파일 목록과 합계, 처리, 완료 카드가 원본 삭제 뒤에도 남음, 실패와 재시도, 취소, 삭제 확인. | RW-26 | `SdSyncTest`. 없음: 화면 |
+| `test/controllers/chat_controller_test.dart` | 정상: 질문과 답 저장과 순서, 버튼 답변 기록, 지우기. 경계: 빈 입력. 실패: LLM 오류를 답변으로 저장, 키 없음. | RW-14, RW-23 | `engine/tests.rs`. 없음: 실패와 다시 시도 |
+| `test/controllers/device_controller_test.dart` | 전이: 연결 뒤 자동 시작, 끊김 때 유예가 중지보다 먼저, 직접 해제는 유예 없음, 백오프 단계. 경계: 배터리 50·20과 재무장, SD 지원 유무, 배지. | RW-21 | `PoliciesTest`, `GattQueueTest`. 없음: 자동 시작과 유예 순서 |
+| `test/controllers/library_controller_test.dart` | 조회·추가·수정·삭제, 메모리 공백 제거, 태스크 삭제·완료 때 리마인더 취소, 완료 해제 때 재예약, 내보내기 네 묶음. | RW-12, 리마인더는 RW-22 | `store.rs`, `RemindersTest` |
+| `test/controllers/sdcard_controller_test.dart` | 정상: 기록된 전송 끝까지, 처리 뒤 원본 삭제. 실패: 원본 유지, 시작 실패 뒤 재시도, 저장소 비우기 실패. 전이: 취소, 지원이 새로 생길 때만 갱신, 결과 카드 정리. | RW-26 | `SdSyncTest`, `engine/tests.rs` |
+| `test/controllers/session_controller_test.dart` | 전이: 서비스가 세션보다 먼저, 실패 때 되돌림, 중지 두 번, 겹친 시작, 유예 만료. 자막 갱신, 답변의 채팅 기록, 오디오 시험 정리. 폰 마이크 경로는 없다. | RW-13, 서비스 순서는 RW-21 | `session.rs`, `engine/tests.rs`. 없음: `Recorder`의 서비스 순서와 유예 |
+| `test/platform/background_reasons_test.dart` | 유형 순서와 빈 값, 시간 표기 경계, 알림 출처 우선순위, 30초 제한과 즉시 갱신·초기화. | RW-21 | 폐기: 시간은 시스템이 그린다(KB-A63) |
+| `test/platform/background_runner_test.dart` | 아무 일도 안 하는 구현과 대역의 기록, 시작 실패 흉내. | RW-21 | 폐기(KB-A65) |
+| `test/platform/battery_optimization_test.dart` | 제조사 대응과 일반 안내, 설치당 한 번과 동시 호출, 허용·거부·해당 없음. | RW-21 | 없음: 제조사 대응, 설치당 한 번 |
+| `test/platform/exact_alarm_test.dart` | 켰고 허용됐을 때만 정확, 꺼졌으면 조회 안 함, 매번 다시 조회, 설정에서 돌아온 상태. | RW-22 | 없음: 권한에 따른 알람 선택 |
+| `test/platform/permissions_test.dart` | API 30·31·32·33 경계별 요청 권한, 여러 권한 합산, 조회는 요청하지 않음, 설정 열기. | RW-20, BLE는 RW-21 | `ScreenLogicTest`. 없음: API 경계별 권한 |
+| `test/services/notification_channels_test.dart` | 채널 넷과 중요도, 세션 채널의 조용함과 고정, 그룹, 없는 소리 파일 금지, 단색 아이콘. | RW-22 | 없음: 채널과 중요도 |
+| `test/services/notification_ids_test.dart` | 재시작과 DB 왕복 뒤 같은 ID, 31비트 양수 경계, 1970년 이전, 저장된 열 우선과 옛 행 대체. | RW-12 | `store.rs` |
+| `test/services/settings_service_test.dart` | 기본값과 왕복, 깨진 값 대체, 평문 키 이전과 부분 실패·재시도, 보안 저장소 실패, 옛 모델 키, 주소 정규화, 단가와 비용의 "모름". 평문 이전은 새 앱에 필요 없다. | RW-12, 키 저장은 RW-20 | `settings.rs`, `ScreensTest` |
+
+# 반영 위치
+
+커밋 `1e21f81`의 코드를 읽고 판정했다. 실기기로 확인한 것은 없다. 경로의 앞부분은 생략했다: Rust는
+`crates/core/src/`나 `crates/ffi/src/`(`lib.rs`, `types.rs`, `platform.rs`, `on_device.rs`), Kotlin은
+`apps/android/app/src/main/kotlin/org/libreomi/app/`이고 `../`는 `apps/android/app/src/main/`이다. 항목의
+일부라도 없거나 계약과 다르면 "빠짐"으로 적었다. 테스트가 옮겨 간 곳은 두 "테스트 대응표"의 마지막 열에 있다.
+
+## 코어 동작
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| KB-C01, KB-A71, DF-C42 | 반영됨 | `model.rs:new_id`, `model.rs:notification_id_for`, `store.rs:next_notification_id` |
+| KB-C02 | 의도적으로 바꿈 | `log` 크레이트와 `platform.rs:LogBridge` ([`03`](../03-architecture.md) §7) |
+| KB-C03 | 반영됨 | `model.rs:Segment` |
+| KB-C04 | 반영됨 | `model.rs:duration_ms`, `model.rs:transcript_text`, `ui/Texts.kt:duration`(초까지 늘 보임) |
+| KB-C05 | 빠짐 | 추출한 메모리의 분류가 `fact`가 아니라 `general`이다. `engine/jobs.rs:apply` |
+| KB-C06 | 의도적으로 바꿈 | 고정 상수를 `UUID`로 비교해 정규화가 필요 없다. `device/BleController.kt:GATT` |
+| KB-C07 | 반영됨 | `protocol.rs:Codec`, `protocol.rs:is_mtu_sufficient` |
+| KB-C08–C12 | 반영됨 | `protocol.rs:parse_audio`, `protocol.rs:parse_button`, `protocol.rs:StorageCommand`, `protocol.rs:parse_storage`, `protocol.rs:decode_device_info` |
+| KB-C13, DF-C43 | 의도적으로 바꿈 | 10초 스캔, 서비스 UUID나 낱말 `omi`로 고른다. `device/BleController.kt:startScan`, `device/Policies.kt:looksLikeOmi` |
+| KB-C14 | 반영됨 | `device/Policies.kt:connectRetryDelay`, `device/BleController.kt:CONNECT_MS` |
+| KB-C15–C17 | 반영됨 | `device/BleController.kt:serve`, `device/BleController.kt:resume`, `device/BleController.kt:hold` |
+| KB-C18, KB-A52 | 의도적으로 바꿈 | 30초 넘게 이어진 연결 뒤에는 바로 기다린다. `device/Policies.kt:Backoff` |
+| KB-C19 | 반영됨 | `device/BleController.kt:setStreaming`, `device/BleController.kt:vibrate`, `device/BleController.kt:setMicGain`(기기 범위 0–8) |
+| KB-C20–C22 | 반영됨 | `device/SdSync.kt:SdPort`, `device/BleController.kt:serve`, `capture.rs:parse_capture`, `device/BleCapture.kt:BleCapture` |
+| KB-C23–C25 | 반영됨 | `protocol.rs:GapCounter`, `engine/audio.rs:AudioPath`, `audio.rs:OpusDecoder` |
+| KB-C26, DF-C32 | 반영됨 | `session/Microphone.kt:Microphone`, `session/Recorder.kt:microphoneFailed` |
+| KB-C27 | 반영됨 | `audio.rs:wav_header`, `audio.rs:parse_wav` |
+| KB-C28 | 의도적으로 바꿈 | 시작과 정지도 상태다. `session.rs:State` ([`03`](../03-architecture.md) §4) |
+| KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start` |
+| KB-C35, DF-C23 | 의도적으로 바꿈 | 빈 제목을 저장하고 화면이 문구를 정한다. `engine/mod.rs:merge_conversation` |
+| KB-C36 | 빠짐 | 요약 결과의 빈 제목이 있던 제목을 덮는다. `store.rs:update_insights` |
+| KB-C37, KB-C38, KB-C52 | 반영됨 | `engine/jobs.rs:retry_delay`, `engine/jobs.rs:settle`, `store.rs:put_job`, `store.rs:next_due_job`, `store.rs:hurry_jobs` |
+| KB-C39 | 반영됨 | `sdcard.rs:from_list` |
+| KB-C40 | 의도적으로 바꿈 | 5초 무응답이면 받은 곳부터 세 번 다시 요청한다. `sdcard.rs:STALL_MS`, `sdcard.rs:MAX_STALLS` |
+| KB-C41 | 빠짐 | 진행률은 있고 남은 시간이 없다. `sdcard.rs:progress` |
+| KB-C42 | 반영됨 | `device/SdSync.kt:cancel`, `sdcard.rs:discard` |
+| KB-C43 | 의도적으로 바꿈 | 파일 이름 대신 `recordings` 행에 정보를 둔다. `recording.rs:RecordingWriter`, `store.rs:save_recording` |
+| KB-C44 | 빠짐 | 전사가 비면 알리지 않고 녹음을 지운다. SD는 기기 원본도 이미 지운 뒤다. `engine/mod.rs:transcribed` |
+| KB-C45–C47 | 의도적으로 바꿈 | 새 스키마다(A-7). `store.rs:MIGRATIONS`, [`storage.md`](storage.md) |
+| KB-C48, KB-C51 | 반영됨 | `store.rs:conversations`, `store.rs:memories`, `store.rs:tasks`, `store.rs:save_chat`, `ui/ChatScreen.kt:SHOWN` |
+| KB-C49, DF-C37, DF-C38 | 의도적으로 바꿈 | 새것이 더 자세하면 중복이 아니다. `store.rs:similar_to_any` ([`storage.md`](storage.md) 계약 5) |
+| KB-C50 | 의도적으로 바꿈 | 메모리 20개와 대화 5건을 JSON으로 준다. `insights.rs:answer` ([`processing-backends.md`](processing-backends.md) 계약 11) |
+| KB-C53–C55 | 반영됨 | `backup.rs:export`, `backup.rs:import`, `backup.rs:write_row` |
+| KB-C56 | 의도적으로 바꿈 | 빈 제목은 비운 채 돌려준다. `insights.rs:Insights` ([`processing-backends.md`](processing-backends.md) 계약 9) |
+| KB-C57, KB-C58, KB-C60, KB-C61 | 반영됨 | `backend/http.rs:status_error`, `backend/openai.rs:OpenAi`, `insights.rs:EXTRACT_PROMPT`, `insights.rs:parse` |
+| KB-C59 | 의도적으로 바꿈 | JSON 스키마를 요청하고 거부되면 한 번 빼고 보낸다. `backend/openai.rs:OpenAi` ([`processing-backends.md`](processing-backends.md) 계약 9) |
+| KB-C62, KB-A28 | 빠짐 | LLM 연결 시험과 `/models` 목록이 없다. 자체 서버만 시험한다. 채팅, 사용량, 프리셋, 단가 편집은 있다. `engine/mod.rs:test_server`, `ui/ProcessingScreen.kt:PRESETS`, `ui/StatsScreen.kt:PriceDialog` |
+| KB-C63 | 반영됨 | `backend/mod.rs:LiveTranscriber`, `backend/mod.rs:SttBackend` |
+| KB-C64, KB-C65, DF-C26–C28 | 의도적으로 바꿈 | 인증 헤더, 중간 결과, 화자가 바뀔 때마다 나누기, 유닉스 시각. `backend/deepgram.rs:parse_words`, `backend/http.rs:group_words` ([`processing-backends.md`](processing-backends.md) 계약 5–6) |
+| KB-C66 | 반영됨 | `backend/deepgram.rs:parse_words` |
+| KB-C67 | 의도적으로 바꿈 | 폐기: 아이솔레이트가 없다 |
+| KB-C68, KB-C70 | 의도적으로 바꿈 | VAD로 나눈 발화마다 스트리밍 인식기를 쓴다. 실패하면 오디오를 파일로 남긴다. `inference/SpeechStream.kt:SpeechStream` |
+| KB-C69 | 반영됨 | `inference/SherpaSpeech.kt:SherpaSpeech` |
+| KB-C71 | 의도적으로 바꿈 | 실시간과 같은 인식기에 흘려 넣는다. `on_device.rs:LocalStt` ([`processing-backends.md`](processing-backends.md)) |
+| KB-C72 | 의도적으로 바꿈 | `inference/ModelCatalog.kt:CATALOG` ([`13`](../13-model-selection.md)) |
+| KB-C73, KB-A21 | 빠짐 | 목록에서 빠진 모델의 폴더를 보여 주거나 지우지 못한다. 나머지는 `inference/ModelStore.kt:ModelStore`. 화면을 떠나도 받는 것은 바꾼 동작이다 |
+
+## 코어 결함
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| DF-C01, DF-C30 | 빠짐 | 정지 때 전사기를 기다리고 밀림도 알린다. 그러나 온디바이스가 밀린 채 멈추거나 실패하면 처리하지 못한 오디오를 잃는다. `engine/mod.rs:stt_event`, `session.rs:stop`, `session.rs:STOP_WAIT_MS`, `engine/audio.rs:reclaim` |
+| DF-C02, DF-C29 | 반영됨 | `backend/live.rs:Runner`, `engine/audio.rs:keep`, `session.rs:Link` |
+| DF-C03, DF-C12, DF-C13 | 반영됨 | `sdcard.rs:status`, `sdcard.rs:Transfer`, `device/SdSync.kt:SdSync` |
+| DF-C04, DF-C33 | 반영됨 | `engine/mod.rs:UnsupportedCodec`, `engine/mod.rs:sd_pending` |
+| DF-C05 | 반영됨 | `on_device.rs:LocalStt` |
+| DF-C06 | 반영됨 | `backend/http.rs:CONNECT_TIMEOUT`, `backend/http.rs:agent` |
+| DF-C07, DF-C08 | 반영됨 | `store.rs:append_live_segment`, `engine/mod.rs:recover` |
+| DF-C09, DF-C10, DF-A08–A10 | 반영됨 | `session/Recorder.kt:Recorder`, `engine/mod.rs:opened`, `session/Recorder.kt:startFailed` |
+| DF-C11 | 실기기에서만 확인 가능 | 관찰된 동작 그대로다. `protocol.rs:parse_storage` ([`12`](../12-native-rewrite-plan.md) RW-11, [`09`](../09-device-verification.md) 부록 B-1) |
+| DF-C14 | 반영됨 | `engine/mod.rs:SD_IMPORTED` |
+| DF-C15 | 반영됨 | `recording.rs:RecordingFile`, `backend/http.rs:WavBody` |
+| DF-C16, DF-C17 | 반영됨 | `store.rs:release_jobs`, `engine/mod.rs:retry_jobs`, `engine/mod.rs:reprocess`, `ui/QueueScreen.kt:QueueScreen` |
+| DF-C18, DF-C19 | 반영됨 | `insights.rs:parse`, `engine/jobs.rs:summarize` |
+| DF-C20–C22 | 반영됨 | `insights.rs:ANSWER_PROMPT`, `insights.rs:split`, `insights.rs:EXTRACT_PROMPT` |
+| DF-C24, DF-C49 | 반영됨 | `engine/providers.rs:llm`, `engine/providers.rs:stt`, `platform.rs:OnDevice` |
+| DF-C25 | 반영됨 | `store.rs:delete_conversation` |
+| DF-C31 | 반영됨 | `engine/audio.rs:stamp`, `recording.rs:PcmFrames` |
+| DF-C34 | 반영됨 | `inference/ModelStore.kt:sha256`, `inference/ModelStore.kt:RESERVE` |
+| DF-C35, DF-C47 | 의도적으로 바꿈 | 폐기: 옛 위치·설정 이전과 쓰지 않는 코드를 옮기지 않았다 |
+| DF-C36 | 반영됨 | `backup.rs:write_row` |
+| DF-C39, DF-C40, DF-A19 | 반영됨 | `store.rs:conversations`, `store.rs:MIGRATIONS`, `ui/HistoryScreen.kt:more` |
+| DF-C41 | 반영됨 | `vault.rs:write_note`, `platform/SafVault.kt:SafVault` |
+| DF-C44, DF-A11 | 반영됨 | `device/BleController.kt:BATTERY` |
+| DF-C45 | 반영됨 | 길이는 코덱으로 센다. `sdcard.rs:from_list` |
+| DF-C46 | 빠짐 | 시작 시각을 추정하지만 화면과 노트에 추정이라고 적지 않는다. `engine/mod.rs:register_sd` |
+| DF-C48, DF-A36 | 반영됨 | `platform.rs:LogBridge`, `platform/AndroidLog.kt:AndroidLog` ([`03`](../03-architecture.md) §7) |
+| DF-C50 | 빠짐 | 버튼은 원본 바이트다. 코덱, MTU, 연결 상태는 여전히 로그에만 있다. `device/BleCapture.kt:BleCapture` |
+| DF-C51 | 반영됨 | [`03`](../03-architecture.md), `insights.rs:EXTRACT_PROMPT` |
+
+## 앱 동작
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| KB-A01, KB-A03, DF-A29 | 반영됨 | `AppGraph.kt:start` |
+| KB-A02, DF-A07 | 반영됨 | `ui/LibreOmiApp.kt:LibreOmiApp`, `ui/LibreOmiApp.kt:AskForNotifications` |
+| KB-A04 | 반영됨 | `ui/Theme.kt:LibreOmiTheme` |
+| KB-A05 | 반영됨 | `ui/LibreOmiApp.kt:QuestionOverlay` |
+| KB-A10–A12 | 반영됨 | `ui/LibreOmiApp.kt:TabBar`, `ui/LiveScreen.kt:LiveScreen`, `ui/LiveScreen.kt:OmiCard` |
+| KB-A13, KB-A60 | 반영됨 | `ui/Permissions.kt:Need`, `ui/Permissions.kt:grantOf` |
+| KB-A14, KB-A30, KB-A61, DF-A15 | 반영됨 | `ui/Permissions.kt:rememberBatteryPrompt`, `ui/BatteryScreen.kt:Vendor` |
+| KB-A15, KB-A17 | 의도적으로 바꿈 | 저절로 다시 읽어 당겨서 새로고침이 없다. `ui/HistoryScreen.kt:HistoryModel`, `ui/MemoriesScreen.kt:MemoriesScreen` ([`11`](../11-ui-guide.md) §5) |
+| KB-A16 | 빠짐 | 조각을 메모리로 넣지만 원본 대화 ID를 저장하지 않는다. `lib.rs:save_memory`, `ui/ConversationScreen.kt:Details` |
+| KB-A18 | 반영됨 | `ui/TasksScreen.kt:TasksScreen`, `ui/Texts.kt:due` |
+| KB-A19, DF-A02 | 반영됨 | `ui/ChatScreen.kt:ChatScreen`, `ui/LibreOmiApp.kt:CHAT` |
+| KB-A20, DF-A32 | 반영됨 | `ui/StatsScreen.kt:StatsScreen` |
+| KB-A22 | 반영됨 | `ui/DeviceScreen.kt:LevelSlider`, `ui/DeviceScreen.kt:AudioTestScreen` |
+| KB-A23, KB-A24 | 반영됨 | `ui/BatteryScreen.kt:BatteryScreen`, `ui/PrivacyScreen.kt:PrivacyScreen` |
+| KB-A25 | 빠짐 | 남은 시간, 녹음별 삭제, 기기 저장소만 비우기가 없다. `ui/DeviceScreen.kt:SdCardScreen`, `ui/QueueScreen.kt:JobCard` |
+| KB-A26, KB-A27 | 의도적으로 바꿈 | 처리 구성을 단계마다 고르고 글 설정은 저장을 눌러야 반영한다. `ui/SettingsScreen.kt:SettingsScreen`, `ui/ProcessingScreen.kt:ProcessingScreen` ([`11`](../11-ui-guide.md) §5) |
+| KB-A29 | 의도적으로 바꿈 | 배터리 스위치 둘을 하나로 합쳤다. `ui/SettingsScreen.kt:NotificationSection` |
+| KB-A31, DF-A22 | 의도적으로 바꿈 | 공유 대신 고른 곳에 바로 써서 평문 사본이 남지 않는다. `ui/Backup.kt:BackupModel` |
+| KB-A32 | 반영됨 | `ui/SettingsScreen.kt:SettingsScreen`, `ui/DeviceScreen.kt:DeviceScreen` |
+| KB-A40, KB-A41, KB-A43, KB-A44, DF-A01 | 반영됨 | `session/Recorder.kt:begin`, `session/Recorder.kt:end`, `session/Recorder.kt:GRACE_MS`, `session/RecordingService.kt:type` |
+| KB-A42 | 반영됨 | `engine/providers.rs:stt` |
+| KB-A45 | 의도적으로 바꿈 | 키가 없어도 대기열에 넣고 멈춰 둔다(DF-C17). `engine/mod.rs:merge_conversation` |
+| KB-A46 | 반영됨 | `session/Recorder.kt:onEvent`, `engine/jobs.rs:answer` |
+| KB-A47, DF-A25 | 의도적으로 바꿈 | 세션을 열지 않고 연결된 기기만 시험한다. 듣는 중이면 그 말이 빠진다고 알린다. `session/Recorder.kt:recordTest`, `ui/DeviceScreen.kt:AudioTestScreen` |
+| KB-A50, KB-A51, KB-A53 | 반영됨 | `session/Recorder.kt:linkChanged`, `device/DeviceAlerts.kt:DeviceAlerts`, `device/BleController.kt:disconnect`, `device/BleController.kt:forget` |
+| KB-A54 | 빠짐 | 앱을 열어도 답변·리마인더 알림과 배지가 지워지지 않는다. 단계별 알림은 있다. `platform/Notifications.kt:Notifications`, `device/Policies.kt:BatteryAlert` |
+| KB-A55 | 의도적으로 바꿈 | 실패는 답변으로 저장하지 않고 다시 시도와 함께 보인다. `ui/ChatScreen.kt:ChatModel` |
+| KB-A56, DF-A16, DF-A18 | 반영됨 | `platform/Reminders.kt:follow`, `engine/mod.rs:import` |
+| KB-A57, DF-A26, DF-A27 | 의도적으로 바꿈 | 파일별 처리 대신 옮기면 바로 대기열에 넣는다. `engine/mod.rs:register_sd`, `ui/QueueScreen.kt:QueueScreen` |
+| KB-A62 | 반영됨 | `platform/Reminders.kt:canBeExact` |
+| KB-A63 | 의도적으로 바꿈 | 쓰는 유형 하나만 선언하고 시간은 시스템이 그린다. `session/RecordingService.kt:type`, `platform/Notifications.kt:session` |
+| KB-A64 | 의도적으로 바꿈 | 막히면 시작하지 않고 알린다. 최근 앱에서 지우면 저장한 뒤 끝난다. `session/RecordingService.kt:onTaskRemoved` ([`12`](../12-native-rewrite-plan.md) RW-21) |
+| KB-A65 | 의도적으로 바꿈 | 폐기: 서비스는 Android 앱에만 있다 |
+| KB-A66 | 반영됨 | `../debug/kotlin/org/libreomi/app/demo/Fakes.kt` |
+| KB-A67 | 반영됨 | `device/BleCapture.kt:start` |
+| KB-A70, DF-A33 | 의도적으로 바꿈 | 채널 넷은 같고 하나뿐이던 그룹을 뺐다. 태그로 구분한다. `platform/Notifications.kt:followLanguage` |
+| KB-A72 | 의도적으로 바꿈 | 가장 이른 마감에 알람 하나를 건다. `platform/Reminders.kt:planReminders` |
+| KB-A73 | 반영됨 | `platform/KeystoreSecrets.kt:KeystoreSecrets` |
+| KB-A74 | 반영됨 | `settings.rs:saved_device_id` |
+| KB-A75 | 의도적으로 바꿈 | 평문 이전이 필요 없다(A-7). `settings.rs:Settings` |
+| KB-A76 | 의도적으로 바꿈 | `settings.rs:cost`, 새 단가는 `settings.rs:llm_price` ([`13`](../13-model-selection.md) §6) |
+| KB-A80, KB-A81 | 반영됨 | 영어와 한국어 510개. `../res/values/strings.xml`, `../res/values-ko/strings.xml`, `ui/Texts.kt:withLanguage` |
+| KB-A82, KB-A96 | 의도적으로 바꿈 | 폐기: Flutter 생성물이다 |
+| KB-A90 | 빠짐 | 릴리스 서명 설정이 없어 서명되지 않은 APK만 나온다. R8은 켰다. `apps/android/app/build.gradle.kts:isMinifyEnabled` |
+| KB-A91 | 빠짐 | `singleTop`이 없어 내려받기 알림을 누르면 화면이 하나 더 쌓인다. 서비스 선언은 있다. `../AndroidManifest.xml`, `inference/ModelDownloads.kt:foreground` |
+| KB-A92, DF-A28 | 의도적으로 바꿈 | 자동 백업을 껐다. `../AndroidManifest.xml:allowBackup` ([`08`](../08-dev-workflow.md) §8.3) |
+| KB-A93, KB-A94 | 반영됨 | `../res/drawable/ic_notification.xml`, `../res/mipmap-anydpi-v26/ic_launcher.xml` |
+| KB-A95 | 의도적으로 바꿈 | iOS 17, 코어를 여는 셸만 있다. `apps/ios/LibreOmi/LibreOmiApp.swift` ([`12`](../12-native-rewrite-plan.md) RW-42) |
+
+## 앱 결함
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| DF-A03 | 반영됨 | `settings.rs:speech_language` |
+| DF-A04, DF-A05 | 반영됨 | `ui/Processing.kt:gaps` |
+| DF-A06 | 반영됨 | `ui/ProcessingScreen.kt:SecretField` |
+| DF-A12, DF-A14 | 반영됨 | `device/BleController.kt:hold`, `device/SdSync.kt:detach` |
+| DF-A13 | 반영됨 | `device/Policies.kt:BatteryAlert` |
+| DF-A17 | 반영됨 | `platform/Reminders.kt:ReminderReceiver`, `../AndroidManifest.xml:BOOT_COMPLETED` |
+| DF-A20 | 반영됨 | `ui/Texts.kt:daysBetween` |
+| DF-A21 | 반영됨 | `ui/ConversationScreen.kt:ConversationScreen` |
+| DF-A23, DF-A24 | 반영됨 | `ui/LiveScreen.kt:OmiCard`, `ui/LiveScreen.kt:FollowNewSegments` |
+| DF-A30 | 반영됨 | `platform/Notifications.kt:followLanguage`, `../res/values-ko/strings.xml:battery_steps_samsung` |
+| DF-A31 | 반영됨 | `apps/android/app/build.gradle.kts:versionName`, `ui/SettingsScreen.kt:SettingsScreen` |
+| DF-A34 | 반영됨 | `ui/Common.kt:SwipeToDelete`, `ui/Common.kt:ConfirmDialog` |
+| DF-A35, DF-A37 | 반영됨 | 화면별 파일과 `ui/Theme.kt:LibreOmiTheme`, `device/BleController.kt:BleController` |
+| DF-A38–A40 | 의도적으로 바꿈 | 폐기: 옮기지 않았다 |
+| DF-A41 | 반영됨 | `apps/ios/LibreOmi.xcodeproj/project.pbxproj:PRODUCT_BUNDLE_IDENTIFIER` |
+| DF-A42 | 빠짐 | 아이콘 파일이 옛 앱과 같다. 디자인은 소유자가 정한다. `../res/drawable-xxxhdpi/ic_launcher_foreground.png` |
+| DF-A43 | 실기기에서만 확인 가능 | 화면과 기기 정보는 있다. `ui/DeviceScreen.kt:DeviceScreen` ([`09`](../09-device-verification.md) §11) |
+| DF-A44 | 실기기에서만 확인 가능 | 유형은 고쳤다. `session/RecordingService.kt:type` ([`09`](../09-device-verification.md) §11) |
+
+## 설정 키
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| `deepgram_api_key`, `openai_api_key` | 반영됨 | `types.rs:SecretKey`, `platform/KeystoreSecrets.kt:KeystoreSecrets` |
+| `secure_keys_migrated`, `audio_source`, `icloud_backup_enabled` | 의도적으로 바꿈 | 폐기 |
+| `language`, `local_stt_language` | 의도적으로 바꿈 | `settings.rs:speech_language` 하나로 합쳤다 |
+| `app_locale` | 반영됨 | `settings.rs:app_language` |
+| `transcription_mode` | 의도적으로 바꿈 | 단계마다 고른다. `settings.rs:stt`, `settings.rs:llm` |
+| `deepgram_model`, `offline_stt_model` | 반영됨 | `settings.rs:cloud_stt_model`, `settings.rs:on_device_stt_model` |
+| `openai_model`, `llm_base_url` | 반영됨 | `settings.rs:cloud_llm_model`, `settings.rs:custom_llm_model`, `settings.rs:custom_llm_url` |
+| `llm_custom_models` | 의도적으로 바꿈 | 모델 이름을 직접 적어 목록이 필요 없다. `ui/ProcessingScreen.kt:SettingField` |
+| `llm_pricing` | 반영됨 | `settings.rs:llm_prices` |
+| `saved_device_id`, `saved_device_name` | 반영됨 | `settings.rs:saved_device_id`, `settings.rs:saved_device_name` |
+| `notify_battery_low`, `notify_battery_critical` | 의도적으로 바꿈 | `settings.rs:notify_battery` 하나로 합쳤다 |
+| `notify_task_reminders`, `notify_processing`, `exact_task_reminders` | 반영됨 | `settings.rs:notify_task_reminders`, `settings.rs:notify_processing`, `settings.rs:exact_task_reminders` |
+| `battery_optimization_prompt_shown`, `permissions_rationale_shown`, `capture_ble_session` | 반영됨 | `settings.rs:battery_prompt_shown`, `settings.rs:rationale_shown`, `settings.rs:capture_ble_session` |
+| `deepgram_minutes_used`, `openai_input_tokens`, `openai_output_tokens` | 의도적으로 바꿈 | 모델별로 센다. `settings.rs:add_stt`, `settings.rs:add_llm` |
+
+## Android 권한
+
+| 항목 | 판정 | 근거 |
+|------|------|------|
+| `INTERNET`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `ACCESS_FINE_LOCATION`, `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `WAKE_LOCK`, `VIBRATE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `SCHEDULE_EXACT_ALARM`, `ACCESS_NETWORK_STATE` | 반영됨 | `../AndroidManifest.xml`에 직접 선언 |
+| `USE_EXACT_ALARM`, `BROADCAST_CLOSE_SYSTEM_DIALOGS`, 제조사 배지 권한 | 반영됨 | 선언하지 않음 |
+| `RECEIVE_BOOT_COMPLETED` | 의도적으로 바꿈 | 재부팅 뒤 리마인더를 다시 걸려고 선언했다(DF-A17). `../AndroidManifest.xml:RECEIVE_BOOT_COMPLETED` |
