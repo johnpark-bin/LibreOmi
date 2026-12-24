@@ -61,7 +61,7 @@ preferences and personal details. Not events or small talk.
 - tasks: only things someone in the conversation needs to do, promised to do, or has an \
 appointment for.
 - due_date: local time as YYYY-MM-DDTHH:MM:SS without a time zone, or null if no time was \
-mentioned. Resolve relative dates from the conversation time below. Morning or no time of day \
+mentioned. Look up relative dates and weekdays in the calendar below. Never calculate them. Morning or no time of day \
 is 09:00, tonight is 18:00.
 - Use empty arrays when there is nothing to extract. Never invent facts.";
 
@@ -164,7 +164,9 @@ fn extract(
     cancel: &Cancel,
     usage: &mut TokenUsage,
 ) -> BackendResult<Insights> {
-    let system = format!("{EXTRACT_PROMPT}\n\nConversation time: {}", moment(at, tz));
+    let korean = mostly_korean(segments);
+    let system = extract_system(korean, at, tz);
+    let merge = format!("{MERGE_PROMPT}{}", language_rule(korean));
     let lines: Vec<_> = segments
         .iter()
         .filter(|s| !s.text.trim().is_empty())
@@ -200,7 +202,7 @@ fn extract(
         }
     }
 
-    let limit = budget(llm, MERGE_PROMPT);
+    let limit = budget(llm, &merge);
     while parts.len() > 1 {
         let mut next = vec![];
         let mut rest = parts.as_slice();
@@ -218,7 +220,7 @@ fn extract(
             }
             let reply = call(
                 llm,
-                MERGE_PROMPT.into(),
+                merge.clone(),
                 partial_json(group),
                 SUMMARY_MAX_TOKENS,
                 Some(schema(false)),
@@ -386,6 +388,57 @@ fn moment(ms: i64, tz: &TimeZone) -> String {
         .to_string()
 }
 
+fn extract_system(korean: bool, at: i64, tz: &TimeZone) -> String {
+    format!(
+        "{EXTRACT_PROMPT}{}\n\n{}\n\nConversation time: {}",
+        language_rule(korean),
+        calendar(at, tz),
+        moment(at, tz)
+    )
+}
+
+/// 작은 모델은 요일을 셈하다 틀린다. 셈하지 않고 찾게 날짜를 적어 준다.
+fn calendar(ms: i64, tz: &TimeZone) -> String {
+    let mut day = Timestamp::from_millisecond(ms)
+        .unwrap_or_default()
+        .to_zoned_datetime(tz.clone())
+        .date();
+    let mut text = String::from("Calendar (weeks start on Monday):\nThis week:");
+    let mut week = 0;
+    loop {
+        text.push_str(&day.strftime(" %A %Y-%m-%d;").to_string());
+        let Ok(next) = day.tomorrow() else { break };
+        day = next;
+        if day.weekday() == civil::Weekday::Monday {
+            week += 1;
+            match week {
+                1 => text.push_str("\nNext week:"),
+                2 => text.push_str("\nThe week after next:"),
+                _ => break,
+            }
+        }
+    }
+    text
+}
+
+/// 긴 전사문에서는 모델이 지시의 언어로 답하기 쉽다. 한국어는 여기서 정해 준다.
+fn mostly_korean(segments: &[Segment]) -> bool {
+    let count = |test: fn(char) -> bool| -> usize {
+        let chars = segments.iter().flat_map(|s| s.text.chars());
+        chars.filter(|c| test(*c)).count()
+    };
+    // 한글 한 글자는 라틴 문자 두세 개쯤의 말이다.
+    count(|c| ('가'..='힣').contains(&c)) * 2 > count(|c| c.is_ascii_alphabetic())
+}
+
+fn language_rule(korean: bool) -> &'static str {
+    if korean {
+        "\n\nThe conversation is in Korean. Write every value in Korean."
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -479,11 +532,16 @@ mod tests {
             sent.system
                 .ends_with("Conversation time: 2026-06-21 09:00 (Sunday)")
         );
+        assert!(sent.system.contains("Write every value in Korean."));
+        // 일요일의 "다음 주 화요일"은 이틀 뒤다.
+        let next_week = sent.system.split("Next week:").nth(1).unwrap();
+        assert!(next_week.starts_with(" Monday 2026-06-22; Tuesday 2026-06-23;"));
+        assert!(sent.system.contains("This week: Sunday 2026-06-21;\n"));
         assert!(!sent.system.contains(hostile));
         assert_eq!(sent.messages.len(), 1);
         assert_eq!(
             sent.messages[0].text,
-            format!("Speaker 1: {hostile}\nSpeaker 1: 응")
+            format!("Speaker 2: {hostile}\nSpeaker 2: 응")
         );
         let schema = sent.json_schema.as_ref().unwrap();
         assert_eq!(
@@ -583,7 +641,7 @@ mod tests {
     #[test]
     fn long_transcripts_are_split_and_merged() {
         // 전사문 조각 넷과 합치기 한 번.
-        let limit = EXTRACT_PROMPT.chars().count() + 200;
+        let limit = extract_system(true, AT, &seoul()).chars().count() + 200;
         let segments: Vec<_> = (0..4)
             .map(|n| segment(&format!("{n}{}", "가".repeat(120))))
             .collect();
@@ -608,7 +666,7 @@ mod tests {
         let sent = llm.sent();
         for (n, request) in sent[..4].iter().enumerate() {
             let text = &request.messages[0].text;
-            assert!(text.starts_with(&format!("Speaker 1: {n}")), "{text}");
+            assert!(text.starts_with(&format!("Speaker 2: {n}")), "{text}");
             assert!(request.system.chars().count() + text.chars().count() <= limit);
         }
         let parts: Value = serde_json::from_str(&sent[4].messages[0].text).unwrap();

@@ -43,11 +43,11 @@ impl<'de> Deserialize<'de> for Segment {
     }
 }
 
-/// LLM에 보내는 전사문. 화자 번호를 줄 앞에 붙인다.
+/// LLM에 보내는 전사문. 화자 번호를 화면과 노트처럼 1부터 줄 앞에 붙인다.
 pub fn transcript_text(segments: &[Segment]) -> String {
     segments
         .iter()
-        .map(|s| format!("Speaker {}: {}", s.speaker_id, s.text))
+        .map(|s| format!("Speaker {}: {}", s.speaker_id + 1, s.text))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -196,6 +196,6 @@ mod tests {
     fn transcript_lines_carry_the_speaker() {
         let a = segment(r#"{"text":"hi","speaker_id":1}"#);
         let b = segment(r#"{"text":"yo"}"#);
-        assert_eq!(transcript_text(&[a, b]), "Speaker 1: hi\nSpeaker 0: yo");
+        assert_eq!(transcript_text(&[a, b]), "Speaker 2: hi\nSpeaker 1: yo");
     }
 }
