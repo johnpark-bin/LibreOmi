@@ -386,6 +386,9 @@ class SessionController extends ChangeNotifier {
     // The session continues on the phone mic, so there is no interrupted Omi
     // session left to hold the service open for.
     endAwaitingReconnect();
+    // 유예 중이던 서비스는 connectedDevice 유형으로 떠 있고, 떠 있는 서비스의 유형은 바꿀 수
+    // 없다. 내리지 않으면 아래 start가 무시돼 microphone 유형 없이 녹음한다.
+    await releaseBackgroundServiceIfIdle();
 
     // Microphone-type foreground services may only be started while the app is
     // in the foreground on Android 14+ (docs/04 §3/§4), and this method is only
@@ -472,13 +475,28 @@ class SessionController extends ChangeNotifier {
 
       default: // 'cloud'
         debugPrint('Starting with CLOUD Deepgram transcription');
-        return DeepgramStreamingTranscriber(
+        final transcriber = DeepgramStreamingTranscriber(
           apiKey: SettingsService.deepgramApiKey,
           language: SettingsService.language,
           // Deepgram gets linear16 for the phone mic (raw PCM), opus for Omi.
           encoding: useOpusEncoding ? AudioEncoding.opus : AudioEncoding.pcm16,
           sampleRate: 16000,
         );
+        // 끊길 때마다 한 번 온다. 전사기가 멈추면 스트림이 닫히므로 따로 해지하지 않는다.
+        transcriber.errors.listen((_) {
+          final l10n = L10n.current;
+          unawaited(
+            NotificationService()
+                .showNotification(
+                  l10n.sessionController_transcriptionInterruptedTitle,
+                  l10n.sessionController_transcriptionInterruptedBody,
+                )
+                .catchError((Object error) {
+              debugPrint('Transcription interruption notice failed: $error');
+            }),
+          );
+        });
+        return transcriber;
     }
   }
 

@@ -170,7 +170,7 @@ class OfflineFileTranscriber implements FileTranscriber {
       if (event is IsolateWorkerError) {
         errors.add(event.message);
       }
-    });
+    }, onError: (Object error) => errors.add('$error'));
 
     var stopped = false;
     try {
@@ -220,19 +220,8 @@ class OfflineFileTranscriber implements FileTranscriber {
       await subscription.cancel();
     }
 
-    if (errors.isNotEmpty) {
-      // Nothing decoded: the errors are the whole story, so they are the
-      // failure.
-      if (segments.isEmpty) throw Exception(errors.first);
-      // Something decoded *and* the worker complained, which means the
-      // transcript is silently short. It is still worth returning -- a
-      // partial import beats none -- but it must not pass unremarked, or a
-      // truncated recording gets finalized as a complete conversation.
-      debugPrint(
-        'Offline worker reported ${errors.length} error(s) while transcribing '
-        '${wav.path}; the transcript may be incomplete: ${errors.join('; ')}',
-      );
-    }
+    // 일부만 전사된 결과를 돌려주면 호출자가 성공으로 보고 원본 녹음을 지운다.
+    if (errors.isNotEmpty) throw Exception(errors.first);
     return segments;
   }
 }

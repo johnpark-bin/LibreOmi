@@ -220,7 +220,8 @@ process that died without stopping it.
 
 - Start the service **before** starting BLE audio notifications or the mic stream.
 - Reason sets: an Omi BLE session uses `{connectedDevice}`; a phone-mic session uses
-  `{connectedDevice, microphone}`.
+  `{connectedDevice, microphone}`. A running service cannot change its type, so starting the
+  phone mic during the reconnect grace window stops the `connectedDevice` service first.
 - The persistent notification reuses the low-importance `session` channel (§6). Android
   keeps the first definition of a channel id, so the plugin's own channel options are
   effectively a no-op as long as `awesome_notifications` registers the channel under the

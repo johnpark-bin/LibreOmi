@@ -154,6 +154,7 @@ class RecordingSession {
     Clock clock = const SystemClock(),
     Duration holdToAskTrailingDelay = const Duration(milliseconds: 1500),
     SessionDelay delay = _realDelay,
+    Duration transcriberStopTimeout = const Duration(seconds: 30),
     Future<void> Function()? onStartRequested,
   })  : _transcriberFactory = transcriberFactory,
         _finalizer = finalizer,
@@ -167,6 +168,7 @@ class RecordingSession {
         _clock = clock,
         _holdToAskTrailingDelay = holdToAskTrailingDelay,
         _delay = delay,
+        _transcriberStopTimeout = transcriberStopTimeout,
         _onStartRequested = onStartRequested {
     _silence.onSilence = _onSilenceTimeout;
   }
@@ -183,6 +185,10 @@ class RecordingSession {
   final Clock _clock;
   final Duration _holdToAskTrailingDelay;
   final SessionDelay _delay;
+
+  /// 정지할 때 전사기의 마지막 발화를 기다리는 상한. 멈춘 워커 때문에 이미 받은 대화까지
+  /// 저장하지 못하는 일을 막는다.
+  final Duration _transcriberStopTimeout;
 
   /// Starts a session on the caller's behalf. A single tap that arrives while
   /// nothing is recording is supposed to start recording *and* open a query,
@@ -208,6 +214,9 @@ class RecordingSession {
   StreamSubscription<String>? _errorsSubscription;
   OpusDecoder? _decoder;
   TransportControl? _closeTransport;
+
+  /// 진행 중인 [stop]. 끊김과 사용자 정지가 겹쳐도 한 번만 정리하고 저장한다.
+  Future<void>? _stopping;
 
   /// While set, decoded PCM is handed to this sink and nothing reaches the
   /// transcriber. This is the audio self-test in settings, which records a
@@ -308,10 +317,16 @@ class RecordingSession {
   }
 
   /// Closes the session, saving whatever was recorded but not yet finalized.
-  Future<void> stop() async {
-    if (_state == SessionState.idle) return;
+  Future<void> stop() {
+    if (_state == SessionState.idle) return Future<void>.value();
+    return _stopping ??= _stop().whenComplete(() => _stopping = null);
+  }
 
+  Future<void> _stop() async {
     _silence.cancel();
+    // 전사기는 멈추면서 마지막 발화를 내보내므로 저장보다 먼저 멈춘다.
+    await _stopTranscriber();
+
     if (_hasActiveConversation && _segments.isNotEmpty) {
       // Emits `finalizing` then `idle`: there is no new conversation to open,
       // which is the `finalizing -> idle` edge of `docs/03-architecture.md` §4.
@@ -439,7 +454,7 @@ class RecordingSession {
     // wearable going out of range makes `SessionController` call `stop()` without
     // waiting for anything here. Writing a state back afterwards would
     // resurrect a session whose transcriber, source and transport are gone.
-    if (_state != SessionState.holdToAsk) {
+    if (_state != SessionState.holdToAsk || _stopping != null) {
       _log.d('hold-to-ask abandoned: the session left holdToAsk while waiting');
       _query = '';
       return;
@@ -673,20 +688,29 @@ class RecordingSession {
       }
     }
 
-    final segmentsSubscription = _segmentsSubscription;
-    _segmentsSubscription = null;
-    await segmentsSubscription?.cancel();
-
-    final errorsSubscription = _errorsSubscription;
-    _errorsSubscription = null;
-    await errorsSubscription?.cancel();
-
-    final transcriber = _transcriber;
-    _transcriber = null;
-    await transcriber?.stop();
+    await _stopTranscriber();
 
     final decoder = _decoder;
     _decoder = null;
     decoder?.dispose();
+  }
+
+  /// 전사기를 멈추고, 멈추는 동안 나온 조각까지 받은 뒤 구독을 끊는다. 이미 멈췄으면 아무
+  /// 일도 하지 않는다. 실패하거나 상한을 넘겨도 던지지 않는다. 받은 대화는 저장해야 한다.
+  Future<void> _stopTranscriber() async {
+    final transcriber = _transcriber;
+    _transcriber = null;
+    final segmentsSubscription = _segmentsSubscription;
+    _segmentsSubscription = null;
+    final errorsSubscription = _errorsSubscription;
+    _errorsSubscription = null;
+
+    try {
+      await transcriber?.stop().timeout(_transcriberStopTimeout);
+    } catch (e) {
+      _log.d('stopping the transcriber failed: $e');
+    }
+    await segmentsSubscription?.cancel();
+    await errorsSubscription?.cancel();
   }
 }

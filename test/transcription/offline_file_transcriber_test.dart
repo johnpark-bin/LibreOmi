@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:libreomi/audio/wav.dart';
 import 'package:libreomi/transcription/isolate_channel.dart';
+import 'package:libreomi/transcription/model_catalog.dart';
 import 'package:libreomi/transcription/model_store.dart';
 import 'package:libreomi/transcription/offline_file_transcriber.dart';
 import 'package:libreomi/transcription/offline_worker.dart';
+import 'package:libreomi/transcription/vad.dart';
 
 /// A scriptable [OfflineWorkerClient]. Records every [feed]d chunk and
 /// whether [flush]/[stop] were called, and lets a test push events onto
@@ -60,6 +62,8 @@ class _FakeWorkerClient implements OfflineWorkerClient {
   }
 
   void emit(Object? event) => _events.add(event);
+
+  void emitError(Object error) => _events.addError(error);
 }
 
 void main() {
@@ -255,8 +259,83 @@ void main() {
             (e) => e.toString().contains('model failed to load'))),
       );
     });
+
+    final oneSegment = OfflineSegmentEvent(
+      text: 'first',
+      startTime: 0,
+      endTime: 1,
+      startAt: DateTime(2024),
+      endAt: DateTime(2024),
+    );
+
+    test('발화 하나라도 실패하면 조각이 있어도 예외로 알린다', () async {
+      final transcriber = buildTranscriber();
+
+      client.startGate = Completer<void>();
+      final future = transcriber.transcribe(writeWav(List<int>.filled(3200, 0)));
+      await _waitForStart(client);
+      client.emit(oneSegment);
+      client.emit(const IsolateWorkerError('decode failed', ''));
+      client.startGate.complete();
+
+      await expectLater(
+        future,
+        throwsA(predicate((e) => e.toString().contains('decode failed'))),
+      );
+    });
+
+    test('워커가 죽으면 조각이 있어도 예외로 알린다', () async {
+      final transcriber = buildTranscriber();
+
+      client.startGate = Completer<void>();
+      final future = transcriber.transcribe(writeWav(List<int>.filled(3200, 0)));
+      await _waitForStart(client);
+      client.emit(oneSegment);
+      client.emitError(StateError('worker isolate exited'));
+      client.startGate.complete();
+
+      await expectLater(
+        future,
+        throwsA(predicate((e) => e.toString().contains('worker isolate exited'))),
+      );
+    });
+  });
+
+  group('IsolateOfflineWorkerClient', () {
+    test('flush와 stop의 실패를 삼키지 않고 이벤트로 알린다', () async {
+      // init을 보내지 않은 워커 대신, 요청마다 실패하는 워커를 쓴다.
+      final client = IsolateOfflineWorkerClient(entryPoint: _failingWorkerMain);
+      final errors = <String>[];
+      client.events.listen((event) {
+        if (event is IsolateWorkerError) errors.add(event.message);
+      });
+      await client.start(
+        const OfflineWorkerConfig(
+          model: ModelCatalog.whisperTiny,
+          modelDir: '/unused',
+          vad: VadConfig(modelPath: '/unused'),
+        ),
+      );
+
+      await client.flush();
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('decode failed'));
+
+      await client.stop();
+      expect(errors, hasLength(2));
+    });
   });
 }
+
+/// 초기화만 받아 주고 나머지 요청은 실패시키는 워커.
+Future<void> _failingWorkerMain(IsolateBootstrap bootstrap) =>
+    IsolateWorker.serve(
+      bootstrap,
+      (_) => (command) {
+        if (command is OfflineInitCommand) return null;
+        throw StateError('decode failed');
+      },
+    );
 
 /// [client]의 [OfflineWorkerClient.start]가 불릴 때까지 기다린다. 그 전에는 전사기가
 /// 아직 이벤트를 구독하지 않았을 수 있다. 전사기가 먼저 실제 파일을 읽으므로 이벤트 루프

@@ -492,6 +492,13 @@ abstract class OfflineWorkerClient {
 /// is synchronous, which keeps a final segment ahead of the answer to the
 /// [OfflineStopCommand] that produced it.
 class IsolateOfflineWorkerClient implements OfflineWorkerClient {
+  /// [entryPoint]는 시험에서 모델 없는 워커로 바꾼다.
+  IsolateOfflineWorkerClient({
+    void Function(IsolateBootstrap) entryPoint = offlineWorkerMain,
+  }) : _entryPoint = entryPoint;
+
+  final void Function(IsolateBootstrap) _entryPoint;
+
   final StreamController<Object?> _events =
       StreamController<Object?>.broadcast(sync: true);
 
@@ -504,7 +511,7 @@ class IsolateOfflineWorkerClient implements OfflineWorkerClient {
   @override
   Future<void> start(OfflineWorkerConfig config) async {
     final channel = await IsolateChannel.spawn(
-      offlineWorkerMain,
+      _entryPoint,
       debugName: 'offline-worker',
     );
     _channel = channel;
@@ -546,8 +553,8 @@ class IsolateOfflineWorkerClient implements OfflineWorkerClient {
     if (channel == null) return;
     try {
       await channel.request(const OfflineFlushCommand());
-    } catch (_) {
-      // A worker that already died has nothing left to flush.
+    } catch (e, st) {
+      _reportError(e, st);
     }
   }
 
@@ -562,11 +569,18 @@ class IsolateOfflineWorkerClient implements OfflineWorkerClient {
     }
     try {
       await channel.request(const OfflineStopCommand());
-    } catch (_) {
+    } catch (e, st) {
       // A worker that already died has nothing left to flush; the shutdown
       // below is still the right cleanup.
+      _reportError(e, st);
     }
     await _shutdown(channel);
+  }
+
+  /// 마지막 발화의 디코드 실패나 워커의 죽음을 [events]로 알린다. 삼키면 호출자가 빠진
+  /// 전사를 완전한 것으로 본다.
+  void _reportError(Object error, StackTrace stackTrace) {
+    if (!_events.isClosed) _events.add(IsolateWorkerError('$error', '$stackTrace'));
   }
 
   Future<void> _shutdown(IsolateChannel channel) async {

@@ -350,6 +350,8 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
   [ ] 연결된 상태에서 세션 시작 → 기기를 들고 범위 밖으로 이탈
   [ ] 알림 앞부분이 "Omi disconnected" 로 바뀌고 포그라운드 서비스가 유지된다(5분 이내)
   [ ] 5분 안에 범위 복귀 → 30초 내 자동 재연결, 자막(오디오) 재개
+  [ ] 범위 밖에서 5분 안에 폰 마이크로 시작 → `adb shell dumpsys activity services org.libreomi.app` 의
+      서비스 유형에 microphone 이 있고, 화면을 꺼도 자막이 계속 쌓인다
   [ ] 5분을 넘겨 이탈 → 알림/서비스가 내려간다. 복귀 후 앱을 열면 다시 붙는다
   [ ] 설정 화면 Disconnect → 다시 붙지 않는다(알림도 사라진다)
   [ ] Connect 버튼 → 다시 붙는다
@@ -386,13 +388,17 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
   2. Omi 연결 후 발화.
   3. 통계 화면의 Deepgram 분(minutes)을 본다.
   4. 모델을 `Nova-3` 로 바꾸고 재연결.
-  5. 세션을 종료한다.
+  5. 말을 마치자마자 세션을 종료한다.
+  6. 새 세션에서 말하는 도중 비행기 모드(블루투스는 켬)를 30초 켰다가 끈다. Wi-Fi ↔ 셀룰러 전환도 한 번.
 - **기대값**
   - 2: **2초 내 자막 표시.**
   - 3: 실제 발화 시간과 근사.
   - 4: `adb logcat -s flutter:V` 에 `Connected to Deepgram (model: nova-3, ...)`.
   - 5: `Deepgram Metadata received (total duration: ...)` 로그 1회. 이 값과 통계 화면 증가분이 근사해야 한다
     (집계는 final 결과에서만 나오므로 두 값이 독립적으로 계산된 교차 검증이 된다).
+    마지막 문장이 저장된 대화에 있다.
+  - 6: "전사 연결이 끊겼습니다" 알림이 끊길 때마다 한 번만 뜨고, 연결이 돌아오면 끊긴 동안 한 말도
+    자막에 나온다. 끊김을 알아채기 전 최대 10초는 빠질 수 있다.
 - **캡처**: 통계 화면 1장 + `Deepgram Metadata received` 로그 줄 → PR #45.
 - **실패 시** — [부록 B-4](#b-4-deepgram-interim_results-inert-가드-45) 를 먼저 읽을 것.
   **실제 과다 집계가 보인다면 원인은 `is_final` 이 아니다.** `DeepgramService` 인스턴스 중복 생성이나
@@ -741,6 +747,9 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
   - **알 수 없는 상태 코드** — 이식 전에는 인식하지 못한 단일 바이트를 "완료"로 처리했지만
     이제는 실패로 처리한다(기기 저장소를 지우지 않으므로 데이터 손실은 없다).
     **예상치 못한 `Storage: Error code N` 이 보이면 N 값을 알려 달라.**
+  - **받은 양 확인** — 정상 기기에서 전체 전송이 "전송이 끝까지 되지 않았습니다"로 끝나면
+    `Incomplete transfer (N/M bytes)` 로그의 N, M을 알려 달라. 기기가 알린 양과 앱의 계산(83바이트 패킷은 80,
+    440바이트 패킷은 440)이 다르거나 마지막 패킷이 다른 길이로 온다는 뜻이다. 기기의 녹음은 남아 있다.
 - **캡처**: `Cleared SD card storage` 로그 + 새로고침 후 화면 1장 → PR #72.
 - **실패 시**: `Storage command response: 0` → `First data received from SD card` 가 **5초를 넘으면**
   타이머 기준을 되돌려야 하므로 그 초 수를, `Storage: Error code N` 이 보이면 N 값을 PR #72 에 적어 달라.
