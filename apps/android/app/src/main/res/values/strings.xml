@@ -419,6 +419,7 @@
     <string name="queue_held_reason">This item failed and stopped.</string>
     <string name="queue_retry_reason">The last try failed.</string>
     <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
+    <string name="queue_no_speech">No speech was found in this recording. The device copy is already cleared, so the recording is kept here. Try again or choose another transcription method.</string>
     <string name="queue_retry_all">Try all again</string>
     <string name="queue_retrying">Trying again</string>
 

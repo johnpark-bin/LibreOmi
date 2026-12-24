@@ -419,6 +419,7 @@
     <string name="queue_held_reason">작업이 실패해 멈췄습니다.</string>
     <string name="queue_retry_reason">지난 시도가 실패했습니다.</string>
     <string name="queue_note_edited">앱 밖에서 고친 노트라 덮어쓰지 않았습니다.</string>
+    <string name="queue_no_speech">이 녹음에서 말을 찾지 못했습니다. 기기의 원본은 이미 지웠으므로 녹음을 여기에 남겨 두었습니다. 다시 시도하거나 다른 전사 방식을 고르세요.</string>
     <string name="queue_retry_all">모두 다시 시도</string>
     <string name="queue_retrying">다시 시도하고 있습니다</string>
 

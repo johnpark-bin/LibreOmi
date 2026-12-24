@@ -166,7 +166,7 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
     }
     remembering?.let { text ->
         MemoryDialog(R.string.conversation_remember, text, { remembering = null }) { content ->
-            saveMemory(null, content)
+            saveMemory(null, content, conversation.id)
         }
     }
 }

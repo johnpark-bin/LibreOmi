@@ -56,8 +56,8 @@ pub enum Effect {
     OpenTranscriber,
     /// 더 보낼 오디오가 없다고 알린다. 끝나면 `transcriber_closed`.
     FinishTranscriber,
-    /// 전사기를 버리고 쌓던 오디오를 닫는다.
-    CloseTranscriber,
+    /// 전사기를 버린다. 이 대화에서 전사하지 못한 오디오는 녹음 파일로 남긴다.
+    CloseTranscriber(String),
     /// 조각을 바로 저장한다.
     KeepSegment(String, Segment),
     /// 대화를 저장하고 마무리 작업을 등록한다.
@@ -229,10 +229,15 @@ impl Session {
         if self.state != State::Stopping {
             self.silence_at = Some(now + SILENCE_MS);
         }
+        self.out.push(Effect::KeepSegment(
+            self.conversation_id.clone(),
+            segment.clone(),
+        ));
         self.keep(segment);
     }
 
-    /// 나중에 전사된 녹음의 조각을 진행 중인 대화에 넣는다. 침묵 시간은 바꾸지 않는다.
+    /// 나중에 전사된 녹음의 조각을 진행 중인 대화에 넣는다. 저장은 부르는 쪽이 이미 했다. 침묵 시간은
+    /// 바꾸지 않는다.
     pub fn late_segments(&mut self, segments: Vec<Segment>, now: i64) {
         for segment in segments {
             self.keep(segment);
@@ -243,10 +248,6 @@ impl Session {
     }
 
     fn keep(&mut self, segment: Segment) {
-        self.out.push(Effect::KeepSegment(
-            self.conversation_id.clone(),
-            segment.clone(),
-        ));
         let at = self
             .segments
             .partition_point(|s| s.start_at <= segment.start_at);
@@ -350,7 +351,8 @@ impl Session {
     }
 
     fn end(&mut self) {
-        self.out.push(Effect::CloseTranscriber);
+        self.out
+            .push(Effect::CloseTranscriber(self.conversation_id.clone()));
         self.finish_conversation();
         self.new_conversation();
         self.question.clear();

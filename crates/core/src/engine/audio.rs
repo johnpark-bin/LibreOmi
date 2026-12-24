@@ -125,16 +125,35 @@ impl AudioPath {
         }
     }
 
-    /// 연결이 죽었다. 조각을 받지 못한 오디오를 다시 보낼 것으로 돌린다.
-    pub fn reclaim(&mut self, conversation_id: &str) {
-        if self.recent.is_empty() || self.spool.is_some() {
-            return;
+    /// 전사기가 다 끝냈다. 남은 것은 말이 없던 구간이다.
+    pub fn all_transcribed(&mut self) {
+        self.recent.clear();
+    }
+
+    /// 전사기를 더 쓸 수 없다. 조각을 받지 못한 오디오를 다시 보낼 것으로 돌린다. 그 뒤의 오디오를 이미
+    /// 파일에 쌓고 있으면 앞부분을 따로 파일로 닫고 그 녹음의 ID를 돌려준다.
+    pub fn reclaim(
+        &mut self,
+        conversation_id: &str,
+        source: Source,
+        store: &Mutex<Store>,
+    ) -> io::Result<Option<String>> {
+        if self.recent.is_empty() {
+            return Ok(None);
+        }
+        if let Some(later) = self.spool.take() {
+            self.pending = std::mem::take(&mut self.recent);
+            let closed = self.close(conversation_id, source, store);
+            self.discard_pending();
+            self.spool = Some(later);
+            return closed;
         }
         for (at, frame) in std::mem::take(&mut self.recent).into_iter().rev() {
             self.pending_ms += frame_ms(self.format, &frame);
             self.pending.push_front((at, frame));
         }
         self.pending_for = Some(conversation_id.into());
+        Ok(None)
     }
 
     pub fn take_fed_seconds(&mut self) -> f64 {

@@ -213,8 +213,13 @@ impl Core {
         Ok(self.engine.with_store(|s| s.memories())?)
     }
 
-    /// `id`가 없으면 새로 만든다.
-    pub fn save_memory(&self, id: Option<String>, content: &str) -> Result<(), CoreError> {
+    /// `id`가 없으면 새로 만든다. `conversation_id`는 새 메모리를 뽑은 대화다.
+    pub fn save_memory(
+        &self,
+        id: Option<String>,
+        content: &str,
+        conversation_id: Option<String>,
+    ) -> Result<(), CoreError> {
         Ok(self.engine.edit(Topic::Memories, |s| match &id {
             Some(id) => s.update_memory(id, content),
             None => s.save_memory(&Memory {
@@ -222,7 +227,7 @@ impl Core {
                 content: content.into(),
                 category: "manual".into(),
                 created_at: now_ms(),
-                source_conversation_id: None,
+                source_conversation_id: conversation_id.clone(),
             }),
         })?)
     }

@@ -240,8 +240,8 @@
 | `test/session/button_handler_test.dart` | 6건. 버튼과 명령 대응, 처리 중 이벤트 차단과 해제 | RW-13 | `session.rs` |
 | `test/session/silence_detector_test.dart` | 10건. 2분 기본값, 재설정, 만료, 취소, 해제 | RW-13 | `session.rs` |
 | `test/session/recording_session_test.dart` | 28건. 시작·정지 순서, 단계별 시작 실패, 침묵 저장, 질문 전체 전이, 답변 중 오디오 차단, 답변·대기 중 끊김, 더블탭, 픽스처 재생. 정지 때의 꼬리 발화와 저장 실패는 확인하지 않는다(DF-C01, DF-C07) | RW-13 | `session.rs`, `engine/tests.rs` |
-| `test/session/conversation_finalizer_test.dart` | 10건. 임시 제목, 등록 실패에도 저장, 제목·요약 반영, 중복 제거, 리마인더 1회, 지워진 대화 | RW-13 | `engine/tests.rs`, `store.rs`. 없음: 빈 제목(KB-C36) |
-| `test/session/sdcard_import_test.dart` | 10건. 프레임 분리, 잘린 끝, 길이 0, 파일 이름 시각, 전체 가져오기, 무음 실패, 임시 파일 삭제, 코덱 거부 | RW-13 | `recording.rs`, `engine/tests.rs`. 없음: 무음(KB-C44) |
+| `test/session/conversation_finalizer_test.dart` | 10건. 임시 제목, 등록 실패에도 저장, 제목·요약 반영, 중복 제거, 리마인더 1회, 지워진 대화 | RW-13 | `engine/tests.rs`, `store.rs`. |
+| `test/session/sdcard_import_test.dart` | 10건. 프레임 분리, 잘린 끝, 길이 0, 파일 이름 시각, 전체 가져오기, 무음 실패, 임시 파일 삭제, 코덱 거부 | RW-13 | `recording.rs`, `engine/tests.rs`. |
 | `test/services/finalization_queue_test.dart` | 15건. 대기 단계, 오류 분류, 중복 등록, 보류 행 교체, 성공 뒤 삭제, 최대 횟수, 한 행 실패의 격리 | RW-13 | `engine/jobs.rs`, `store.rs`, `backend/http.rs` |
 | `test/services/sdcard_transfer_test.dart` | 13건. 상태 코드, 바이트 계산, 모르는 길이 무시, 진행률과 남은 시간의 경계 | RW-26 | `sdcard.rs`. 없음: 남은 시간(KB-C41) |
 | `test/services/sdcard_sync_service_test.dart` | 8건. 39프레임 저장, 취소와 정지 명령, 취소 뒤 재시도, 옛 파일 이전, 목록. 첫 시험은 100,000바이트를 신고하고 39프레임만 보내도 기기 삭제를 기대하므로 DF-C03을 고치면 입력을 바꿔야 한다 | RW-26 | `sdcard.rs`, `SdSyncTest` |
@@ -521,7 +521,7 @@
 | KB-C02 | 의도적으로 바꿈 | `log` 크레이트와 `platform.rs:LogBridge` ([`03`](../03-architecture.md) §7) |
 | KB-C03 | 반영됨 | `model.rs:Segment` |
 | KB-C04 | 반영됨 | `model.rs:duration_ms`, `model.rs:transcript_text`, `ui/Texts.kt:duration`(초까지 늘 보임) |
-| KB-C05 | 빠짐 | 추출한 메모리의 분류가 `fact`가 아니라 `general`이다. `engine/jobs.rs:apply` |
+| KB-C05 | 반영됨 | 추출한 메모리는 `fact`다. `engine/jobs.rs:apply` |
 | KB-C06 | 의도적으로 바꿈 | 고정 상수를 `UUID`로 비교해 정규화가 필요 없다. `device/BleController.kt:GATT` |
 | KB-C07 | 반영됨 | `protocol.rs:Codec`, `protocol.rs:is_mtu_sufficient` |
 | KB-C08–C12 | 반영됨 | `protocol.rs:parse_audio`, `protocol.rs:parse_button`, `protocol.rs:StorageCommand`, `protocol.rs:parse_storage`, `protocol.rs:decode_device_info` |
@@ -537,14 +537,14 @@
 | KB-C28 | 의도적으로 바꿈 | 시작과 정지도 상태다. `session.rs:State` ([`03`](../03-architecture.md) §4) |
 | KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start` |
 | KB-C35, DF-C23 | 의도적으로 바꿈 | 빈 제목을 저장하고 화면이 문구를 정한다. `engine/mod.rs:merge_conversation` |
-| KB-C36 | 빠짐 | 요약 결과의 빈 제목이 있던 제목을 덮는다. `store.rs:update_insights` |
+| KB-C36 | 반영됨 | 빈 제목과 요약은 있던 것을 바꾸지 않는다. `store.rs:update_insights` |
 | KB-C37, KB-C38, KB-C52 | 반영됨 | `engine/jobs.rs:retry_delay`, `engine/jobs.rs:settle`, `store.rs:put_job`, `store.rs:next_due_job`, `store.rs:hurry_jobs` |
 | KB-C39 | 반영됨 | `sdcard.rs:from_list` |
 | KB-C40 | 의도적으로 바꿈 | 5초 무응답이면 받은 곳부터 세 번 다시 요청한다. `sdcard.rs:STALL_MS`, `sdcard.rs:MAX_STALLS` |
 | KB-C41 | 빠짐 | 진행률은 있고 남은 시간이 없다. `sdcard.rs:progress` |
 | KB-C42 | 반영됨 | `device/SdSync.kt:cancel`, `sdcard.rs:discard` |
 | KB-C43 | 의도적으로 바꿈 | 파일 이름 대신 `recordings` 행에 정보를 둔다. `recording.rs:RecordingWriter`, `store.rs:save_recording` |
-| KB-C44 | 빠짐 | 전사가 비면 알리지 않고 녹음을 지운다. SD는 기기 원본도 이미 지운 뒤다. `engine/mod.rs:transcribed` |
+| KB-C44 | 반영됨 | SD 녹음에서 말을 찾지 못하면 작업을 보류하고 파일을 남긴다. `engine/jobs.rs:transcribe` |
 | KB-C45–C47 | 의도적으로 바꿈 | 새 스키마다(A-7). `store.rs:MIGRATIONS`, [`storage.md`](storage.md) |
 | KB-C48, KB-C51 | 반영됨 | `store.rs:conversations`, `store.rs:memories`, `store.rs:tasks`, `store.rs:save_chat`, `ui/ChatScreen.kt:SHOWN` |
 | KB-C49, DF-C37, DF-C38 | 의도적으로 바꿈 | 새것이 더 자세하면 중복이 아니다. `store.rs:similar_to_any` ([`storage.md`](storage.md) 계약 5) |
@@ -568,7 +568,7 @@
 
 | 항목 | 판정 | 근거 |
 |------|------|------|
-| DF-C01, DF-C30 | 빠짐 | 정지 때 전사기를 기다리고 밀림도 알린다. 그러나 온디바이스가 밀린 채 멈추거나 실패하면 처리하지 못한 오디오를 잃는다. `engine/mod.rs:stt_event`, `session.rs:stop`, `session.rs:STOP_WAIT_MS`, `engine/audio.rs:reclaim` |
+| DF-C01, DF-C30 | 반영됨 | 정지 때 전사기를 기다리고 밀림도 알린다. 전사기를 버릴 때 처리하지 못한 오디오는 녹음 파일로 남긴다. `engine/mod.rs:reclaim`, `session.rs:end`, `engine/audio.rs:reclaim` |
 | DF-C02, DF-C29 | 반영됨 | `backend/live.rs:Runner`, `engine/audio.rs:keep`, `session.rs:Link` |
 | DF-C03, DF-C12, DF-C13 | 반영됨 | `sdcard.rs:status`, `sdcard.rs:Transfer`, `device/SdSync.kt:SdSync` |
 | DF-C04, DF-C33 | 반영됨 | `engine/mod.rs:UnsupportedCodec`, `engine/mod.rs:sd_pending` |
@@ -609,7 +609,7 @@
 | KB-A13, KB-A60 | 반영됨 | `ui/Permissions.kt:Need`, `ui/Permissions.kt:grantOf` |
 | KB-A14, KB-A30, KB-A61, DF-A15 | 반영됨 | `ui/Permissions.kt:rememberBatteryPrompt`, `ui/BatteryScreen.kt:Vendor` |
 | KB-A15, KB-A17 | 의도적으로 바꿈 | 저절로 다시 읽어 당겨서 새로고침이 없다. `ui/HistoryScreen.kt:HistoryModel`, `ui/MemoriesScreen.kt:MemoriesScreen` ([`11`](../11-ui-guide.md) §5) |
-| KB-A16 | 빠짐 | 조각을 메모리로 넣지만 원본 대화 ID를 저장하지 않는다. `lib.rs:save_memory`, `ui/ConversationScreen.kt:Details` |
+| KB-A16 | 반영됨 | 조각을 메모리로 넣으며 원본 대화 ID를 저장한다. `lib.rs:save_memory`, `ui/ConversationScreen.kt:Details` |
 | KB-A18 | 반영됨 | `ui/TasksScreen.kt:TasksScreen`, `ui/Texts.kt:due` |
 | KB-A19, DF-A02 | 반영됨 | `ui/ChatScreen.kt:ChatScreen`, `ui/LibreOmiApp.kt:CHAT` |
 | KB-A20, DF-A32 | 반영됨 | `ui/StatsScreen.kt:StatsScreen` |

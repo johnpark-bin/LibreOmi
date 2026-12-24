@@ -87,7 +87,7 @@ fun MemoriesScreen() {
         // 고치는 사이 지워졌으면 닫는다.
         if (id.isEmpty() || old != null) {
             val title = if (old == null) R.string.memories_add else R.string.memories_edit
-            MemoryDialog(title, old?.content.orEmpty(), { editing = null }, old != null) { saveMemory(old?.id, it) }
+            MemoryDialog(title, old?.content.orEmpty(), { editing = null }, old != null) { saveMemory(old?.id, it, null) }
         }
     }
     deleting?.let { id ->

@@ -82,6 +82,7 @@ fun Job.problem(): Problem? {
     return when {
         missing != error -> failure(FailureKind.NOT_CONFIGURED, missing)
         error == "note was edited outside the app" -> Problem(R.string.queue_note_edited)
+        error == "no speech was recognized" -> Problem(R.string.queue_no_speech)
         held -> Problem(R.string.queue_held_reason, error)
         else -> Problem(R.string.queue_retry_reason, error)
     }

@@ -16,7 +16,7 @@ use super::{
 use crate::{
     backend::{AudioFormat, BackendError, BackendResult, SttOptions},
     insights::{self, Insights, TokenUsage},
-    model::{Backend, Memory, Task, new_id},
+    model::{Backend, Memory, Source, Task, new_id},
     platform::PlatformError,
     recording::RecordingFile,
     settings::{Settings, Usage},
@@ -27,6 +27,8 @@ use crate::{
 const FIRST_RETRY_MS: i64 = 60_000;
 const MAX_RETRY_MS: i64 = 30 * 60_000;
 const MAX_ATTEMPTS: u32 = 10;
+/// 앱이 이 문장을 보고 안내를 고른다.
+const NO_SPEECH: &str = "no speech was recognized";
 /// 기다릴 작업이 없을 때도 이만큼마다 다시 본다. 폰이 잠들면 타이머가 늦을 수 있다.
 const IDLE: Duration = Duration::from_secs(3_600);
 
@@ -171,6 +173,11 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
                 log::warn!("task=usage result=failed error={e}");
             }
         }
+        // 기기의 원본은 이미 지웠다. 비었다고 버리면 유일한 사본이 사라진다.
+        let heard = segments.iter().any(|s| !s.text.trim().is_empty());
+        if recording.source == Source::Sdcard && !heard {
+            return Err(BackendError::Permanent(NO_SPEECH.into()));
+        }
         (segments, Some(file))
     } else {
         log::warn!("task=transcribe result=missing_file");
@@ -258,7 +265,7 @@ fn apply(
             store.save_memory(&Memory {
                 id: new_id(),
                 content: content.clone(),
-                category: "general".into(),
+                category: "fact".into(),
                 created_at: now,
                 source_conversation_id: Some(id.into()),
             })?;

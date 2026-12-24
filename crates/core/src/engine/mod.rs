@@ -376,7 +376,10 @@ impl Engine {
 
     /// 지금 설정으로 다시 요약한다. 고친 제목과 요약도 새 결과로 바뀐다.
     pub fn reprocess(&self, id: &str) -> store::Result<()> {
-        self.shared.store().put_job(SUMMARIZE, id, "", now_ms())?;
+        self.shared.store().transaction(|s| {
+            s.allow_new_summary(id)?;
+            s.put_job(SUMMARIZE, id, "", now_ms())
+        })?;
         self.jobs_changed();
         Ok(())
     }
@@ -574,7 +577,8 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
     Ok(())
 }
 
-/// 조각을 대화에 더하고 요약과 노트를 등록한다. 대화가 없으면 만든다. 트랜잭션 안에서 부른다.
+/// 조각을 대화에 더하고 요약과 노트를 등록한다. 대화가 없으면 만든다. 앞서 저장하지 못하고 남은 조각도
+/// 함께 넣는다. 트랜잭션 안에서 부른다.
 fn merge_conversation(
     store: &Store,
     id: &str,
@@ -582,6 +586,13 @@ fn merge_conversation(
     source: Source,
     stt: Backend,
 ) -> store::Result<()> {
+    let mut all = store.live_segments(id)?;
+    for segment in segments {
+        if !all.contains(&segment) {
+            all.push(segment);
+        }
+    }
+    let segments = all;
     store.clear_live_segments(id)?;
     if segments.is_empty() {
         return Ok(());
@@ -683,6 +694,7 @@ impl Core {
         }
         // 조각은 이미 저장돼 있다. 쌓던 오디오만 닫으면 다음 실행이 잇는다.
         let id = self.session.conversation_id().to_owned();
+        self.reclaim(&id);
         self.close_spool(&id);
     }
 
@@ -765,9 +777,11 @@ impl Core {
                         transcriber.finish();
                     }
                 }
-                Effect::CloseTranscriber => {
+                Effect::CloseTranscriber(id) => {
                     self.generation += 1;
                     self.transcriber = None;
+                    // 밀렸거나 답이 없는 전사기를 버릴 때 보낸 오디오까지 버리지 않는다.
+                    self.reclaim(&id);
                     self.partial.clear();
                     self.count_usage();
                 }
@@ -898,18 +912,21 @@ impl Core {
                 log::warn!("task=stt.live result=interrupted reason={reason}");
                 // 온디바이스는 밀렸을 뿐 받은 오디오를 갖고 있다.
                 if self.stt != Backend::OnDevice {
-                    self.audio.reclaim(self.session.conversation_id());
+                    let id = self.session.conversation_id().to_owned();
+                    self.reclaim(&id);
                 }
                 self.session.set_link(Link::Down);
             }
             SttEvent::Failed(e) => {
                 log::warn!("task=stt.live result=failed error={e}");
                 self.transcriber = None;
-                self.audio.reclaim(self.session.conversation_id());
+                let id = self.session.conversation_id().to_owned();
+                self.reclaim(&id);
                 self.session.transcriber_closed();
                 self.shared.emit(Event::TranscriberFailed(e));
             }
             SttEvent::Finished => {
+                self.audio.all_transcribed();
                 self.transcriber = None;
                 self.session.transcriber_closed();
             }
@@ -967,11 +984,22 @@ impl Core {
         }
     }
 
-    fn close_spool(&mut self, conversation_id: &str) {
-        match self
+    fn reclaim(&mut self, conversation_id: &str) {
+        let closed = self
             .audio
-            .close(conversation_id, self.session.source(), &self.shared.store)
-        {
+            .reclaim(conversation_id, self.session.source(), &self.shared.store);
+        self.queue_recording(closed);
+    }
+
+    fn close_spool(&mut self, conversation_id: &str) {
+        let closed = self
+            .audio
+            .close(conversation_id, self.session.source(), &self.shared.store);
+        self.queue_recording(closed);
+    }
+
+    fn queue_recording(&self, closed: io::Result<Option<String>>) {
+        match closed {
             Ok(Some(recording)) => {
                 self.check(|s| s.put_job(TRANSCRIBE, &recording, "", now_ms()));
                 self.shared.changed(&[Topic::Jobs]);

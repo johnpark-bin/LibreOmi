@@ -8,7 +8,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::model::*;
 
 /// 순서대로 적용한다. 이미 배포한 항목은 고치지 않고 뒤에 덧붙인다.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE conversations (
     id TEXT PRIMARY KEY NOT NULL,
     created_at INTEGER NOT NULL,
@@ -84,7 +85,11 @@ CREATE TABLE vault_notes (
     recreate INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
-"];
+",
+    "
+ALTER TABLE conversations ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -264,6 +269,7 @@ impl Store {
     }
 
     /// 전사 조각은 건드리지 않는다. 요약하는 동안 조각이 더 합쳐졌을 수 있다.
+    /// 사용자가 고친 제목과 요약은 두고, 빈 결과로 있던 것을 지우지 않는다.
     pub fn update_insights(
         &self,
         id: &str,
@@ -272,7 +278,8 @@ impl Store {
         llm_backend: Backend,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE conversations SET title = ?2, summary = ?3, llm_backend = ?4 WHERE id = ?1",
+            "UPDATE conversations SET title = iif(edited OR ?2 = '', title, ?2),
+                 summary = iif(edited OR ?3 = '', summary, ?3), llm_backend = ?4 WHERE id = ?1",
             params![id, title, summary, llm_backend.as_str()],
         )?;
         Ok(())
@@ -281,13 +288,20 @@ impl Store {
     /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
     pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> Result<()> {
         self.conn.execute(
-            "UPDATE conversations SET title = ?2, summary = ?3 WHERE id = ?1",
+            "UPDATE conversations SET title = ?2, summary = ?3, edited = 1 WHERE id = ?1",
             params![id, title, summary],
         )?;
         self.conn.execute(
             "DELETE FROM jobs WHERE kind = 'summarize' AND target = ?1",
             [id],
         )?;
+        Ok(())
+    }
+
+    /// 고친 제목과 요약도 다음 요약으로 바꿔도 된다.
+    pub fn allow_new_summary(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE conversations SET edited = 0 WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -907,6 +921,20 @@ mod tests {
             .unwrap();
         drop(again);
         assert!(matches!(Store::open(&path), Err(StoreError::TooNew(_))));
+    }
+
+    #[test]
+    fn an_empty_result_does_not_erase_a_title() {
+        let s = store();
+        s.save_conversation(&conversation("c1", 1)).unwrap();
+        s.update_insights("c1", "새 제목", "새 요약", Backend::Cloud)
+            .unwrap();
+        s.update_insights("c1", "", "", Backend::Cloud).unwrap();
+        let c = s.conversation("c1").unwrap().unwrap();
+        assert_eq!(
+            (c.title.as_str(), c.summary.as_str()),
+            ("새 제목", "새 요약")
+        );
     }
 
     #[test]
