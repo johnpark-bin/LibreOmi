@@ -32,6 +32,7 @@ class DebugReceiver : BroadcastReceiver() {
                     "mic" -> graph.session.start(Source.PHONE_MIC)
                     "omi" -> graph.session.start(Source.OMI)
                     "stop" -> graph.session.stop()
+                    "on" -> graph.session.switch(true)
                     "test" -> Log.i(TAG, "test bytes=${graph.session.recordTest(Source.PHONE_MIC, number)?.size}")
                     "exact" -> graph.data.updateSettings { copy(exactTaskReminders = true) }
                     "task" -> graph.data.io {
@@ -39,7 +40,7 @@ class DebugReceiver : BroadcastReceiver() {
                     }
                     "state" -> Log.i(
                         TAG,
-                        "session=${graph.session.snapshot.value?.state} problem=${graph.session.problem.value} " +
+                        "session=${graph.session.snapshot.value?.state} paused=${graph.session.paused.value} problem=${graph.session.problem.value} " +
                             "device=${graph.device.state.value.copy(id = "")} sd=${graph.device.sd.value} " +
                             "found=${graph.device.scan.value.found.map { it.name }} scan=${graph.device.scan.value.error} " +
                             "battery_unrestricted=${isBatteryUnrestricted(context)}",

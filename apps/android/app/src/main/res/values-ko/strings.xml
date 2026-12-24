@@ -106,6 +106,9 @@
     <string name="live_down_hint">녹음은 계속됩니다. 오디오를 보관했다가 나중에 전사합니다.</string>
     <string name="live_listening">듣는 중</string>
     <string name="live_listening_hint">2분 동안 말이 없으면 자동으로 저장합니다.</string>
+    <string name="paused_title">녹음이 꺼져 있습니다</string>
+    <string name="paused_hint">켤 때까지 Omi가 다시 연결돼도 녹음하지 않습니다. Omi는 휴대폰과 떨어져 있는 동안 스스로 녹음할 수 있습니다.</string>
+    <string name="paused_turn_on">녹음 켜기</string>
     <string name="live_waiting">말소리를 기다리는 중…</string>
     <string name="live_current">현재 대화</string>
     <string name="live_segments">조각 %1$d개</string>
@@ -607,6 +610,8 @@
     <string name="session_omi">Omi로 듣는 중</string>
     <string name="session_phone_mic">폰 마이크로 듣는 중</string>
     <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>
+    <string name="notify_paused">녹음 꺼짐</string>
+    <string name="notify_paused_tap">녹음이 꺼져 있어 질문을 듣지 않았습니다</string>
     <string name="notify_sync">Omi의 녹음을 옮기는 중</string>
     <string name="notify_thinking">질문에 답하는 중</string>
     <string name="notify_answer_failed">질문에 답하지 못했습니다</string>

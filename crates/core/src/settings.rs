@@ -78,6 +78,8 @@ pub struct Settings {
     pub vault_folder: String,
     pub saved_device_id: String,
     pub saved_device_name: String,
+    /// 사용자가 녹음을 껐다. 다시 켤 때까지 기기가 붙어도 녹음하지 않는다.
+    pub recording_paused: bool,
     /// 앱 표시 언어. 비어 있으면 시스템을 따른다.
     pub app_language: String,
     pub notify_battery: bool,
@@ -111,6 +113,7 @@ impl Default for Settings {
             vault_folder: String::new(),
             saved_device_id: String::new(),
             saved_device_name: String::new(),
+            recording_paused: false,
             app_language: String::new(),
             notify_battery: true,
             notify_task_reminders: true,
@@ -230,6 +233,7 @@ mod tests {
             .unwrap();
         let old = Settings::load(&store).unwrap();
         assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
+        assert!(!old.recording_paused);
     }
 
     #[test]

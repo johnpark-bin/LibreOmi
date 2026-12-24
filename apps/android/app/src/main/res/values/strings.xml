@@ -106,6 +106,9 @@
     <string name="live_down_hint">Recording continues. The audio is kept and transcribed later.</string>
     <string name="live_listening">Listening</string>
     <string name="live_listening_hint">Saves by itself after 2 minutes of silence.</string>
+    <string name="paused_title">Recording is off</string>
+    <string name="paused_hint">It stays off until you turn it on, even when Omi reconnects. Omi can still record by itself while away from your phone.</string>
+    <string name="paused_turn_on">Turn on recording</string>
     <string name="live_waiting">Waiting for speech…</string>
     <string name="live_current">Current conversation</string>
     <string name="live_segments">Segments: %1$d</string>
@@ -607,6 +610,8 @@
     <string name="session_omi">Listening with Omi</string>
     <string name="session_phone_mic">Listening with the phone microphone</string>
     <string name="session_waiting">Omi disconnected. Waiting for it to return</string>
+    <string name="notify_paused">Recording off</string>
+    <string name="notify_paused_tap">Recording is off, so the question wasn\'t heard</string>
     <string name="notify_sync">Syncing recordings from Omi</string>
     <string name="notify_thinking">Working on your question</string>
     <string name="notify_answer_failed">Could not answer your question</string>

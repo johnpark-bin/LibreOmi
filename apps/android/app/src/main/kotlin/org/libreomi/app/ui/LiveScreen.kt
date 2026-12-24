@@ -69,6 +69,7 @@ fun LiveScreen() {
     val scan by ui.services.device.scan.collectAsStateWithLifecycle()
     val snapshot by ui.services.session.snapshot.collectAsStateWithLifecycle()
     val problem by ui.services.session.problem.collectAsStateWithLifecycle()
+    val paused by ui.services.session.paused.collectAsStateWithLifecycle()
     val gaps = rememberGaps()
     val session = snapshot?.takeIf { it.state != State.IDLE }
 
@@ -81,7 +82,7 @@ fun LiveScreen() {
             IconAction(R.drawable.ic_shield_check, R.string.privacy_title) { ui.go(Routes.PRIVACY) }
         },
         // 기기가 없으면 카드가 할 일을 안내한다.
-        bottom = if (session != null || device.link == DeviceLink.CONNECTED) ({ Controls(session) }) else null,
+        bottom = if (session != null || device.link == DeviceLink.CONNECTED) ({ Controls(session, paused) }) else null,
     ) { padding ->
         val list = rememberLazyListState()
         FollowNewSegments(list, session, problem)
@@ -93,7 +94,7 @@ fun LiveScreen() {
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             // 목록과 함께 밀려 올라가지 않는다. 듣고 있는지는 늘 보여야 한다.
-            if (session != null || device.link == DeviceLink.CONNECTED) StatusCard(session)
+            if (session != null || device.link == DeviceLink.CONNECTED) StatusCard(session, paused)
             LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 problem?.let { item("problem") { ProblemCard(it) } }
                 // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
@@ -101,7 +102,7 @@ fun LiveScreen() {
                 if (session != null) {
                     session(session)
                 } else {
-                    idle(device, scan)
+                    idle(device, scan, paused)
                 }
                 item("end") { Spacer(Modifier.size(Space.hair)) }
             }
@@ -184,7 +185,9 @@ private fun GapsCard(gaps: List<Gap>) {
 
 // --- 쉬는 중 ------------------------------------------------------------------
 
-private fun LazyListScope.idle(device: DeviceState, scan: ScanState) {
+private fun LazyListScope.idle(device: DeviceState, scan: ScanState, paused: Boolean) {
+    // 연결돼 있으면 위의 상태 카드와 아래 버튼이 같은 일을 한다.
+    if (paused && device.link != DeviceLink.CONNECTED && device.id.isNotEmpty()) item("paused") { PausedCard() }
     if (device.link != DeviceLink.CONNECTED) {
         item("intro") {
             Column(Modifier.padding(vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -276,6 +279,15 @@ private fun OmiCard(device: DeviceState, scan: ScanState) {
 }
 
 @Composable
+private fun PausedCard() {
+    val ui = LocalUi.current
+    val turnOn = rememberPermission(Need.BLUETOOTH, rememberBatteryPrompt { ui.act.run { ui.services.session.switch(true) } })
+    NoticeCard(R.drawable.ic_mic_off, stringResource(R.string.paused_title), detail = stringResource(R.string.paused_hint)) {
+        TextAction(R.string.paused_turn_on, onClick = turnOn)
+    }
+}
+
+@Composable
 private fun PhoneMicCard() = AppCard {
     val start = rememberStartListening(Source.PHONE_MIC)
     Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -323,10 +335,11 @@ private fun LazyListScope.session(session: SessionSnapshot) {
 
 /** 듣고 있는지, 무엇이 듣는지. 화면에서 가장 먼저 읽혀야 한다. */
 @Composable
-private fun StatusCard(session: SessionSnapshot?) {
+private fun StatusCard(session: SessionSnapshot?, paused: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val preparing = session?.state == State.STARTING || session?.state == State.STOPPING
     val (title, hint) = when {
+        session == null && paused -> R.string.paused_title to R.string.paused_hint
         session == null -> R.string.live_idle to null
         session.state == State.STARTING -> R.string.live_starting to R.string.live_starting_hint
         session.state == State.STOPPING -> R.string.live_stopping to R.string.live_stopping_hint
@@ -407,12 +420,12 @@ fun SegmentRow(segment: Segment, trailing: @Composable () -> Unit = {}) = Row(
 }
 
 @Composable
-private fun Controls(session: SessionSnapshot?) {
+private fun Controls(session: SessionSnapshot?, paused: Boolean) {
     val ui = LocalUi.current
     val controller = ui.services.session
     if (session == null) {
         val start = rememberStartListening(Source.OMI)
-        ControlBar { BigButton(R.string.live_start, it, stop = false, enabled = true, onClick = start) }
+        ControlBar { BigButton(if (paused) R.string.paused_turn_on else R.string.live_start, it, stop = false, enabled = true, onClick = start) }
         return
     }
     val stopping = session.state == State.STOPPING

@@ -46,6 +46,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.libreomi.app.AppData
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.session.SyncService
+import org.libreomi.app.session.Wearable
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.DeviceStatus
@@ -63,7 +64,7 @@ class BleController(
     private val core: Core,
     private val data: AppData,
     private val scope: CoroutineScope,
-) : DeviceController {
+) : DeviceController, Wearable {
     private class Target(val id: String, val name: String, val byUser: Boolean)
 
     /** 끝난 시도. [error]가 null이면 연결됐다가 끊긴 것이고 [heldMs]만큼 이어졌다. */
@@ -108,7 +109,7 @@ class BleController(
     }
 
     /** 저장한 기기를 기다린다. 이미 붙들고 있는 기기가 있으면 그대로 둔다. */
-    fun resume() {
+    override fun resume() {
         val saved = saved() ?: return
         target.compareAndSet(null, saved)
     }
@@ -310,7 +311,7 @@ class BleController(
     // --- 세션이 쓰는 것 ---
 
     /** 오디오 알림을 켜고 끈다. 연결이 없으면 false. 끊기면 저절로 꺼진다. */
-    suspend fun setStreaming(on: Boolean): Boolean {
+    override suspend fun setStreaming(on: Boolean): Boolean {
         val link = link ?: return false
         streaming = on
         logNextPacket = on
@@ -319,7 +320,7 @@ class BleController(
     }
 
     /** 1, 2, 3 순서로 길게 울린다. */
-    suspend fun vibrate(level: Haptic) {
+    override suspend fun vibrate(level: Haptic) {
         link?.write(SPEAKER, byteArrayOf((level.ordinal + 1).toByte()))
     }
 

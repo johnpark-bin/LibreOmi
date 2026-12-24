@@ -56,7 +56,7 @@ class RecordingService : Service() {
 
     /** 최근 앱에서 지웠다. 남은 조각까지 저장한 뒤 [Recorder]가 서비스를 내린다. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        (application as App).graph.session.stop()
+        (application as App).graph.session.leave()
     }
 
     override fun onDestroy() {

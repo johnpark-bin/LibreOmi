@@ -27,7 +27,7 @@ class ScreenLogicTest {
         stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "",
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
-        vaultFolder = "", savedDeviceId = "", savedDeviceName = "", appLanguage = "",
+        vaultFolder = "", savedDeviceId = "", savedDeviceName = "", recordingPaused = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,
         captureBleSession = false, rationaleShown = false, batteryPromptShown = false, llmPrices = emptyMap(),
     )
