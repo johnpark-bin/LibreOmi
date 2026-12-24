@@ -2,7 +2,8 @@
 
 > **Flutter 구현의 로드맵이다 (2026-12-24).** M0–M6은 `main`에 병합됐고 실기기 검증이 남아 있다.
 > 이후 작업(네이티브 재작성, 처리 구성, Markdown 저장, 자체 서버)의 순서와 상태는
-> [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)가 기준이다. 아래 "Later"의 "Native Kotlin
+> [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)가, 새 앱에 더하는 기능은
+> [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)가 기준이다. 아래 "Later"의 "Native Kotlin
 > BLE service"는 그 계획의 RW-21에 포함된다.
 
 Milestones are sequential; work items inside a milestone are ordered by dependency.

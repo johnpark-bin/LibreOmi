@@ -10,12 +10,15 @@ Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는
 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
 
 현재 구현은 Flutter 앱이고, Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이다. 목표, 범위, 작업
-순서와 상태는 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가 기준이다. 재작성
+순서와 상태는 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가 기준이다. 새 앱에 더하는
+기능(위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식)은
+[`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가 기준이다. 두 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다. 전환이 끝날 때까지 Flutter
 구현이 동작 기준이고, 아래에서 `lib/`를 가리키는 규칙은 그 코드에 그대로 적용된다.
 
 - `Platform.isAndroid` 분기는 `lib/platform/`에만 둔다. Flutter 앱에는 플랫폼 채널을 새로 넣지
-  않는다. Kotlin·Swift 코드는 재작성 계획의 작업으로 새 앱에 넣는다.
+  않는다. Kotlin·Swift 코드는 재작성 계획이나 기능 확장 계획의 작업으로 새 앱에 넣는다. 새 기능은
+  Flutter 앱에 넣지 않는다.
 - Flutter 트리(`lib/`, `test/`, `android/`, `ios/`, `pubspec.*`)는 재작성 계획의 RW-41에서 소유자
   승인을 받기 전까지 지우지 않는다.
 - BLE 프로토콜 상수는 [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md)에만 기록한다.
@@ -64,6 +67,7 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 | 서버의 TUI나 웹 관리 화면을 바꾸거나 기능을 더할 때 | [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md) |
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
+| 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
 | Flutter 로드맵 항목(LO-nn)을 고칠 때 | [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |
 | 브랜치, 커밋, 테스트 변경, 병합, 정리, 릴리스를 할 때 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) |
