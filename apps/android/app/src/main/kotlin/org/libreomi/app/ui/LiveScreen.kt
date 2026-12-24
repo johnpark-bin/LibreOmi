@@ -96,7 +96,8 @@ fun LiveScreen() {
         FollowNewSegments(list, session, problem)
         // 목록은 위에 끼어든 카드를 가린 채 자리를 지킨다. 새 문제와 빠진 구성은 보여야 한다.
         LaunchedEffect(problem) { if (problem != null) list.scrollToItem(0) }
-        LaunchedEffect(gaps.isNotEmpty()) { if (session == null) list.scrollToItem(0) }
+        // 듣기를 멈추면 목록이 바뀐다. 전사문의 끝에 머물면 첫 안내가 가려진다.
+        LaunchedEffect(gaps.isNotEmpty(), session == null) { if (session == null) list.scrollToItem(0) }
         Column(
             Modifier.padding(padding).fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.s),
             verticalArrangement = Arrangement.spacedBy(Space.m),
