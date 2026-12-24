@@ -76,7 +76,7 @@ CREATE TABLE jobs (
     created_at INTEGER NOT NULL,
     UNIQUE (kind, target)
 );
-CREATE INDEX jobs_due ON jobs (held, next_attempt_at);
+CREATE INDEX jobs_due ON jobs (kind, held, next_attempt_at, created_at);
 CREATE TABLE vault_notes (
     conversation_id TEXT PRIMARY KEY NOT NULL,
     path TEXT NOT NULL UNIQUE,
@@ -258,6 +258,21 @@ impl Store {
             conversation.segments = serde_json::from_str(&transcript)?;
         }
         Ok(Some(conversation))
+    }
+
+    /// 전사 조각은 건드리지 않는다. 요약하는 동안 조각이 더 합쳐졌을 수 있다.
+    pub fn update_insights(
+        &self,
+        id: &str,
+        title: &str,
+        summary: &str,
+        llm_backend: Backend,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET title = ?2, summary = ?3, llm_backend = ?4 WHERE id = ?1",
+            params![id, title, summary, llm_backend.as_str()],
+        )?;
+        Ok(())
     }
 
     pub fn conversation_ids(&self) -> Result<Vec<String>> {
@@ -567,23 +582,24 @@ impl Store {
         )
     }
 
-    pub fn next_due_job(&self, now: i64) -> Result<Option<Job>> {
+    pub fn next_due_job(&self, kind: &str, now: i64) -> Result<Option<Job>> {
         Ok(self
             .rows(
                 "SELECT id, kind, target, payload, attempts, next_attempt_at, held, last_error,
-                     created_at FROM jobs WHERE held = 0 AND next_attempt_at <= ?1
+                     created_at FROM jobs
+                 WHERE held = 0 AND next_attempt_at <= ?1 AND kind = ?2
                  ORDER BY next_attempt_at, created_at, rowid LIMIT 1",
-                [now],
+                params![now, kind],
                 job_row,
             )?
             .pop())
     }
 
     /// 자동으로 다시 할 작업 중 가장 이른 시각.
-    pub fn next_job_at(&self) -> Result<Option<i64>> {
+    pub fn next_job_at(&self, kind: &str) -> Result<Option<i64>> {
         Ok(self.conn.query_row(
-            "SELECT MIN(next_attempt_at) FROM jobs WHERE held = 0",
-            [],
+            "SELECT MIN(next_attempt_at) FROM jobs WHERE held = 0 AND kind = ?1",
+            [kind],
             |r| r.get(0),
         )?)
     }
@@ -600,6 +616,15 @@ impl Store {
             "UPDATE jobs SET attempts = ?2, next_attempt_at = ?3, held = ?4, last_error = ?5
              WHERE id = ?1",
             params![id, attempts, next_attempt_at, held, error],
+        )?;
+        Ok(())
+    }
+
+    /// 네트워크가 돌아왔다. 기다리던 작업만 당기고 멈춘 작업과 시도 횟수는 그대로 둔다.
+    pub fn hurry_jobs(&self, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET next_attempt_at = ?1 WHERE held = 0 AND next_attempt_at > ?1",
+            [now],
         )?;
         Ok(())
     }
@@ -1026,9 +1051,9 @@ mod tests {
         s.put_job("summarize", "c1", "old", 10).unwrap();
         s.put_job("summarize", "c2", "", 5).unwrap();
         s.put_job("transcribe", "c1", "", 20).unwrap();
-        assert!(s.next_due_job(4).unwrap().is_none());
-        assert_eq!(s.next_job_at().unwrap(), Some(5));
-        let due = s.next_due_job(10).unwrap().unwrap();
+        assert!(s.next_due_job("summarize", 4).unwrap().is_none());
+        assert_eq!(s.next_job_at("summarize").unwrap(), Some(5));
+        let due = s.next_due_job("summarize", 10).unwrap().unwrap();
         assert_eq!(due.target, "c2");
         s.retry_job(&due.id, 3, 99, true, "boom").unwrap();
         let held = &s.jobs().unwrap()[0];
@@ -1036,16 +1061,16 @@ mod tests {
         assert_eq!(held.last_error.as_deref(), Some("boom"));
 
         // 실행 중에 새 내용이 들어오면 끝난 옛 작업이 새 작업을 지우지 않는다.
-        let running = s.next_due_job(10).unwrap().unwrap();
+        let running = s.next_due_job("summarize", 10).unwrap().unwrap();
         assert_eq!(running.payload, "old");
         s.put_job("summarize", "c1", "new", 11).unwrap();
         s.finish_job(&running.id).unwrap();
-        let next = s.next_due_job(11).unwrap().unwrap();
+        let next = s.next_due_job("summarize", 11).unwrap().unwrap();
         assert_eq!((next.payload.as_str(), next.attempts), ("new", 0));
 
         s.release_jobs(12).unwrap();
         assert!(s.jobs().unwrap().iter().all(|j| !j.held && j.attempts == 0));
-        assert_eq!(s.next_job_at().unwrap(), Some(12));
+        assert_eq!(s.next_job_at("summarize").unwrap(), Some(12));
     }
 
     #[test]
@@ -1083,7 +1108,8 @@ mod tests {
             "SELECT id FROM memories ORDER BY created_at DESC, id DESC LIMIT 100",
             "SELECT id FROM tasks ORDER BY is_completed, due_date, created_at DESC LIMIT 100",
             "SELECT id FROM chat_messages ORDER BY seq DESC LIMIT 500",
-            "SELECT id FROM jobs WHERE held = 0 AND next_attempt_at <= 5 ORDER BY next_attempt_at",
+            "SELECT id FROM jobs WHERE held = 0 AND next_attempt_at <= 5 AND kind = 'note'
+                 ORDER BY next_attempt_at, created_at, rowid LIMIT 1",
         ] {
             let plan: Vec<String> = s
                 .rows(&format!("EXPLAIN QUERY PLAN {sql}"), [], |r| r.get(3))

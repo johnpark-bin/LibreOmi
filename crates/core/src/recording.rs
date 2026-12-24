@@ -32,6 +32,7 @@ impl AudioFormat {
     }
 }
 
+#[derive(Debug)]
 pub struct RecordingWriter {
     out: BufWriter<File>,
 }
