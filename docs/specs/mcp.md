@@ -1,12 +1,13 @@
 # 스펙: MCP 서버
 
-구현은 `crates/core/src/mcp/`와 `store.rs`의 `find_*`, `open_read_only`다. 바인딩과 화면은 FX-33이 잇는다.
+구현은 `crates/core/src/mcp/`와 `store.rs`의 `find_*`, `open_read_only`이고, 앱이 부르는 함수는 `crates/ffi/src/lib.rs`의
+`mcp_*`다. 화면과 수명 관리는 FX-33이 잇는다.
 
 ## 범위
 
 폰 앱이 직접 여는 읽기 전용 MCP 서버. 소유자의 Mac에서 도는 Claude Code 같은 로컬 클라이언트가 Tailscale로
-붙어 대화, 메모리, 태스크를 찾고 읽는다. 데이터를 바꾸는 도구, 공개 주소, OAuth, 서버가 먼저 보내는 알림,
-리소스와 프롬프트는 넣지 않는다. 날짜 묶음 도구는 FX-22 뒤, 기기 상태 도구는 FX-10 뒤에 더한다.
+붙어 대화, 메모리, 태스크, 기기 상태를 찾고 읽는다. 데이터를 바꾸는 도구, 공개 주소, OAuth, 서버가 먼저 보내는 알림,
+리소스와 프롬프트는 넣지 않는다.
 
 ## 규격
 
@@ -83,13 +84,22 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 
 | 도구 | 입력 (굵은 것은 필수) | 결과 |
 |------|------|------|
-| `list_conversations` | `start`, `end`, `limit`(20, 최대 50), `cursor` | `conversations[]`: `id`, `started_at`, `duration_seconds`, `title`, `summary`(300자까지), `source`. `next_cursor` |
-| `search_conversations` | **`query`**, 위와 같음 | 위의 카드에 `matches[]`(`segment`, `text` 200자까지)를 3개까지 |
-| `get_conversation` | **`id`** | 전체 `summary`, `transcript_segments`(개수), `memories[]`, `tasks[]`. 전사는 넣지 않는다 |
+| `list_conversations` | `start`, `end`, `topic`, `limit`(20, 최대 50), `cursor` | `conversations[]`: `id`, `started_at`, `duration_seconds`, `title`, `summary`(300자까지), `topics[]`, `source`. `next_cursor` |
+| `search_conversations` | **`query`**, `start`, `end`, `limit`, `cursor` | 위의 카드에 `matches[]`(`segment`, `text` 200자까지)를 3개까지 |
+| `get_conversation` | **`id`** | 카드에 전체 `summary`, `transcript_segments`(개수), `memories[]`, `tasks[]`를 더한 것. 전사는 넣지 않는다 |
+| `get_day` | `date`(`YYYY-MM-DD`, 없으면 오늘), `limit`(20, 최대 50), `cursor` | `date`, `conversations[]`: 카드에 `memories[]`, `tasks[]`를 더한 것. `next_cursor` |
 | `get_transcript` | **`id`**, `cursor` | `transcript`(줄마다 `[번호] 시각 Speaker n: 글`), `transcript_segments`, `next_cursor` |
 | `list_memories` | `query`, `limit`(50, 최대 200), `cursor` | `memories[]`: `content`, `category`, `created_at`, `conversation_id`. `next_cursor` |
 | `list_tasks` | `status`(`open` 기본, `completed`, `all`), `due_start`, `due_end`, `limit`(50, 최대 200), `cursor` | `tasks[]`: `title`, `description`, `due`, `completed`, `created_at`, `conversation_id`. `next_cursor` |
+| `get_device_status` | 없음 | `device`: `checked_at`, `battery_percent`, `storage`(`used_bytes`, `pending_seconds`, `free_bytes`, `free_seconds`, `clock_valid`). 읽은 적이 없으면 `null` |
 
+- **날짜 묶음**: [날짜 노트](markdown-vault.md)와 같은 자료다. 자정을 넘긴 대화는 시작한 날에 들고, 메모리와 태스크는
+  그날의 대화에서 나온 것만 준다. 손으로 만든 태스크나 그날이 기한인 태스크는 `list_tasks`로 본다. 다른 도구로 모으면
+  대화마다 `get_conversation`을 불러야 해서 따로 둔다. 날짜 노트를 껐거나 폴더가 없어도 답한다.
+- **주제**: 요약하기 전이거나 주제가 없으면 빈 배열이다. `topic`은 주제 전체가 같아야 하고 띄어쓰기, 줄표, ASCII
+  대소문자는 가리지 않는다. `부엌-공사`로 `부엌 공사`를 찾고 `부엌`으로는 찾지 못한다. 검색어는 주제를 보지 않는다.
+- **기기 상태**: 앱이 마지막으로 남긴 값([`device-status.md`](device-status.md))이다. 지금 이어져 있는지는 알리지 않는다.
+  모르는 값은 `null`이다. 기기의 이름, 주소, 식별자는 넣지 않는다.
 - **시각**: 입력은 폰의 시간대로 읽는 `YYYY-MM-DD`이거나 ISO 8601 시각이다. 끝이 날짜면 그날을 모두 넣고, 시각이면
   그 시각 앞까지다. 출력은 폰의 시간대가 붙은 ISO 8601이다. 전사 줄의 시각은 `HH:MM:SS`이고, 벽시계가 없는 옛
   대화는 처음부터의 초(`+12s`)다.
@@ -97,9 +107,10 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
   대소문자까지 적힌 그대로 찾는다(`École`로 `école`을 찾지 못한다).
 - **시한**: 도구 호출 하나가 저장소를 10초 넘게 읽으면 그만두고, 기간이나 낱말을 줄이라는 `isError` 글을 준다.
 - **쪽**: `next_cursor`가 `null`이면 끝이다. 대화와 메모리는 마지막 행의 자리라서 그사이 새것이 생겨도 겹치지 않는다.
-  태스크는 건너뛸 개수다. 전사는 조각 번호이고 검색의 `segment`를 그대로 넣을 수 있다. 전사 한 쪽은 8,000자까지이고
+  `get_day`는 마지막으로 준 대화의 ID이고, 그 대화가 지워졌으면 처음부터
+  다시 부르라고 알린다. 태스크는 건너뛸 개수다. 전사는 조각 번호이고 검색의 `segment`를 그대로 넣을 수 있다. 전사 한 쪽은 8,000자까지이고
   조각을 쪼개지 않는다.
-- **순서**: 대화와 메모리는 새것부터. 태스크는 미완료, 기한 없음, 기한이 빠른 것부터. 기한으로 좁히면 기한 없는
+- **순서**: 대화와 메모리는 새것부터. `get_day`는 시간순. 태스크는 미완료, 기한 없음, 기한이 빠른 것부터. 기한으로 좁히면 기한 없는
   태스크는 빠진다.
 - **빈 결과**는 빈 배열이고 오류가 아니다.
 - **잘못된 입력**(모르는 인자, 범위, 시각, 커서, 없는 ID)은 `isError: true`와 고칠 방법을 담은 글이다. 모델이
@@ -119,13 +130,13 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
   시험용이고 앱은 쓰지 않는다. 연결해 온 쪽의 주소도 같은 범위인지 본다.
 - `100.64.0.0/10`은 통신사도 쓰는 범위라 코어가 숫자만으로 Tailscale인지 알 수 없다. **플랫폼은 VPN 인터페이스의
   주소에서만 골라야 한다.** 다른 VPN도 이 범위를 쓸 수 있으므로 화면은 연 주소를 그대로 보인다.
-- 포트는 앱이 준다. 앱의 기본값은 7444로 한다(자체 서버는 7443). 바뀌면 클라이언트 설정도 바뀌므로 고정한다.
+- 포트는 7444로 고정한다(자체 서버는 7443). 바뀌면 클라이언트 설정도 바뀐다.
 - Tailscale의 사용자 헤더는 `tailscale serve`를 거칠 때만 믿을 수 있어 보지 않는다. tailnet의 누구나 포트에는
   닿으며 토큰이 막는다.
 
 ### 수명
 
-- 기본은 꺼짐이다. 켠 상태를 저장하고 프로세스가 뜰 때 다시 켜는 일은 앱이 한다. 프로세스가 살아 있는 동안만 답한다.
+- 기본은 꺼짐이다. 켠 상태는 설정의 `mcp_enabled`에 둔다. 그 값을 저장하고, 프로세스가 뜰 때 읽어 켜는 일은 앱이 한다. 프로세스가 살아 있는 동안만 답한다.
 - 켜면 `libreomi.db`를 읽기 전용으로 따로 연다. 데이터를 바꿀 수 없고, 느린 검색이 녹음의 쓰기를 막지 않는다. 엔진을
   먼저 열어 마이그레이션을 마친 뒤에 켠다. 스키마의 판이 다르면 켜지지 않는다(`NotMigrated`, `TooNew`).
 - 끄기가 돌아오면 포트가 닫혀 있다. 하던 검색은 멈추고, 이미 이어진 연결은 답 없이 닫는다.
@@ -142,6 +153,25 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 | 토큰이 틀리거나 폐기됨 | 401 | 토큰이 없으면 그렇게 |
 | 다른 앱이 포트를 씀 | 거절이나 엉뚱한 답 | 켜짐, 열지 못함: 포트 사용 중 |
 
+### 앱이 부르는 함수
+
+모두 블로킹이라 IO 스레드에서 부른다. `shutdown`은 MCP도 끈다.
+
+| 함수 | 동작 |
+|------|------|
+| `mcp_start(address)` | IP 문자열을 받아 연다. 실패하면 `McpFailure` |
+| `mcp_stop()` | 끈다. 꺼져 있으면 아무 일도 없다 |
+| `mcp_status()` | `url`(`http://<주소>:7444/mcp`, 꺼져 있으면 없음), `has_token` |
+| `mcp_issue_token()` | 새 토큰을 돌려준다. 다시 볼 수 없다 |
+| `mcp_revoke_token()` | 토큰을 지운다. 서버는 켜진 채 모두 401이다 |
+
+| `McpFailure` | 뜻 |
+|------|------|
+| `NotTailnet` | tailnet 범위의 주소가 아니거나 IP로 읽을 수 없다 |
+| `AddressUnavailable` | 폰에 그 주소가 없다. Tailscale이 꺼졌거나 주소가 바뀌었다 |
+| `PortInUse` | 다른 앱이 포트를 쓴다 |
+| `Other` | 저장소를 열지 못하는 등 그 밖. `reason`은 화면 문구로 쓰지 않는다 |
+
 ### 로그
 
 도구 호출마다 `event=mcp_call tool= ms= count=` 한 줄이고 실패면 `count` 대신 `result=invalid|timeout|store_error`다.
@@ -152,7 +182,7 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 
 켜기 전에 화면이 알릴 내용이다. 문안과 두 언어 문자열은 FX-33이 정한다.
 
-- 켜면 토큰을 가진 tailnet의 기기가 모든 대화, 전사, 메모리, 태스크를 읽을 수 있다. 바꾸거나 지울 수는 없다.
+- 켜면 토큰을 가진 tailnet의 기기가 모든 대화, 전사, 메모리, 태스크와 기기의 배터리·저장소 상태를 읽을 수 있다. 바꾸거나 지울 수는 없다.
 - 읽은 내용은 그 클라이언트가 쓰는 AI 업체로 나갈 수 있다. 앱이 막을 수 없다.
 - 토큰은 한 번만 보인다. 새거나 기기를 잃으면 폐기한다.
 
@@ -193,6 +223,8 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 | 기준 | 검증 |
 |------|------|
 | 도구마다 정상, 빈 결과, 쪽의 끝, 잘못된 입력 | `mcp/tools.rs`의 단위 테스트 |
+| 하루의 경계, 늦게 온 녹음이 끼어든 쪽, 주제로 거르기, 기기 이름과 주소가 없음 | 같은 파일 |
+| 켜기, 끄기, 상태, 토큰, 오류의 종류가 앱까지 넘어온다 | `CoreBindingTest.kt` |
 | 두 세대의 클라이언트가 열고, 목록을 받고, 부른다 | `crates/core/tests/mcp.rs` (실제 소켓) |
 | 토큰 없음·틀림·폐기, HTTP와 메시지의 거절 | 같은 파일 |
 | 느린 클라이언트와 많은 연결이 서버를 막지 않는다 | 같은 파일, `mcp/http.rs`의 `one_peer_cannot_take_every_connection` |
@@ -202,11 +234,12 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 | 목록 쿼리가 인덱스를 쓴다 | `store.rs`의 `list_queries_use_indexes` |
 | tailnet 밖에서 닿지 않는다 | 주소 범위는 단위 테스트, 망은 실기기(FX-33) |
 
-실행: `./build.sh test --target core`
+실행: `./build.sh test --target core`, `--target next`
 
 실제 클라이언트 (2026-12-24, Claude Code 2.1.354, 127.0.0.1, 지어낸 자료): `--mcp-config`로 붙여 2026-07-28로 이어졌고,
 검색, 개요, 전사 쪽 넘기기, 태스크 목록을 불렀다. 틀린 토큰이면 401과 함께 토큰을 확인하라고 알렸다. GET, 세션,
 `subscriptions/listen`은 요구하지 않았다. 옛 판의 실제 클라이언트로는 확인하지 않았다.
+`get_day`와 `get_device_status`는 그 뒤에 더해 실제 클라이언트로 부르지 않았다.
 
 ## 미결 사항
 
