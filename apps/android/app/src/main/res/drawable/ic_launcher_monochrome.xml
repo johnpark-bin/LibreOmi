@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 테마 아이콘. 얼굴은 눈만 뚫는다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M65.1,58.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM59.24,72.64a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM45.1,78.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM30.96,72.64a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM25.1,58.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM30.96,44.36a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM45.1,38.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M62.09,41.39l2.12,-2.12M66.61,45.91l2.12,-2.12" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M66.03,35.17a6.8,6.8 0 1,0 13.6,0a6.8,6.8 0 1,0 -13.6,0zM68.63,34.27a1,1.5 0 1,0 2,0a1,1.5 0 1,0 -2,0zM72.63,34.27a1,1.5 0 1,0 2,0a1,1.5 0 1,0 -2,0z" />
+</vector>
