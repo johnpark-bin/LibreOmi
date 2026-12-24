@@ -748,3 +748,69 @@ fn an_sd_recording_without_speech_is_kept() {
     });
     assert_eq!(rig.recording_files(), 1);
 }
+
+#[test]
+fn a_kept_recording_can_be_deleted_by_the_user() {
+    let rig = Rig::new();
+    rig.fake.silent.store(true, Relaxed);
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+    };
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    rig.wait("held", |r| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.iter().any(|j| j.held)
+    });
+    let id = rig.engine.with_store(|s| s.recordings()).unwrap()[0]
+        .id
+        .clone();
+    rig.engine.delete_recording(&id).unwrap();
+    rig.wait_jobs_done();
+    assert_eq!(rig.recording_files(), 0);
+    assert!(rig.conversations().is_empty());
+}
+
+#[test]
+fn testing_the_llm_sends_one_question_with_the_saved_settings() {
+    use crate::{
+        backend::http::fake::{ok, serve},
+        settings::{CloudLlm, Usage},
+    };
+    let server = serve(|r| match r.json()["model"].as_str() {
+        Some("m") => ok(serde_json::json!({
+            "choices": [{"message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 1},
+        })),
+        _ => (404, String::new(), "{}".into()),
+    });
+    let rig = Rig::new();
+    let mut settings = Settings {
+        llm: Backend::Cloud,
+        cloud_llm: CloudLlm::Custom,
+        custom_llm_url: server.url.clone(),
+        custom_llm_model: "m".into(),
+        ..Settings::default()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+    rig.engine.test_llm().unwrap();
+    // 시험도 요금이 나오므로 센다.
+    let usage = rig.engine.with_store(|s| Usage::load(s)).unwrap();
+    assert_eq!(usage.llm_tokens["m"], (5, 1));
+
+    settings.custom_llm_model = "nope".into();
+    rig.engine.save_settings(&settings).unwrap();
+    assert!(matches!(
+        rig.engine.test_llm(),
+        Err(EngineError::Backend(BackendError::Permanent(_)))
+    ));
+    assert_eq!(server.lines().len(), 2);
+}

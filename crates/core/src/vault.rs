@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use crate::{
-    model::{Conversation, Memory, Task, duration_ms},
+    model::{Conversation, Memory, Source, Task, duration_ms},
     platform::{PlatformError, VaultFolder},
     store::{Store, StoreError, VaultNote},
 };
@@ -247,6 +247,10 @@ pub fn render(
         NoteLanguage::Korean => ["요약", "할 일", "메모리", "전사문", "화자"],
         NoteLanguage::English => ["Summary", "Tasks", "Memories", "Transcript", "Speaker"],
     };
+    let estimated = match language {
+        NoteLanguage::Korean => "SD 카드에서 옮긴 녹음이라 날짜와 시각은 추정한 값입니다.",
+        NoteLanguage::English => "Copied from the SD card, so the date and times are estimates.",
+    };
     let seconds = duration_ms(&c.segments) / 1_000;
     let mut front = vec![
         // JSON 문자열은 그대로 YAML 문자열이다.
@@ -279,6 +283,10 @@ pub fn render(
     let title = escape(&c.title);
     if !title.is_empty() {
         blocks.push(format!("# {title}"));
+    }
+    if c.source == Some(Source::Sdcard) {
+        // 저장소 프로토콜에 녹음 시각이 없다. 옮긴 시각에서 길이를 뺀 값이다.
+        blocks.push(format!("> {estimated}"));
     }
     let mut section = |name: &str, lines: Vec<String>| {
         if !lines.is_empty() {
@@ -368,7 +376,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        model::{Backend, Segment, Source},
+        model::{Backend, Segment},
         platform::PlatformResult,
     };
 
@@ -554,6 +562,21 @@ mod tests {
             assert!(english.contains(heading), "{heading}");
         }
         assert!(english.contains("**Speaker 2:**"));
+    }
+
+    #[test]
+    fn sd_recordings_say_their_time_is_estimated() {
+        let c = Conversation {
+            source: Some(Source::Sdcard),
+            ..conversation("a", "x")
+        };
+        let korean = render(&c, &[], &[], &seoul(), NoteLanguage::Korean);
+        assert!(
+            korean.contains("# x\n\n> SD 카드에서 옮긴 녹음이라"),
+            "{korean}"
+        );
+        let english = render(&c, &[], &[], &seoul(), NoteLanguage::English);
+        assert!(english.contains("\n> Copied from the SD card"), "{english}");
     }
 
     #[test]

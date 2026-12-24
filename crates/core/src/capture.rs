@@ -50,6 +50,34 @@ impl CaptureEvent {
     }
 }
 
+/// 알림이 아니라 연결의 상태를 적는 줄. `b`가 없어 재생할 때는 건너뛴다.
+/// 기기를 알아볼 수 있는 값은 넣지 않는다.
+#[derive(Serialize)]
+struct LinkLine {
+    t: u64,
+    link: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mtu: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codec: Option<u8>,
+}
+
+/// 줄바꿈을 뺀 한 줄. `mtu`가 있으면 연결됨, 없으면 끊김이다. `codec`은 코덱 특성의 원래 값이고
+/// 읽지 못했으면 없다.
+pub fn link_line(at_ms: u64, mtu: Option<u32>, codec: Option<u8>) -> String {
+    serde_json::to_string(&LinkLine {
+        t: at_ms,
+        link: if mtu.is_some() {
+            "connected"
+        } else {
+            "disconnected"
+        },
+        mtu,
+        codec,
+    })
+    .expect("고정된 필드만 직렬화한다")
+}
+
 /// 읽을 수 없는 줄은 건너뛴다. 쓰다가 끊긴 캡처도 그 앞까지는 재생해야 한다.
 pub fn parse_capture(text: &str) -> Vec<CaptureEvent> {
     text.lines().filter_map(CaptureEvent::from_line).collect()
@@ -73,5 +101,14 @@ mod tests {
              {{\"t\":1,\"ch\":\"audio\",\"b\":\"***\"}}\n{line}\n{{\"t\":120,\"ch\":\"au"
         );
         assert_eq!(parse_capture(&text), [event.clone(), event]);
+    }
+
+    #[test]
+    fn link_lines_tell_the_state_and_are_not_replayed() {
+        let up = link_line(5, Some(247), Some(20));
+        assert_eq!(up, r#"{"t":5,"link":"connected","mtu":247,"codec":20}"#);
+        let down = link_line(9, None, None);
+        assert_eq!(down, r#"{"t":9,"link":"disconnected"}"#);
+        assert_eq!(parse_capture(&format!("{up}\n{down}")), []);
     }
 }

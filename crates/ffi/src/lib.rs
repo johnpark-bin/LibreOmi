@@ -10,10 +10,11 @@ mod types;
 use std::{path::Path, sync::Arc};
 
 use libreomi_core::{
-    capture::{CaptureEvent, Channel},
+    capture::{CaptureEvent, Channel, link_line},
     engine::{Engine, now_ms},
     model::new_id,
     protocol,
+    sdcard::Transfer,
     settings::Usage,
 };
 
@@ -78,6 +79,18 @@ pub fn capture_line(at_ms: u64, channel: &str, bytes: Vec<u8>) -> Option<String>
         bytes,
     };
     Some(event.to_line())
+}
+
+/// 캡처에 남기는 연결 상태 한 줄. `mtu`가 있으면 연결됨, 없으면 끊김이다.
+#[uniffi::export]
+pub fn capture_link_line(at_ms: u64, mtu: Option<u32>, codec: Option<u8>) -> String {
+    link_line(at_ms, mtu, codec)
+}
+
+/// 옮기지 않고 기기의 저장소를 비우는 명령. 쓰고 나서 `sd_cleared`를 부른다.
+#[uniffi::export]
+pub fn sd_clear_command() -> Vec<u8> {
+    Transfer::clear_command()
 }
 
 /// 저장소 제어 특성과 코덱 특성의 값으로 옮길 녹음이 있는지 본다.
@@ -361,6 +374,17 @@ impl Core {
         Ok(self.engine.with_store(|s| s.jobs())?)
     }
 
+    /// 아직 전사하지 않은 녹음. `transcribe` 작업의 `target`이 `id`다.
+    pub fn recordings(&self) -> Result<Vec<WaitingRecording>, CoreError> {
+        let recordings = self.engine.with_store(|s| s.recordings())?;
+        Ok(recordings.into_iter().map(Into::into).collect())
+    }
+
+    /// 전사하지 않고 지운다. 되돌릴 수 없다.
+    pub fn delete_recording(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.delete_recording(id)?)
+    }
+
     /// 멈춘 작업을 다시 시작한다. 모델을 받은 뒤에도 부른다.
     pub fn retry_jobs(&self) -> Result<(), CoreError> {
         Ok(self.engine.retry_jobs()?)
@@ -373,6 +397,16 @@ impl Core {
     /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다.
     pub fn test_server(&self) -> Result<ServerInfo, CoreError> {
         Ok(self.engine.test_server()?)
+    }
+
+    /// 저장한 설정으로 LLM에 짧은 질문을 보내 키, 주소, 모델이 맞는지 본다.
+    pub fn test_llm(&self) -> Result<(), CoreError> {
+        Ok(self.engine.test_llm()?)
+    }
+
+    /// 직접 입력한 LLM 주소가 내놓는 모델 이름.
+    pub fn custom_llm_models(&self) -> Result<Vec<String>, CoreError> {
+        Ok(self.engine.custom_llm_models()?)
     }
 
     /// 모든 노트를 다시 쓴다. 사용자가 지운 노트도 다시 만든다.

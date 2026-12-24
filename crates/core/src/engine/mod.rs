@@ -359,6 +359,20 @@ impl Engine {
         Ok(())
     }
 
+    /// 아직 전사하지 않은 녹음 하나를 지운다. 되돌릴 수 없다.
+    pub fn delete_recording(&self, id: &str) -> store::Result<()> {
+        let recording = self.shared.store().transaction(|s| {
+            let recording = s.recordings()?.into_iter().find(|r| r.id == id);
+            s.delete_recording(id)?;
+            Ok(recording)
+        })?;
+        if let Some(recording) = recording {
+            remove_file(&self.shared.recordings.join(&recording.path));
+        }
+        self.shared.changed(&[Topic::Jobs]);
+        Ok(())
+    }
+
     /// 제목과 요약을 고치고 노트를 다시 쓴다.
     pub fn edit_conversation(&self, id: &str, title: &str, summary: &str) -> store::Result<()> {
         self.shared.store().transaction(|s| {
@@ -454,6 +468,16 @@ impl Engine {
     pub fn test_server(&self) -> Result<ServerInfo, EngineError> {
         let settings = self.settings()?;
         Ok(providers::server(&self.shared, &settings)?.info(&self.shared.shutdown)?)
+    }
+
+    /// 고른 LLM에 짧은 질문을 보내 키, 주소, 모델이 맞는지 본다. 화면 스레드에서 부르지 않는다.
+    pub fn test_llm(&self) -> Result<(), EngineError> {
+        Ok(jobs::test_llm(&self.shared, &self.settings()?)?)
+    }
+
+    /// 직접 입력한 LLM 주소가 내놓는 모델 목록. 화면 스레드에서 부르지 않는다.
+    pub fn custom_llm_models(&self) -> Result<Vec<String>, EngineError> {
+        Ok(providers::custom_models(&self.shared, &self.settings()?)?)
     }
 
     /// 네트워크가 돌아왔다.

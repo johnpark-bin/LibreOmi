@@ -68,6 +68,12 @@ pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
     })
 }
 
+/// 직접 입력한 주소가 내놓는 모델 목록.
+pub(super) fn custom_models(shared: &Shared, settings: &Settings) -> BackendResult<Vec<String>> {
+    let key = secret(shared, SecretKey::CustomLlm)?;
+    OpenAi::custom(&settings.custom_llm_url, &key, "").models(&shared.shutdown)
+}
+
 // 사용량에 적는 모델 이름. 기본값을 고르는 규칙이 백엔드에만 있도록 거기서 묻는다.
 
 pub(super) fn live_model(settings: &Settings) -> String {

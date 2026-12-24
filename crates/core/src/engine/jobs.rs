@@ -14,7 +14,7 @@ use super::{
     Event, Msg, NOTE, SUMMARIZE, Shared, TRANSCRIBE, Topic, lock, now_ms, providers, save_chat,
 };
 use crate::{
-    backend::{AudioFormat, BackendError, BackendResult, SttOptions},
+    backend::{AudioFormat, BackendError, BackendResult, LlmMessage, LlmRequest, SttOptions},
     insights::{self, Insights, TokenUsage},
     model::{Backend, Memory, Source, Task, new_id},
     platform::PlatformError,
@@ -208,6 +208,27 @@ fn add_tokens(shared: &Shared, settings: &Settings, usage: TokenUsage) {
     if let Err(e) = Usage::add_llm(&shared.store(), &model, usage.input, usage.output) {
         log::warn!("task=usage result=failed error={e}");
     }
+}
+
+/// 짧은 질문 하나로 키, 주소, 모델을 한꺼번에 확인한다. 모델 목록은 키 없이도 주는 업체가 있다.
+pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()> {
+    let request = LlmRequest {
+        system: String::new(),
+        messages: vec![LlmMessage {
+            from_user: true,
+            text: "Reply with OK.".into(),
+        }],
+        // 추론 모델이 생각하다 답을 내지 못하지 않을 만큼.
+        max_tokens: 1_024,
+        json_schema: None,
+    };
+    let reply = providers::llm(shared, settings)?.complete(&request, &shared.shutdown)?;
+    let usage = TokenUsage {
+        input: reply.input_tokens,
+        output: reply.output_tokens,
+    };
+    add_tokens(shared, settings, usage);
+    Ok(())
 }
 
 fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {

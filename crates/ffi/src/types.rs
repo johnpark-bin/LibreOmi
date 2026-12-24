@@ -9,7 +9,7 @@ use libreomi_core::{
     platform::PlatformError,
     protocol::Codec,
     sdcard::{Pending, SdError},
-    store::StoreError,
+    store::{Recording, StoreError},
 };
 pub use libreomi_core::{
     backend::server::{ModelStatus, ServerInfo},
@@ -313,6 +313,24 @@ impl TryFrom<SdPending> for Pending {
             total: p.total,
             seconds: p.seconds,
         })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WaitingRecording {
+    pub id: String,
+    pub source: Source,
+    /// SD 카드면 추정한 값이다.
+    pub started_at: i64,
+}
+
+impl From<Recording> for WaitingRecording {
+    fn from(r: Recording) -> Self {
+        Self {
+            id: r.id,
+            source: r.source,
+            started_at: r.started_at,
+        }
     }
 }
 

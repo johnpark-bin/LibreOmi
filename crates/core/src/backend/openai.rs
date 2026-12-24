@@ -15,6 +15,7 @@ use super::{
 pub const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 const TIMEOUT: Duration = Duration::from_secs(120);
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct OpenAi {
     url: String,
@@ -88,6 +89,22 @@ impl OpenAi {
     /// 사용량을 셀 때 쓰는 이름.
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    /// 고를 수 있는 모델의 이름. 모델을 정하기 전에도 부를 수 있다.
+    pub fn models(&self, cancel: &Cancel) -> BackendResult<Vec<String>> {
+        if self.url.is_empty() {
+            return Err(BackendError::NotConfigured("address"));
+        }
+        let mut request = agent(LIST_TIMEOUT).get(format!("{}/models", self.url));
+        if !self.key.is_empty() {
+            request = request.header("Authorization", bearer(&self.key));
+        }
+        let reply = cancellable(cancel, move || read_json(request.call()))?;
+        let models = reply["data"].as_array().into_iter().flatten();
+        Ok(models
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect())
     }
 
     fn send(&self, body: &Value, cancel: &Cancel) -> BackendResult<Value> {
@@ -315,6 +332,22 @@ mod tests {
             );
         }
         assert!(server.lines().is_empty());
+    }
+
+    #[test]
+    fn lists_models_before_one_is_chosen() {
+        let server = serve(|r| match r.header("authorization") {
+            Some("Bearer k") => ok(json!({"data": [{"id": "b"}, {"name": "x"}, {"id": "a"}]})),
+            _ => (401, String::new(), "{}".into()),
+        });
+        let list = |url: &str, key| OpenAi::custom(url, key, "").models(&Cancel::default());
+        assert_eq!(list(&server.url, "k").unwrap(), ["b", "a"]);
+        assert_eq!(server.lines(), ["GET /models"]);
+        assert!(matches!(
+            list(&server.url, ""),
+            Err(BackendError::Permanent(_))
+        ));
+        assert_eq!(list(" ", "k"), Err(BackendError::NotConfigured("address")));
     }
 
     #[test]
