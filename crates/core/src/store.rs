@@ -90,14 +90,15 @@ CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 ALTER TABLE conversations ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
 ",
     // `topics`는 JSON 문자열 배열이고 없으면 NULL이다. `vault_writes`는 노트마다 마지막으로 시작한
-    // 쓰기다. 쓰고 나서 `vault_notes`에 남기기 전에 멈춘 것을 여기서 알아본다.
+    // 쓰기다. 쓰고 나서 `vault_notes`에 남기기 전에 멈춘 것을 여기서 알아본다. `body`는 쓰는 동안만 있다.
     "
 ALTER TABLE conversations ADD COLUMN topics TEXT;
 CREATE TABLE vault_writes (
     target TEXT PRIMARY KEY NOT NULL,
     path TEXT NOT NULL,
     hash TEXT NOT NULL,
-    base TEXT NOT NULL
+    base TEXT NOT NULL,
+    body BLOB
 );
 ",
 ];
@@ -145,6 +146,8 @@ pub struct VaultWrite {
     pub path: String,
     pub hash: String,
     pub base: String,
+    /// 파일에 쓰려던 전체. 다 쓰고 기록하면 지운다. 남아 있으면 쓰다가 멈췄다.
+    pub body: Option<Vec<u8>>,
 }
 
 /// 아직 전사하지 않은 오디오 파일. 전사가 끝나면 `conversation_id`의 대화에 합친다.
@@ -813,13 +816,14 @@ impl Store {
     pub fn vault_write(&self, target: &str) -> Result<Option<VaultWrite>> {
         Ok(self
             .rows(
-                "SELECT path, hash, base FROM vault_writes WHERE target = ?1",
+                "SELECT path, hash, base, body FROM vault_writes WHERE target = ?1",
                 [target],
                 |r| {
                     Ok(VaultWrite {
                         path: r.get(0)?,
                         hash: r.get(1)?,
                         base: r.get(2)?,
+                        body: r.get(3)?,
                     })
                 },
             )?
@@ -828,11 +832,30 @@ impl Store {
 
     pub fn save_vault_write(&self, target: &str, w: &VaultWrite) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO vault_writes (target, path, hash, base)
-             VALUES (?1, ?2, ?3, ?4)",
-            [target, &w.path, &w.hash, &w.base],
+            "INSERT OR REPLACE INTO vault_writes (target, path, hash, base, body)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![target, w.path, w.hash, w.base, w.body],
         )?;
         Ok(())
+    }
+
+    /// 파일을 다 썼다.
+    pub fn finish_vault_write(&self, note: &VaultNote) -> Result<()> {
+        self.save_vault_note(note)?;
+        self.conn.execute(
+            "UPDATE vault_writes SET body = NULL WHERE target = ?1",
+            [&note.conversation_id],
+        )?;
+        Ok(())
+    }
+
+    /// 쓰다가 멈춘 노트들.
+    pub fn unfinished_vault_writes(&self) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT target FROM vault_writes WHERE body IS NOT NULL ORDER BY target",
+            [],
+            |r| r.get(0),
+        )
     }
 
     /// 날짜 노트의 기록은 대화 ID 자리에 `day:YYYY-MM-DD`를 쓴다.

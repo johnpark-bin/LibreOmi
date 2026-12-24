@@ -637,6 +637,12 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
             store.put_job(TRANSCRIBE, &recording.id, "", now_ms())?;
         }
     }
+    // 노트를 쓰다가 앱이 죽었고 그 작업은 대화와 함께 지워졌을 수 있다. 잘린 파일을 되돌린다.
+    for target in store.unfinished_vault_writes()? {
+        if !jobs.iter().any(|j| j.kind == NOTE && j.target == target) {
+            store.put_job(NOTE, &target, "", now_ms())?;
+        }
+    }
     // 기록이 없는 파일은 받다 만 SD 전송이다. 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고,
     // 나머지는 원본이 기기에 있으니 지운다.
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {

@@ -37,6 +37,8 @@ pub enum NoteOutcome {
     Unchanged,
     /// 밖에서 고쳤거나 앱이 썼는지 알 수 없는 내용이다. 건드리지 않았다.
     ExternallyModified,
+    /// 날짜 노트의 자리에 있는 파일에 표식이 없거나 짝이 맞지 않는다. 건드리지 않았다.
+    NoMarkers,
     /// 사용자가 노트를 지웠다. 다시 만들지 않았다.
     DeletedByUser,
     /// 날짜 노트에 사용자의 글이 있거나 새 자리가 차 있어 옛 자리에 두고 고쳤다.
@@ -62,7 +64,11 @@ pub fn write_note(
     tz: &TimeZone,
     language: NoteLanguage,
 ) -> Result<NoteOutcome, VaultError> {
-    let (note, base, epoch) = {
+    // 대화가 지워졌어도 쓰다 만 파일은 되돌린다.
+    let epoch = store.lock().unwrap().get::<u64>(EPOCH_KEY)?;
+    let hash = |bytes: &[u8]| Some(fingerprint(bytes));
+    let (record, resumed) = recover(store, folder, conversation_id, epoch, hash, |_| true)?;
+    let (note, base, last) = {
         let store = store.lock().unwrap();
         let Some(conversation) = store.conversation(conversation_id)? else {
             // 기다리는 사이 지워진 대화다. 노트는 그대로 둔다.
@@ -88,12 +94,9 @@ pub fn write_note(
         (
             note.into_bytes(),
             base_path(&settings.note_path_rule, &conversation, tz)?,
-            store.get::<u64>(EPOCH_KEY)?,
+            store.vault_write(conversation_id)?,
         )
     };
-    let hash = |bytes: &[u8]| Some(fingerprint(bytes));
-    let (record, moved) = recover(store, folder, conversation_id, epoch, hash, |_| true)?;
-    let last = store.lock().unwrap().vault_write(conversation_id)?;
 
     let old = match &record {
         Some(r) => folder.read(&r.path)?,
@@ -128,10 +131,12 @@ pub fn write_note(
         _ => {}
     }
 
+    let changed = current.as_ref() != Some(&note);
     let write = VaultWrite {
         path: path.clone(),
         hash: fingerprint(&note),
         base,
+        body: changed.then(|| note.clone()),
     };
     if !commit(store, epoch, |s| {
         s.save_vault_write(conversation_id, &write)
@@ -139,12 +144,12 @@ pub fn write_note(
         // 폴더가 바뀌면서 새 작업이 등록됐다.
         return Ok(NoteOutcome::Unchanged);
     }
-    let mut outcome = if moved {
+    let mut outcome = if resumed {
         NoteOutcome::Written
     } else {
         NoteOutcome::Unchanged
     };
-    if current.as_ref() != Some(&note) {
+    if changed {
         folder.write(&path, &note)?;
         outcome = NoteOutcome::Written;
     }
@@ -163,7 +168,7 @@ pub fn write_note(
         hash: write.hash,
         recreate: false,
     };
-    commit(store, epoch, |s| s.save_vault_note(&note))?;
+    commit(store, epoch, |s| s.finish_vault_write(&note))?;
     Ok(outcome)
 }
 
@@ -181,9 +186,9 @@ fn commit(
     Ok(same)
 }
 
-/// 지난번에 쓰고 나서 기록하기 전에 멈췄으면 마저 한다. 이것이 없으면 그 뒤에 내용이나 규칙이 또
-/// 바뀌었을 때 자기가 쓴 파일을 남의 것으로 본다.
-/// `untouched`는 파일을 지워도 사용자의 글을 잃지 않는지 본다. 기록과 함께 옮기기를 마쳤는지를 준다.
+/// 지난번에 쓰다가 또는 기록하기 전에 멈췄으면 마저 한다. 이것이 없으면 잘린 파일과 함께 사용자의
+/// 글을 잃고, 그 뒤에 내용이나 규칙이 또 바뀌었을 때 자기가 쓴 파일을 남의 것으로 본다.
+/// `untouched`는 파일을 지워도 사용자의 글을 잃지 않는지 본다. 기록과 함께 파일을 바꿨는지를 준다.
 fn recover(
     store: &Mutex<Store>,
     folder: &dyn VaultFolder,
@@ -198,18 +203,28 @@ fn recover(
     };
     let unfinished = |w: &VaultWrite| {
         let recorded = |r: &VaultNote| r.path == w.path && r.hash == w.hash;
-        !record.as_ref().is_some_and(recorded)
+        w.body.is_some() || !record.as_ref().is_some_and(recorded)
     };
     let Some(last) = last.filter(unfinished) else {
         return Ok((record, false));
     };
-    let Some(written) = folder.read(&last.path)? else {
+    let Some(mut written) = folder.read(&last.path)? else {
         return Ok((record, false));
     };
+    let mut changed = false;
+    // 저장소는 파일을 비운 뒤 앞에서부터 쓴다. 쓰려던 것의 앞부분뿐이면 잘린 것이고 더해진 글은 없다.
+    // 해시보다 먼저 본다. 날짜 노트는 구간이 온전해도 그 뒤가 잘렸을 수 있다.
+    if let Some(body) = last.body
+        && written.len() < body.len()
+        && body.starts_with(&written)
+    {
+        folder.write(&last.path, &body)?;
+        written = body;
+        changed = true;
+    }
     if hash(&written).as_ref() != Some(&last.hash) {
         return Ok((record, false));
     }
-    let mut moved = false;
     if let Some(r) = &record
         && r.path != last.path
         && let Some(old) = folder.read(&r.path)?
@@ -219,10 +234,10 @@ fn recover(
             if untouched(&written) {
                 folder.delete(&last.path)?;
             }
-            return Ok((record, false));
+            return Ok((record, changed));
         }
         folder.delete(&r.path)?;
-        moved = true;
+        changed = true;
     }
     let note = VaultNote {
         conversation_id: id.into(),
@@ -230,8 +245,8 @@ fn recover(
         hash: last.hash,
         recreate: record.is_some_and(|r| r.recreate),
     };
-    commit(store, epoch, |s| s.save_vault_note(&note))?;
-    Ok((Some(note), moved))
+    commit(store, epoch, |s| s.finish_vault_write(&note))?;
+    Ok((Some(note), changed))
 }
 
 /// 모든 대화의 노트 쓰기를 등록한다. 사용자가 지운 노트도 다시 만든다.
@@ -532,6 +547,8 @@ mod tests {
         pub(super) writes: AtomicU32,
         fail_write: AtomicBool,
         pub(super) fail_delete: AtomicBool,
+        /// 다음 쓰기가 이만큼만 남기고 끊긴다. 앱이 죽은 것과 같은 상태다.
+        pub(super) cut: AtomicUsize,
     }
 
     impl Dir {
@@ -541,6 +558,7 @@ mod tests {
                 writes: AtomicU32::new(0),
                 fail_write: AtomicBool::new(false),
                 fail_delete: AtomicBool::new(false),
+                cut: AtomicUsize::new(usize::MAX),
             }
         }
 
@@ -586,7 +604,12 @@ mod tests {
             self.writes.fetch_add(1, Ordering::Relaxed);
             let path = self.root.path().join(path);
             fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
-            fs::write(path, bytes).map_err(failed)
+            let cut = self.cut.swap(usize::MAX, Ordering::Relaxed);
+            fs::write(path, &bytes[..cut.min(bytes.len())]).map_err(failed)?;
+            if cut < bytes.len() {
+                return Err(PlatformError::Failed("killed".into()));
+            }
+            Ok(())
         }
         fn delete(&self, path: &str) -> PlatformResult<()> {
             if self.fail_delete.load(Ordering::Relaxed) {
@@ -1112,5 +1135,66 @@ mod tests {
             .unwrap();
         write(&s, &dir, "a");
         assert_eq!(dir.text(&numbered), old);
+    }
+
+    /// 쓰다 죽어 잘린 노트를 사용자의 수정으로 보지 않는다.
+    #[test]
+    fn a_note_cut_off_mid_write_is_restored() {
+        for cut in [0, 1, 40, 200] {
+            let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+            // 처음 쓰다 끊겼다.
+            dir.cut.store(cut, Ordering::Relaxed);
+            assert!(try_write(&s, &dir, "a").is_err());
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert_eq!(dir.files(), [path("회의")]);
+            // 덮어쓰다 끊긴 뒤 내용이 또 바뀐다.
+            for summary in ["둘째 요약", "셋째 요약"] {
+                let mut c = conversation("a", "회의");
+                c.summary = summary.into();
+                save(&s, &c);
+                if summary == "둘째 요약" {
+                    dir.cut.store(cut, Ordering::Relaxed);
+                    assert!(try_write(&s, &dir, "a").is_err());
+                }
+            }
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert!(dir.text(&path("회의")).contains("셋째 요약"));
+            // 새 자리에 쓰다 끊긴 뒤 규칙이 또 바뀐다.
+            rules(&s, "B/{title}", "");
+            dir.cut.store(cut, Ordering::Relaxed);
+            assert!(try_write(&s, &dir, "a").is_err());
+            rules(&s, "C/{title}", "");
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Written);
+            assert_eq!(dir.files(), ["C/회의.md"]);
+            assert_eq!(write(&s, &dir, "a"), NoteOutcome::Unchanged);
+        }
+    }
+
+    #[test]
+    fn a_cut_off_note_the_user_then_edited_is_a_conflict() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        dir.cut.store(40, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        let edited = dir.text(&path("회의")) + "내 메모";
+        dir.write(&path("회의"), edited.as_bytes()).unwrap();
+        write(&s, &dir, "a");
+        assert_eq!(dir.text(&path("회의")), edited);
+
+        // 끝까지 쓴 노트를 비운 것은 사용자가 한 일이다.
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        write(&s, &dir, "a");
+        dir.write(&path("회의"), b"").unwrap();
+        assert_eq!(write(&s, &dir, "a"), NoteOutcome::ExternallyModified);
+        assert_eq!(dir.text(&path("회의")), "");
+    }
+
+    #[test]
+    fn a_cut_off_note_is_restored_even_if_its_conversation_is_gone() {
+        let (s, dir) = (store(&[conversation("a", "회의")]), Dir::new());
+        dir.cut.store(40, Ordering::Relaxed);
+        assert!(try_write(&s, &dir, "a").is_err());
+        s.lock().unwrap().delete_conversation("a").unwrap();
+        write(&s, &dir, "a");
+        assert!(dir.text(&path("회의")).ends_with("안녕하세요\n"));
     }
 }

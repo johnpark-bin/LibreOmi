@@ -80,7 +80,12 @@ pub fn write_day(
     tz: &TimeZone,
 ) -> Result<NoteOutcome, VaultError> {
     let id = format!("{PREFIX}{date}");
-    let (entries, path, epoch) = {
+    // 날짜 노트를 껐어도 쓰다 만 파일은 되돌린다. 사용자의 글이 들어 있다.
+    let epoch = store.lock().unwrap().get::<u64>(EPOCH_KEY)?;
+    let (record, resumed) = recover(store, folder, &id, epoch, block_hash, |bytes| {
+        is_untouched(bytes, date)
+    })?;
+    let (entries, path) = {
         let store = store.lock().unwrap();
         let settings = Settings::load(&store)?;
         if !settings.daily_notes {
@@ -97,17 +102,10 @@ pub fn write_day(
                 });
             }
         }
-        (
-            entries,
-            day_path(&settings, date)?,
-            store.get::<u64>(EPOCH_KEY)?,
-        )
+        (entries, day_path(&settings, date)?)
     };
     let body = render(date, &entries, tz);
     let hash = fingerprint(body.as_bytes());
-    let (record, moved) = recover(store, folder, &id, epoch, block_hash, |bytes| {
-        is_untouched(bytes, date)
-    })?;
 
     let old = match &record {
         Some(r) => folder.read(&r.path)?,
@@ -138,7 +136,7 @@ pub fn write_day(
         }
         Some(bytes) => {
             let Some((text, block)) = parse(bytes) else {
-                return Ok(NoteOutcome::ExternallyModified);
+                return Ok(NoteOutcome::NoMarkers);
             };
             let current = content_hash(&text[block.clone()]);
             let ours = current == hash
@@ -167,6 +165,7 @@ pub fn write_day(
         path: to.clone(),
         hash: hash.clone(),
         base: String::new(),
+        body: changed.then(|| next.clone().into_bytes()),
     };
     if !commit(store, epoch, |s| s.save_vault_write(&id, &write))? {
         return Ok(NoteOutcome::Unchanged);
@@ -184,8 +183,8 @@ pub fn write_day(
         hash,
         recreate: false,
     };
-    commit(store, epoch, |s| s.save_vault_note(&note))?;
-    Ok(match (kept, changed || moved) {
+    commit(store, epoch, |s| s.finish_vault_write(&note))?;
+    Ok(match (kept, changed || resumed) {
         (true, _) => NoteOutcome::NotMoved,
         (false, true) => NoteOutcome::Written,
         (false, false) => NoteOutcome::Unchanged,
@@ -514,7 +513,7 @@ mod tests {
         let dir = Dir::new();
         for text in ["내 일기", ""] {
             put(&dir, text);
-            assert_eq!(write(&s, &dir), NoteOutcome::ExternallyModified);
+            assert_eq!(write(&s, &dir), NoteOutcome::NoMarkers);
             assert_eq!(dir.text(PATH), text);
         }
         dir.delete(PATH).unwrap();
@@ -531,11 +530,11 @@ mod tests {
         ] {
             put(&dir, &text);
             save(&s, &at("b", "새 대화", 1, &[]));
-            assert_eq!(write(&s, &dir), NoteOutcome::ExternallyModified);
+            assert_eq!(write(&s, &dir), NoteOutcome::NoMarkers);
             assert_eq!(dir.text(PATH), text);
         }
         dir.write(PATH, &[0xff, 0xfe]).unwrap();
-        assert_eq!(write(&s, &dir), NoteOutcome::ExternallyModified);
+        assert_eq!(write(&s, &dir), NoteOutcome::NoMarkers);
     }
 
     #[test]
@@ -634,5 +633,78 @@ mod tests {
         note(&s, &dir, "a");
         assert_eq!(dir.files().len(), 1);
         assert!(!dir.text(&dir.files()[0]).contains("day:"));
+    }
+
+    /// 쓰다 죽어 파일이 잘려도 구간 밖에 적은 글을 잃지 않는다.
+    #[test]
+    fn my_words_survive_a_write_cut_off_anywhere() {
+        let s = store(&[at("a", "회의", 0, &[])]);
+        let dir = Dir::new();
+        write(&s, &dir);
+        put(
+            &dir,
+            &("앞에 쓴 글\n".to_owned() + &dir.text(PATH) + "뒤에 쓴 글\n더 쓴 글"),
+        );
+        // 끝 표식 뒤에서 끊기면 구간은 온전하고 사용자의 글만 없다.
+        for (n, back) in [usize::MAX, 400, 150, 30, 1].into_iter().enumerate() {
+            let n = n as i64 * 2;
+            save(&s, &at(&format!("n{n}"), &format!("대화 {n}"), 1, &[]));
+            let len = dir.text(PATH).len();
+            // 새 본문은 옛것보다 길다. 끝에서 `back`바이트를 남기고 끊는다.
+            let full = {
+                let copy = Dir::new();
+                copy.write(PATH, dir.text(PATH).as_bytes()).unwrap();
+                let last = s.lock().unwrap().vault_write("day:2026-06-21").unwrap();
+                let record = s.lock().unwrap().vault_note("day:2026-06-21").unwrap();
+                write(&s, &copy);
+                let s = s.lock().unwrap();
+                s.save_vault_write("day:2026-06-21", &last.unwrap())
+                    .unwrap();
+                s.save_vault_note(&record.unwrap()).unwrap();
+                copy.text(PATH).len()
+            };
+            assert!(full > len);
+            dir.cut.store(full.saturating_sub(back), Ordering::Relaxed);
+            assert!(day(&s, &dir, "2026-06-21").is_err());
+            assert!(
+                !dir.read(PATH)
+                    .unwrap()
+                    .unwrap()
+                    .ends_with("더 쓴 글".as_bytes())
+            );
+            save(
+                &s,
+                &at(&format!("m{n}"), &format!("대화 {}", n + 1), 1, &[]),
+            );
+            assert_eq!(write(&s, &dir), NoteOutcome::Written);
+            let text = dir.text(PATH);
+            assert!(text.starts_with("앞에 쓴 글\n---") && text.ends_with("뒤에 쓴 글\n더 쓴 글"));
+            assert!(
+                text.contains(&format!("대화 {n}")) && text.contains(&format!("대화 {}", n + 1))
+            );
+            assert_eq!(write(&s, &dir), NoteOutcome::Unchanged);
+        }
+    }
+
+    #[test]
+    fn a_cut_off_day_is_restored_even_after_turning_daily_notes_off() {
+        let s = store(&[at("a", "회의", 0, &[])]);
+        let dir = Dir::new();
+        write(&s, &dir);
+        put(&dir, &(dir.text(PATH) + "내 글"));
+        save(&s, &at("b", "통화", 1, &[]));
+        dir.cut.store(0, Ordering::Relaxed);
+        assert!(day(&s, &dir, "2026-06-21").is_err());
+        assert_eq!(dir.text(PATH), "");
+        {
+            let s = s.lock().unwrap();
+            let off = Settings {
+                daily_notes: false,
+                ..Settings::load(&s).unwrap()
+            };
+            off.save(&s).unwrap();
+        }
+        write(&s, &dir);
+        assert!(dir.text(PATH).contains("통화") && dir.text(PATH).ends_with("내 글"));
     }
 }

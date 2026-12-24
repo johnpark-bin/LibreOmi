@@ -21,7 +21,7 @@ use crate::{
     recording::RecordingFile,
     settings::{Settings, Usage},
     store::{self, Job, Store, StoreError},
-    vault::{self, NoteOutcome, VaultError},
+    vault::{self, NoteLanguage, NoteOutcome, VaultError},
 };
 
 const FIRST_RETRY_MS: i64 = 60_000;
@@ -331,21 +331,23 @@ fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let (folder, tz) = (shared.platform.vault.as_ref(), TimeZone::system());
     let outcome = if let Some(date) = vault::day_of(&job.target) {
         vault::write_day(&shared.store, folder, date, &tz)
-    } else if let Some(c) = &conversation {
-        let language = vault::language_of(c);
-        let outcome = vault::write_note(&shared.store, folder, &c.id, &tz, language);
-        if outcome.is_ok() {
-            // 링크할 경로가 정해졌다. 먼저 등록된 노트들이 끝난 뒤에 한 번만 쓰인다.
-            vault::queue_day(&shared.store(), c.created_at, &tz, now_ms())
-                .map_err(|e| storage(&e))?;
-        }
-        outcome
     } else {
-        return Ok(Outcome::Finish);
+        let language = conversation
+            .as_ref()
+            .map_or(NoteLanguage::English, vault::language_of);
+        vault::write_note(&shared.store, folder, &job.target, &tz, language)
     };
+    if let (Some(c), Ok(_)) = (conversation, &outcome) {
+        // 링크할 경로가 정해졌다. 먼저 등록된 노트들이 끝난 뒤에 한 번만 쓰인다.
+        vault::queue_day(&shared.store(), c.created_at, &tz, now_ms()).map_err(|e| storage(&e))?;
+    }
+    // 앱이 이 문장들로 안내를 고른다(`Texts.kt`).
     match outcome {
         Ok(NoteOutcome::ExternallyModified) => Err(BackendError::Permanent(
             "note was edited outside the app".into(),
+        )),
+        Ok(NoteOutcome::NoMarkers) => Err(BackendError::Permanent(
+            "daily note has no usable markers".into(),
         )),
         Ok(NoteOutcome::NotMoved) => Err(BackendError::Permanent(
             "daily note was updated but not moved to the new path".into(),
@@ -355,7 +357,7 @@ fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
             Err(BackendError::NotConfigured("vault folder"))
         }
         Err(VaultError::Platform(PlatformError::Failed(e))) => Err(BackendError::Retryable(e)),
-        Err(VaultError::PathRule(e)) => Err(BackendError::Permanent(e.to_string())),
+        Err(VaultError::PathRule(_)) => Err(BackendError::NotConfigured("note path rule")),
         Err(VaultError::Store(e)) => Err(storage(&e)),
     }
 }
