@@ -47,6 +47,14 @@ impl Codec {
         }
     }
 
+    pub fn id(self) -> u8 {
+        match self {
+            Self::Pcm8 => 1,
+            Self::Opus => 20,
+            Self::OpusFs320 => 21,
+        }
+    }
+
     pub fn frames_per_second(self) -> u32 {
         match self {
             Self::Pcm8 | Self::Opus => 100,

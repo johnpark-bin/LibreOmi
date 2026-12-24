@@ -1,6 +1,6 @@
 //! 설정과 사용량. 비밀이 아닌 값만 SQLite에 JSON 하나로 둔다. 키는 [`SecretKey`]로 플랫폼에 맡긴다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,13 @@ impl SecretKey {
     }
 }
 
+/// 100만 토큰당 달러.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LlmPrice {
+    pub input: f64,
+    pub output: f64,
+}
+
 /// 필드를 더할 때는 기본값만 정하면 옛 저장값이 그대로 읽힌다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -77,8 +84,8 @@ pub struct Settings {
     pub capture_ble_session: bool,
     pub rationale_shown: bool,
     pub battery_prompt_shown: bool,
-    /// 모델 이름마다 100만 토큰당 달러 (입력, 출력). 기본 단가를 덮어쓴다.
-    pub llm_prices: BTreeMap<String, (f64, f64)>,
+    /// 모델 이름마다의 단가. 기본 단가를 덮어쓴다.
+    pub llm_prices: HashMap<String, LlmPrice>,
 }
 
 impl Default for Settings {
@@ -108,7 +115,7 @@ impl Default for Settings {
             capture_ble_session: false,
             rationale_shown: false,
             battery_prompt_shown: false,
-            llm_prices: BTreeMap::new(),
+            llm_prices: HashMap::new(),
         }
     }
 }
@@ -163,12 +170,12 @@ impl Usage {
             total += seconds / 3_600.0 * stt_price(model)?;
         }
         for (model, (input, output)) in &self.llm_tokens {
-            let (input_price, output_price) = settings
+            let price = settings
                 .llm_prices
                 .get(model)
                 .copied()
                 .or_else(|| llm_price(model))?;
-            total += (*input as f64 * input_price + *output as f64 * output_price) / 1e6;
+            total += (*input as f64 * price.input + *output as f64 * price.output) / 1e6;
         }
         Some(total)
     }
@@ -184,12 +191,13 @@ fn stt_price(model: &str) -> Option<f64> {
     }
 }
 
-fn llm_price(model: &str) -> Option<(f64, f64)> {
-    match model {
-        "gemini-3.5-flash-lite" => Some((0.30, 2.50)),
-        "claude-haiku-5-5" => Some((0.10, 0.50)),
-        _ => None,
-    }
+fn llm_price(model: &str) -> Option<LlmPrice> {
+    let (input, output) = match model {
+        "gemini-3.5-flash-lite" => (0.30, 2.50),
+        "claude-haiku-5-5" => (0.10, 0.50),
+        _ => return None,
+    };
+    Some(LlmPrice { input, output })
 }
 
 #[cfg(test)]
@@ -233,7 +241,11 @@ mod tests {
         Usage::add_llm(&store, "my-model", 1_000_000, 0).unwrap();
         let usage = Usage::load(&store).unwrap();
         assert_eq!(usage.cost(&settings), None);
-        settings.llm_prices.insert("my-model".into(), (1.0, 1.0));
+        let price = LlmPrice {
+            input: 1.0,
+            output: 1.0,
+        };
+        settings.llm_prices.insert("my-model".into(), price);
         assert!((usage.cost(&settings).unwrap() - 2.388).abs() < 1e-9);
         Usage::reset(&store).unwrap();
         assert_eq!(Usage::load(&store).unwrap(), Usage::default());

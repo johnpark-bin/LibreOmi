@@ -155,7 +155,7 @@ pub struct Engine {
     threads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
@@ -320,6 +320,21 @@ impl Engine {
         f: impl FnOnce(&mut Store) -> store::Result<T>,
     ) -> store::Result<T> {
         f(&mut self.shared.store())
+    }
+
+    /// 화면에서 고친 뒤 무엇이 바뀌었는지 알린다.
+    pub fn edit<T>(
+        &self,
+        topic: Topic,
+        f: impl FnOnce(&mut Store) -> store::Result<T>,
+    ) -> store::Result<T> {
+        let result = f(&mut self.shared.store())?;
+        self.shared.changed(&[topic]);
+        Ok(result)
+    }
+
+    pub fn secrets(&self) -> &dyn SecretStore {
+        self.shared.platform.secrets.as_ref()
     }
 
     /// 대화와 아직 전사하지 않은 녹음을 지운다. 노트는 남긴다.

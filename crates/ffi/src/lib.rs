@@ -1,6 +1,388 @@
+//! 코어를 Kotlin과 Swift에 내보인다. 타입 변환과 스레드 경계만 둔다.
+//!
+//! 함수는 모두 동기다. 화면 스레드에서 부르지 않는다. 플랫폼이 구현하는 인터페이스는 코어의 작업
+//! 스레드에서 불리고, `EventListener` 안에서는 코어를 부르지 않는다.
+
+mod on_device;
+mod platform;
+mod types;
+
+use std::{path::Path, sync::Arc};
+
+use libreomi_core::{
+    capture::{CaptureEvent, Channel},
+    engine::{Engine, now_ms},
+    model::new_id,
+    protocol,
+    settings::Usage,
+};
+
+pub use on_device::*;
+pub use platform::*;
+pub use types::*;
+
 uniffi::setup_scaffolding!();
 
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
+}
+
+/// 코어가 쓰는 GATT 상수. 플랫폼은 이 값만 쓰고 따로 적지 않는다.
+#[uniffi::export]
+pub fn gatt() -> Gatt {
+    Gatt {
+        omi_service: protocol::OMI_SERVICE.into(),
+        audio_data: protocol::AUDIO_DATA.into(),
+        audio_codec: protocol::AUDIO_CODEC.into(),
+        settings_service: protocol::SETTINGS_SERVICE.into(),
+        led_dim: protocol::LED_DIM.into(),
+        mic_gain: protocol::MIC_GAIN.into(),
+        speaker_service: protocol::SPEAKER_SERVICE.into(),
+        speaker_data: protocol::SPEAKER_DATA.into(),
+        button_service: protocol::BUTTON_SERVICE.into(),
+        button_trigger: protocol::BUTTON_TRIGGER.into(),
+        storage_service: protocol::STORAGE_SERVICE.into(),
+        storage_data: protocol::STORAGE_DATA.into(),
+        storage_control: protocol::STORAGE_CONTROL.into(),
+        battery_service: protocol::BATTERY_SERVICE.into(),
+        battery_level: protocol::BATTERY_LEVEL.into(),
+        device_info_service: protocol::DEVICE_INFO_SERVICE.into(),
+        model_number: protocol::MODEL_NUMBER.into(),
+        firmware_revision: protocol::FIRMWARE_REVISION.into(),
+        hardware_revision: protocol::HARDWARE_REVISION.into(),
+        manufacturer_name: protocol::MANUFACTURER_NAME.into(),
+        minimum_mtu: protocol::MINIMUM_USABLE_MTU,
+    }
+}
+
+#[uniffi::export]
+pub fn decode_device_info(raw: Vec<u8>) -> String {
+    protocol::decode_device_info(&raw)
+}
+
+/// BLE 세션 캡처 파일의 한 줄(줄바꿈 없음). `channel`은 `audio`, `button`, `battery`, `storage`.
+/// 모르는 채널이면 `None`.
+#[uniffi::export]
+pub fn capture_line(at_ms: u64, channel: &str, bytes: Vec<u8>) -> Option<String> {
+    let channel = match channel {
+        "audio" => Channel::Audio,
+        "button" => Channel::Button,
+        "battery" => Channel::Battery,
+        "storage" => Channel::Storage,
+        _ => return None,
+    };
+    let event = CaptureEvent {
+        at_ms,
+        channel,
+        bytes,
+    };
+    Some(event.to_line())
+}
+
+/// 저장소 제어 특성과 코덱 특성의 값으로 옮길 녹음이 있는지 본다.
+#[uniffi::export]
+pub fn sd_pending(list: Vec<u8>, codec: Option<u8>) -> Result<SdPending, CoreError> {
+    Ok(Engine::sd_pending(&list, codec)?.into())
+}
+
+/// 가져오기 전에 파일에 든 건수를 본다.
+#[uniffi::export]
+pub fn inspect_backup(json: &str) -> Result<BackupCounts, CoreError> {
+    Ok(libreomi_core::backup::inspect(json)?)
+}
+
+#[uniffi::export]
+pub fn backup_file_name() -> String {
+    libreomi_core::backup::file_name(now_ms())
+}
+
+#[derive(uniffi::Object)]
+pub struct Core {
+    engine: Engine,
+}
+
+#[uniffi::export]
+impl Core {
+    /// `dir`은 앱 전용 폴더다. 앱에서 하나만 만든다.
+    #[uniffi::constructor]
+    pub fn open(
+        dir: &str,
+        secrets: Arc<dyn SecretStore>,
+        vault: Arc<dyn VaultFolder>,
+        on_device: Arc<dyn OnDevice>,
+        listener: Arc<dyn EventListener>,
+        log: Arc<dyn LogSink>,
+    ) -> Result<Self, CoreError> {
+        platform::install_log(log);
+        let platform = platform::adapt(secrets, vault, on_device, listener);
+        Ok(Self {
+            engine: Engine::open(Path::new(dir), platform)?,
+        })
+    }
+
+    // --- 세션 ---
+
+    /// `codec`은 기기의 코덱 특성 값이다. 폰 마이크면 `None`.
+    pub fn start(&self, source: Source, codec: Option<u8>) -> Result<(), CoreError> {
+        Ok(self.engine.start(source, codec)?)
+    }
+
+    pub fn stop(&self) {
+        self.engine.stop();
+    }
+
+    pub fn save_now(&self) -> Result<bool, CoreError> {
+        Ok(self.engine.save_now()?)
+    }
+
+    pub fn session(&self) -> SessionSnapshot {
+        self.engine.snapshot()
+    }
+
+    /// 버튼 특성의 알림 그대로.
+    pub fn on_button(&self, raw: Vec<u8>) {
+        self.engine.button(&raw);
+    }
+
+    /// 오디오 특성의 알림 그대로.
+    pub fn on_audio_packet(&self, raw: Vec<u8>) {
+        self.engine.audio_packet(&raw);
+    }
+
+    /// 폰 마이크의 16 kHz 모노 PCM16 리틀엔디언.
+    pub fn on_mic_pcm(&self, pcm: Vec<u8>) {
+        self.engine.mic_pcm(&pcm);
+    }
+
+    /// 오디오 시험을 시작한다. 세션이 없어도 들어오는 소리를 모은다. 시험하는 동안은 전사하지 않는다.
+    pub fn audio_test_start(&self) {
+        self.engine.audio_test_start();
+    }
+
+    /// 모은 소리(최대 30초)를 WAV로 돌려준다.
+    pub fn audio_test_stop(&self) -> Result<Vec<u8>, CoreError> {
+        let pcm = libreomi_core::audio::pcm_to_bytes(&self.engine.audio_test_stop()?);
+        Ok([
+            &libreomi_core::audio::wav_header(pcm.len() as u32)[..],
+            &pcm,
+        ]
+        .concat())
+    }
+
+    /// 화면에서 보낸 질문. 답은 채팅에 저장되고 `Answer`나 `AnswerFailed`로 알린다.
+    pub fn ask(&self, question: &str) -> Result<(), CoreError> {
+        Ok(self.engine.ask(question)?)
+    }
+
+    // --- 데이터 ---
+
+    /// 새것부터. `query`가 비어 있으면 전부.
+    pub fn conversations(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ConversationSummary>, CoreError> {
+        Ok(self
+            .engine
+            .with_store(|s| s.conversations(query, limit, offset))?)
+    }
+
+    pub fn conversation(&self, id: &str) -> Result<Option<Conversation>, CoreError> {
+        Ok(self.engine.with_store(|s| s.conversation(id))?)
+    }
+
+    pub fn delete_conversation(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.delete_conversation(id)?)
+    }
+
+    pub fn memories(&self) -> Result<Vec<Memory>, CoreError> {
+        Ok(self.engine.with_store(|s| s.memories())?)
+    }
+
+    /// `id`가 없으면 새로 만든다.
+    pub fn save_memory(&self, id: Option<String>, content: &str) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Memories, |s| match &id {
+            Some(id) => s.update_memory(id, content),
+            None => s.save_memory(&Memory {
+                id: new_id(),
+                content: content.into(),
+                category: "manual".into(),
+                created_at: now_ms(),
+                source_conversation_id: None,
+            }),
+        })?)
+    }
+
+    pub fn delete_memory(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Memories, |s| s.delete_memory(id))?)
+    }
+
+    pub fn tasks(&self) -> Result<Vec<Task>, CoreError> {
+        Ok(self.engine.with_store(|s| s.tasks())?)
+    }
+
+    /// `id`가 없으면 새로 만든다. 있으면 제목, 설명, 기한만 바꾼다.
+    pub fn save_task(
+        &self,
+        id: Option<String>,
+        title: &str,
+        description: Option<String>,
+        due_date: Option<i64>,
+    ) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Tasks, |s| {
+            let existing = match &id {
+                Some(id) => s.task(id)?,
+                None => None,
+            };
+            let task = match existing {
+                Some(task) => Task {
+                    title: title.into(),
+                    description,
+                    due_date,
+                    ..task
+                },
+                // 고치는 사이 지워진 태스크를 되살리지 않는다.
+                None if id.is_some() => return Ok(()),
+                None => Task {
+                    id: new_id(),
+                    title: title.into(),
+                    description,
+                    due_date,
+                    created_at: now_ms(),
+                    source_conversation_id: None,
+                    is_completed: false,
+                    notification_id: s.next_notification_id()?,
+                },
+            };
+            s.save_task(&task)
+        })?)
+    }
+
+    pub fn set_task_completed(&self, id: &str, completed: bool) -> Result<(), CoreError> {
+        Ok(self
+            .engine
+            .edit(Topic::Tasks, |s| s.set_task_completed(id, completed))?)
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Tasks, |s| s.delete_task(id))?)
+    }
+
+    /// 최근 `limit`건을 오래된 것부터.
+    pub fn chat(&self, limit: u32) -> Result<Vec<ChatMessage>, CoreError> {
+        Ok(self.engine.with_store(|s| s.chat(limit))?)
+    }
+
+    pub fn delete_chat_message(&self, id: &str) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Chat, |s| s.delete_chat(id))?)
+    }
+
+    pub fn clear_chat(&self) -> Result<(), CoreError> {
+        Ok(self.engine.edit(Topic::Chat, |s| s.clear_chat())?)
+    }
+
+    pub fn export_backup(&self) -> Result<String, CoreError> {
+        Ok(self.engine.export()?)
+    }
+
+    pub fn import_backup(&self, json: &str, mode: ImportMode) -> Result<ImportReport, CoreError> {
+        Ok(self.engine.import(json, mode)?)
+    }
+
+    // --- 설정, 사용량, 대기열 ---
+
+    pub fn settings(&self) -> Result<Settings, CoreError> {
+        Ok(self.engine.settings()?)
+    }
+
+    pub fn save_settings(&self, settings: Settings) -> Result<(), CoreError> {
+        Ok(self.engine.save_settings(&settings)?)
+    }
+
+    /// 값은 돌려주지 않는다. 화면에 다시 보일 일이 없다.
+    pub fn has_secret(&self, key: SecretKey) -> Result<bool, CoreError> {
+        let value = self.engine.secrets().get(key.as_str())?;
+        Ok(value.is_some_and(|v| !v.is_empty()))
+    }
+
+    /// 빈 값이면 지운다. 멈춰 있던 작업을 다시 시작한다.
+    pub fn set_secret(&self, key: SecretKey, value: &str) -> Result<(), CoreError> {
+        self.engine.secrets().set(key.as_str(), value.trim())?;
+        Ok(self.engine.retry_jobs()?)
+    }
+
+    pub fn usage(&self) -> Result<UsageReport, CoreError> {
+        let settings = self.engine.settings()?;
+        let usage = self.engine.with_store(|s| Usage::load(s))?;
+        let llm = usage.llm_tokens.iter();
+        let stt = usage.stt_seconds.iter();
+        Ok(UsageReport {
+            cost: usage.cost(&settings),
+            stt: stt
+                .map(|(model, seconds)| SttUsage {
+                    model: model.clone(),
+                    seconds: *seconds,
+                })
+                .collect(),
+            llm: llm
+                .map(|(model, (input, output))| LlmUsage {
+                    model: model.clone(),
+                    input_tokens: *input,
+                    output_tokens: *output,
+                })
+                .collect(),
+        })
+    }
+
+    pub fn reset_usage(&self) -> Result<(), CoreError> {
+        Ok(self.engine.with_store(|s| Usage::reset(s))?)
+    }
+
+    pub fn jobs(&self) -> Result<Vec<Job>, CoreError> {
+        Ok(self.engine.with_store(|s| s.jobs())?)
+    }
+
+    /// 멈춘 작업을 다시 시작한다. 모델을 받은 뒤에도 부른다.
+    pub fn retry_jobs(&self) -> Result<(), CoreError> {
+        Ok(self.engine.retry_jobs()?)
+    }
+
+    pub fn network_available(&self) -> Result<(), CoreError> {
+        Ok(self.engine.network_available()?)
+    }
+
+    /// 모든 노트를 다시 쓴다. 사용자가 지운 노트도 다시 만든다.
+    pub fn export_notes(&self) -> Result<(), CoreError> {
+        Ok(self.engine.export_notes()?)
+    }
+
+    // --- SD 카드 ---
+
+    /// 저장소 데이터 특성을 구독한 뒤에 부른다. `SdCommand`로 온 바이트를 그 특성에 쓴다.
+    pub fn sd_start(&self, pending: SdPending) -> Result<(), CoreError> {
+        Ok(self.engine.sd_start(pending.try_into()?)?)
+    }
+
+    pub fn on_sd_packet(&self, raw: Vec<u8>) {
+        self.engine.sd_packet(&raw);
+    }
+
+    pub fn sd_disconnected(&self) {
+        self.engine.sd_disconnected();
+    }
+
+    pub fn sd_cancel(&self) {
+        self.engine.sd_cancel();
+    }
+
+    pub fn sd_cleared(&self, ok: bool) {
+        self.engine.sd_cleared(ok);
+    }
+
+    /// 하던 일을 멈추고 기다린다. 뒤에는 쓰지 않는다.
+    pub fn shutdown(&self) {
+        self.engine.shutdown();
+    }
 }
