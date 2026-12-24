@@ -463,3 +463,28 @@ fn an_sd_transfer_becomes_a_conversation_once() {
     });
     assert_eq!(rig.conversations().len(), 1);
 }
+
+#[test]
+fn a_failed_sd_transfer_tells_the_device_to_stop() {
+    let rig = Rig::new();
+    let list: Vec<u8> = [88_000i32, 0]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    let pending = Engine::sd_pending(&list, Some(20)).unwrap();
+    rig.engine.sd_start(pending).unwrap();
+    rig.engine.sd_packet(&[9]);
+    rig.wait_event(&Event::SdFailed(SdError::Device(9)));
+    let events = lock(&rig.events);
+    let stop = Event::SdCommand(StorageCommand::Stop.encode());
+    assert!(events.contains(&stop));
+    assert!(!events.iter().any(|e| matches!(e, Event::SdClear(_))));
+}
+
+#[test]
+fn an_audio_test_without_a_session_reads_the_source_format() {
+    let rig = Rig::new();
+    rig.engine.audio_test_start(Source::PhoneMic);
+    rig.engine.mic_pcm(&[1; 320]);
+    assert_eq!(rig.engine.audio_test_stop().unwrap(), [257; 160]);
+}

@@ -129,7 +129,7 @@ enum Msg {
     Stt(u64, SttEvent),
     Answered,
     Transcribed(Recording, Vec<Segment>, Backend, Sender<store::Result<()>>),
-    TestStart,
+    TestStart(AudioFormat),
     TestStop(Sender<Vec<i16>>),
     SdStart(Pending, Sender<io::Result<()>>),
     SdPacket(Vec<u8>),
@@ -295,8 +295,11 @@ impl Engine {
     }
 
     /// 오디오 시험: 멈출 때까지 들어온 소리를 전사하지 않고 모은다(최대 30초).
-    pub fn audio_test_start(&self) {
-        self.send(Msg::TestStart);
+    pub fn audio_test_start(&self, source: Source) {
+        self.send(Msg::TestStart(match source {
+            Source::PhoneMic => AudioFormat::Pcm16,
+            _ => AudioFormat::Opus,
+        }));
     }
 
     pub fn audio_test_stop(&self) -> Result<Vec<i16>, EngineError> {
@@ -690,7 +693,13 @@ impl Core {
             Msg::Transcribed(recording, segments, stt, reply) => {
                 let _ = reply.send(self.transcribed(&recording, segments, stt, now));
             }
-            Msg::TestStart => self.test = Some(Vec::new()),
+            Msg::TestStart(format) => {
+                // 세션이 있으면 그 세션의 소리를 모은다.
+                if self.session.state() == State::Idle {
+                    self.audio.reset(format);
+                }
+                self.test = Some(Vec::new());
+            }
             Msg::TestStop(reply) => {
                 let _ = reply.send(self.test.take().unwrap_or_default());
             }
@@ -1042,6 +1051,9 @@ impl Core {
                 self.sd = None;
                 self.sd_active = false;
                 log::warn!("task=sdcard result=failed error={error:?}");
+                // 듣는 쪽이 없는데 기기가 계속 보내지 않게 한다.
+                let stop = crate::protocol::StorageCommand::Stop.encode();
+                self.shared.emit(Event::SdCommand(stop));
                 self.shared.emit(Event::SdFailed(error));
             }
             Step::Done(path) => {

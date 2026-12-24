@@ -156,8 +156,8 @@ impl Core {
     }
 
     /// 오디오 시험을 시작한다. 세션이 없어도 들어오는 소리를 모은다. 시험하는 동안은 전사하지 않는다.
-    pub fn audio_test_start(&self) {
-        self.engine.audio_test_start();
+    pub fn audio_test_start(&self, source: Source) {
+        self.engine.audio_test_start(source);
     }
 
     /// 모은 소리(최대 30초)를 WAV로 돌려준다.
