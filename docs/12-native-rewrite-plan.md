@@ -506,7 +506,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
   토큰 없는 요청은 거부된다.
 - **검증**: 추론 대역을 쓴 통합 테스트, Mac에서 실제 모델로 수동 확인.
 - **검증 근거**: `./build.sh test --target server`: 추론 대역으로 단위 17건, 통합 21건.
-- **남은 쟁점**: 실제 전사 모델은 확인했다([`13-model-selection.md`](13-model-selection.md) §9). 요약은 12B와 ACP 위임(Claude Haiku)으로 확인했다. 26B와 Codex 위임은 돌려 보지 않았다. A-9는 기본값으로 진행
+- **남은 쟁점**: 실제 전사 모델은 확인했다([`13-model-selection.md`](13-model-selection.md) §9). 요약은 12B와 ACP 위임(Claude Haiku, Antigravity)으로 확인했다. 26B와 Codex 위임은 돌려 보지 않았다. A-9는 기본값으로 진행
 
 #### RW-32 · 관리용 TUI
 - **상태**: 진행
@@ -601,5 +601,4 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 | 2026-12-24 | RW-31 | 실제 Gemma 4 12B로 요약을 확인하고 날짜, 언어, 화자 번호가 틀리는 결함을 고침 | [`13-model-selection.md`](13-model-selection.md) §9 |
 | 2026-12-24 | RW-23, RW-26 | 감사에서 빠진 앱 항목(남은 시간, 녹음 삭제, LLM 연결 시험, 릴리스 서명 등)을 채우고 전체 검증 | `./build.sh test`의 모든 대상, 모든 빌드(iOS와 release 포함), `scripts/build_test.sh` 66건, 에뮬레이터의 `ScreensTest` 11건 통과. 실기기는 RW-40에서 확인 |
 | 2026-12-24 | RW-23 | UI 지침을 Material 3 Expressive와 Lucide 기준으로 다시 쓰고 모든 화면을 맞춤. 라이트 테마와 넓은 화면의 옆 레일 추가 | `./build.sh test --target next` 통과, `ScreensTest` 12건 통과, 영어·한국어 × 100·200% × 라이트·다크 화면 확인. TalkBack과 실기기는 확인하지 않음 |
-||||||| parent of ac2657a (📝 요약 위임 전략과 구독 조건 기록)
-| 2026-12-24 | RW-13, RW-31 | D-7에 따라 OpenAI를 요약 업체로 넣고 기본값을 온디바이스 전사와 클라우드 요약으로 바꿈. 서버에 ACP 위임 추가 | `./build.sh test`의 `core`, `server` 통과. 실제 Claude Haiku로 요약 2건 확인. Codex 위임과 실제 OpenAI API는 확인하지 않음 |
+| 2026-12-24 | RW-13, RW-31 | D-7에 따라 OpenAI를 요약 업체로 넣고 기본값을 온디바이스 전사와 클라우드 요약으로 바꿈. 서버에 ACP 위임 추가 | `./build.sh test`의 `core`, `server` 통과. 실제 Claude Haiku와 Antigravity로 요약을 2건씩 확인. Codex 위임과 실제 OpenAI API는 확인하지 않음 |

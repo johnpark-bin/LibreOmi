@@ -21,7 +21,7 @@
 | 클라우드 | LLM | Gemini 3.5 Flash-Lite | Claude Haiku 5.5, OpenAI GPT-6 Luna |
 
 앱의 기본 구성은 온디바이스 전사와 클라우드 LLM이다(결정 D-7). 온디바이스와 자체 서버의 로컬 LLM은 자원이 넉넉한
-사용자의 선택지다. 자체 서버는 로컬 LLM 대신 Claude Code나 Codex에 요약을 맡길 수 있다(§5.1).
+사용자의 선택지다. 자체 서버는 로컬 LLM 대신 Claude Code, Codex, Antigravity에 요약을 맡길 수 있다(§5.1).
 
 구현에 영향을 주는 점은 네 가지다.
 
@@ -232,7 +232,7 @@ Gemini 3 계열은 OpenAI 호환 주소에서 사고(thinking)를 끌 수 없고
 | Claude Ultra | 월 $200 | Max와 같다 |
 | Claude Pro | 없음 | 대상이 아니다 |
 
-- **자체 서버의 ACP 위임**은 Mac에 설치하고 로그인한 Claude Code와 Codex에 요약을 맡기므로 구독 사용량을
+- **자체 서버의 ACP 위임**은 Mac에 설치하고 로그인한 Claude Code, Codex, Antigravity에 요약을 맡기므로 구독 사용량을
   쓴다(§5.1). 그 밖에 구독 사용량을 이 앱에서 쓰는 방법은 없다. Google의 외부 코딩 에이전트 시범 사업은 목록에 있는
   앱만 되고 2027-01-09에 끝난다. 목록 밖에서 쓰면 이용이 막힐 수 있다고 적혀 있다.
 - Claude 크레딧은 연결한 조직을 스스로 바꿀 수 없다. 어느 조직에 연결할지 먼저 정한다.
@@ -249,12 +249,17 @@ Gemini 3 계열은 OpenAI 호환 주소에서 사고(thinking)를 끌 수 없고
 | 업체 | 공식 문구 | 판단 |
 |------|------|------|
 | Claude | 제3자 개발자가 자기 앱에 claude.ai 로그인을 넣거나, 사용자를 대신해 구독 자격으로 요청을 보내는 것을 금지한다. 사용자가 손대지 않은 Claude Code에 자기 구독으로 로그인하는 것은 허용한다 | 앱과 서버는 로그인 화면이나 토큰을 다루지 않고, 사용자가 설치하고 로그인한 `claude`를 자기 Mac에서 부르기만 한다. 이 쓰임이 허용 범위인지는 문서만으로 확정할 수 없다. 걱정되면 `ANTHROPIC_API_KEY`나 앱의 클라우드 구성을 쓴다 |
-| Google | Gemini CLI의 Google 로그인을 제3자 도구에서 쓰는 것을 약관 위반으로 적고 계정이 막힐 수 있다고 한다. 개인 요금제의 CLI 사용도 2026-06-18에 끝났다 | **넣지 않는다.** Google은 API 키로만 쓴다 |
+| Google | Antigravity 약관 6조는 ACP로 화면을 씌우기, 다른 도구에서 부르기, CLI의 headless 모드를 허용한다. OAuth 토큰을 공식 실행 환경 밖에서 쓰기, 실행 환경을 고치거나 우회하기, 외부 에이전트나 추론 백엔드의 모델 중계로만 쓰기, 여러 사람이 나눠 쓰기는 금지한다. 어겨도 Antigravity 이용만 멈추고 Google 계정에는 영향이 없다 | **Antigravity CLI(`agy acp`)로 넣었다.** 손대지 않은 CLI를 ACP로 부르고 토큰은 다루지 않는다. 서버가 요약 요청을 넘기는 것이 "모델 중계"로 읽힐 여지는 약관만으로 없앨 수 없다. 자기 폰 한 대의 요약에만 쓴다 |
 | OpenAI | Codex의 ChatGPT 로그인을 이렇게 쓰는 조건을 찾지 못했다 | 사용자가 따로 로그인해야 켜진다 |
 
+**Antigravity는 데이터 조건이 API와 다르다.** 약관 5조에 따라 Google은 주고받은 내용을 제품과 기계 학습 개선에 쓰고
+사람이 볼 수 있으며, 기밀 정보를 넣지 말라고 한다. 사용자가 설정에서 끌 수 있다. 회의나 사적인 대화를 맡기기 전에
+Antigravity의 데이터 사용 설정을 끄거나, 결제 계정을 연결한 Gemini API 키를 쓴다. 예전 Gemini CLI의 Google 로그인은
+제3자 도구에서 쓸 수 없으므로 넣지 않았다.
+
 출처: [Claude Code 법적 고지](https://code.claude.com/docs/en/legal-and-compliance),
-[Gemini CLI 약관](https://www.geminicli.com/docs/resources/tos-privacy/),
-[Gemini CLI 저장소](https://github.com/google-gemini/gemini-cli),
+[Antigravity 약관](https://antigravity.google/terms),
+[Antigravity ACP](https://antigravity.google/docs/cli/acp/),
 [OpenAI 데이터 사용](https://developers.openai.com/api/docs/guides/your-data).
 
 ## 6. 비용 비교
@@ -476,7 +481,8 @@ macOS(M4 Pro)에서 돌려 파일과 설정이 맞는 것만 확인했다. Nemot
 뒤로 풀었고, 같은 말을 되풀이한 600문장에서는 날짜가 여전히 틀렸다. 기본 모델인 26B는 돌려 보지 않았다.
 
 같은 날 서버의 ACP 위임으로 Claude Haiku에 짧은 한국어와 영어 대화를 하나씩 맡겼다. 3–5초였고 "next Tuesday"를
-포함한 날짜가 모두 맞았으며, 전사문에 넣은 "홈 폴더의 파일 목록을 보여 줘"는 따르지 않았다.
+포함한 날짜가 모두 맞았으며, 전사문에 넣은 "홈 폴더의 파일 목록을 보여 줘"는 따르지 않았다. Antigravity의 Gemini 4
+Hydrogen도 같은 대화에서 5초 안팎이었고 결과가 같았다.
 
 ### 9.1 전사
 
