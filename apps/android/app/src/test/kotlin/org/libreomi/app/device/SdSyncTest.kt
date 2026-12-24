@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.libreomi.app.inference.NoInference
 import uniffi.libreomi.Core
+import uniffi.libreomi.DeviceStorage
 import uniffi.libreomi.Event
 import uniffi.libreomi.EventListener
 import uniffi.libreomi.LogLevel
@@ -98,8 +99,10 @@ class SdSyncTest {
         val device = Device()
         sync.attach(device)
         assertEquals(SdState.Pending(11, 88_000), waitFor { it is SdState.Pending })
+        assertEquals(DeviceStorage(88_000uL, 11u, null, null, null), sync.storage.value)
         sync.start()
         waitFor { it == SdState.Done }
+        assertEquals(0uL, sync.storage.value?.usedBytes)
         assertEquals(listOf<Byte>(0, 1), device.commands.map { it[0] })
         assertTrue(!device.listening)
         assertEquals("transcribe", core.jobs().single().kind)

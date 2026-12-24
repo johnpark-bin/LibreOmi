@@ -25,6 +25,7 @@ use crate::{
         server::ServerInfo,
     },
     backup::{self, BackupError, ImportMode, ImportReport},
+    device::DeviceStatus,
     model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
     platform::{OnDevice, SecretStore, VaultFolder},
     protocol::{Codec, parse_audio, parse_button, parse_storage_list},
@@ -419,6 +420,15 @@ impl Engine {
 
     pub fn settings(&self) -> store::Result<Settings> {
         Settings::load(&self.shared.store())
+    }
+
+    /// 저장한 기기에서 마지막으로 읽은 값.
+    pub fn device_status(&self) -> store::Result<Option<DeviceStatus>> {
+        DeviceStatus::load(&self.shared.store())
+    }
+
+    pub fn save_device_status(&self, status: DeviceStatus) -> store::Result<()> {
+        status.save(&self.shared.store())
     }
 
     /// 저장하고, 멈춘 작업을 새 설정으로 다시 하게 한다.

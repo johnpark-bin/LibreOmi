@@ -4,6 +4,7 @@ pub mod audio;
 pub mod backend;
 pub mod backup;
 pub mod capture;
+pub mod device;
 pub mod engine;
 pub mod insights;
 pub mod model;

@@ -11,6 +11,7 @@ use std::{path::Path, sync::Arc};
 
 use libreomi_core::{
     capture::{CaptureEvent, Channel, link_line},
+    device,
     engine::{Engine, now_ms},
     model::new_id,
     protocol,
@@ -98,6 +99,12 @@ pub fn sd_clear_command(ring: bool) -> Vec<u8> {
 #[uniffi::export]
 pub fn sd_pending(list: Vec<u8>, codec: Option<u8>) -> Result<SdPending, CoreError> {
     Ok(Engine::sd_pending(&list, codec)?.into())
+}
+
+/// 같은 두 값으로 기기 저장소의 용량을 본다. 저장소가 없거나 코덱을 모르면 `None`.
+#[uniffi::export]
+pub fn device_storage(list: Vec<u8>, codec: Option<u8>) -> Option<DeviceStorage> {
+    device::DeviceStorage::parse(&list, codec)
 }
 
 /// 가져오기 전에 파일에 든 건수를 본다.
@@ -330,6 +337,16 @@ impl Core {
 
     pub fn save_settings(&self, settings: Settings) -> Result<(), CoreError> {
         Ok(self.engine.save_settings(&settings)?)
+    }
+
+    /// 저장한 기기에서 마지막으로 읽은 값. 없으면 `None`.
+    pub fn device_status(&self) -> Result<Option<DeviceStatus>, CoreError> {
+        Ok(self.engine.device_status()?)
+    }
+
+    /// 지금 저장한 기기의 값으로 남긴다.
+    pub fn save_device_status(&self, status: DeviceStatus) -> Result<(), CoreError> {
+        Ok(self.engine.save_device_status(status)?)
     }
 
     /// 값은 돌려주지 않는다. 화면에 다시 보일 일이 없다.

@@ -12,9 +12,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.CoreInterface
+import uniffi.libreomi.DeviceStorage
 import uniffi.libreomi.Event
 import uniffi.libreomi.SdFailure
 import uniffi.libreomi.SdPending
+import uniffi.libreomi.deviceStorage
 import uniffi.libreomi.sdClearCommand
 import uniffi.libreomi.sdPending
 
@@ -45,6 +47,10 @@ class SdSync(
 ) {
     private val current = MutableStateFlow<SdState>(SdState.Unavailable)
     val state: StateFlow<SdState> = current.asStateFlow()
+    private val measured = MutableStateFlow<DeviceStorage?>(null)
+
+    /** 붙어 있는 기기의 용량. 연결할 때, 확인할 때, 전송이 끝났을 때 다시 읽는다. */
+    val storage: StateFlow<DeviceStorage?> = measured.asStateFlow()
 
     private val inbox = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var port: SdPort? = null
@@ -69,6 +75,7 @@ class SdSync(
     /** [returning]이면 같은 기기를 다시 기다리는 중이다. */
     fun detach(returning: Boolean) = post {
         port = null
+        measured.value = null
         val interrupted = current.value is SdState.Syncing
         if (interrupted) core.sdDisconnected()
         resume = returning && (interrupted || resume)
@@ -135,7 +142,7 @@ class SdSync(
         val port = port ?: return
         current.value = SdState.Checking
         pending = null
-        val list = port.list()
+        val list = read(port)
         current.value = when {
             list == null -> SdState.Failed(SdFailureReason.DEVICE)
             list.isEmpty() -> SdState.Unavailable
@@ -150,6 +157,8 @@ class SdSync(
             }
         }
     }
+
+    private suspend fun read(port: SdPort): ByteArray? = port.list()?.also { measured.value = deviceStorage(it, port.codec) }
 
     private suspend fun begin() {
         resume = false
@@ -173,6 +182,7 @@ class SdSync(
     private suspend fun finish(result: SdState) {
         if (current.value !is SdState.Syncing) return
         port?.listen(false)
+        port?.let { read(it) }
         current.value = result
     }
 
