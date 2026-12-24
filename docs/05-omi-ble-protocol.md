@@ -22,6 +22,7 @@ front of the transport.
 | Device Info (SIG) | `180a` | Model `2a24`, Firmware `2a26`, Hardware `2a27`, Manufacturer `2a29` | | read | UTF-8 strings |
 | Settings | `19b10010-e8f2-537e-4f6c-d104768a1214` | LED dim ratio | `19b10011-…` | read, write | 1 byte 0–100 |
 | | | Mic gain | `19b10012-…` | read, write | 1 byte 0–100 |
+| Time sync | `19b10030-e8f2-537e-4f6c-d104768a1214` | Time write | `19b10031-…` | write | unix seconds, uint32 LE (ring firmware) |
 | Speaker / haptic | `cab1ab95-2ea5-4f4d-bb56-874b72cfc984` | Speaker data | `cab1ab96-…` | write | 1 byte haptic level (*observed*: 1 = 20 ms, 2 = 50 ms, 3 = 500 ms) |
 | Button | `23ba7924-0000-1000-7450-346eac492e92` | Button trigger | `23ba7925-…` | notify | 4+ bytes |
 | Storage (SD card) | `30295780-4301-eabd-2904-2849adfeae43` | Storage data stream | `30295781-…` | write, notify | commands in, data out |
@@ -67,7 +68,9 @@ Notification payload ≥ 4 bytes; first 4 bytes little-endian `uint32` state
 
 Debounce: ignore events while a previous one is being processed.
 
-## Storage (SD card) protocol
+## Storage (SD card) protocol — before firmware 3.0.20
+
+Newer firmware rejects these commands. It uses the ring protocol of the next section.
 
 Read control characteristic → byte array parsed as consecutive int32 LE:
 `[totalBytes, offsetBytes, …]`. Empty array ⇒ firmware has no storage service.
@@ -121,6 +124,50 @@ would yield a confident-looking transcript of noise, so `SdCardImporter` refuses
 
 Timing: firmware streams at roughly real time × N; omibutfree waits `seconds + 60` for
 completion and 5 s for the first packet.
+
+## Ring storage protocol — firmware 3.0.20 and later
+
+Verified on 2026-12-24 against an Omi CV 1 running 3.0.21 and against the 3.0.21 and 3.0.26 firmware
+sources. The UUIDs are those of the storage service above. The parsers are in
+`crates/core/src/protocol.rs` and the state machine is `crates/core/src/ring.rs`.
+
+**The device deletes on its own.** While it sends, 3.0.21 moves its read position past what it has
+handed to the BLE stack every 2 seconds, without waiting for the app. Whatever the app drops is gone,
+so the app never discards a received record: a failed, cancelled or interrupted transfer still
+becomes a recording.
+
+Read control characteristic: 16 bytes, four uint32 **LE**: `[used bytes, unread records, free bytes,
+clock valid]`. The 16-byte length tells the two protocols apart.
+
+Commands, written to the data characteristic. Multi-byte values are **big-endian**.
+
+| command | payload | meaning |
+|---------|---------|---------|
+| `0x10` | — | report the read and write positions |
+| `0x11` | start uint64, count uint32 | stream `count` records from `start` |
+| `0x12` | next uint64 | delete everything before `next` |
+| `0x13` | — | delete everything |
+| `0x03` | — | stop the current read |
+
+Notifications, first byte is the type:
+
+| type | payload | meaning |
+|------|---------|---------|
+| 1 | status uint8 | command accepted (0) or rejected; 6 unknown command, 9 storage not ready, 10 position out of range |
+| 2 | read uint64, write uint64 | answer to `0x10` |
+| 3 | bytes | record data. Packets do not line up with record boundaries |
+| 4 | status uint8, next uint64 | read finished, same status codes; `next` is the first record not sent |
+| 5 | start uint64 | read begins. May be later than requested when older records are gone |
+
+A record is 444 bytes: unix seconds as uint32 **big-endian**, then 440 bytes in the
+`[len][data(len)]` layout of the 440-byte packets above. *Observed*: 5 Opus frames of 20 ms per
+record, so one record is 0.1 s of audio, and 60–65 KB/s over BLE, about 14 times real time.
+
+There are no files. The app splits the stream into recordings where consecutive timestamps are two
+minutes or more apart, and after one hour.
+
+The device stores audio only while it is disconnected and only when its clock is valid. The clock is
+lost with power, so the app writes the current time to the time characteristic on every connection.
 
 ## Device settings
 
