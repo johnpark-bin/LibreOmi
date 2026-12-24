@@ -1,10 +1,8 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:libreomi/device/fake_omi_device.dart';
-import 'package:libreomi/device/omi_gatt.dart';
 import 'package:libreomi/l10n/l10n.dart';
 import 'package:libreomi/services/ble_service.dart';
 import 'package:libreomi/services/sdcard_sync_service.dart';

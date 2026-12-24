@@ -1,5 +1,4 @@
 // 소켓이 끊겼을 때의 동작을 실제 로컬 WebSocket 서버로 확인한다(DF-C02).
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
