@@ -102,18 +102,18 @@ class InferenceDeviceTest {
         install(id)
 
         val schema = """{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"""
-        fun ask(text: String, schema: String?) =
-            LocalLlmRequest("대화를 읽고 제목을 JSON으로 쓴다.", listOf(LocalLlmMessage(true, text)), 512u, schema)
+        fun ask(system: String, text: String, schema: String?) =
+            LocalLlmRequest(system, listOf(LocalLlmMessage(true, text)), 512u, schema)
         var began = System.nanoTime()
-        val reply = inference.complete("", ask("내일 오전 열 시에 치과에 가야 해. 예약 확인 전화도 하자.", schema)) { false }
+        val reply = inference.complete("", ask("대화를 읽고 제목을 JSON으로 쓴다.", "내일 오전 열 시에 치과에 가야 해. 예약 확인 전화도 하자.", schema)) { false }
         val onGpu = !modelRoot(app).resolve("$id/cache/gpu-failed").exists()
         report("llm.first gpu=$onGpu ms=${since(began)} reply=$reply")
         assertTrue("title" in reply)
 
         began = System.nanoTime()
         var asked = 0L
-        val stopped = inference.complete("", ask("바다를 주제로 아주 긴 이야기를 써 줘.", null)) {
-            (since(began) > 3_000).also { if (it && asked == 0L) asked = since(began) }
+        val stopped = inference.complete("", ask("이야기를 길게 쓴다.", "바다를 주제로 아주 긴 이야기를 써 줘.", null)) {
+            (since(began) > 1_000).also { if (it && asked == 0L) asked = since(began) }
         }
         report("llm.cancel ms=${since(began) - asked}")
         assertEquals("", stopped)

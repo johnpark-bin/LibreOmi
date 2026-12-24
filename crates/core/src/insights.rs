@@ -183,7 +183,7 @@ fn extract(
             cancel,
             usage,
         )?;
-        parts.push(parse(&reply, tz)?);
+        parts.push(parse(&reply, at, tz)?);
     }
 
     let mut merged = Insights::default();
@@ -227,7 +227,7 @@ fn extract(
                 cancel,
                 usage,
             )?;
-            next.push(parse(&reply, tz)?);
+            next.push(parse(&reply, at, tz)?);
         }
         parts = next;
     }
@@ -324,8 +324,10 @@ fn schema(with_items: bool) -> Value {
     })
 }
 
+const DAY_MS: i64 = 24 * 3_600_000;
+
 /// 코드 울타리나 앞뒤 설명이 붙은 응답에서 첫 결과 객체를 읽는다.
-fn parse(reply: &str, tz: &TimeZone) -> BackendResult<Insights> {
+fn parse(reply: &str, at: i64, tz: &TimeZone) -> BackendResult<Insights> {
     let object = reply
         .match_indices('{')
         .filter_map(|(at, _)| {
@@ -352,7 +354,11 @@ fn parse(reply: &str, tz: &TimeZone) -> BackendResult<Insights> {
             .iter()
             .map(|t| ExtractedTask {
                 title: text(&t["title"]),
-                due_date: t["due_date"].as_str().and_then(|d| due_ms(d.trim(), tz)),
+                due_date: t["due_date"]
+                    .as_str()
+                    .and_then(|d| due_ms(d.trim(), tz))
+                    // 대화에 나온 지난 날짜는 기한이 아니다. 오늘 안의 시각은 남긴다.
+                    .filter(|due| *due > at - DAY_MS),
             })
             .filter(|t| !t.title.is_empty())
             .collect(),
@@ -567,7 +573,7 @@ mod tests {
 
     #[test]
     fn reading_is_tolerant_of_wrapping_and_bad_items() {
-        let read = |reply: &str| parse(reply, &seoul());
+        let read = |reply: &str| parse(reply, AT, &seoul());
         for reply in [
             "```json\n{\"title\":\"t\",\"summary\":\"s\"}\n```",
             "결과는 {title} 형식입니다: {} {\"title\":\"t\",\"summary\":\"s\"} {\"summary\":\"x\"}",
@@ -582,7 +588,8 @@ mod tests {
         let mixed = read(
             r#"{"title":3,"summary":"s","memories":[1,null," ","a",{"b":1}],
             "tasks":["x",{"due_date":"2026-06-22"},{"title":" "},{"title":"ok","due_date":"soon"},
-            {"title":"n","due_date":5}]}"#,
+            {"title":"n","due_date":5},{"title":"past","due_date":"2016-11-15"},
+            {"title":"today","due_date":"2026-06-21T08:00:00"}]}"#,
         )
         .unwrap();
         assert_eq!(
@@ -594,7 +601,11 @@ mod tests {
             .iter()
             .map(|t| (&*t.title, t.due_date))
             .collect();
-        assert_eq!(tasks, [("ok", None), ("n", None)]);
+        let today = Some(AT - 3_600_000);
+        assert_eq!(
+            tasks,
+            [("ok", None), ("n", None), ("past", None), ("today", today)]
+        );
         let odd = read(r#"{"summary":"s","memories":"a","tasks":{}}"#).unwrap();
         assert_eq!((odd.memories.len(), odd.tasks.len()), (0, 0));
     }

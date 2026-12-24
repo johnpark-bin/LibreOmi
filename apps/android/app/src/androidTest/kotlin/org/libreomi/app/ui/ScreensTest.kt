@@ -215,7 +215,8 @@ class ScreensTest {
             waitFor(hasText("Saved. It is not shown again", substring = true))
             compose.onNodeWithText("made-up-key", substring = true).assertDoesNotExist()
             assertTrue(runBlocking { data.io { hasSecret(SecretKey.GEMINI) } })
-            val stored = app.dataDir.walk().filter { it.isFile }.any { "made-up-key" in it.readText(Charsets.ISO_8859_1) }
+            // 받아 둔 모델은 키보다 먼저 있던 수 GB짜리 파일이라 읽지 않는다.
+            val stored = app.dataDir.walk().onEnter { it.name != "models" }.filter { it.isFile }.any { "made-up-key" in it.readText(Charsets.ISO_8859_1) }
             assertFalse(stored)
         } finally {
             runBlocking { data.io { setSecret(SecretKey.GEMINI, "") } }
