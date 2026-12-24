@@ -56,7 +56,7 @@ pub static AGENTS: &[Agent] = &[
     Agent {
         id: "antigravity",
         kind: Kind::Antigravity,
-        model: "gemini-4-hydrogen",
+        model: "gemini-helium",
     },
 ];
 

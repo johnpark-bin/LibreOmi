@@ -42,7 +42,7 @@ npm install -g @agentclientprotocol/codex-acp          # Codex를 쓸 때
 agy login                                              # Antigravity를 쓸 때. 따로 설치할 것이 없다
 ```
 
-**모델** 화면에서 `Claude Haiku`, `Claude Sonnet`, `OpenAI GPT-6 Luna`, `Gemini 4 Hydrogen` 중 하나를 고르고 `Enter`를 누른다. 빠진 것이
+**모델** 화면에서 `Claude Haiku`, `Claude Sonnet`, `OpenAI GPT-6 Luna`, `Gemini Helium` 중 하나를 고르고 `Enter`를 누른다. 빠진 것이
 있으면 **상태** 화면의 요약 줄에 실행할 명령이 나온다. Codex는 서버 전용 폴더를 쓰므로 로그인을 한 번 따로 한다.
 에이전트의 도구와 개인 설정은 꺼지고 대화 기록은 남지 않는다.
 

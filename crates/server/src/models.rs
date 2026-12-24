@@ -113,7 +113,7 @@ pub static CATALOG: &[Model] = &[
     },
     Model {
         id: "antigravity",
-        name: "Gemini 4 Hydrogen (요약, 이 Mac의 Antigravity에 맡김)",
+        name: "Gemini Helium (요약, 이 Mac의 Antigravity에 맡김)",
         role: Some(Role::Llm),
         files: &[],
     },
