@@ -388,13 +388,16 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 - **남은 쟁점**: 실제 Omi의 소리와 SD 전송으로 풀리는 것은 [`09-device-verification.md`](09-device-verification.md) §12.7로 남았다. 앱을 강제 종료하면 Android가 알람을 지우므로 앱을 다시 열 때 판정한다.
 
 #### FX-53 · 이름과 용어 목록 (UF-02)
-- **상태**: 대기
+- **상태**: 진행 중(화면 남음)
 - **선행**: FX-21 (같은 프롬프트를 고친다)
 - **할 일**: 사용자가 적은 이름과 용어를 요약에는 늘, 전사에는 지원하는 업체에만 넘긴다. 고지 문안을 고친다.
 - **완료 조건**: 목록이 요약 프롬프트와 Deepgram 요청에 들어가고, 비어 있으면 요청이 지금과 같다.
 - **검증**: 단위 테스트, `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: 한국어에서의 효과는 실제 키로 확인해야 한다.
+- **검증 근거**: 2026-12-25, `insights.rs`의 `terms_are_data_next_to_the_records_and_absent_when_empty`,
+  `deepgram.rs`의 `terms_go_only_to_nova_3_within_its_limit`, `gemini.rs`의 파일·실시간 테스트,
+  `settings.rs`의 `saved_terms_are_bounded_and_have_no_control_characters`. 설정 필드 `terms`와 바인딩까지 했다.
+- **남은 쟁점**: 설정 화면과 고지 문안. 한국어에서의 효과는 실제 키로 확인해야 한다. 자체 서버의 전사에는 용어를
+  넘길 자리가 없다.
 
 #### FX-54 · 토막 대화 가려내기 (UF-01)
 - **상태**: 대기

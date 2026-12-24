@@ -24,7 +24,7 @@ import uniffi.libreomi.Task
 
 class ScreenLogicTest {
     private val settings = Settings(
-        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "",
+        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "", terms = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
         vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false, mcpEnabled = false, appLanguage = "",

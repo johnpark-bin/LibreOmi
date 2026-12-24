@@ -962,6 +962,7 @@ impl Core {
         let options = SttOptions {
             input: self.audio.format(),
             language: settings.speech_language.clone(),
+            terms: settings.terms.clone(),
         };
         let (shared, tx) = (self.shared.clone(), self.tx.clone());
         // 온디바이스 모델을 여는 데 몇 초가 걸린다. 그동안에도 정지를 받는다.

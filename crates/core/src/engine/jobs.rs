@@ -164,6 +164,7 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         let options = SttOptions {
             input: format,
             language: settings.speech_language.clone(),
+            terms: settings.terms.clone(),
         };
         let stt = providers::stt(shared, &settings)?;
         let segments = stt.transcribe(&file, &options, &shared.shutdown)?;
@@ -250,6 +251,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
         llm.as_ref(),
         &conversation.segments,
         &topics,
+        &settings.terms,
         conversation.created_at,
         &TimeZone::system(),
         &shared.shutdown,
@@ -379,6 +381,7 @@ pub(super) fn answer(shared: &Shared, question: &str) {
             question,
             &memories,
             &recent,
+            &settings.terms,
             now_ms(),
             &TimeZone::system(),
             &shared.shutdown,

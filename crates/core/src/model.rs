@@ -135,6 +135,21 @@ pub fn clean_topics<'a>(raw: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     topics
 }
 
+pub const MAX_TERMS: usize = 100;
+pub const TERM_MAX_CHARS: usize = 50;
+
+/// 사용자가 적은 이름과 용어에서 쓸 수 있는 것만 적은 순서대로 남긴다. 자르면 다른 말이 되므로 긴 것은
+/// 버린다.
+pub fn clean_terms(raw: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    raw.iter()
+        .map(|term| one_line(&term.replace(char::is_control, " ")))
+        .filter(|term| !term.is_empty() && term.chars().count() <= TERM_MAX_CHARS)
+        .filter(|term| seen.insert(term.to_lowercase()))
+        .take(MAX_TERMS)
+        .collect()
+}
+
 /// `부엌 공사`를 `부엌-공사`로. Obsidian이 태그로 읽지 않는 글자를 줄표로 바꾼다. 숫자만 남아도
 /// 언제나 `topic/`을 붙여 쓰므로 태그가 된다.
 pub fn topic_tag(topic: &str) -> String {

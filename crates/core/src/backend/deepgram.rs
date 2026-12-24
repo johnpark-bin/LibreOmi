@@ -3,6 +3,8 @@
 //! <https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded>,
 //! <https://developers.deepgram.com/docs/audio-keep-alive>,
 //! <https://developers.deepgram.com/docs/models-languages-overview>
+//! 용어 확인(2026-12-25): <https://developers.deepgram.com/docs/keyterm>,
+//! <https://developers.deepgram.com/docs/redact-usage>
 
 use std::time::Duration;
 
@@ -23,6 +25,10 @@ use crate::{audio::SAMPLE_RATE, model::Segment, recording::RecordingFile};
 
 pub const MODEL: &str = "nova-3";
 const URL: &str = "https://api.deepgram.com";
+/// 용어를 모두 합쳐 500토큰을 넘으면 요청이 거절된다. 토큰은 1바이트보다 짧을 수 없으므로 바이트로 세면
+/// 언제나 한도 안이다.
+// ponytail: 한글은 160자쯤에서 끊긴다. 더 넣어야 하면 실제 토큰 수를 재서 늘린다.
+const KEYTERM_MAX_BYTES: usize = 500;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// 오디오가 이만큼 어긋나면 중간이 빠진 것으로 보고 시각을 다시 맞춘다.
 const DRIFT_MS: i64 = 200;
@@ -54,20 +60,35 @@ impl Deepgram {
         &self.model
     }
 
-    fn listen_url(&self, language: &str) -> BackendResult<String> {
+    fn listen_url(&self, options: &SttOptions) -> BackendResult<String> {
         if self.key.is_empty() {
             return Err(BackendError::NotConfigured("key"));
         }
         // `multi`는 여러 언어를 섞어 받는다. 한국어도 들어 있다.
-        let language = if language.is_empty() {
-            "multi"
-        } else {
-            language
+        let language = match options.language.as_str() {
+            "" => "multi",
+            language => language,
         };
-        Ok(format!(
+        let mut url = format!(
             "{}/v1/listen?model={}&language={language}&punctuate=true&diarize_model=latest",
             self.url, self.model
-        ))
+        );
+        // 용어 기능은 Nova-3에만 있다. 이전 모델의 `keywords`는 문법이 다르다.
+        if self.model == MODEL || self.model.starts_with("nova-3-") {
+            let mut left = KEYTERM_MAX_BYTES;
+            for term in &options.terms {
+                let Some(rest) = left.checked_sub(term.len()) else {
+                    break;
+                };
+                left = rest;
+                url += &format!("&keyterm={}", percent_encode(term));
+            }
+            if left < KEYTERM_MAX_BYTES {
+                // 사용 기록에 사람 이름이 남지 않게 한다.
+                url += "&redact_usage=true";
+            }
+        }
+        Ok(url)
     }
 
     fn authorization(&self) -> String {
@@ -88,7 +109,7 @@ impl SttBackend for Deepgram {
         };
         let url = format!(
             "{}&interim_results=true&encoding={encoding}&sample_rate={SAMPLE_RATE}&channels=1",
-            self.listen_url(&options.language)?
+            self.listen_url(options)?
         );
         let request = live::request(&url, &[("authorization", self.authorization())])?;
         let protocol = move || Live {
@@ -109,7 +130,7 @@ impl SttBackend for Deepgram {
         options: &SttOptions,
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
-        let url = self.listen_url(&options.language)?;
+        let url = self.listen_url(options)?;
         let (authorization, recording) = (self.authorization(), recording.clone());
         let (timeout, inner) = (self.request_timeout, cancel.clone());
         cancellable(cancel, move || {
@@ -135,6 +156,17 @@ impl SttBackend for Deepgram {
             })))
         })
     }
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// `at`은 스트림의 밀리초와 그것이 끝 시각인지를 받아 유닉스 밀리초로 바꾼다.
@@ -273,6 +305,7 @@ mod tests {
         SttOptions {
             input,
             language: "ko".into(),
+            terms: Vec::new(),
         }
     }
 
@@ -318,6 +351,31 @@ mod tests {
         );
         assert_eq!(sent.header("authorization"), Some("Token k"));
         assert_eq!(sent.body.len(), 44 + 50 * 640);
+    }
+
+    #[test]
+    fn terms_go_only_to_nova_3_within_its_limit() {
+        let url = |model: &str, terms: &[&str]| {
+            let options = SttOptions {
+                terms: terms.iter().map(|t| (*t).to_owned()).collect(),
+                ..options(AudioFormat::Opus)
+            };
+            Deepgram::new("k", model).listen_url(&options).unwrap()
+        };
+        let plain = url("", &[]);
+        assert_eq!(
+            url("", &["민서 A", "R&D=1#+%"]),
+            format!(
+                "{plain}&keyterm=%EB%AF%BC%EC%84%9C%20A&keyterm=R%26D%3D1%23%2B%25&redact_usage=true"
+            )
+        );
+        assert!(url("nova-3-medical", &["a"]).contains("&keyterm=a&"));
+        assert_eq!(url("nova-2", &["a"]), url("nova-2", &[]));
+
+        // 앞에 적은 것부터 한도까지만 간다.
+        let long = "가".repeat(50);
+        let sent = url("", &[&long, &long, &long, "나", &long, "다"]);
+        assert_eq!(sent.matches("&keyterm=").count(), 4);
     }
 
     #[test]

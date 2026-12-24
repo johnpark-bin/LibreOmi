@@ -328,6 +328,7 @@ mod tests {
         SttOptions {
             input: AudioFormat::Opus,
             language: "ko".into(),
+            terms: Vec::new(),
         }
     }
 

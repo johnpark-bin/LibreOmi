@@ -244,6 +244,7 @@ pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
     pub speech_language: String,
+    pub terms: Vec<String>,
     pub cloud_stt: CloudStt,
     pub cloud_llm: CloudLlm,
     pub cloud_stt_model: String,
