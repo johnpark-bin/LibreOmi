@@ -1,5 +1,11 @@
 # 03 — Target architecture
 
+> **현재 Flutter 구현의 구조다 (2026-12-24).** 재작성 뒤의 구조는
+> [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) §5가 초안이고, 그 문서의 RW-04가 이 문서를
+> 새 구조로 바꾼다. 그때까지 이 문서는 이식할 동작의 기준으로 쓴다. §1의 `app/`,
+> `intelligence/prompts.dart`, `data/settings_repo.dart`, `platform/notifications.dart`, `ui/`는
+> 만들어지지 않았다.
+
 Flutter application, Android-first, iOS kept buildable. This document describes the
 module layout we migrate *towards*; the first Android build (M1) ships with the upstream
 layout unchanged, and M3 performs the refactor described here.
