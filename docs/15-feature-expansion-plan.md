@@ -530,15 +530,15 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 - **남은 쟁점**: tailnet 밖에서 닿지 않는 것은 실기기로 확인하지 않았다(FX-33). 앱은 VPN 인터페이스의 주소만 넘겨야 한다. 옛 판의 실제 클라이언트로는 붙여 보지 않았고, 날짜 묶음과 기기 상태 도구는 실제 클라이언트로 부르지 않았다.
 
 #### FX-33 · 앱 연동과 실제 클라이언트 확인
-- **상태**: 대기
+- **상태**: 진행 중 (실기기 확인 남음)
 - **선행**: FX-32
 - **할 일**: 설정에 MCP 화면(켜기, 주소, 토큰 만들기와 폐기, 상태)을 넣는다. 고지 화면과
   [`08-dev-workflow.md`](08-dev-workflow.md) §8.3을 고친다. 클라이언트를 붙이는 방법을 매뉴얼에 쓴다
   (`docs/manual/mcp.md`, README에 등록).
 - **완료 조건**: FAC-7, FAC-8. 소유자의 Mac에서 실제 클라이언트로 대화를 찾아 읽는다.
 - **검증**: 실기기와 Mac. 토큰은 문서와 로그에 남기지 않는다.
-- **검증 근거**: —
-- **남은 쟁점**: 화면이 꺼지고 녹음도 없을 때 닿지 않는 것이 실제로 불편한지 소유자가 써 보고 FQ-4에 답한다.
+- **검증 근거**: `McpServerTest`, `ScreensTest`의 `anMcpTokenIsShownOnceAndCanBeRevoked`. Android 15 에뮬레이터의 앱에 실제 Claude Code를 붙여 하루 모아 보기, 기기 상태, 검색을 불렀고, 끄기와 폐기가 바로 먹히고 logcat에 토큰이 없었다. 시험용 VPN으로 tailnet 주소에서만 열리고 주소가 바뀌면 따라가는 것도 보았다. 자세한 것은 [`specs/mcp.md`](specs/mcp.md), 매뉴얼은 [`manual/mcp.md`](manual/mcp.md)
+- **남은 쟁점**: 실제 Tailscale을 켠 폰과 Mac 사이의 연결, 같은 Wi-Fi에서 닿지 않는 것, 폰에서의 검색 시간은 [`09-device-verification.md`](09-device-verification.md) §12.9로 남았다. 화면이 꺼지고 녹음도 없을 때 닿지 않는 것이 실제로 불편한지 소유자가 써 보고 FQ-4에 답한다.
 
 ### 8.6 E — 다국어
 
@@ -601,3 +601,4 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 | 2026-12-25 | FX-52 | 하루 동안 소리가 오지 않으면 알린다 | [`specs/device-status.md`](specs/device-status.md) |
 | 2026-12-25 | FX-23 | 노트 화면에 날짜 노트와 경로 규칙을 넣고 매뉴얼을 썼다 | [`manual/notes.md`](manual/notes.md) |
 | 2026-12-25 | FX-30, FX-31, FX-32 | MCP 서버의 코어와 바인딩을 마쳤다. 화면과 수명 관리는 FX-33에서 한다 | [`specs/mcp.md`](specs/mcp.md) |
+| 2026-12-25 | FX-33 | MCP 화면과 수명 관리, 고지, 매뉴얼을 마쳤다. 에뮬레이터에서 실제 클라이언트를 붙였다 | [`specs/mcp.md`](specs/mcp.md), [`manual/mcp.md`](manual/mcp.md) |

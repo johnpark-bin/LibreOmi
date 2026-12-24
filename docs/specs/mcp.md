@@ -232,16 +232,27 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 | 끄면 접속이 거절되고 같은 포트에 다시 켤 수 있다 | 같은 파일 |
 | 로그에 토큰, 검색어, 전사, ID가 없다 | 같은 파일의 `logs_hold_no_token_query_or_transcript` |
 | 목록 쿼리가 인덱스를 쓴다 | `store.rs`의 `list_queries_use_indexes` |
-| tailnet 밖에서 닿지 않는다 | 주소 범위는 단위 테스트, 망은 실기기(FX-33) |
+| VPN 인터페이스의 tailnet 주소만 고른다 | `McpServerTest.kt`, 아래의 에뮬레이터 확인 |
+| tailnet 밖에서 닿지 않는다 | 주소 범위는 단위 테스트, 망은 실기기(09 문서 §12.9) |
 
 실행: `./build.sh test --target core`, `--target next`
 
 실제 클라이언트 (2026-12-24, Claude Code 2.1.354, 127.0.0.1, 지어낸 자료): `--mcp-config`로 붙여 2026-07-28로 이어졌고,
 검색, 개요, 전사 쪽 넘기기, 태스크 목록을 불렀다. 틀린 토큰이면 401과 함께 토큰을 확인하라고 알렸다. GET, 세션,
 `subscriptions/listen`은 요구하지 않았다. 옛 판의 실제 클라이언트로는 확인하지 않았다.
-`get_day`와 `get_device_status`는 그 뒤에 더해 실제 클라이언트로 부르지 않았다.
+
+앱 (2026-12-25, Android 15 에뮬레이터, 지어낸 자료):
+
+- `adb forward`로 이은 실제 Claude Code가 `get_day`, `get_device_status`, `search_conversations`를 불러 답했다. 끄면 연결이
+  거절되고, 다시 켜면 같은 토큰으로 이어지고, 폐기하면 401이었다. logcat에 토큰이 없었다.
+- 시험용 VPN(커밋하지 않음)으로 주소를 바꿔 보았다. `100.100.1.1`이면 그 주소에만 열리고, `10.9.0.2`로 바뀌면
+  닫히고, `100.100.2.2`로 바뀌면 앱을 다시 켜지 않아도 새 주소에 열렸다. VPN이 없으면 열리지 않았다.
+
+앱에서 다시 확인하려면 `DemoActivity`를 `--ez mcp true`로 열고 `adb forward tcp:17444 tcp:7444`를 건다. 클라이언트에는 `Host:
+127.0.0.1:7444` 헤더를 더한다.
 
 ## 미결 사항
 
-- 실기기에서의 검색 시간, 다른 망에서의 접속 시도, Tailscale을 껐다 켤 때의 동작은 FX-33에서 확인한다.
+- 실기기에서의 검색 시간, 다른 망에서의 접속 시도, 실제 Tailscale을 껐다 켤 때의 동작은
+  [`../09-device-verification.md`](../09-device-verification.md) §12.9로 확인한다.
 - 녹음하지 않을 때에도 열어 둘지(FQ-4), Tailscale 밖에도 열지(FQ-5)는 지금 하지 않는 것으로 둔다.

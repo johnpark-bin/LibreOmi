@@ -125,6 +125,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/specs/upstream-features.md`](docs/specs/upstream-features.md) | 업스트림 신기능 후보표와 펌웨어 호환성 이슈 |
 | [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
 | [`docs/specs/server.md`](docs/specs/server.md) | 자체 서버와 관리 화면의 동작 계약 |
+| [`docs/manual/mcp.md`](docs/manual/mcp.md) | AI 도구(Claude Code 등)를 폰에 연결하는 법 |
 | [`docs/manual/notes.md`](docs/manual/notes.md) | Markdown 노트와 Obsidian 사용법 |
 | [`docs/specs/mcp.md`](docs/specs/mcp.md) | 폰이 여는 읽기 전용 MCP 서버의 계약 |
 | [`docs/manual/server.md`](docs/manual/server.md) | 자체 서버 설치와 사용법 |
@@ -133,8 +134,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 
 ## 기여
 
-이슈와 PR은 한국어로 작성합니다. PR 템플릿은
-[`.github/pull_request_template.md`](.github/pull_request_template.md)입니다.
+이슈와 PR은 한국어로 작성합니다. PR 템플릿은 [`.github/pull_request_template.md`](.github/pull_request_template.md)입니다.
 
 ## 출처와 라이선스
 
