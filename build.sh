@@ -53,6 +53,7 @@ Dart 패키지는 pubspec.lock 그대로 자동 복원한다. SDK와 시스템 �
   android release aab   build/app/outputs/bundle/release/app-release.aab
   ios app               build/ios/iphoneos/Runner.app (서명 없음, 설치 불가)
   next                  apps/android/app/build/outputs/apk/{debug,release}/
+  next ios              apps/ios/build/{Debug,Release}-iphoneos/LibreOmi.app (서명 없음)
   core                  target/jniLibs/arm64-v8a/liblibreomi.so
   server                target/{debug,release}/libreomi-server
 
@@ -171,7 +172,7 @@ case "$target" in
             next/*) die "next 대상은 clean을 지원하지 않습니다. apps/android의 ./gradlew clean을 씁니다." 2 ;;
             *) die "$target 대상은 build와 test만 지원합니다. 정리는 cargo clean을 씁니다." 2 ;;
         esac
-        reject --platform "$platform"
+        [ "$target/$command_name" = next/build ] || reject --platform "$platform"
         reject --format "$format"
         reject --type "$test_type"
         ;;
@@ -416,7 +417,34 @@ next_apk() {
     fi
 }
 
+# 서명 없이 iOS 셸을 만든다. 시뮬레이터에서 볼 때는 LIBREOMI_IOS_SDK=iphonesimulator를 준다.
+build_next_ios() {
+    local sdk="${LIBREOMI_IOS_SDK:-iphoneos}" triple=aarch64-apple-ios profile=debug configuration=Debug flag="" out
+    [ "$(uname -s)" = Darwin ] || die "ios 빌드는 macOS에서만 됩니다. 감지: $(uname -s)"
+    xcodebuild -version >/dev/null 2>&1 || die "Xcode가 필요합니다. 해결: docs/04-android-platform-notes.md §13.1"
+    require_rust
+    [ "$sdk" = iphoneos ] || triple=aarch64-apple-ios-sim
+    if [ "$mode" = release ]; then profile=release; configuration=Release; flag=--release; fi
+    # shellcheck disable=SC2086
+    IPHONEOS_DEPLOYMENT_TARGET=17.0 with_tools cargo build --locked $flag -p libreomi-ffi --lib --target "$triple"
+    out=apps/ios/Generated
+    with_tools cargo run --locked --quiet -p libreomi-ffi --features bindgen --bin uniffi-bindgen -- \
+        generate --library "target/$triple/$profile/liblibreomi.a" --language swift --out-dir "$out"
+    mv "$out/libreomiFFI.modulemap" "$out/module.modulemap"
+    # Xcode 프로젝트의 상대 경로와 섞이지 않게 산출물 폴더는 절대 경로로 준다.
+    xcodebuild -quiet -project apps/ios/LibreOmi.xcodeproj -target LibreOmi -configuration "$configuration" \
+        -sdk "$sdk" SYMROOT="$repo_root/apps/ios/build" OBJROOT="$repo_root/apps/ios/build/obj" \
+        CODE_SIGNING_ALLOWED=NO build
+    # dylib로 링크되면 이 Mac의 경로를 찾다가 폰에서 뜨지 않는다.
+    if otool -L "apps/ios/build/$configuration-$sdk/LibreOmi.app/LibreOmi"* | grep -q 'liblibreomi.dylib'; then
+        die "코어가 정적으로 링크되지 않았습니다."
+    fi
+    echo "==> 산출물"
+    echo "apps/ios/build/$configuration-$sdk/LibreOmi.app"
+}
+
 build_next() {
+    if [ "$platform" = ios ]; then build_next_ios; return; fi
     require_next
     build_rust
     if [ "$mode" = release ]; then gradle_next :app:assembleRelease; else gradle_next :app:assembleDebug; fi

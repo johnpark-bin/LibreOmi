@@ -45,6 +45,8 @@
 10. `--target next`는 새 Android 앱(`apps/android`)이다. `build`는 코어를 같은 모드로 교차 컴파일한 뒤 APK를
     만들고, `test`는 호스트용 코어로 JVM 테스트와 Android 린트를 돌린다. `install`과 `run`은 dev만 되고
     application id가 `org.libreomi.app.next`라 Flutter 앱과 함께 설치된다. `clean`은 지원하지 않는다.
+    `--platform ios`는 서명 없는 Swift 셸(`apps/ios`)을 만든다. Xcode로 열기 전에 한 번 돌려야 코어와
+    Swift 바인딩이 생긴다.
 11. `build --target core`는 `mise.toml`의 `ANDROID_NDK_VERSION`으로 arm64 라이브러리를 교차 컴파일해
     `target/jniLibs/`에 둔다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
 

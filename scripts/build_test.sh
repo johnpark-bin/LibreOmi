@@ -209,5 +209,9 @@ called ":app:assembleRelease"
 expect 0 "org.libreomi.app.next/org.libreomi.app.MainActivity" run --target next
 called "install -r apps/android/app/build/outputs/apk/debug/app-debug.apk"
 expect 2 "서명이 없어" install --target next --mode release
+printf '#!/bin/sh\necho Linux\n' >"$bin/uname"
+chmod +x "$bin/uname"
+expect 1 "macOS에서만" build --target next --platform ios
+rm "$bin/uname"
 
 echo "build.sh 계약 확인 ${passed}건 통과"
