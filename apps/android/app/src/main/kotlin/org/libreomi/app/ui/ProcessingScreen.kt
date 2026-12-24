@@ -85,8 +85,10 @@ fun ProcessingScreen() {
 /** 자주 쓰는 조합. 나머지는 단계별로 고른다. 요약은 휴대폰에 무거워 맡기는 쪽을 먼저 보인다. */
 private enum class Preset(val label: Int, val hint: Int, val stt: Backend, val llm: Backend) {
     PHONE_CLOUD(R.string.preset_phone_cloud, R.string.preset_phone_cloud_hint, Backend.ON_DEVICE, Backend.CLOUD),
+    PHONE_SERVER(R.string.preset_phone_server, R.string.preset_phone_server_hint, Backend.ON_DEVICE, Backend.SERVER),
     SERVER_CLOUD(R.string.preset_server_cloud, R.string.preset_server_cloud_hint, Backend.SERVER, Backend.CLOUD),
-    SERVER(R.string.backend_server, R.string.processing_server_hint, Backend.SERVER, Backend.SERVER),
+    SERVER(R.string.preset_server, R.string.processing_server_hint, Backend.SERVER, Backend.SERVER),
+    CLOUD(R.string.preset_cloud, R.string.preset_cloud_hint, Backend.CLOUD, Backend.CLOUD),
     PHONE(R.string.preset_phone, R.string.processing_on_device_hint, Backend.ON_DEVICE, Backend.ON_DEVICE),
 }
 
