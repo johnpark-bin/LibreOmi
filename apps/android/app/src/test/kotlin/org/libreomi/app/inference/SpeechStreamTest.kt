@@ -34,6 +34,7 @@ class SpeechStreamTest {
         var quiet = 0
         var speaking = false
         var accepted = 0
+        val heard = LinkedBlockingQueue<Int>()
         val closed = CountDownLatch(1)
 
         /** 있으면 풀릴 때까지 막는다. */
@@ -55,10 +56,13 @@ class SpeechStreamTest {
             return speaking
         }
         override fun accept(samples: FloatArray): String {
-            accepted += samples.size
+            accepted += samples.count { it != 0f }
             return "말"
         }
-        override fun endUtterance() = "말".also { accepted = 0 }
+        override fun endUtterance() = "말".also {
+            heard += accepted
+            accepted = 0
+        }
         override fun resetSpeech() {
             speaking = false
             loud = 0
@@ -102,6 +106,22 @@ class SpeechStreamTest {
         assertTrue(engine.closed.await(5, TimeUnit.SECONDS))
         assertEquals(0u, stream.feed(ByteArray(3_200), T0))
         assertNull(events.poll())
+    }
+
+    @Test
+    fun `끊어 말한 첫 낱말도 인식기에 넣고 앞 발화는 다시 넣지 않는다`() {
+        stream.start()
+        var at = feed(0, 1_000, true)
+        at = feed(at, 600, false)
+        // VAD가 말로 세지 않는 짧은 소리 뒤에 말이 이어진다.
+        at = feed(at, 200, true)
+        at = feed(at, 200, false)
+        feed(at, 1_000, true)
+        stream.finish()
+        assertTrue(engine.closed.await(5, TimeUnit.SECONDS))
+        val (first, second) = engine.heard.map { it / 16 }
+        assertTrue("$first", first in 950..1_050)
+        assertTrue("$second", second in 1_150..1_250)
     }
 
     @Test

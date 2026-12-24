@@ -147,14 +147,17 @@ internal class SpeechStream(
         if (start < 0) {
             clock.forgetBefore(tail - PREROLL_WINDOWS * WINDOW)
             if (!speech) return
-            // VAD는 말이 0.25초 이어진 뒤에야 알린다. 그 앞부분부터 인식기에 넣는다.
-            start = tail - recent.size * WINDOW
+            // VAD는 말이 0.25초 이어진 뒤에야 알린다. 그 앞부분부터 인식기에 넣는다. 넉넉히 되돌아간 만큼은
+            // 대개 침묵이라 시작 시각에는 넣지 않는다.
+            start = tail - minOf(recent.size, ONSET_WINDOWS) * WINDOW
             recent.forEach { show(engine.accept(it)) }
             return
         }
         show(engine.accept(window))
         if (!speech) {
             endUtterance(tail - MIN_SILENCE)
+            // 앞 발화의 말이 다음 발화에 다시 들어가지 않게 침묵만 남긴다.
+            while (recent.size > MIN_SILENCE / WINDOW) recent.removeFirst()
         } else if (tail - start >= MAX_UTTERANCE) {
             endUtterance(tail)
             recent.clear()
@@ -188,8 +191,14 @@ internal class SpeechStream(
         const val MIN_SILENCE = RATE / 2
         const val MIN_SPEECH = RATE / 4
 
-        /** 말이 시작된 뒤 VAD가 알릴 때까지의 길이에 앞 여백을 더한 창 수. */
-        const val PREROLL_WINDOWS = MIN_SPEECH / WINDOW + 6
+        /**
+         * 말이 시작된 것을 안 뒤 되돌아가 인식기에 넣는 창 수(약 1초). VAD는 짧게 끊어 말하면 0.25초를 다시
+         * 세므로 첫 낱말이 그보다 훨씬 앞에 있을 수 있다.
+         */
+        const val PREROLL_WINDOWS = RATE / WINDOW
+
+        /** VAD가 알린 때에서 말이 시작된 때를 어림하는 창 수. */
+        const val ONSET_WINDOWS = MIN_SPEECH / WINDOW + 6
 
         /** 쉬지 않고 말하면 여기서 끊는다. VAD는 20초부터 짧은 틈에서도 끊으려 한다. */
         const val MAX_UTTERANCE = 30 * RATE
