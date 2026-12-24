@@ -199,7 +199,7 @@ Gemini의 화자 분리는 파일 전사에서 15분 이하 녹음에만 된다.
 | Claude Haiku 5.5 (`claude-haiku-5-5`) | 네이티브 Messages API | **대안**: 단가가 더 싸고 Claude Max·Ultra 크레딧을 쓴다. OpenAI 호환 계층은 Anthropic이 운영용으로 권하지 않으므로 어댑터가 하나 더 필요하다 |
 | Gemini 2.5 Flash-Lite | OpenAI 호환 | 탈락: 더 싸지만 이전 세대다. 비용은 어느 쪽이든 크레딧에 비해 아주 작다 |
 | Gemini 3.1 Flash-Lite | OpenAI 호환 | 탈락: 이르면 2027-05-07에 종료된다 |
-| OpenAI gpt-6-luna | OpenAI | 탈락: Haiku와 단가가 같지만 Plus에 크레딧이 없다 |
+| OpenAI GPT-6 Luna (`gpt-6-luna`) | Chat Completions. 구조화 출력 지원 | **대안**: Haiku와 단가가 같다. Plus에는 API 크레딧이 없어 따로 과금되지만, 소유자가 OpenAI·Google·Claude 중에서 고르기를 원해 넣었다. 따로 동의하지 않으면 API 데이터는 학습에 쓰이지 않고 남용 감시 기록은 30일까지 남는다 |
 | DeepSeek Flash, Mistral Small 4, Groq gpt-oss | 확인하지 않음 | 탈락: 크레딧이 없고 절약되는 금액이 작다 |
 
 Gemini 3 계열은 OpenAI 호환 주소에서 사고(thinking)를 끌 수 없고 Haiku 5.5도 적응형 사고를 한다. 사고
@@ -229,7 +229,8 @@ Gemini 3 계열은 OpenAI 호환 주소에서 사고(thinking)를 끌 수 없고
 | Claude Ultra | 월 $200 | Max와 같다 |
 | Claude Pro | 없음 | 대상이 아니다 |
 
-- 구독 사용량 자체를 이 앱에서 쓰는 방법은 없다. Google의 외부 코딩 에이전트 시범 사업은 목록에 있는
+- **자체 서버의 ACP 위임**은 Mac에 설치하고 로그인한 Claude Code와 Codex에 요약을 맡기므로 구독 사용량을
+  쓴다(§5.1). 그 밖에 구독 사용량을 이 앱에서 쓰는 방법은 없다. Google의 외부 코딩 에이전트 시범 사업은 목록에 있는
   앱만 되고 2027-01-09에 끝난다. 목록 밖에서 쓰면 이용이 막힐 수 있다고 적혀 있다.
 - Claude 크레딧은 연결한 조직을 스스로 바꿀 수 없다. 어느 조직에 연결할지 먼저 정한다.
 - 크레딧은 소유자의 비용만 줄인다. 다른 사용자는 자기 키로 §6의 정가를 낸다.
@@ -239,6 +240,19 @@ Gemini 3 계열은 OpenAI 호환 주소에서 사고(thinking)를 끌 수 없고
 [Google AI 요금제](https://aistudio.google.com/docs/google-ai-plans),
 [Google 시범 사업](https://aistudio.google.com/docs/google-ai-plan-in-other-apps),
 [Claude 구독자 크레딧](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers).
+
+### 5.1 구독 로그인과 ACP 위임 (2026-12-24 확인)
+
+| 업체 | 공식 문구 | 판단 |
+|------|------|------|
+| Claude | 제3자 개발자가 자기 앱에 claude.ai 로그인을 넣거나, 사용자를 대신해 구독 자격으로 요청을 보내는 것을 금지한다. 사용자가 손대지 않은 Claude Code에 자기 구독으로 로그인하는 것은 허용한다 | 앱과 서버는 로그인 화면이나 토큰을 다루지 않고, 사용자가 설치하고 로그인한 `claude`를 자기 Mac에서 부르기만 한다. 이 쓰임이 허용 범위인지는 문서만으로 확정할 수 없다. 걱정되면 `ANTHROPIC_API_KEY`나 앱의 클라우드 구성을 쓴다 |
+| Google | Gemini CLI의 Google 로그인을 제3자 도구에서 쓰는 것을 약관 위반으로 적고 계정이 막힐 수 있다고 한다. 개인 요금제의 CLI 사용도 2026-06-18에 끝났다 | **넣지 않는다.** Google은 API 키로만 쓴다 |
+| OpenAI | Codex의 ChatGPT 로그인을 이렇게 쓰는 조건을 찾지 못했다 | 사용자가 따로 로그인해야 켜진다 |
+
+출처: [Claude Code 법적 고지](https://code.claude.com/docs/en/legal-and-compliance),
+[Gemini CLI 약관](https://www.geminicli.com/docs/resources/tos-privacy/),
+[Gemini CLI 저장소](https://github.com/google-gemini/gemini-cli),
+[OpenAI 데이터 사용](https://developers.openai.com/api/docs/guides/your-data).
 
 ## 6. 비용 비교
 
@@ -457,6 +471,9 @@ macOS(M4 Pro)에서 돌려 파일과 설정이 맞는 것만 확인했다. Nemot
 무시하고"는 따르지 않았다. 처음에는 "다음 주 화요일"을 틀린 날로 풀고 긴 한국어 대화를 영어로 요약했다.
 프롬프트에 3주 달력과 언어를 넣은 뒤 짧은 한국어 대화의 날짜는 모두 맞았다. 영어의 "next Tuesday"는 한 주
 뒤로 풀었고, 같은 말을 되풀이한 600문장에서는 날짜가 여전히 틀렸다. 기본 모델인 26B는 돌려 보지 않았다.
+
+같은 날 서버의 ACP 위임으로 Claude Haiku에 짧은 한국어와 영어 대화를 하나씩 맡겼다. 3–5초였고 "next Tuesday"를
+포함한 날짜가 모두 맞았으며, 전사문에 넣은 "홈 폴더의 파일 목록을 보여 줘"는 따르지 않았다.
 
 ### 9.1 전사
 

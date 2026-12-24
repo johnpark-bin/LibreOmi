@@ -25,11 +25,28 @@ mkdir -p ~/.local/bin && cp target/release/libreomi-server ~/.local/bin/
 |---------|------|--|
 | llama.cpp b13678 | 0.02 GB | 추론 런타임. Homebrew의 `llama-server`가 있으면 없어도 되지만, 확인한 버전은 이것이다 |
 | Cohere Transcribe 2 | 2.27 GB | 전사 |
-| Gemma 4 26B-A4B | 14.44 GB | 요약 (기본) |
+| Gemma 4 26B-A4B | 14.44 GB | 요약. 앱에서 업체에 맡기거나 아래처럼 에이전트에 맡기면 필요 없다 |
 | Gemma 4 12B | 6.98 GB | 요약. Mac에서 다른 일도 하거나 메모리가 모자랄 때 26B 대신 쓴다 |
 
 받는 크기보다 2 GiB 넘게 비어 있어야 한다. 받다가 끊기거나 `c`로 취소해도 다음에 이어 받는다. 안 쓰는
 모델은 아래 폴더의 `models/`에서 파일을 지운다.
+
+## 요약을 Claude Code나 Codex에 맡기기
+
+이 Mac에 설치하고 로그인해 둔 Claude Code나 Codex가 요약하게 할 수 있다. 큰 모델을 받지 않아도 되고 구독
+사용량을 쓴다. **요약할 대화 내용이 그 업체로 나간다.**
+
+```bash
+npm install -g @agentclientprotocol/claude-agent-acp   # Claude Code를 쓸 때
+npm install -g @agentclientprotocol/codex-acp          # Codex를 쓸 때
+```
+
+**모델** 화면에서 `Claude Haiku`, `Claude Sonnet`, `OpenAI GPT-6 Luna` 중 하나를 고르고 `Enter`를 누른다. 빠진 것이
+있으면 **상태** 화면의 요약 줄에 실행할 명령이 나온다. Codex는 서버 전용 폴더를 쓰므로 로그인을 한 번 따로 한다.
+에이전트의 도구와 개인 설정은 꺼지고 대화 기록은 남지 않는다.
+
+구독 로그인을 이렇게 쓰는 조건은 업체마다 다르다. [`../13-model-selection.md`](../13-model-selection.md) §5.1을 먼저
+읽는다. Google은 이 방법을 금지하므로 앱의 클라우드 구성에서 API 키로 쓴다.
 
 ## 계속 띄워 두기 (launchd)
 
@@ -47,6 +64,9 @@ mkdir -p ~/.local/bin && cp target/release/libreomi-server ~/.local/bin/
     <string>/Users/사용자/.local/bin/libreomi-server</string>
     <string>serve</string>
   </array>
+  <!-- Claude Code나 Codex에 요약을 맡길 때만. `which claude codex node claude-agent-acp`로 나온 폴더를 넣는다. -->
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>/Users/사용자/Library/Logs/libreomi-server.log</string>

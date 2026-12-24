@@ -11,8 +11,12 @@
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
 | 온디바이스 | 플랫폼 (sherpa-onnx) | 같은 인식기에 파일을 흘려 넣는다 | 플랫폼 (LiteRT-LM) |
-| 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), Claude, 직접 입력한 OpenAI 호환 주소 |
-| 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환) |
+| 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
+| 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델이나 에이전트로 처리한다 |
+
+**권장 구성은 로컬 전사와 업체 요약이다.** 전사는 폰이나 Mac에서 하고 요약은 OpenAI, Google, Claude에 맡긴다. 로컬
+LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이스 전사와 클라우드 LLM이고, 키를 넣기 전까지 요약은
+보류되며 녹음과 전사는 그대로 된다.
 
 ## 동작 계약
 
