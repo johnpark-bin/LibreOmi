@@ -459,8 +459,8 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **완료 조건**: AC-1의 온디바이스 구성. 전사 중 화면이 끊기지 않고, 내려받기를 취소하거나 실패해도
   기존 모델이 남는다.
 - **검증**: 실기기 측정값을 `docs/13-model-selection.md`에 추가한다.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `./build.sh test --target next`의 `ModelStoreTest`, `SpeechStreamTest`. 앱의 전사와 LLM 코드를 macOS에서 실제 모델로 돌렸다([`13-model-selection.md`](13-model-selection.md) §9).
+- **남은 쟁점**: Android에서 실행(`InferenceDeviceTest`)과 폰 측정이 남았다. 전사는 sherpa-onnx 정식판이 Cohere Nano를 지원할 때까지 Nemotron 3.5를 쓴다. 디코드 중 메모리가 모자라면 앱이 죽을 수 있다.
 
 #### RW-25 · 폴더 선택과 Markdown 쓰기
 - **상태**: 진행
@@ -590,3 +590,4 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 | 2026-12-24 | RW-04, RW-13–16 | 엔진, 백엔드, Markdown, 바인딩 완료. `build.sh --target next` 추가. RW-20 시작 | `./build.sh test --target core`, `--target next` 통과 |
 | 2026-12-24 | RW-30–32 | 자체 서버와 관리 화면을 병합하고 코어 클라이언트와 맞물림. RW-21–26은 플랫폼, 화면, 추론 세 갈래(`feat/2026-12-24-android-*`)로 진행 | `./build.sh test --target server` 통과 |
 | 2026-12-24 | RW-31, RW-42 | Mac에서 실제 Cohere 모델로 서버 전사 확인. iOS 셸을 앞당겨 만듦 | [`13-model-selection.md`](13-model-selection.md) §9, `./build.sh build --target next --platform ios` |
+| 2026-12-24 | RW-24 | 온디바이스 전사·LLM과 모델 관리를 병합. Android 실행 확인은 남음 | `./build.sh test --target next` 통과 |
