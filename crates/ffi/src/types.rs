@@ -46,6 +46,7 @@ pub enum CloudStt {
 #[uniffi::remote(Enum)]
 pub enum CloudLlm {
     Gemini,
+    OpenAi,
     Anthropic,
     Custom,
 }
@@ -55,6 +56,7 @@ pub enum SecretKey {
     Gemini,
     Deepgram,
     Anthropic,
+    OpenAi,
     CustomLlm,
     ServerToken,
 }

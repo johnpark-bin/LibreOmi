@@ -53,13 +53,9 @@ fun ProcessingScreen() {
 
     CardScreen(stringResource(R.string.processing_title)) {
         Section(R.string.processing_preset) {
-            for ((backend, hint) in listOf(
-                Backend.ON_DEVICE to R.string.processing_on_device_hint,
-                Backend.CLOUD to R.string.processing_cloud_hint,
-                Backend.SERVER to R.string.processing_server_hint,
-            )) {
-                RadioLine(stringResource(backend.label()), stringResource(hint), stages.all { it == backend }) {
-                    save { copy(stt = backend, llm = backend) }
+            for (preset in Preset.entries) {
+                RadioLine(stringResource(preset.label), stringResource(preset.hint), stages == listOf(preset.stt, preset.llm)) {
+                    save { copy(stt = preset.stt, llm = preset.llm) }
                 }
             }
         }
@@ -84,6 +80,14 @@ fun ProcessingScreen() {
         if (Backend.SERVER in stages) ServerSection(settings, secrets, ::save)
         Hint(stringResource(R.string.processing_note))
     }
+}
+
+/** 자주 쓰는 조합. 나머지는 단계별로 고른다. 요약은 휴대폰에 무거워 맡기는 쪽을 먼저 보인다. */
+private enum class Preset(val label: Int, val hint: Int, val stt: Backend, val llm: Backend) {
+    PHONE_CLOUD(R.string.preset_phone_cloud, R.string.preset_phone_cloud_hint, Backend.ON_DEVICE, Backend.CLOUD),
+    SERVER_CLOUD(R.string.preset_server_cloud, R.string.preset_server_cloud_hint, Backend.SERVER, Backend.CLOUD),
+    SERVER(R.string.backend_server, R.string.processing_server_hint, Backend.SERVER, Backend.SERVER),
+    PHONE(R.string.preset_phone, R.string.processing_on_device_hint, Backend.ON_DEVICE, Backend.ON_DEVICE),
 }
 
 @Composable
@@ -137,6 +141,7 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
             stringResource(R.string.processing_provider),
             settings.cloudLlm,
             listOf(
+                CloudLlm.OPEN_AI to "OpenAI",
                 CloudLlm.GEMINI to "Google Gemini",
                 CloudLlm.ANTHROPIC to "Anthropic Claude",
                 CloudLlm.CUSTOM to stringResource(R.string.processing_custom),
@@ -173,7 +178,6 @@ private fun CloudLlmSection(settings: Settings, secrets: Set<SecretKey>, save: (
 
 /** OpenAI 호환 서비스의 공개된 주소. */
 private val PRESETS = listOf(
-    "OpenAI" to "https://api.openai.com/v1",
     "OpenRouter" to "https://openrouter.ai/api/v1",
     "Ollama" to "http://localhost:11434/v1",
 )
@@ -378,6 +382,7 @@ private fun SecretKey.where(): Int = when (this) {
     SecretKey.GEMINI -> R.string.secret_from_gemini
     SecretKey.DEEPGRAM -> R.string.secret_from_deepgram
     SecretKey.ANTHROPIC -> R.string.secret_from_anthropic
+    SecretKey.OPEN_AI -> R.string.secret_from_openai
     SecretKey.CUSTOM_LLM -> R.string.secret_optional
     SecretKey.SERVER_TOKEN -> R.string.secret_from_server
 }

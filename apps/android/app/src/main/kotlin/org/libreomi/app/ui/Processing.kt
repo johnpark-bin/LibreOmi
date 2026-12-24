@@ -40,6 +40,7 @@ fun CloudStt.secret(): SecretKey = when (this) {
 
 fun CloudLlm.secret(): SecretKey = when (this) {
     CloudLlm.GEMINI -> SecretKey.GEMINI
+    CloudLlm.OPEN_AI -> SecretKey.OPEN_AI
     CloudLlm.ANTHROPIC -> SecretKey.ANTHROPIC
     CloudLlm.CUSTOM -> SecretKey.CUSTOM_LLM
 }

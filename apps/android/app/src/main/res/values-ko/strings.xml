@@ -323,9 +323,13 @@
     <string name="processing_title">처리 구성</string>
     <string name="processing_open">처리 구성 열기</string>
     <string name="processing_preset">처리하는 곳</string>
-    <string name="processing_on_device_hint">모두 이 휴대폰에서 처리합니다. 키와 네트워크가 필요 없습니다.</string>
-    <string name="processing_cloud_hint">고른 서비스로 오디오와 전사문을 보냅니다. 본인의 키를 씁니다.</string>
-    <string name="processing_server_hint">직접 운영하는 Mac으로 오디오와 전사문을 보냅니다.</string>
+    <string name="preset_phone_cloud">휴대폰 전사, 클라우드 요약(권장)</string>
+    <string name="preset_phone_cloud_hint">오디오는 휴대폰에 남습니다. 전사문만 본인의 키로 OpenAI, Google, Claude 중 고른 곳에 보냅니다.</string>
+    <string name="preset_server_cloud">Mac 전사, 클라우드 요약</string>
+    <string name="preset_server_cloud_hint">오디오는 직접 운영하는 Mac으로, 전사문은 고른 서비스로 보냅니다.</string>
+    <string name="preset_phone">모두 휴대폰에서</string>
+    <string name="processing_on_device_hint">키와 네트워크가 필요 없습니다. 요약 모델은 메모리를 많이 씁니다.</string>
+    <string name="processing_server_hint">Mac이 전사하고, Mac의 모델이나 Claude Code, Codex, Antigravity로 요약합니다.</string>
     <string name="processing_stages">단계별 설정</string>
     <string name="processing_stt">전사</string>
     <string name="processing_llm">요약과 답변</string>
@@ -353,6 +357,7 @@
     <string name="secret_from_gemini">aistudio.google.com에서 발급받으세요</string>
     <string name="secret_from_deepgram">console.deepgram.com에서 발급받으세요</string>
     <string name="secret_from_anthropic">platform.claude.com에서 발급받으세요</string>
+    <string name="secret_from_openai">platform.openai.com에서 발급받으세요</string>
     <string name="secret_from_server">서버 관리 화면에서 만드세요</string>
     <string name="secret_shared">클라우드 전사와 같은 API 키를 씁니다.</string>
     <string name="secret_show">보이기</string>
@@ -563,7 +568,7 @@
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 고른 서비스로 본인의 키를 써서 오디오와 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>

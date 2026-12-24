@@ -44,6 +44,9 @@ class ScreenLogicTest {
         assertEquals(listOf(Gap.STT_KEY, Gap.LLM_KEY), missing(cloud))
         assertEquals(emptyList<Gap>(), missing(cloud, SecretKey.GEMINI))
         assertEquals(listOf(Gap.STT_KEY), missing({ cloud().copy(cloudStt = CloudStt.DEEPGRAM) }, SecretKey.GEMINI))
+        val split: Settings.() -> Settings = { copy(llm = Backend.CLOUD, cloudLlm = CloudLlm.OPEN_AI) }
+        assertEquals(listOf(Gap.LLM_KEY), missing(split, SecretKey.GEMINI, ready = true))
+        assertEquals(emptyList<Gap>(), missing(split, SecretKey.OPEN_AI, ready = true))
 
         val server: Settings.() -> Settings = { copy(stt = Backend.SERVER, llm = Backend.SERVER) }
         assertEquals(listOf(Gap.SERVER_ADDRESS, Gap.SERVER_TOKEN), missing(server))

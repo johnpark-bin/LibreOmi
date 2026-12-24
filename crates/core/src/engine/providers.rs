@@ -56,6 +56,9 @@ pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
         (Backend::Cloud, CloudLlm::Gemini) => {
             Box::new(OpenAi::gemini(&secret(shared, SecretKey::Gemini)?, model))
         }
+        (Backend::Cloud, CloudLlm::OpenAi) => {
+            Box::new(OpenAi::official(&secret(shared, SecretKey::OpenAi)?, model))
+        }
         (Backend::Cloud, CloudLlm::Anthropic) => Box::new(Anthropic::new(
             &secret(shared, SecretKey::Anthropic)?,
             model,
@@ -98,6 +101,7 @@ pub(super) fn llm_model(settings: &Settings) -> String {
     let model = &settings.cloud_llm_model;
     match settings.cloud_llm {
         CloudLlm::Gemini => OpenAi::gemini("", model).model().into(),
+        CloudLlm::OpenAi => OpenAi::official("", model).model().into(),
         CloudLlm::Anthropic => Anthropic::new("", model).model().into(),
         CloudLlm::Custom => settings.custom_llm_model.clone(),
     }
