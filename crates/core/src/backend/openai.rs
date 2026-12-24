@@ -79,6 +79,8 @@ impl OpenAi {
         Self {
             missing,
             own_server: true,
+            // 서버의 문맥은 답까지 16,384토큰이다 (docs/specs/server.md).
+            max_input_chars: 16_000,
             ..Self::custom(&format!("{url}/v1"), token, "server")
         }
     }

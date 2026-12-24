@@ -33,6 +33,7 @@ const AT: i64 = 1_790_000_000_000;
 #[derive(Default)]
 struct Fake {
     not_ready: AtomicBool,
+    no_model: AtomicBool,
     /// 참인 동안 전사가 끝나지 않는다.
     hold: AtomicBool,
     /// 앞으로 이만큼 실패한다.
@@ -44,7 +45,7 @@ struct Fake {
 impl Inference for Fake {
     fn status(&self, _: Role) -> RoleStatus {
         RoleStatus {
-            model: Some("fake".into()),
+            model: (!self.no_model.load(SeqCst)).then(|| "fake".into()),
             ready: !self.not_ready.load(SeqCst),
             detail: String::new(),
         }
@@ -767,4 +768,138 @@ fn admin_socket_changes_the_running_server() {
     );
     send(Command::RevokeToken(snapshot.config.tokens[1].hash.clone()));
     assert_eq!(s.call("GET", "/v1/info", b"").0, 401);
+}
+
+// --- 코어의 클라이언트 ---------------------------------------------------------
+
+mod core_client {
+    use std::sync::mpsc;
+
+    use libreomi_core::{
+        backend::{
+            AudioFormat, BackendError, Cancel, LlmBackend, LlmMessage, LlmRequest, SttBackend,
+            SttEvent, SttOptions, openai::OpenAi, server::Server as Client,
+        },
+        recording::{RecordingFile, RecordingWriter},
+    };
+
+    use super::*;
+
+    const OPTIONS: SttOptions = SttOptions {
+        input: AudioFormat::Pcm16,
+        language: String::new(),
+    };
+
+    fn client(s: &Server) -> Client {
+        Client::new(&format!("http://{}", s.addr), &s.token)
+    }
+
+    fn recorded(dir: &Path, repeat: usize) -> RecordingFile {
+        let path = dir.join(format!("{ID}.rec"));
+        let mut writer = RecordingWriter::create(&path).unwrap();
+        for _ in 0..repeat {
+            for frame in bytes(&two_utterances()).chunks(640) {
+                writer.write(frame).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+        RecordingFile {
+            path,
+            format: AudioFormat::Pcm16,
+            started_at: AT,
+        }
+    }
+
+    #[test]
+    fn info_reads_a_server_without_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        fake.not_ready.store(true, SeqCst);
+        fake.no_model.store(true, SeqCst);
+        let s = start_with(dir.path(), fake, MAX_UPLOAD);
+        let info = client(&s).info(&Cancel::default()).unwrap();
+        assert_eq!((info.stt.model.as_str(), info.stt.ready), ("", false));
+    }
+
+    #[test]
+    fn a_recording_is_transcribed_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = start(&dir.path().join("server"));
+        let recording = recorded(dir.path(), 1);
+        let cancel = Cancel::default();
+        let got = client(&s)
+            .transcribe(&recording, &OPTIONS, &cancel)
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        assert!((got[0].start_at.unwrap() - AT - 1_000).abs() <= 500);
+        client(&s).forget(&recording, &cancel).unwrap();
+        assert!(s.files().is_empty());
+    }
+
+    /// 소켓 버퍼보다 큰 본문이어야 거절이 끊긴 연결로 보일 수 있다.
+    #[test]
+    fn a_refused_upload_is_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = start_with(&dir.path().join("server"), Fake::default(), 1_000);
+        let recording = recorded(dir.path(), 60);
+        assert!(std::fs::metadata(&recording.path).unwrap().len() > 8_000_000);
+        for _ in 0..5 {
+            let got = client(&s).transcribe(&recording, &OPTIONS, &Cancel::default());
+            assert!(matches!(got, Err(BackendError::Permanent(_))), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn live_waits_for_the_model_and_then_transcribes() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        fake.not_ready.store(true, SeqCst);
+        let s = start_with(dir.path(), fake, MAX_UPLOAD);
+        let (tx, rx) = mpsc::channel();
+        let sink = Box::new(move |event| drop(tx.send(event)));
+        let mut live = client(&s).open_live(&OPTIONS, sink).unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(next(), SttEvent::Interrupted(_)));
+        s.infer.not_ready.store(false, SeqCst);
+        while next() != SttEvent::Ready {}
+        for (i, frame) in bytes(&two_utterances()).chunks(640).enumerate() {
+            live.feed(frame, AT + i as i64 * 20);
+        }
+        live.finish();
+        let mut segments = Vec::new();
+        loop {
+            match next() {
+                SttEvent::Segment(segment) => segments.push(segment),
+                SttEvent::Finished => break,
+                SttEvent::Partial(_) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(segments.len(), 2);
+        assert!((segments[1].start_at.unwrap() - AT - 4_500).abs() <= 500);
+    }
+
+    #[test]
+    fn chat_and_its_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = start(dir.path());
+        let llm = OpenAi::server(&format!("http://{}", s.addr), &s.token);
+        let mut request = LlmRequest {
+            system: "요약".into(),
+            messages: vec![LlmMessage {
+                from_user: true,
+                text: "안녕".into(),
+            }],
+            max_tokens: 100,
+            json_schema: None,
+        };
+        let cancel = Cancel::default();
+        assert_eq!(llm.complete(&request, &cancel).unwrap().text, "답");
+        request.max_tokens = 0;
+        let got = llm.complete(&request, &cancel);
+        assert!(matches!(got, Err(BackendError::Permanent(_))), "{got:?}");
+        s.infer.not_ready.store(true, SeqCst);
+        let got = llm.complete(&request, &cancel);
+        assert!(matches!(got, Err(BackendError::Retryable(_))), "{got:?}");
+    }
 }

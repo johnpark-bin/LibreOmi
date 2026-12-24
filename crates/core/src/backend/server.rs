@@ -25,8 +25,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ModelStatus {
+    /// 아직 고르지 않았으면 비어 있다.
+    #[serde(deserialize_with = "null_as_empty")]
     pub model: String,
     pub ready: bool,
+}
+
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(value: D) -> Result<String, D::Error> {
+    Ok(<Option<String> as serde::Deserialize>::deserialize(value)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -145,7 +151,9 @@ impl Server {
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1)
             .header("Content-Type", "application/octet-stream")
-            .header("Content-Length", len.to_string());
+            .header("Content-Length", len.to_string())
+            // 거절할 본문을 올리지 않는다. 없으면 401이 끊긴 연결로 보여 계속 다시 시도한다.
+            .header("Expect", "100-continue");
         let mut body = Upload {
             file: file.take(len),
             cancel: cancel.clone(),
