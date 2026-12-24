@@ -95,6 +95,11 @@ class Notifications(private val context: Context, private val data: AppData) {
     )
 
     fun disconnected() = post("link", builder(DEVICE, text(R.string.notify_disconnected), text(R.string.notify_disconnected_body)))
+    /** 앱을 열면 답변과 리마인더는 본 것으로 친다. 녹음, 내려받기, 기기 알림은 남는다. */
+    fun clearSeen() = manager.activeNotifications
+        .filter { it.notification.channelId == ANSWERS || it.notification.channelId == REMINDERS }
+        .forEach { manager.cancel(it.tag, it.id) }
+
     fun clearDisconnected() = manager.cancel("link", 0)
 
     /** 뒤에 있어 녹음을 시작하지 못했다. 누르면 앱이 앞으로 오고 녹음이 시작된다. */

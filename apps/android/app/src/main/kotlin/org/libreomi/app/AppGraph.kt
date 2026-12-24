@@ -61,6 +61,7 @@ class AppGraph(val context: Application) {
         vault.follow(data.settings, scope)
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }
+        scope.launch { foreground.collect { if (it) notifications.clearSeen() } }
         scope.launch { DeviceAlerts(data, notifications, foreground).follow(device.state) }
         scope.launch {
             // 알람이나 재부팅으로 깨어났을 때는 기기에 붙지 않는다. 사용자가 앱을 열면 시작한다.
