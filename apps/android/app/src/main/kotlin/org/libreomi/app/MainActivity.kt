@@ -22,7 +22,7 @@ import org.libreomi.app.ui.withLanguage
 open class MainActivity : ComponentActivity() {
     /** 디버그 대역이 기기와 세션을 바꿔 끼운다. */
     protected open fun services(graph: AppGraph) =
-        Services(graph.data, graph.device, graph.session, graph.models, graph.vault)
+        Services(graph.data, graph.device, graph.session, graph.models, graph.vault, graph.mcp)
 
     /** 위젯에서 바로 열 화면. 한 번 열면 비운다. */
     private var requested by mutableStateOf<String?>(null)

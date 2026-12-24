@@ -54,6 +54,12 @@ fun SettingsScreen() {
                 icon = R.drawable.ic_file_text,
                 onClick = { ui.go(Routes.NOTES) },
             )
+            Line(
+                stringResource(R.string.mcp_title),
+                stringResource(if (settings.mcpEnabled) R.string.mcp_line_on else R.string.mcp_line_off),
+                icon = R.drawable.ic_plug,
+                onClick = { ui.go(Routes.MCP) },
+            )
             BackupLines()
             Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), R.drawable.ic_chart_column, onClick = { ui.go(Routes.STATS) })
         }

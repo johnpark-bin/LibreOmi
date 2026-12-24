@@ -80,6 +80,7 @@ object Routes {
     const val PROCESSING = "processing"
     const val MODELS = "models"
     const val NOTES = "notes"
+    const val MCP = "mcp"
     const val QUEUE = "queue"
     const val AUDIO_TEST = "audio-test"
     const val BATTERY = "battery"
@@ -183,6 +184,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.PROCESSING) { ProcessingScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }
                 composable(Routes.NOTES) { NotesScreen() }
+                composable(Routes.MCP) { McpScreen() }
                 composable(Routes.QUEUE) { QueueScreen() }
                 composable(Routes.AUDIO_TEST) { AudioTestScreen() }
                 composable(Routes.BATTERY) { BatteryScreen() }

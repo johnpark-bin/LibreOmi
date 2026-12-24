@@ -21,6 +21,7 @@ import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.AppForeground
 import org.libreomi.app.platform.KeystoreSecrets
+import org.libreomi.app.platform.McpServer
 import org.libreomi.app.platform.Notifications
 import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
@@ -61,6 +62,7 @@ class AppGraph(val context: Application) {
     private val ble = BleController(context, core, data, scope, silence::heard)
     val device: DeviceController = ble
     val session: SessionController = Recorder(context, core, data, ble, notifications, foreground, scope)
+    val mcp = McpServer(context, data)
     val widgets = StatusWidgets(context, data, session, device)
 
     /** 화면이 없어도 해야 하는 일을 시작한다. */
@@ -70,6 +72,7 @@ class AppGraph(val context: Application) {
         scope.launch { reminders.follow() }
         scope.launch { widgets.follow() }
         scope.launch { silence.follow() }
+        scope.launch { mcp.follow() }
         scope.launch {
             // 기기를 잊으면 꺼 둘 것이 없다. 언어가 바뀌면 다시 쓴다.
             combine(session.paused, data.settings) { paused, it -> (paused && it.savedDeviceId.isNotEmpty()) to it.appLanguage }

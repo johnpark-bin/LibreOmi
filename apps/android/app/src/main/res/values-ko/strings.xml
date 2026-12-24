@@ -602,12 +602,42 @@
     </string-array>
 
     <!-- 고지 -->
+    <string name="mcp_title">AI 도구 연결</string>
+    <string name="mcp_line_on">켜짐. Tailscale로 읽기만 허용</string>
+    <string name="mcp_line_off">꺼짐</string>
+    <string name="mcp_about">다른 기기의 AI 도구(Claude Code 등)가 MCP로 대화, 메모리, 할 일을 찾아 읽게 합니다. 바꾸거나 지울 수는 없습니다. 읽은 내용은 그 AI 도구를 만든 업체로 전송됩니다.</string>
+    <string name="mcp_server">서버</string>
+    <string name="mcp_enable">연결 허용</string>
+    <string name="mcp_enable_hint">이 휴대폰의 Tailscale 주소에서만 열립니다.</string>
+    <string name="mcp_address">주소</string>
+    <string name="mcp_copy_address">주소 복사</string>
+    <string name="mcp_not_open">열지 못함</string>
+    <string name="mcp_no_address">Tailscale 주소가 없습니다. 이 휴대폰에서 Tailscale을 켜세요.</string>
+    <string name="mcp_port_in_use">다른 앱이 7444 포트를 쓰고 있습니다.</string>
+    <string name="mcp_failed">서버를 열지 못했습니다. 껐다가 다시 켜 보세요.</string>
+    <string name="mcp_token">토큰</string>
+    <string name="mcp_token_ready">토큰이 있습니다</string>
+    <string name="mcp_token_none">토큰이 없습니다</string>
+    <string name="mcp_token_hint">토큰이 없는 요청은 거절합니다.</string>
+    <string name="mcp_token_create">토큰 만들기</string>
+    <string name="mcp_token_replace">새로 만들기</string>
+    <string name="mcp_token_revoke">폐기</string>
+    <string name="mcp_token_new">새 토큰</string>
+    <string name="mcp_token_once">지금 복사하세요. 다시 볼 수 없습니다. Tailscale로 이 휴대폰에 닿는 사람이 이 토큰을 가지면 모든 대화를 읽을 수 있습니다.</string>
+    <string name="mcp_token_copy">복사</string>
+    <string name="mcp_token_done">완료</string>
+    <string name="mcp_replace_title">토큰을 새로 만들까요?</string>
+    <string name="mcp_replace_body">지금 토큰은 바로 쓸 수 없게 됩니다. 연결한 AI 도구마다 새 토큰을 넣어야 합니다.</string>
+    <string name="mcp_revoke_title">토큰을 폐기할까요?</string>
+    <string name="mcp_revoke_body">연결한 AI 도구가 바로 접근할 수 없게 됩니다.</string>
+    <string name="mcp_reach">LibreOmi가 실행 중일 때만 답합니다. 녹음하는 동안에는 계속 실행됩니다. 그 밖에는 앱을 벗어난 뒤 Android가 멈출 수 있습니다.</string>
+
     <string name="privacy_title">개인정보와 권한</string>
     <string name="privacy_hint">수집하는 정보, 보내는 곳, 권한 상태</string>
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열립니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>

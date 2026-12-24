@@ -602,12 +602,42 @@
     </string-array>
 
     <!-- 고지 -->
+    <string name="mcp_title">AI assistant access</string>
+    <string name="mcp_line_on">On. Read-only, over Tailscale</string>
+    <string name="mcp_line_off">Off</string>
+    <string name="mcp_about">Lets an AI assistant on your other devices, such as Claude Code, look up your conversations, memories, and tasks over MCP. It can read but not change them. The company behind that assistant receives whatever it reads.</string>
+    <string name="mcp_server">Server</string>
+    <string name="mcp_enable">Allow access</string>
+    <string name="mcp_enable_hint">Opens only on this phone\'s Tailscale address.</string>
+    <string name="mcp_address">Address</string>
+    <string name="mcp_copy_address">Copy address</string>
+    <string name="mcp_not_open">Not open</string>
+    <string name="mcp_no_address">No Tailscale address. Turn on Tailscale on this phone.</string>
+    <string name="mcp_port_in_use">Another app is using port 7444.</string>
+    <string name="mcp_failed">Couldn\'t open the server. Turn it off and on again.</string>
+    <string name="mcp_token">Token</string>
+    <string name="mcp_token_ready">Token created</string>
+    <string name="mcp_token_none">No token</string>
+    <string name="mcp_token_hint">Requests without the token are refused.</string>
+    <string name="mcp_token_create">Create token</string>
+    <string name="mcp_token_replace">Create new token</string>
+    <string name="mcp_token_revoke">Revoke</string>
+    <string name="mcp_token_new">New token</string>
+    <string name="mcp_token_once">Copy it now. It is not shown again. Anyone with this token who can reach this phone over Tailscale can read all your conversations.</string>
+    <string name="mcp_token_copy">Copy</string>
+    <string name="mcp_token_done">Done</string>
+    <string name="mcp_replace_title">Create a new token?</string>
+    <string name="mcp_replace_body">The current token stops working right away. Update every assistant that uses it.</string>
+    <string name="mcp_revoke_title">Revoke the token?</string>
+    <string name="mcp_revoke_body">Connected assistants lose access right away.</string>
+    <string name="mcp_reach">Works only while LibreOmi is running. It stays running while it records. Otherwise Android may stop it after you leave the app.</string>
+
     <string name="privacy_title">Privacy and permissions</string>
     <string name="privacy_hint">What is collected, where it goes, permission status</string>
     <string name="privacy_collects">What LibreOmi collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on. When it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>
