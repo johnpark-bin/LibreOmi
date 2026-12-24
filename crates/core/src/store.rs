@@ -283,7 +283,7 @@ impl Store {
                  OR EXISTS (SELECT 1 FROM json_each(iif(transcript = '', '[]', transcript))
                             WHERE instr(lower(value ->> 'text'), ?1))
              ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
-            params![query.trim().to_lowercase(), limit, offset],
+            params![query.trim().to_ascii_lowercase(), limit, offset],
             summary_row,
         )
     }
@@ -989,9 +989,10 @@ pub(crate) fn topics_json(topics: &[String]) -> Result<Option<String>> {
     Ok(Some(serde_json::to_string(topics)?))
 }
 
-/// SQL의 `json_each`에 넘길 검색어. SQLite의 `lower`는 ASCII만 바꾸므로 한글은 그대로 비교된다.
+/// SQL의 `json_each`에 넘길 검색어. SQLite의 `lower`는 ASCII만 바꾸므로 검색어도 그만큼만 바꾼다.
+/// 더 바꾸면 `École`이 저장된 그대로의 `École`과 어긋난다.
 fn lowercase_json(terms: &[String]) -> Result<String> {
-    let lower: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
+    let lower: Vec<String> = terms.iter().map(|t| t.to_ascii_lowercase()).collect();
     Ok(serde_json::to_string(&lower)?)
 }
 
@@ -1520,6 +1521,32 @@ mod tests {
         assert_eq!(find("", 0, (2, "c")), ["b", "a"]);
         assert_eq!(find("", 2, end), ["c", "b"]);
         assert_eq!(find("", 0, (2, "")), ["a"]);
+    }
+
+    /// SQLite의 `lower`가 바꾸지 않는 대문자도 적힌 그대로 넣으면 찾는다.
+    #[test]
+    fn search_finds_capitals_outside_ascii() {
+        let s = store();
+        let mut c = conversation("a", 1);
+        c.title = "École".into();
+        c.segments[0].text = "Москва LUNCH".into();
+        s.save_conversation(&c).unwrap();
+        for query in ["École", "Москва", "éCOLE", "lunch"] {
+            let found = usize::from(query != "éCOLE");
+            assert_eq!(
+                s.conversations(query, 9, 0).unwrap().len(),
+                found,
+                "{query}"
+            );
+            let terms = [query.to_owned()];
+            let rows = s.find_conversations(&terms, 0, (i64::MAX, ""), 9).unwrap();
+            assert_eq!(rows.len(), found, "{query}");
+        }
+        s.save_memory(&memory("m", "Ärzte", 1)).unwrap();
+        let rows = s
+            .find_memories(&["Ärzte".into()], (i64::MAX, ""), 9)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
     }
 
     /// 하루 종일 녹음한 1년치에서 검색을 잰다: 대화 1만 건, 대화마다 조각 100개.
