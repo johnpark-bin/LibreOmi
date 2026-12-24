@@ -18,7 +18,10 @@
 | 자체 서버 | 전사 | Cohere Transcribe 2 (2B) Q8 (`llama-server`) | Whisper large-v3-turbo Q8 (whisper.cpp) |
 | 자체 서버 | LLM | Gemma 4 26B-A4B QAT Q4 (`llama-server`) | Gemma 4 12B QAT Q4 (`llama-server`) |
 | 클라우드 | 전사 | Gemini Transcribe 1 / Transcribe Live 1 | Deepgram Nova-3 |
-| 클라우드 | LLM | Gemini 3.5 Flash-Lite | Claude Haiku 5.5 |
+| 클라우드 | LLM | Gemini 3.5 Flash-Lite | Claude Haiku 5.5, OpenAI GPT-6 Luna |
+
+앱의 기본 구성은 온디바이스 전사와 클라우드 LLM이다(결정 D-7). 온디바이스와 자체 서버의 로컬 LLM은 자원이 넉넉한
+사용자의 선택지다. 자체 서버는 로컬 LLM 대신 Claude Code나 Codex에 요약을 맡길 수 있다(§5.1).
 
 구현에 영향을 주는 점은 네 가지다.
 
