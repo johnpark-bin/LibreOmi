@@ -264,6 +264,32 @@ class ScreensTest {
     }
 
     @Test
+    fun aNotePathIsCheckedBeforeItIsSaved() {
+        val before = data.settings.value
+        // 닿지 않는 폴더라 노트는 쓰이지 않는다.
+        runBlocking { data.updateSettings { copy(vaultFolder = "content://nowhere/tree/none", notePathRule = "", dailyNotes = true) } }
+        try {
+            open()
+            tab("Settings")
+            tap("Markdown notes")
+            waitFor(hasText("Example: Daily/", substring = true))
+            val field = hasSetTextAction() and hasText("Conversation note path")
+            compose.onNode(field).performScrollTo().performTextReplacement("Notes/{when} {title}")
+            waitFor(hasText("{when} is not one of the tokens below."))
+            compose.onNodeWithText("Save").assertIsNotEnabled()
+            compose.onNode(field).performTextReplacement("Notes/{title}")
+            waitFor(hasText("Example: Notes/Weekly plan.md"))
+            compose.onNodeWithText("Save").performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.notePathRule == "Notes/{title}" }
+            waitFor(hasText("Use default"))
+            compose.onNodeWithText("Use default").performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.notePathRule.isEmpty() }
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
     fun downloadingAModelAsksWithNameAndSize() {
         open()
         tab("Settings")

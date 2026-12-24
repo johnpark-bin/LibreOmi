@@ -486,15 +486,15 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 - **남은 쟁점**: 사용자가 `YYYY-MM-DD.md`라는 노트를 따로 쓰면 링크가 그쪽으로 갈 수 있다. 하위 폴더를 골랐을 때의 링크는 FX-23에서 본다. 폴더 권한이 사라진 뒤 다른 폴더를 고르면 잘린 파일은 되돌리지 못한다.
 
 #### FX-23 · 노트 설정 화면과 실기기 확인
-- **상태**: 대기
+- **상태**: 진행 중 (실기기 확인 남음)
 - **선행**: FX-22
 - **할 일**: 노트 화면에 경로 규칙 입력, 예시 경로, 날짜 노트 켜기를 넣는다. 매뉴얼을 쓴다
   (`docs/manual/notes.md`, README에 등록).
 - **완료 조건**: 실기기에서 Obsidian vault 폴더에 노트와 날짜 노트가 생기고 Obsidian에서 링크와 태그가
   이어진다. 규칙을 바꾼 뒤의 이동이 확인된다.
 - **검증**: `ScreensTest`, 실기기와 Obsidian.
-- **검증 근거**: —
-- **남은 쟁점**: 재작성 계획 RW-25의 Obsidian과 재부팅 확인이 남아 있다. 함께 한다.
+- **검증 근거**: `ScreensTest`의 `aNotePathIsCheckedBeforeItIsSaved`. Android 15 에뮬레이터에서 실제 폴더를 골라 확인: 지어낸 대화가 대화 노트와 날짜 노트로 쓰이고, 날짜 노트의 경로를 바꾸자 앱이 쓴 23개는 옮겨지고 글을 더한 1개는 내용을 지킨 채 남았다. 매뉴얼 [`manual/notes.md`](manual/notes.md)
+- **남은 쟁점**: 폰의 Obsidian에서 링크와 태그가 이어지는지, 하위 폴더를 골랐을 때의 링크, 재부팅 뒤의 폴더 권한(RW-25)은 [`09-device-verification.md`](09-device-verification.md) §12.8로 남았다.
 
 ### 8.5 D — MCP
 
@@ -599,3 +599,4 @@ Markdown 갈래(FX-20–23), MCP 갈래(FX-30–33), FX-01은 서로 독립이�
 | 2026-12-25 | FX-13 | 홈 화면 위젯을 마쳤다. 앱이 죽어 있을 때 위젯과 꺼짐 알림에서 녹음을 켜지 못하던 문제도 고쳤다 | [`specs/widget.md`](specs/widget.md) |
 | 2026-12-25 | FX-22 | Markdown 구조의 코어를 마쳤다(스키마 3). 화면은 FX-23에서 한다 | [`specs/markdown-vault.md`](specs/markdown-vault.md) |
 | 2026-12-25 | FX-52 | 하루 동안 소리가 오지 않으면 알린다 | [`specs/device-status.md`](specs/device-status.md) |
+| 2026-12-25 | FX-23 | 노트 화면에 날짜 노트와 경로 규칙을 넣고 매뉴얼을 썼다 | [`manual/notes.md`](manual/notes.md) |

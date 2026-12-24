@@ -4,16 +4,21 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -23,6 +28,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
 import uniffi.libreomi.Job
+import uniffi.libreomi.PathRuleException
+import uniffi.libreomi.PathRuleKind
+import uniffi.libreomi.Settings
+import uniffi.libreomi.defaultPathRule
+import uniffi.libreomi.previewPathRule
 
 private const val NOTE = "note"
 
@@ -84,6 +94,18 @@ fun NotesScreen() {
             }
         }
         NoteStatus(jobs)
+        Section(R.string.notes_layout) {
+            SwitchLine(
+                stringResource(R.string.notes_daily),
+                stringResource(R.string.notes_daily_hint),
+                settings.dailyNotes,
+            ) { on -> ui.act.run { ui.data.updateSettings { copy(dailyNotes = on) } } }
+            PathRuleField(R.string.notes_path, PathRuleKind.CONVERSATION, settings.notePathRule) { copy(notePathRule = it) }
+            if (settings.dailyNotes) {
+                PathRuleField(R.string.notes_daily_path, PathRuleKind.DAILY, settings.dailyPathRule) { copy(dailyPathRule = it) }
+            }
+        }
+        Hint(stringResource(R.string.notes_path_hint))
         MainButton(R.string.notes_export, Modifier.fillMaxWidth()) {
             ui.act.run(R.string.notes_export_started) { ui.data.io { exportNotes() } }
         }
@@ -98,6 +120,47 @@ fun NotesScreen() {
             onDismiss = { turningOff = false },
         ) { ui.act.run { ui.data.updateSettings { copy(vaultFolder = "") } } }
     }
+}
+
+/** 경로 틀. 저장하기 전에 예시나 틀린 이유를 보인다. 기본값은 빈 값으로 저장한다. */
+@Composable
+private fun PathRuleField(@StringRes label: Int, kind: PathRuleKind, saved: String, change: Settings.(String) -> Settings) {
+    val ui = LocalUi.current
+    val default = remember(kind) { defaultPathRule(kind) }
+    val current = saved.ifEmpty { default }
+    var draft by rememberSaveable(saved) { mutableStateOf(current) }
+    val title = stringResource(R.string.notes_path_sample_title)
+    val preview = remember(draft, title) { runCatching { previewPathRule(kind, draft, title) } }
+    val problem = preview.exceptionOrNull() as? PathRuleException
+    val save = { rule: String -> ui.act.run { ui.data.updateSettings { change(rule.takeIf { it != default }.orEmpty()) } } }
+    Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+        OutlinedTextField(
+            draft,
+            { draft = it },
+            Modifier.fillMaxWidth(),
+            label = { Text(stringResource(label)) },
+            supportingText = { Text(problem?.message() ?: stringResource(R.string.notes_path_example, preview.getOrDefault(""))) },
+            isError = problem != null,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+        )
+        FlowRow {
+            val rule = draft.trim()
+            if (rule != current) TextAction(R.string.common_save, enabled = problem == null && rule.isNotEmpty()) { save(rule) }
+            if (current != default) TextAction(R.string.notes_path_reset) { save(default) }
+        }
+    }
+}
+
+@Composable
+private fun PathRuleException.message(): String = when (this) {
+    is PathRuleException.Absolute -> stringResource(R.string.path_absolute)
+    is PathRuleException.EmptyPart -> stringResource(R.string.path_empty_part)
+    is PathRuleException.BadPart -> stringResource(R.string.path_bad_part, part)
+    is PathRuleException.UnknownToken -> stringResource(R.string.path_unknown_token, token)
+    is PathRuleException.ForbiddenCharacter -> stringResource(R.string.path_forbidden_character, character)
+    is PathRuleException.TooLong -> stringResource(R.string.path_too_long, part)
+    is PathRuleException.MissingDate -> stringResource(R.string.path_missing_date, token)
+    is PathRuleException.NotForDaily -> stringResource(R.string.path_not_for_daily, token)
 }
 
 @Composable
