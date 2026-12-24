@@ -502,7 +502,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
   토큰 없는 요청은 거부된다.
 - **검증**: 추론 대역을 쓴 통합 테스트, Mac에서 실제 모델로 수동 확인.
 - **검증 근거**: `./build.sh test --target server`: 추론 대역으로 단위 17건, 통합 21건.
-- **남은 쟁점**: Mac에서 실제 전사·요약 모델로 확인하는 중. A-9는 기본값으로 진행
+- **남은 쟁점**: 실제 전사 모델은 확인했다([`13-model-selection.md`](13-model-selection.md) §9). 실제 요약 모델은 남았다. A-9는 기본값으로 진행
 
 #### RW-32 · 관리용 TUI
 - **상태**: 진행
@@ -545,13 +545,13 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **남은 쟁점**: Q-8
 
 #### RW-42 · iOS Swift 셸
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: RW-41
 - **할 일**: 코어를 링크한 최소 Swift 앱. 이슈 #87을 여기서 닫는다.
 - **완료 조건**: 서명 없이 빌드된다.
 - **검증**: RW-10이 정한 빌드 진입점의 iOS 빌드 명령.
-- **검증 근거**: —
-- **남은 쟁점**: A-2
+- **검증 근거**: `apps/ios`. `./build.sh build --target next --platform ios`가 dev와 release를 서명 없이 만든다. 시뮬레이터에서 앱이 코어를 열고 버전을 보였다.
+- **남은 쟁점**: `apps/ios`가 기존 `ios/`와 겹치지 않아 RW-41보다 먼저 만들었다. 이슈 #87은 소유자가 병합 뒤 닫는다.
 
 ## 9. 인계
 
@@ -589,3 +589,4 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 | 2026-12-24 | RW-01 | "지금 수정" 7건을 Flutter에 반영해 통합 브랜치에 병합 | `./build.sh test --target app` 886건, analyze 새 경고 없음, APK 빌드 |
 | 2026-12-24 | RW-04, RW-13–16 | 엔진, 백엔드, Markdown, 바인딩 완료. `build.sh --target next` 추가. RW-20 시작 | `./build.sh test --target core`, `--target next` 통과 |
 | 2026-12-24 | RW-30–32 | 자체 서버와 관리 화면을 병합하고 코어 클라이언트와 맞물림. RW-21–26은 플랫폼, 화면, 추론 세 갈래(`feat/2026-12-24-android-*`)로 진행 | `./build.sh test --target server` 통과 |
+| 2026-12-24 | RW-31, RW-42 | Mac에서 실제 Cohere 모델로 서버 전사 확인. iOS 셸을 앞당겨 만듦 | [`13-model-selection.md`](13-model-selection.md) §9, `./build.sh build --target next --platform ios` |
