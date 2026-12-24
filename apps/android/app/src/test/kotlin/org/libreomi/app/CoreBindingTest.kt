@@ -3,6 +3,7 @@ package org.libreomi.app
 import java.io.File
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +32,7 @@ import uniffi.libreomi.VaultFolder
 /** 코어를 JVM에서 불러 픽스처 세션 하나를 끝까지 처리한다. */
 class CoreBindingTest {
     private val dir = Files.createTempDirectory("libreomi").toFile()
-    private val events = Collections.synchronizedList(mutableListOf<Event>())
+    private val events = CopyOnWriteArrayList<Event>()
     private val notes = Collections.synchronizedMap(mutableMapOf<String, ByteArray>())
     private val secrets = mutableMapOf<String, String>()
     private var modelReady = true
