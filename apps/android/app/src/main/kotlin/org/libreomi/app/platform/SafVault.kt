@@ -37,14 +37,17 @@ class SafVault(context: Context) : VaultFolder {
         tree = next
     }
 
-    /** 고른 폴더의 권한을 재부팅 뒤에도 유지한다. 돌려준 값을 설정에 넣는다. */
+    /**
+     * 고른 폴더의 권한을 재부팅 뒤에도 유지한다. 돌려준 값을 설정에 넣는다. 설정을 저장하면 코어가 바로
+     * 노트를 쓰므로, 설정의 흐름을 기다리지 않고 여기서 먼저 폴더를 바꾼다.
+     */
     fun persist(uri: Uri): String {
         resolver.takePersistableUriPermission(uri, ACCESS)
         // 옛 폴더의 권한은 놓는다. 앱마다 가질 수 있는 수가 정해져 있다.
         resolver.persistedUriPermissions
             .filter { it.uri != uri }
             .forEach { resolver.releasePersistableUriPermission(it.uri, ACCESS) }
-        return uri.toString()
+        return uri.toString().also(::use)
     }
 
     /** 화면에 보일 폴더 이름. 닿을 수 없으면 null. */

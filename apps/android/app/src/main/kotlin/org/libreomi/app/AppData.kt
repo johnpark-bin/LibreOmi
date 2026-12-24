@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,9 +53,10 @@ class AppData(private val core: Core, source: CoreEvents, scope: CoroutineScope)
 
     /** 지금 값을 읽고, `topics` 중 하나가 바뀔 때마다 다시 읽는다. */
     fun <T> watch(vararg topics: Topic, read: Core.() -> T): Flow<T> = events
+        // 구독한 뒤에 처음 값을 읽는다. 거꾸로 하면 그사이의 변화를 놓친다.
+        .onSubscription { emit(Event.Changed(topics.first())) }
         .filter { it is Event.Changed && it.topic in topics }
         .map { }
-        .onStart { emit(Unit) }
         .conflate()
         .map { core.read() }
         .flowOn(Dispatchers.IO)
