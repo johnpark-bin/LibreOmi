@@ -1,0 +1,200 @@
+package org.libreomi.app.ui
+
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.libreomi.app.R
+import org.libreomi.app.inference.ModelInfo
+import org.libreomi.app.inference.ModelKind
+import uniffi.libreomi.Backend
+import uniffi.libreomi.CloudLlm
+import uniffi.libreomi.CloudStt
+import uniffi.libreomi.Conversation
+import uniffi.libreomi.CoreException
+import uniffi.libreomi.Failure
+import uniffi.libreomi.FailureKind
+import uniffi.libreomi.Job
+import uniffi.libreomi.Memory
+import uniffi.libreomi.SecretKey
+import uniffi.libreomi.Segment
+import uniffi.libreomi.Settings
+import uniffi.libreomi.Task
+
+class ScreenLogicTest {
+    private val settings = Settings(
+        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "",
+        cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
+        customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
+        vaultFolder = "", savedDeviceId = "", savedDeviceName = "", appLanguage = "",
+        notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,
+        captureBleSession = false, rationaleShown = false, batteryPromptShown = false, llmPrices = emptyMap(),
+    )
+
+    private fun missing(change: Settings.() -> Settings, vararg secrets: SecretKey, ready: Boolean = false) =
+        gaps(settings.change(), secrets.toSet()) { ready }
+
+    @Test
+    fun gapsNameWhatTheChosenProcessingLacks() {
+        assertEquals(listOf(Gap.STT_MODEL, Gap.LLM_MODEL), missing({ this }))
+        assertEquals(emptyList<Gap>(), missing({ this }, ready = true))
+
+        val cloud: Settings.() -> Settings = { copy(stt = Backend.CLOUD, llm = Backend.CLOUD) }
+        assertEquals(listOf(Gap.STT_KEY, Gap.LLM_KEY), missing(cloud))
+        assertEquals(emptyList<Gap>(), missing(cloud, SecretKey.GEMINI))
+        assertEquals(listOf(Gap.STT_KEY), missing({ cloud().copy(cloudStt = CloudStt.DEEPGRAM) }, SecretKey.GEMINI))
+
+        val server: Settings.() -> Settings = { copy(stt = Backend.SERVER, llm = Backend.SERVER) }
+        assertEquals(listOf(Gap.SERVER_ADDRESS, Gap.SERVER_TOKEN), missing(server))
+        assertEquals(
+            emptyList<Gap>(),
+            missing({ server().copy(serverUrl = "https://mac.example") }, SecretKey.SERVER_TOKEN),
+        )
+        assertEquals(listOf(Gap.LLM_SERVER), missing({ copy(llm = Backend.SERVER) }, ready = true))
+    }
+
+    @Test
+    fun aCustomLlmNeedsAnAddressAndModelButNoKey() {
+        val custom: Settings.() -> Settings = { copy(llm = Backend.CLOUD, cloudLlm = CloudLlm.CUSTOM) }
+        assertEquals(listOf(Gap.LLM_ADDRESS), missing({ custom().copy(customLlmUrl = "https://a.example") }, ready = true))
+        assertEquals(
+            emptyList<Gap>(),
+            missing({ custom().copy(customLlmUrl = "https://a.example", customLlmModel = "m") }, ready = true),
+        )
+    }
+
+    @Test
+    fun anUnsetOrUnknownModelFallsBackToTheRecommendedOne() {
+        val models = listOf(
+            ModelInfo("a", ModelKind.STT, "A", 1, false),
+            ModelInfo("b", ModelKind.STT, "B", 1, true),
+            ModelInfo("c", ModelKind.LLM, "C", 1, true),
+        )
+        assertEquals("a", models.chosen(ModelKind.STT, "a")?.id)
+        assertEquals("b", models.chosen(ModelKind.STT, "")?.id)
+        assertEquals("b", models.chosen(ModelKind.STT, "c")?.id)
+    }
+
+    @Test
+    fun addressesAreChecked() {
+        for ((input, expected) in mapOf(
+            " " to UrlCheck.EMPTY,
+            "https://mac.example:7443/v1 " to UrlCheck.OK,
+            "HTTP://10.0.0.2:80" to UrlCheck.INSECURE,
+            "mac.example" to UrlCheck.INVALID,
+            "ftp://mac.example" to UrlCheck.INVALID,
+            "https://" to UrlCheck.INVALID,
+            "https://user:pass@mac.example" to UrlCheck.INVALID,
+            "https://a b" to UrlCheck.INVALID,
+        )) {
+            assertEquals(input, expected, checkUrl(input))
+        }
+    }
+
+    @Test
+    fun pricesAreNumbersNotBelowZero() {
+        assertEquals(0.25, parsePrice(" 0,25 ")!!, 0.0)
+        assertEquals(3.0, parsePrice("3")!!, 0.0)
+        for (bad in listOf("", "-1", "abc", "NaN", "Infinity")) assertNull(bad, parsePrice(bad))
+    }
+
+    @Test
+    fun everyKnownReasonForMissingConfigurationHasItsOwnText() {
+        val reasons = listOf("key", "address", "token", "model", "stt model", "llm model", "vault folder")
+        val texts = reasons.map { Failure(FailureKind.NOT_CONFIGURED, it).problem() }
+        assertEquals(reasons.size, texts.map { it.text }.toSet().size)
+        assertEquals(listOf(null), texts.map { it.detail }.distinct())
+        assertEquals(
+            Problem(R.string.failure_not_configured, "something new"),
+            Failure(FailureKind.NOT_CONFIGURED, "something new").problem(),
+        )
+    }
+
+    @Test
+    fun exceptionsKeepTheReasonOfTheService() {
+        assertEquals(
+            Problem(R.string.failure_permanent, "bad key"),
+            CoreException.Backend(FailureKind.PERMANENT, "bad key").problem(),
+        )
+        // 보안 저장소의 이유는 사용자에게 쓸모가 없다.
+        assertNull(CoreException.Secret("keystore").problem().detail)
+    }
+
+    private fun job(id: String, error: String?, held: Boolean = false, next: Long = 0) =
+        Job(id, "note", "c", "", 1u, next, held, error, 0)
+
+    @Test
+    fun jobsExplainWhyTheyWait() {
+        assertNull(job("a", null).problem())
+        assertEquals(R.string.failure_no_folder, job("a", "not configured: vault folder", true).problem()?.text)
+        assertEquals(R.string.queue_note_edited, job("a", "note was edited outside the app", true).problem()?.text)
+        assertEquals(Problem(R.string.queue_held_reason, "x"), job("a", "x", true).problem())
+        assertEquals(Problem(R.string.queue_retry_reason, "x"), job("a", "x").problem())
+    }
+
+    @Test
+    fun stoppedJobsComeFirst() {
+        val jobs = listOf(job("late", null, next = 9), job("soon", null, next = 1), job("held", "x", true, 99))
+        assertEquals(listOf("held", "soon", "late"), queueOrder(jobs).map { it.id })
+    }
+
+    private fun task(id: String, due: Long?, created: Long = 0, done: Boolean = false) =
+        Task(id, id, null, due, created, null, done, 0)
+
+    @Test
+    fun pendingTasksAreOrderedByDueDateThenNewest() {
+        val tasks = listOf(
+            task("old", null, 1), task("new", null, 2), task("later", 20), task("sooner", 10), task("done", 1, done = true),
+        )
+        assertEquals(listOf("sooner", "later", "new", "old"), pendingOrder(tasks).map { it.id })
+    }
+
+    @Test
+    fun aPickedDateStaysThatDateInAnyZone() {
+        val day = dateUtcMs(LocalDate.of(2026, 3, 8))
+        for (zone in listOf("Asia/Seoul", "America/Los_Angeles", "Pacific/Kiritimati").map(ZoneId::of)) {
+            val at = java.time.Instant.ofEpochMilli(dueAt(day, 23, 5, zone)).atZone(zone)
+            assertEquals(LocalDate.of(2026, 3, 8), at.toLocalDate())
+            assertEquals(23, at.hour)
+        }
+    }
+
+    @Test
+    fun permissionsThatCannotBeAskedAgainAreBlocked() {
+        assertEquals(Grant.GRANTED, grantOf(mapOf("a" to true)) { false })
+        assertEquals(Grant.DENIED, grantOf(mapOf("a" to true, "b" to false)) { true })
+        assertEquals(Grant.BLOCKED, grantOf(mapOf("a" to false, "b" to false)) { it == "a" })
+    }
+
+    @Test
+    fun totalsCountWordsTimeAndTheLastWeek() {
+        val day = 86_400_000L
+        val now = 100 * day
+        fun conversation(at: Long, vararg segments: Segment) =
+            Conversation("$at", at, "", "", segments.toList(), null, null, null)
+        val totals = totals(
+            sequenceOf(
+                conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null)),
+                conversation(now - 8 * day),
+            ),
+            listOf(Memory("m", "x", "general", 0, null)),
+            listOf(task("a", null), task("b", null, done = true)),
+            now,
+        )
+        assertEquals(2, totals.conversations)
+        assertEquals(1, totals.thisWeek)
+        assertEquals(5_500, totals.recordedMs)
+        assertEquals(3, totals.words)
+        assertEquals(now - 8 * day, totals.first)
+        assertEquals(1, totals.completedTasks)
+    }
+
+    @Test
+    fun costsAreNeverRoundedDownToFree() {
+        assertEquals("—", money(null))
+        assertEquals("$0.00", money(0.0))
+        assertEquals("< $0.01", money(0.004))
+        assertEquals("$1.24", money(1.236))
+    }
+}
