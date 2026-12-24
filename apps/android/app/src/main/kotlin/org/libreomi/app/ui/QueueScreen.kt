@@ -42,12 +42,18 @@ fun Job.label(): Int = when (kind) {
 /** 손봐야 하는 것부터, 그다음 곧 할 것부터. */
 fun queueOrder(jobs: List<Job>): List<Job> = jobs.sortedWith(compareBy({ !it.held }, { it.nextAttemptAt }))
 
+/** 말을 찾지 못해 멈춘 녹음. 한꺼번에 지울 수 있다. */
+fun silentRecordings(jobs: List<Job>): List<String> =
+    jobs.filter { it.held && it.problem()?.text == R.string.queue_no_speech }.map { it.target }
+
 private class Queue(val jobs: List<Job>, val titles: Map<String, String>, val recordings: Map<String, WaitingRecording>)
 
 @Composable
 fun QueueScreen() {
     val ui = LocalUi.current
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    // 확인 창을 연 때의 목록만 지운다. 그 사이에 멈춘 녹음은 남는다.
+    var deletingSilent by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val model = rememberLoad("queue") {
         ui.data.watch(Topic.JOBS, Topic.CONVERSATIONS) {
             Queue(
@@ -78,12 +84,33 @@ fun QueueScreen() {
                                 MainButton(R.string.queue_retry_all, Modifier.fillMaxWidth()) {
                                     ui.act.run(R.string.queue_retrying) { ui.data.io { retryJobs() } }
                                 }
+                                val silent = silentRecordings(queue.jobs)
+                                if (silent.size > 1) {
+                                    TextAction(R.string.queue_delete_silent, danger = true) { deletingSilent = silent }
+                                }
                             }
                         }
                         items(queue.jobs, key = { it.id }) { job ->
                             JobCard(job, queue.titles[job.target], queue.recordings[job.target]) { deleting = job.target }
                         }
                     }
+                }
+            }
+        }
+    }
+    if (deletingSilent.isNotEmpty()) {
+        val ids = deletingSilent
+        ConfirmDialog(
+            stringResource(R.string.queue_delete_silent_title, ids.size),
+            stringResource(R.string.queue_delete_silent_body),
+            R.string.common_delete,
+            onDismiss = { deletingSilent = emptyList() },
+        ) {
+            ui.act.run(R.string.common_deleted) {
+                ui.data.io {
+                    // 확인하는 사이에 다시 시도한 것은 지우지 않는다.
+                    val still = silentRecordings(jobs()).toSet()
+                    ids.filter { it in still }.forEach { deleteRecording(it) }
                 }
             }
         }

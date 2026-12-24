@@ -490,6 +490,9 @@
     <string name="queue_delete">Delete recording</string>
     <string name="queue_delete_title">Delete this recording?</string>
     <string name="queue_delete_body">It is deleted without being transcribed. This can\'t be undone.</string>
+    <string name="queue_delete_silent">Delete all recordings without speech</string>
+    <string name="queue_delete_silent_title">Delete recordings without speech: %1$d</string>
+    <string name="queue_delete_silent_body">No speech was found in these recordings, but quiet or distant speech can be missed. The device copies are already cleared, so this can\'t be undone.</string>
 
     <!-- 백업 -->
     <string name="backup_export">Export backup</string>

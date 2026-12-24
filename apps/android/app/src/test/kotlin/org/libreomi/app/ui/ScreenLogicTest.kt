@@ -155,6 +155,15 @@ class ScreenLogicTest {
         assertEquals(listOf("held", "soon", "late"), queueOrder(jobs).map { it.id })
     }
 
+    @Test
+    fun onlyStoppedRecordingsWithoutSpeechAreDeletedTogether() {
+        val silent = "no speech was recognized"
+        val jobs = listOf(
+            job("silent", silent, true), job("retrying", silent), job("failed", "timeout: global", true), job("new", null),
+        ).map { it.copy(target = it.id) }
+        assertEquals(listOf("silent"), silentRecordings(jobs))
+    }
+
     private fun task(id: String, due: Long?, created: Long = 0, done: Boolean = false) =
         Task(id, id, null, due, created, null, done, 0)
 
