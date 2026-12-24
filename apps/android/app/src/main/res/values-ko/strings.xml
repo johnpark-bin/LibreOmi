@@ -3,4 +3,29 @@
     <!-- 온디바이스 -->
     <string name="model_download_channel">모델 내려받기</string>
     <string name="model_download_title">%1$s 내려받는 중</string>
+
+    <!-- 알림과 서비스 -->
+    <string name="channel_session">녹음</string>
+    <string name="channel_answers">답변</string>
+    <string name="channel_reminders">태스크 알림</string>
+    <string name="channel_device">기기와 녹음 상태</string>
+    <string name="session_omi">Omi로 듣는 중</string>
+    <string name="session_phone_mic">폰 마이크로 듣는 중</string>
+    <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>
+    <string name="notify_thinking">질문에 답하는 중</string>
+    <string name="notify_answer_failed">질문에 답하지 못했습니다</string>
+    <string name="notify_saving">대화를 저장합니다</string>
+    <string name="notify_nothing_to_save">아직 저장할 내용이 없습니다</string>
+    <string name="notify_question_unheard">질문을 듣지 못했습니다</string>
+    <string name="notify_battery_critical">Omi 배터리가 거의 없습니다</string>
+    <string name="notify_battery_low">Omi 배터리가 줄고 있습니다</string>
+    <string name="notify_battery_body">%1$d%% 남았습니다.</string>
+    <string name="notify_disconnected">Omi 연결 끊김</string>
+    <string name="notify_disconnected_body">가까이 오면 저절로 다시 연결됩니다.</string>
+    <string name="notify_tap_to_record">눌러서 녹음 시작</string>
+    <string name="notify_tap_to_record_body">Omi가 연결됐지만 Android가 화면 밖에서 녹음을 시작하지 못하게 합니다.</string>
+    <string name="notify_recording_failed">녹음을 시작하지 못했습니다</string>
+    <string name="notify_storage_failed">녹음을 저장하지 못했습니다</string>
+    <string name="notify_open_app">앱을 열어 이유를 확인하세요.</string>
+    <string name="notify_task_due">마감 시각이 됐습니다.</string>
 </resources>

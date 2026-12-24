@@ -3,4 +3,29 @@
     <!-- 온디바이스 -->
     <string name="model_download_channel">Model downloads</string>
     <string name="model_download_title">Downloading %1$s</string>
+
+    <!-- 알림과 서비스 -->
+    <string name="channel_session">Recording</string>
+    <string name="channel_answers">Answers</string>
+    <string name="channel_reminders">Task reminders</string>
+    <string name="channel_device">Device and recording status</string>
+    <string name="session_omi">Listening with Omi</string>
+    <string name="session_phone_mic">Listening with the phone microphone</string>
+    <string name="session_waiting">Omi disconnected. Waiting for it to return</string>
+    <string name="notify_thinking">Working on your question</string>
+    <string name="notify_answer_failed">Could not answer your question</string>
+    <string name="notify_saving">Saving the conversation</string>
+    <string name="notify_nothing_to_save">Nothing to save yet</string>
+    <string name="notify_question_unheard">No question was heard</string>
+    <string name="notify_battery_critical">Omi battery is very low</string>
+    <string name="notify_battery_low">Omi battery is getting low</string>
+    <string name="notify_battery_body">%1$d%% left.</string>
+    <string name="notify_disconnected">Omi disconnected</string>
+    <string name="notify_disconnected_body">It reconnects by itself when it is back in range.</string>
+    <string name="notify_tap_to_record">Tap to start recording</string>
+    <string name="notify_tap_to_record_body">Omi is connected, but Android does not let the app start recording in the background.</string>
+    <string name="notify_recording_failed">Recording did not start</string>
+    <string name="notify_storage_failed">Could not save the recording</string>
+    <string name="notify_open_app">Open the app to see why.</string>
+    <string name="notify_task_due">This task is due.</string>
 </resources>

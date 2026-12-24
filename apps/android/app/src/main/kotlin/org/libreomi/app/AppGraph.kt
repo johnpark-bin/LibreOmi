@@ -1,24 +1,34 @@
 package org.libreomi.app
 
-import android.content.Context
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.libreomi.app.device.BleController
+import org.libreomi.app.device.DeviceAlerts
 import org.libreomi.app.device.DeviceController
-import org.libreomi.app.device.NoDevice
 import org.libreomi.app.inference.LocalInference
 import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.platform.AndroidLog
+import org.libreomi.app.platform.AppForeground
 import org.libreomi.app.platform.KeystoreSecrets
+import org.libreomi.app.platform.Notifications
+import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
-import org.libreomi.app.session.NoSession
+import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
 import uniffi.libreomi.Core
+import uniffi.libreomi.CoreException
 import uniffi.libreomi.OnDevice
 
 /** 앱에 하나씩만 있는 것들. 화면과 서비스는 여기서 꺼내 쓴다. */
-class AppGraph(val context: Context) {
+class AppGraph(val context: Application) {
     /** 프로세스와 함께 끝나는 일. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -38,11 +48,37 @@ class AppGraph(val context: Context) {
     )
     val data = AppData(core, events, scope)
 
-    val device: DeviceController = NoDevice
-    val session: SessionController = NoSession
+    private val foreground = AppForeground(context).visible
+    val notifications = Notifications(context, data)
+    val reminders = Reminders(context, data, notifications)
+
+    private val ble = BleController(context, core, data, scope)
+    val device: DeviceController = ble
+    val session: SessionController = Recorder(context, core, data, ble, notifications, foreground, scope)
 
     /** 화면이 없어도 해야 하는 일을 시작한다. */
     fun start() {
         vault.follow(data.settings, scope)
+        scope.launch { notifications.followLanguage() }
+        scope.launch { reminders.follow() }
+        scope.launch { DeviceAlerts(data, notifications, foreground).follow(device.state) }
+        scope.launch {
+            // 알람이나 재부팅으로 깨어났을 때는 기기에 붙지 않는다. 사용자가 앱을 열면 시작한다.
+            foreground.first { it }
+            ble.resume()
+        }
+        context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        try {
+                            data.io { networkAvailable() }
+                        } catch (e: CoreException) {
+                            Log.w(AndroidLog.TAG, "task=network.available result=failed error=${e.javaClass.simpleName}")
+                        }
+                    }
+                }
+            },
+        )
     }
 }
