@@ -43,6 +43,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import org.libreomi.app.AppData
 import org.libreomi.app.platform.AndroidLog
+import org.libreomi.app.session.SyncService
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.Haptic
@@ -79,7 +80,7 @@ class BleController(
     override val scan: StateFlow<ScanState> = scanning.asStateFlow()
     private var scanJob: Job? = null
 
-    private val sync = SdSync(core, scope)
+    private val sync = SdSync(core, scope) { SyncService.start(context) }
     override val sd: StateFlow<SdState> = sync.state
     private val capture = BleCapture(context.filesDir.resolve("ble-captures"), scope)
 
@@ -236,6 +237,9 @@ class BleController(
             if (link.isClosed) return Outcome(DeviceError.FAILED)
             if (byUser) save(wanted.id, wanted.name)
             Log.i(AndroidLog.TAG, "task=ble.connect result=ok mtu=$mtu codec=${info.codec}")
+
+            // 시계가 맞지 않으면 기기는 떨어져 있는 동안의 녹음을 저장하지 않는다.
+            if (TIME_SYNC in link) link.write(TIME_SYNC, unixSeconds(System.currentTimeMillis()))
 
             val since = SystemClock.elapsedRealtime()
             this.link = link
@@ -427,6 +431,7 @@ class BleController(
         val SPEAKER: UUID = UUID.fromString(GATT.speakerData)
         val STORAGE: UUID = UUID.fromString(GATT.storageData)
         val STORAGE_LIST: UUID = UUID.fromString(GATT.storageControl)
+        val TIME_SYNC: UUID = UUID.fromString(GATT.timeSync)
 
         const val MTU = 512
         const val CONNECT_MS = 10_000L

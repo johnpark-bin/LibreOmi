@@ -59,6 +59,10 @@
             android:name=".session.RecordingService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|microphone" />
+        <service
+            android:name=".session.SyncService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <receiver
             android:name=".platform.ReminderReceiver"
             android:exported="false">

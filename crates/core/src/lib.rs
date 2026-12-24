@@ -10,6 +10,7 @@ pub mod model;
 pub mod platform;
 pub mod protocol;
 pub mod recording;
+pub mod ring;
 pub mod sdcard;
 pub mod session;
 pub mod settings;

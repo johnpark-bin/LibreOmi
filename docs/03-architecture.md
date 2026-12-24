@@ -38,7 +38,8 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 | `session` | 녹음 세션 상태 머신. 시계와 입출력이 없는 순수 코드 |
 | `insights` | 프롬프트, LLM 응답 해석, 긴 전사문 나누기 |
 | `vault` | Markdown 렌더링, 경로, 쓰기 규칙 |
-| `sdcard` | SD 카드 전송 상태 머신 |
+| `sdcard` | SD 카드 전송 상태 머신(펌웨어 3.0.20 이전) |
+| `ring` | 링 저장소 전송 상태 머신(3.0.20부터). 기기가 보낸 만큼 지우므로 받은 것은 버리지 않고, 시각이 빈 곳에서 녹음을 나눈다 |
 | `backend` | 전사·LLM 계약과 클라우드·자체 서버 클라이언트 |
 | `platform` | 플랫폼이 구현하는 인터페이스 |
 | `engine` | 위를 묶는다. 스레드, 작업 큐, 결과 반영, 이벤트 |
@@ -65,6 +66,7 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 | `device/BleController` | 원하는 기기 하나를 붙들고 연결과 재연결을 코루틴 하나로 차례로 한다. `GattQueue`가 GATT 작업을 하나씩 하고, 콜백이 10초 안에 오지 않으면 연결을 버린다 |
 | `device/SdSync` | 코어의 SD 명령을 기기에 쓴다. 옮기다 끊기면 같은 기기가 돌아왔을 때 이어서 옮긴다 |
 | `session/Recorder` | 사용자 조작, 연결 변화, 코어의 사건을 한 줄로 세워 서비스, 입력, 세션을 함께 켜고 끈다 |
+| `session/SyncService` | SD 전송 동안의 포그라운드 유지와 웨이크락. 끊기면 5분까지 기다린다 |
 | `session/RecordingService` | 포그라운드 유지와 웨이크락만 맡는다. Omi는 `connectedDevice`, 폰 마이크는 `microphone` 유형이다 |
 | `platform/Reminders` | 가장 이른 마감에 알람 하나만 건다. 울리면 그사이 마감된 것을 알리고 다음 것을 건다 |
 

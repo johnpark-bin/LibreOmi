@@ -55,10 +55,15 @@ impl RecordingWriter {
         self.out.flush()
     }
 
-    /// 디스크에 닿은 것을 확인하고 닫는다. 기기의 원본을 지우기 전에 부른다.
-    pub fn finish(mut self) -> io::Result<()> {
+    /// 여기까지 쓴 것이 디스크에 닿게 한다.
+    pub fn sync(&mut self) -> io::Result<()> {
         self.out.flush()?;
         self.out.get_ref().sync_all()
+    }
+
+    /// 디스크에 닿은 것을 확인하고 닫는다. 기기의 원본을 지우기 전에 부른다.
+    pub fn finish(mut self) -> io::Result<()> {
+        self.sync()
     }
 }
 

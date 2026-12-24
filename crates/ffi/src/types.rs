@@ -274,6 +274,7 @@ pub struct Gatt {
     pub storage_service: String,
     pub storage_data: String,
     pub storage_control: String,
+    pub time_sync: String,
     pub battery_service: String,
     pub battery_level: String,
     pub device_info_service: String,
@@ -292,6 +293,8 @@ pub struct SdPending {
     pub offset: u32,
     pub total: u32,
     pub seconds: u32,
+    /// 링 저장소를 쓰는 펌웨어다. 옮기는 만큼 기기에서 지워진다.
+    pub ring: bool,
 }
 
 impl From<Pending> for SdPending {
@@ -301,6 +304,7 @@ impl From<Pending> for SdPending {
             offset: p.offset,
             total: p.total,
             seconds: p.seconds,
+            ring: p.ring,
         }
     }
 }
@@ -314,6 +318,7 @@ impl TryFrom<SdPending> for Pending {
             offset: p.offset,
             total: p.total,
             seconds: p.seconds,
+            ring: p.ring,
         })
     }
 }

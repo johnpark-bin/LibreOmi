@@ -182,13 +182,13 @@
     <string name="sd_check">Check again</string>
     <string name="sd_empty">There are no recordings to sync.</string>
     <string name="sd_pending">%1$s of audio (%2$s)</string>
-    <string name="sd_pending_hint">Recordings are erased from the device only after all of them arrive.</string>
+    <string name="sd_pending_hint">Only recordings that have arrived are erased from the device.</string>
     <string name="sd_start">Sync</string>
     <string name="sd_syncing">Syncing… %1$d%%</string>
     <string name="sd_syncing_hint">Keep Omi close to the phone.</string>
     <string name="sd_time_left">About %1$s left</string>
     <string name="sd_done">Synced. Transcription continues in the queue.</string>
-    <string name="sd_failed_hint">The recordings are still on the device.</string>
+    <string name="sd_failed_hint">Recordings that did not arrive are still on the device.</string>
     <string name="sd_error_disconnected">Omi disconnected during the sync.</string>
     <string name="sd_error_stalled">Omi stopped sending data.</string>
     <string name="sd_error_incomplete">Only part of the recordings arrived.</string>
@@ -607,6 +607,7 @@
     <string name="session_omi">Listening with Omi</string>
     <string name="session_phone_mic">Listening with the phone microphone</string>
     <string name="session_waiting">Omi disconnected. Waiting for it to return</string>
+    <string name="notify_sync">Syncing recordings from Omi</string>
     <string name="notify_thinking">Working on your question</string>
     <string name="notify_answer_failed">Could not answer your question</string>
     <string name="notify_saving">Saving the conversation</string>

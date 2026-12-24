@@ -57,6 +57,17 @@ class Notifications(private val context: Context, private val data: AppData) {
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .build()
 
+    /** SD 녹음을 옮기는 동안 떠 있는 알림. */
+    fun sync(progress: Float): Notification = builder(SESSION, text(R.string.notify_sync))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setProgress(100, (progress * 100).toInt(), false)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .build()
+
+    fun updateSync(progress: Float) = manager.notify(SYNC_ID, sync(progress))
+
     fun updateSession(notification: Notification) = manager.notify(SESSION_ID, notification)
 
     fun thinking(question: String) = post(THINKING, builder(DEVICE, text(R.string.notify_thinking), question))
@@ -143,6 +154,7 @@ class Notifications(private val context: Context, private val data: AppData) {
 
     companion object {
         const val SESSION_ID = 1
+        const val SYNC_ID = 2
 
         private const val SESSION = "session"
         private const val ANSWERS = "ai_responses"

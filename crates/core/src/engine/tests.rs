@@ -579,6 +579,66 @@ fn an_sd_transfer_becomes_a_conversation_once() {
     assert_eq!(rig.conversations().len(), 1);
 }
 
+fn ring_record(seconds: u32) -> Vec<u8> {
+    let mut raw = vec![3];
+    raw.extend(seconds.to_be_bytes());
+    raw.push(80);
+    raw.resize(445, 0);
+    raw
+}
+
+#[test]
+fn a_ring_transfer_keeps_what_arrived_when_cancelled() {
+    let rig = Rig::new();
+    let list: Vec<u8> = [444_000i32, 1_000, 0, 1]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
+    let pending = Engine::sd_pending(&list, Some(20)).unwrap();
+    rig.engine.sd_start(pending).unwrap();
+    rig.wait_event(&Event::SdCommand(vec![0x10]));
+    let mut info = vec![2];
+    info.extend(0u64.to_be_bytes());
+    info.extend(1_000u64.to_be_bytes());
+    rig.engine.sd_packet(&info);
+    rig.engine.sd_packet(&[5, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // 두 녹음 사이가 비면 대화가 나뉜다. 두 번째는 받다가 취소한다.
+    for at in [1_790_000_000, 1_790_000_001, 1_790_001_000] {
+        rig.engine.sd_packet(&ring_record(at));
+    }
+    rig.engine.sd_cancel();
+    rig.wait_event(&Event::SdCommand(vec![3]));
+    rig.wait("conversations", |r| r.conversations().len() == 2);
+    let mut created: Vec<_> = rig.conversations().iter().map(|c| c.created_at).collect();
+    created.sort_unstable();
+    assert_eq!(created, [1_790_000_000_000, 1_790_001_000_000]);
+    assert!(
+        !lock(&rig.events)
+            .iter()
+            .any(|e| matches!(e, Event::SdClear(_)))
+    );
+}
+
+#[test]
+fn a_ring_part_left_by_a_crash_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("a.db")).unwrap();
+    let recordings = dir.path().join("recordings");
+    fs::create_dir(&recordings).unwrap();
+    fs::write(
+        recordings.join("ring-1790000000000-x.part"),
+        [1, 0, 0, 0, 9],
+    )
+    .unwrap();
+    fs::write(recordings.join("old.part"), [0]).unwrap();
+    recover(&mut store, &recordings).unwrap();
+    let saved = store.recordings().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].started_at, 1_790_000_000_000);
+    assert_eq!(store.jobs().unwrap().len(), 1);
+    assert_eq!(fs::read_dir(&recordings).unwrap().count(), 1);
+}
+
 #[test]
 fn a_failed_sd_transfer_tells_the_device_to_stop() {
     let rig = Rig::new();
@@ -767,6 +827,7 @@ fn a_kept_recording_can_be_deleted_by_the_user() {
         offset: 0,
         total: 88_000,
         seconds: 11,
+        ring: false,
     };
     rig.engine.sd_start(pending).unwrap();
     let mut packet = vec![0u8; 440];
