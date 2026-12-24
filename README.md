@@ -86,7 +86,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 
 - **작업 규칙**: [`AGENTS.md`](AGENTS.md). 브랜치, 커밋, 병합, 릴리스 절차는
   [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md)에 있습니다.
-- **검사**: `mise exec -- flutter analyze`, `./build.sh test`. CI도 같은 명령을 씁니다.
+- **검사**: `mise exec -- flutter analyze`, `./build.sh test`. GitHub Actions 없이 로컬에서 확인합니다.
 - **언어**: 문서, 주석, 커밋, 이슈, PR은 한국어로 씁니다.
 
 ## 문서 지도

@@ -4,8 +4,8 @@
 
 ## 범위
 
-- macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. CI와
-  `scripts/release.sh`도 같은 명령을 쓴다.
+- macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. `scripts/release.sh`와
+  남아 있는 GitHub Actions 워크플로도 같은 명령을 쓴다.
 - 대상은 `app` 하나다. 플랫폼은 `android`(지원)와 `ios`(서명 없는 빌드 확인)다.
 
 다음은 이 프로젝트에 해당하지 않아 넣지 않았다.
@@ -42,8 +42,9 @@
 
 | 기준 | 검증 |
 |------|------|
-| 계약 1–3, 5–8의 분기, 종료 코드, 보존 범위 | `./scripts/build_test.sh` (외부 도구는 대역, CI에서도 실행) |
-| 잠금 준수 복원, 전체 테스트, 실제 디버그 APK | CI |
+| 계약 1–3, 5–8의 분기, 종료 코드, 보존 범위 | `./scripts/build_test.sh` (외부 도구는 대역) |
+| 잠금 준수 복원, 전체 테스트 | `./build.sh test` |
+| 실제 디버그 APK | `./build.sh build` (Android SDK 필요) |
 | 릴리스 APK와 App Bundle | `./scripts/release.sh --dry-run` |
 
 ## 미결 사항

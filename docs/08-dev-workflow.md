@@ -16,10 +16,17 @@
 
 ## 2. 브랜치, 커밋, 병합
 
-CI(`.github/workflows/ci.yml`)는 PR과 `main` push마다 `flutter analyze`,
-`scripts/build_test.sh`, `./build.sh test`, `./build.sh build`를 실행한다. Flutter와 JDK 버전은
-`mise.toml`에서 읽는다. analyze는 업스트림에서 물려받은 경고와 정보로는 실패하지 않고 에러만
-실패시킨다. 디버그 APK는 컴파일 확인용이라 올리지 않는다.
+GitHub Actions는 크레딧이 없어 쓰지 않는다. CI가 없는 것으로 보고 병합 전에 로컬에서 다음을 모두
+실행한다. 워크플로 파일은 남아 있지만 그 결과를 기다리거나 병합 근거로 삼지 않는다.
+
+```bash
+mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받은 경고 외에 에러가 없어야 한다
+./scripts/build_test.sh
+./build.sh test
+./build.sh build                                                    # Android SDK 필요
+```
+
+실행하지 못한 항목은 PR과 결과 보고에 이유와 함께 적는다.
 
 ### 2.1 브랜치
 
@@ -90,10 +97,10 @@ CI(`.github/workflows/ci.yml`)는 PR과 `main` push마다 `flutter analyze`,
 - 구현을 복제한 기대값, 목 출력 확인, 예외가 없다는 확인만으로 검증을 대신하지 않는다.
 - 실패는 제품 회귀, 테스트 결함, 환경 문제로 나눈다. 요청된 동작 변경이나 확인된 테스트 결함일 때만
   기존 테스트를 고치고, 근거와 같은 수준 이상의 대체 검증을 PR에 적는다.
-- 통과시키려고 테스트를 삭제하거나 주석 처리하지 않는다. `skip`, `solo`, 실행 대상·CI 제외, assertion
+- 통과시키려고 테스트를 삭제하거나 주석 처리하지 않는다. `skip`, `solo`, 실행 대상 제외, assertion
   약화, 과도한 목, golden 일괄 갱신도 마찬가지다. 불안정한 테스트를 격리하려면 사유, 복구 조건, 대체
   검증을 제시하고 소유자 확인을 받는다.
-- 테스트, `dart_test.yaml`, `build.sh`, CI를 바꾸면 기존 테스트가 계속 수집되고 실행되는지 확인한다.
+- 테스트, `dart_test.yaml`, `build.sh`를 바꾸면 기존 테스트가 계속 수집되고 실행되는지 확인한다.
 - 실행한 명령과 결과, 기존 실패와 새 실패, 미실행·삭제·격리·대체한 항목, 남은 위험을 보고한다.
 
 ## 4. AI 코딩 에이전트와 작업하기
@@ -232,9 +239,9 @@ CI에서는 같은 키스토어를 저장소 시크릿 `LIBREOMI_KEYSTORE_BASE64
    `app-armeabi-v7a-release.apk`, `app-release.aab`을 빌드하고 크기·sha256·서명 인증서를
    출력하며 아무것도 업로드하지 않는다. 인증서가 디버그 키가 **아님**을 확인한다.
 4. arm64 APK를 폰에 설치하고 §5 스모크 체크리스트를 기기 두 대에서 실행한다.
-5. 소유자가 요청하면 `git tag vX.Y.Z && git push origin vX.Y.Z`를 실행한다. 이 태그 push로
-   `.github/workflows/release.yml`이 드래프트 릴리스를 만든다. 이 워크플로는 아직 실행된 적이 없다.
-   실패하면 `scripts/release.sh`를 `--dry-run` 없이 로컬에서 실행해 같은 드래프트를 만든다.
+5. 소유자가 요청하면 `git tag vX.Y.Z && git push origin vX.Y.Z`를 실행한 뒤 `scripts/release.sh`를
+   `--dry-run` 없이 로컬에서 실행한다. 산출물 세 개가 붙은 드래프트 릴리스가 만들어진다.
+   `.github/workflows/release.yml`에는 기대지 않는다. 드래프트가 이미 있으면 스크립트가 멈춘다.
 6. 드래프트의 노트는 병합된 PR 제목으로 자동 생성된다. 사용자 관점의 한국어로 다듬고, 호환성이
    바뀌었으면 사용자가 할 일을 적은 뒤 공개한다.
 7. Play 내부 테스트에는 `app-release.aab`를 쓴다. 이 저장소의 자동화 범위 밖이므로 Play

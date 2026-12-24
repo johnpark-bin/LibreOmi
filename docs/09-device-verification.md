@@ -138,7 +138,7 @@ mise exec -- flutter run -d <android-device-id>
 2. `android/key.properties` 에 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 를 적는다(gitignore 됨).
 3. `scripts/release.sh --dry-run` — 자세한 순서는 `08-dev-workflow.md` §7.2·§7.3.
 
-> CI 는 분석, 테스트, 디버그 APK 컴파일만 확인한다. 초록이어도 아래 실기기 항목을 대신하지 않는다.
+> GitHub Actions 는 크레딧이 없어 쓰지 않는다. 로컬 자동 테스트가 통과해도 아래 실기기 항목을 대신하지 않는다.
 
 ### 0.4 미리 받아 둘 모델
 
@@ -324,7 +324,7 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
 ### 2.3 BLE 세션 캡처 픽스처 만들기 (#61 / 이슈 #21) — **요청 사항**
 
 에이전트가 `FakeOmiDevice` 리플레이 테스트를 실제 기기 트래픽으로 돌리려면 이 파일이 필요하다.
-주말에 한 번만 해 주면 이후 회귀는 CI 에서 잡힌다.
+주말에 한 번만 해 주면 이후 회귀는 로컬 자동 테스트에서 잡힌다.
 
 - **절차**
   1. 설정 → Developer → **"Capture BLE session"** 을 켠다.

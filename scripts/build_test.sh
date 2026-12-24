@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh의 동작 계약(docs/specs/build-entrypoint.md)을 SDK와 기기 없이 확인한다.
-# 외부 도구만 대역으로 바꾸고, 무엇이 호출됐는지와 파일·종료 코드를 본다. 실제 빌드는 CI가 확인한다.
+# 외부 도구만 대역으로 바꾸고, 무엇이 호출됐는지와 파일·종료 코드를 본다. 실제 빌드는 ./build.sh build로 확인한다.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
