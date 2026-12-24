@@ -1,5 +1,7 @@
 package org.libreomi.app.device
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,12 +28,21 @@ interface SdPort {
     suspend fun send(bytes: ByteArray): Boolean
 }
 
+/** 기기의 시계 특성에 쓰는 값. */
+fun unixSeconds(nowMs: Long): ByteArray =
+    ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt((nowMs / 1000).toInt()).array()
+
 /** [from]에서 [progress]까지 [elapsedMs] 걸린 속도로 남은 초. 아직 모르면 null. */
 fun secondsLeft(elapsedMs: Long, from: Float, progress: Float): Int? =
     if (elapsedMs <= 0 || progress <= from) null else (elapsedMs / 1000.0 / (progress - from) * (1 - progress)).roundToInt()
 
 /** 전송 규칙은 코어에 있다. 여기서는 코어의 명령을 기기에 쓰고 상태를 화면에 맞춘다. */
-class SdSync(private val core: CoreInterface, scope: CoroutineScope) {
+class SdSync(
+    private val core: CoreInterface,
+    scope: CoroutineScope,
+    /** 옮기는 동안 앱이 멈추지 않게 붙들어 둔다. 못 하면 false이고 옮기지 않는다. */
+    private val hold: suspend () -> Boolean = { true },
+) {
     private val current = MutableStateFlow<SdState>(SdState.Unavailable)
     val state: StateFlow<SdState> = current.asStateFlow()
 
@@ -89,7 +100,7 @@ class SdSync(private val core: CoreInterface, scope: CoroutineScope) {
         if (port == null || current.value is SdState.Syncing) return@post
         resume = false
         current.value = SdState.Checking
-        if (port.send(sdClearCommand())) {
+        if (port.send(sdClearCommand(pending?.ring == true))) {
             // 받다 만 조각과 옮겼다는 기록이 남으면 다음 녹음을 이어받거나 받지 않고 지운다.
             core.sdCancel()
             core.sdCleared(true)
@@ -144,6 +155,7 @@ class SdSync(private val core: CoreInterface, scope: CoroutineScope) {
         resume = false
         val port = port ?: return
         val pending = pending ?: return
+        if (!hold()) return
         if (!port.listen(true)) {
             current.value = SdState.Failed(SdFailureReason.DEVICE)
             return

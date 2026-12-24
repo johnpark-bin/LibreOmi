@@ -48,7 +48,9 @@ class SdSyncTest {
         },
     )
 
-    private val sync: SdSync = SdSync(core, scope)
+    private val sync: SdSync = SdSync(core, scope) { held }
+
+    @Volatile private var held = true
 
     /** 440바이트 묶음으로 [total]바이트를 내놓는다. [stopAt]까지 보내고 멈춘다. */
     private inner class Device(override val codec: UByte? = 20u, var total: Int = 88_000, var stopAt: Int = Int.MAX_VALUE) : SdPort {
@@ -104,6 +106,62 @@ class SdSyncTest {
         sync.check()
         waitFor { it == SdState.Empty }
     }
+
+    /** 읽어 간 만큼 스스로 지우는 링 저장소. */
+    private inner class RingDevice : SdPort {
+        override val codec: UByte = 21u
+        val commands = CopyOnWriteArrayList<Byte>()
+        var records = 1_000
+
+        override suspend fun list(): ByteArray =
+            ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(records * 444).putInt(records).putInt(0).putInt(1).array()
+
+        override suspend fun listen(on: Boolean) = true
+
+        override suspend fun send(bytes: ByteArray): Boolean {
+            commands += bytes[0]
+            when (bytes[0].toInt()) {
+                0x10 -> core.onSdPacket(ByteBuffer.allocate(31).put(2).putLong(0).putLong(records.toLong()).array())
+                0x11 -> {
+                    core.onSdPacket(ByteBuffer.allocate(13).put(5).putLong(0).array())
+                    repeat(records) { core.onSdPacket(ByteBuffer.allocate(445).put(3).putInt(1_790_000_000 + it / 16).put(120).array()) }
+                    core.onSdPacket(ByteBuffer.allocate(10).put(4).put(0).putLong(records.toLong()).array())
+                    records = 0
+                }
+            }
+            return true
+        }
+    }
+
+    @Test
+    fun `링 저장소는 읽고 나서 따로 비우지 않는다`() {
+        val device = RingDevice()
+        sync.attach(device)
+        assertEquals(SdState.Pending(100, 444_000), waitFor { it is SdState.Pending })
+        sync.start()
+        waitFor { it == SdState.Done }
+        assertEquals(listOf<Byte>(0x10, 0x11, 0x12), device.commands.toList())
+        assertEquals("transcribe", core.jobs().single().kind)
+        sync.check()
+        waitFor { it == SdState.Empty }
+    }
+
+    @Test
+    fun `앱을 붙들어 둘 수 없으면 읽지 않는다`() {
+        held = false
+        val device = RingDevice()
+        sync.attach(device)
+        waitFor { it is SdState.Pending }
+        sync.start()
+        sync.check()
+        Thread.sleep(200)
+        waitFor { it is SdState.Pending }
+        assertTrue(device.commands.isEmpty())
+    }
+
+    @Test
+    fun `시계는 유닉스 초를 리틀 엔디언으로 쓴다`() =
+        assertEquals(listOf<Byte>(1, 2, 0, 0), unixSeconds(513_999).toList())
 
     @Test
     fun `끊겼다 돌아오면 받은 곳부터 잇는다`() {

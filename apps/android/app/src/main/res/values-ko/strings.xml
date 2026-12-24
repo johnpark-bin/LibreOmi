@@ -182,13 +182,13 @@
     <string name="sd_check">다시 확인</string>
     <string name="sd_empty">옮길 녹음이 없습니다.</string>
     <string name="sd_pending">녹음 %1$s (%2$s)</string>
-    <string name="sd_pending_hint">모두 받은 뒤에만 기기에서 지웁니다.</string>
+    <string name="sd_pending_hint">받은 녹음만 기기에서 지웁니다.</string>
     <string name="sd_start">동기화</string>
     <string name="sd_syncing">동기화 중… %1$d%%</string>
     <string name="sd_syncing_hint">Omi를 휴대폰 가까이에 두세요.</string>
     <string name="sd_time_left">약 %1$s 남음</string>
     <string name="sd_done">옮겼습니다. 전사는 대기열에서 이어집니다.</string>
-    <string name="sd_failed_hint">녹음은 기기에 그대로 있습니다.</string>
+    <string name="sd_failed_hint">받지 못한 녹음은 기기에 그대로 있습니다.</string>
     <string name="sd_error_disconnected">옮기는 중에 Omi 연결이 끊겼습니다.</string>
     <string name="sd_error_stalled">Omi가 데이터를 보내지 않습니다.</string>
     <string name="sd_error_incomplete">녹음의 일부만 받았습니다.</string>
@@ -607,6 +607,7 @@
     <string name="session_omi">Omi로 듣는 중</string>
     <string name="session_phone_mic">폰 마이크로 듣는 중</string>
     <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>
+    <string name="notify_sync">Omi의 녹음을 옮기는 중</string>
     <string name="notify_thinking">질문에 답하는 중</string>
     <string name="notify_answer_failed">질문에 답하지 못했습니다</string>
     <string name="notify_saving">대화를 저장합니다</string>

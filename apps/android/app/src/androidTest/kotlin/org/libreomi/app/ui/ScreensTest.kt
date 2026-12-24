@@ -254,7 +254,7 @@ class ScreensTest {
         val core = app.graph.core
         // 가져오기는 앞선 실행이 남긴 녹음을 지우지 않는다.
         core.recordings().forEach { core.deleteRecording(it.id) }
-        core.sdStart(SdPending(20u, 0u, 88_000u, 11u))
+        core.sdStart(SdPending(20u, 0u, 88_000u, 11u, false))
         val block = ByteArray(440).also { it[0] = 80 }
         repeat(200) { core.onSdPacket(block) }
         core.onSdPacket(byteArrayOf(100))

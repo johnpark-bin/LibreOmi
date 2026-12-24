@@ -28,6 +28,7 @@ use crate::{
     model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
     platform::{OnDevice, SecretStore, VaultFolder},
     protocol::{Codec, parse_audio, parse_button, parse_storage_list},
+    ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
     session::{Effect, Haptic, Link, Notice, Session, State},
     settings::Settings,
@@ -592,10 +593,18 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
             store.put_job(TRANSCRIBE, &recording.id, "", now_ms())?;
         }
     }
-    // 기록이 없는 파일은 받다 만 SD 전송이다. 원본은 기기에 있다.
+    // 기록이 없는 파일은 받다 만 SD 전송이다. 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고,
+    // 나머지는 원본이 기기에 있으니 지운다.
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
-        if !known.iter().any(|r| entry.file_name() == *r.path) {
-            remove_file(&entry.path());
+        if known.iter().any(|r| entry.file_name() == *r.path) {
+            continue;
+        }
+        match ring::orphan(&entry.path()) {
+            Some(at) => match register_sd(store, recordings, &entry.path(), at, None) {
+                Ok(()) => log::info!("task=sdcard.recover result=saved"),
+                Err(e) => log::error!("task=sdcard.recover result=failed error={e}"),
+            },
+            None => remove_file(&entry.path()),
         }
     }
     Ok(())
@@ -665,6 +674,7 @@ struct Core {
     partial: String,
     test: Option<Vec<i16>>,
     sd: Option<Transfer>,
+    ring: Option<Ring>,
     sd_active: bool,
 }
 
@@ -682,17 +692,18 @@ impl Core {
             partial: String::new(),
             test: None,
             sd: None,
+            ring: None,
             sd_active: false,
         }
     }
 
     fn run(mut self, rx: &Receiver<Msg>) {
         loop {
-            let sd = self
-                .sd
-                .as_ref()
-                .filter(|_| self.sd_active)
-                .map(Transfer::deadline);
+            let sd = match &self.ring {
+                Some(ring) => Some(ring.deadline()),
+                None => self.sd.as_ref().map(Transfer::deadline),
+            }
+            .filter(|_| self.sd_active);
             let deadline = [self.session.deadline(), sd].into_iter().flatten().min();
             let msg = match deadline {
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -708,11 +719,14 @@ impl Core {
             }
             let now = now_ms();
             self.session.tick(now);
-            if self.sd_active
-                && let Some(sd) = &mut self.sd
-            {
-                let step = sd.tick(now);
-                self.sd_step(step);
+            if self.sd_active {
+                if let Some(ring) = &mut self.ring {
+                    let steps = ring.tick(now);
+                    self.ring_steps(steps);
+                } else if let Some(sd) = &mut self.sd {
+                    let step = sd.tick(now);
+                    self.sd_step(step);
+                }
             }
             self.apply_effects();
         }
@@ -765,16 +779,29 @@ impl Core {
                 let _ = reply.send(self.sd_start(pending, now));
             }
             Msg::SdPacket(raw) => {
-                if self.sd_active
-                    && let Some(sd) = &mut self.sd
-                {
-                    let step = sd.packet(&raw, now);
-                    self.sd_step(step);
+                if self.sd_active {
+                    if let Some(ring) = &mut self.ring {
+                        let steps = ring.packet(&raw, now);
+                        self.ring_steps(steps);
+                    } else if let Some(sd) = &mut self.sd {
+                        let step = sd.packet(&raw, now);
+                        self.sd_step(step);
+                    }
                 }
             }
-            Msg::SdDisconnected => self.sd_active = false,
+            Msg::SdDisconnected => {
+                self.sd_active = false;
+                if let Some(ring) = &mut self.ring {
+                    ring.pause();
+                }
+            }
             Msg::SdCancel => {
                 self.sd_active = false;
+                if self.ring.is_some() {
+                    self.close_ring();
+                    let stop = crate::protocol::StorageCommand::Stop.encode();
+                    self.shared.emit(Event::SdCommand(stop));
+                }
                 if let Some(mut sd) = self.sd.take() {
                     sd.discard();
                     let stop = crate::protocol::StorageCommand::Stop.encode();
@@ -1085,6 +1112,16 @@ impl Core {
     // --- SD 카드 --------------------------------------------------------------
 
     fn sd_start(&mut self, pending: Pending, now: i64) -> io::Result<()> {
+        if pending.ring {
+            let ring = self
+                .ring
+                .get_or_insert_with(|| Ring::new(self.shared.recordings.clone()));
+            let command = ring.start(now);
+            self.sd_active = true;
+            self.shared.emit(Event::SdCommand(command));
+            return Ok(());
+        }
+        self.close_ring();
         let imported: Option<(u32, u32)> = self
             .shared
             .store()
@@ -1113,6 +1150,25 @@ impl Core {
         Ok(())
     }
 
+    fn close_ring(&mut self) {
+        let mut steps = Vec::new();
+        if let Some(mut ring) = self.ring.take() {
+            ring.close(&mut steps);
+        }
+        for step in steps {
+            self.sd_step(step);
+        }
+    }
+
+    fn ring_steps(&mut self, steps: Vec<Step>) {
+        for step in steps {
+            self.sd_step(step);
+        }
+        if let Some(progress) = self.ring.as_mut().and_then(Ring::progress_step) {
+            self.shared.emit(Event::SdProgress(progress));
+        }
+    }
+
     fn sd_step(&mut self, step: Step) {
         match step {
             Step::Continue => {
@@ -1123,6 +1179,7 @@ impl Core {
             Step::Send(command) => self.shared.emit(Event::SdCommand(command)),
             Step::Failed(error) => {
                 self.sd = None;
+                self.ring = None;
                 self.sd_active = false;
                 log::warn!("task=sdcard result=failed error={error:?}");
                 // 듣는 쪽이 없는데 기기가 계속 보내지 않게 한다.
@@ -1130,13 +1187,47 @@ impl Core {
                 self.shared.emit(Event::SdCommand(stop));
                 self.shared.emit(Event::SdFailed(error));
             }
+            Step::Recorded { path, started_at } => {
+                match register_sd(
+                    &mut self.shared.store(),
+                    &self.shared.recordings,
+                    &path,
+                    started_at,
+                    None,
+                ) {
+                    Ok(()) => {
+                        self.shared.changed(&[Topic::Jobs]);
+                        self.shared.wake();
+                    }
+                    // 기기에는 이미 없다. 파일을 남겨 다음 실행이 다시 등록한다.
+                    Err(e) => {
+                        log::error!("task=sdcard.register result=failed error={e}");
+                        self.shared.emit(Event::StorageFailed);
+                    }
+                }
+            }
+            Step::Finished => {
+                self.ring = None;
+                self.sd_active = false;
+                self.shared.emit(Event::SdDone);
+            }
             Step::Done(path) => {
                 let sd = self.sd.take();
                 self.sd_active = false;
                 let Some(pending) = sd.map(|sd| sd.pending) else {
                     return;
                 };
-                match self.register_sd(&path, &pending) {
+                // 이 규약에는 녹음 시각이 없다. 방금까지 녹음했다고 본 추정값이다.
+                let started_at = now_ms() - i64::from(pending.seconds) * 1_000;
+                let imported = Some((pending.offset, pending.total));
+                let result = register_sd(
+                    &mut self.shared.store(),
+                    &self.shared.recordings,
+                    &path,
+                    started_at,
+                    imported,
+                );
+                match result {
                     Ok(()) => {
                         self.shared.changed(&[Topic::Jobs]);
                         self.shared.wake();
@@ -1152,32 +1243,40 @@ impl Core {
             }
         }
     }
+}
 
-    fn register_sd(&self, part: &Path, pending: &Pending) -> Result<(), EngineError> {
-        let id = new_id();
-        let name = format!("{id}.rec");
-        let path = self.shared.recordings.join(&name);
-        fs::rename(part, &path)?;
-        let now = now_ms();
-        let recording = Recording {
-            id,
-            conversation_id: new_id(),
-            path: name,
-            codec: AudioFormat::Opus.as_str().into(),
-            source: Source::Sdcard,
-            // 프로토콜에 녹음 시각이 없다. 방금까지 녹음했다고 본 추정값이다.
-            started_at: now - i64::from(pending.seconds) * 1_000,
-        };
-        let result = self.shared.store().transaction(|s| {
-            s.save_recording(&recording)?;
-            s.put_job(TRANSCRIBE, &recording.id, "", now)?;
-            s.put(SD_IMPORTED, &Some((pending.offset, pending.total)))
-        });
-        if result.is_err() {
-            remove_file(&path);
+/// 받은 파일을 녹음으로 등록하고 전사를 맡긴다. 실패하면 파일을 원래 이름으로 둔다.
+fn register_sd(
+    store: &mut Store,
+    recordings: &Path,
+    part: &Path,
+    started_at: i64,
+    imported: Option<(u32, u32)>,
+) -> Result<(), EngineError> {
+    let id = new_id();
+    let name = format!("{id}.rec");
+    let path = recordings.join(&name);
+    fs::rename(part, &path)?;
+    let recording = Recording {
+        id,
+        conversation_id: new_id(),
+        path: name,
+        codec: AudioFormat::Opus.as_str().into(),
+        source: Source::Sdcard,
+        started_at,
+    };
+    let result = store.transaction(|s| {
+        s.save_recording(&recording)?;
+        s.put_job(TRANSCRIBE, &recording.id, "", now_ms())?;
+        match imported {
+            Some(_) => s.put(SD_IMPORTED, &imported),
+            None => Ok(()),
         }
-        Ok(result?)
+    });
+    if result.is_err() {
+        fs::rename(&path, part)?;
     }
+    Ok(result?)
 }
 
 /// 옮겼지만 기기에서 지운 것을 확인하지 못한 데이터의 (오프셋, 전체).

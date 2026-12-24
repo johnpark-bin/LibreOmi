@@ -14,6 +14,8 @@ pub const BUTTON_TRIGGER: &str = "23ba7925-0000-1000-7450-346eac492e92";
 pub const STORAGE_SERVICE: &str = "30295780-4301-eabd-2904-2849adfeae43";
 pub const STORAGE_DATA: &str = "30295781-4301-eabd-2904-2849adfeae43";
 pub const STORAGE_CONTROL: &str = "30295782-4301-eabd-2904-2849adfeae43";
+/// 유닉스 초 u32 LE를 쓰면 기기의 시계가 맞는다.
+pub const TIME_SYNC: &str = "19b10031-e8f2-537e-4f6c-d104768a1214";
 pub const BATTERY_SERVICE: &str = "0000180f-0000-1000-8000-00805f9b34fb";
 pub const BATTERY_LEVEL: &str = "00002a19-0000-1000-8000-00805f9b34fb";
 pub const DEVICE_INFO_SERVICE: &str = "0000180a-0000-1000-8000-00805f9b34fb";
@@ -201,27 +203,95 @@ pub fn parse_storage(raw: &[u8]) -> StoragePacket<'_> {
         }),
         // 펌웨어가 적은 길이가 실제보다 크면 있는 만큼만 쓴다.
         83 => StoragePacket::Frame(&raw[4..4 + usize::from(raw[3]).min(79)]),
-        440 => {
-            let mut frames = Vec::new();
-            let mut at = 0;
-            while at < raw.len() - 1 {
-                let len = usize::from(raw[at]);
-                if len == 0 {
-                    at += 1;
-                    continue;
-                }
-                // 마지막 바이트에서 딱 끝나는 레코드도 버린다. 업스트림에서 관찰된 동작이고
-                // 실기기 덤프로 확인하기 전에는 바꾸지 않는다 (docs/09 부록 B-1).
-                if at + 1 + len >= raw.len() {
-                    break;
-                }
-                frames.push(&raw[at + 1..at + 1 + len]);
-                at += len + 1;
-            }
-            StoragePacket::Frames(frames)
-        }
+        440 => StoragePacket::Frames(storage_frames(raw)),
         _ => StoragePacket::Unknown,
     }
+}
+
+/// 440바이트 묶음: `[길이][프레임]`의 반복이고 길이 0은 채움이다.
+pub fn storage_frames(raw: &[u8]) -> Vec<&[u8]> {
+    let mut frames = Vec::new();
+    let mut at = 0;
+    while at + 1 < raw.len() {
+        let len = usize::from(raw[at]);
+        if len == 0 {
+            at += 1;
+            continue;
+        }
+        // 다 들어가지 못한 프레임은 길이만 적히고 다음 묶음에 다시 온다. 펌웨어는 마지막 바이트까지
+        // 채우지 않으므로 거기서 딱 끝나는 것도 버린다.
+        if at + 1 + len >= raw.len() {
+            break;
+        }
+        frames.push(&raw[at + 1..at + 1 + len]);
+        at += len + 1;
+    }
+    frames
+}
+
+/// 링 저장소의 명령. 여러 바이트 값은 빅엔디언이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingCommand {
+    Info,
+    Read { start: u64, count: u32 },
+    Advance { next: u64 },
+    Clear,
+    Stop,
+}
+
+impl RingCommand {
+    pub fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Info => vec![0x10],
+            Self::Read { start, count } => {
+                [&[0x11][..], &start.to_be_bytes(), &count.to_be_bytes()].concat()
+            }
+            Self::Advance { next } => [&[0x12][..], &next.to_be_bytes()].concat(),
+            Self::Clear => vec![0x13],
+            Self::Stop => vec![3],
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RingPacket<'a> {
+    Ack(u8),
+    Info {
+        read: u64,
+        write: u64,
+    },
+    /// 레코드 경계와 맞지 않는 바이트.
+    Data(&'a [u8]),
+    Done {
+        status: u8,
+        next: u64,
+    },
+    Begin {
+        start: u64,
+    },
+    Unknown,
+}
+
+pub fn parse_ring(raw: &[u8]) -> RingPacket<'_> {
+    let long = |at: usize| {
+        raw.get(at..)
+            .and_then(|b| b.first_chunk())
+            .map(|b| u64::from_be_bytes(*b))
+    };
+    let parsed = match raw {
+        [1, status, ..] => Some(RingPacket::Ack(*status)),
+        [2, ..] => long(1)
+            .zip(long(9))
+            .map(|(read, write)| RingPacket::Info { read, write }),
+        [3, bytes @ ..] => Some(RingPacket::Data(bytes)),
+        [4, status, ..] => long(2).map(|next| RingPacket::Done {
+            status: *status,
+            next,
+        }),
+        [5, ..] => long(1).map(|start| RingPacket::Begin { start }),
+        _ => None,
+    };
+    parsed.unwrap_or(RingPacket::Unknown)
 }
 
 /// 기기 정보 문자열. 깨진 바이트는 치환하고 끝의 NUL과 공백을 뗀다.
@@ -360,6 +430,30 @@ mod tests {
             let mut raw = [0u8; 440];
             raw[at] = len;
             assert_eq!(parse_storage(&raw), StoragePacket::Frames(vec![]));
+        }
+    }
+
+    #[test]
+    fn ring_commands_and_packets() {
+        let read = RingCommand::Read {
+            start: 258,
+            count: 3,
+        };
+        assert_eq!(read.encode(), [0x11, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 3]);
+        let advance = RingCommand::Advance { next: 1 };
+        assert_eq!(advance.encode(), [0x12, 0, 0, 0, 0, 0, 0, 0, 1]);
+
+        let mut info = vec![2];
+        info.extend(7u64.to_be_bytes());
+        info.extend(9u64.to_be_bytes());
+        info.resize(31, 0);
+        assert_eq!(parse_ring(&info), RingPacket::Info { read: 7, write: 9 });
+        assert_eq!(parse_ring(&[1, 9]), RingPacket::Ack(9));
+        assert_eq!(parse_ring(&[3, 5, 6]), RingPacket::Data(&[5, 6]));
+        let done = RingPacket::Done { status: 0, next: 5 };
+        assert_eq!(parse_ring(&[4, 0, 0, 0, 0, 0, 0, 0, 0, 5]), done);
+        for short in [&[][..], &[1], &[2, 0], &[4, 0, 1], &[5], &[6, 0]] {
+            assert_eq!(parse_ring(short), RingPacket::Unknown, "{short:?}");
         }
     }
 

@@ -4,14 +4,17 @@
 use std::{fs, io, path::PathBuf};
 
 use crate::{
-    protocol::{Codec, StorageCommand, StoragePacket, StorageStatus, parse_storage},
+    protocol::{Codec, RingCommand, StorageCommand, StoragePacket, StorageStatus, parse_storage},
     recording::RecordingWriter,
+    ring::RECORD_LEN,
 };
 
 /// 이 펌웨어는 녹음을 1번 파일 하나에 둔다.
 const FILE: u8 = 1;
 /// 이보다 짧은 데이터는 옮길 만한 녹음이 아니다.
 const MIN_SECONDS: u32 = 10;
+/// 링 저장소의 레코드 하나에 드는 프레임 수. 32kbps로 실기기에서 잰 평균이고 표시에만 쓴다.
+const RING_FRAMES: u32 = 5;
 /// 데이터가 이만큼 끊기면 받은 곳부터 다시 요청한다.
 const STALL_MS: i64 = 5_000;
 const MAX_STALLS: u32 = 3;
@@ -22,11 +25,28 @@ pub struct Pending {
     pub offset: u32,
     pub total: u32,
     pub seconds: u32,
+    /// 링 저장소를 쓰는 펌웨어다. 이때 전송은 `ring` 모듈이 맡는다.
+    pub ring: bool,
 }
 
 impl Pending {
     /// `list`는 저장소 제어 특성의 값이다. 옮길 것이 없으면 `None`.
     pub fn from_list(list: &[i32], codec: Codec) -> Option<Self> {
+        // 링 저장소의 값은 [쓴 바이트, 남은 레코드, 빈 바이트, 시계가 맞는지]다.
+        if let [used, records, _, _] = *list
+            && i64::from(used) == i64::from(records) * RECORD_LEN as i64
+        {
+            let total = u32::try_from(used).ok()?;
+            let frames = total / RECORD_LEN as u32 * RING_FRAMES;
+            let seconds = frames / codec.frames_per_second();
+            return (seconds >= MIN_SECONDS).then_some(Self {
+                codec,
+                offset: 0,
+                total,
+                seconds,
+                ring: true,
+            });
+        }
         let total = u32::try_from(*list.first()?).ok()?;
         let offset = u32::try_from(list.get(1).copied().unwrap_or(0)).ok()?;
         let seconds =
@@ -36,7 +56,16 @@ impl Pending {
             offset,
             total,
             seconds,
+            ring: false,
         })
+    }
+
+    pub fn clear_command(ring: bool) -> Vec<u8> {
+        if ring {
+            RingCommand::Clear.encode()
+        } else {
+            Transfer::clear_command()
+        }
     }
 }
 
@@ -62,6 +91,13 @@ pub enum Step {
     /// 파일을 닫았다. 저장소에 등록한 뒤 기기에서 지운다.
     Done(PathBuf),
     Failed(SdError),
+    /// 링 저장소에서 녹음 하나를 다 받았다. 전송은 이어진다.
+    Recorded {
+        path: PathBuf,
+        started_at: i64,
+    },
+    /// 링 저장소를 끝까지 읽었다.
+    Finished,
 }
 
 #[derive(Debug)]
@@ -244,6 +280,16 @@ mod tests {
         ] {
             assert_eq!(pending(none), None, "{none:?}");
         }
+    }
+
+    #[test]
+    fn a_ring_status_is_told_apart_from_a_file_list() {
+        let pending = |list: &[i32]| Pending::from_list(list, Codec::OpusFs320);
+        let ring = pending(&[444 * 1_000, 1_000, 5, 1]).unwrap();
+        assert!(ring.ring);
+        assert_eq!((ring.offset, ring.total, ring.seconds), (0, 444_000, 100));
+        assert_eq!(pending(&[0, 0, 5, 1]), None);
+        assert!(!pending(&[444_000, 0]).unwrap().ring);
     }
 
     #[test]

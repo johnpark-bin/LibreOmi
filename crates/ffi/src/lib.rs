@@ -14,7 +14,7 @@ use libreomi_core::{
     engine::{Engine, now_ms},
     model::new_id,
     protocol,
-    sdcard::Transfer,
+    sdcard::Pending,
     settings::Usage,
 };
 
@@ -46,6 +46,7 @@ pub fn gatt() -> Gatt {
         storage_service: protocol::STORAGE_SERVICE.into(),
         storage_data: protocol::STORAGE_DATA.into(),
         storage_control: protocol::STORAGE_CONTROL.into(),
+        time_sync: protocol::TIME_SYNC.into(),
         battery_service: protocol::BATTERY_SERVICE.into(),
         battery_level: protocol::BATTERY_LEVEL.into(),
         device_info_service: protocol::DEVICE_INFO_SERVICE.into(),
@@ -89,8 +90,8 @@ pub fn capture_link_line(at_ms: u64, mtu: Option<u32>, codec: Option<u8>) -> Str
 
 /// 옮기지 않고 기기의 저장소를 비우는 명령. 쓰고 나서 `sd_cleared`를 부른다.
 #[uniffi::export]
-pub fn sd_clear_command() -> Vec<u8> {
-    Transfer::clear_command()
+pub fn sd_clear_command(ring: bool) -> Vec<u8> {
+    Pending::clear_command(ring)
 }
 
 /// 저장소 제어 특성과 코덱 특성의 값으로 옮길 녹음이 있는지 본다.
