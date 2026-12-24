@@ -32,6 +32,15 @@ JSON Lines: one JSON object per line, no trailing commas, no enclosing array.
   `docs/05-omi-ble-protocol.md` "Button events"). For `storage` it is a raw storage
   notification of any of the lengths `parseStoragePacket` understands.
 
+The new Android app also writes connection lines, which carry no `ch` and no `b` and are
+therefore skipped on replay. They hold the values a replay cannot infer and never contain the
+device's address, name or serial number:
+
+```
+{"t":5,"link":"connected","mtu":247,"codec":20}
+{"t":900,"link":"disconnected"}
+```
+
 Blank lines are ignored. A line that fails to parse (malformed JSON, missing field,
 invalid base64) is **skipped**, not fatal — a capture killed mid-write (app backgrounded,
 crash, force-quit) must still replay everything captured before the truncated line.

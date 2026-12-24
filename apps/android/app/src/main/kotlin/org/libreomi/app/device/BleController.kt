@@ -230,6 +230,7 @@ class BleController(
                 ledBrightness = link.byte(LED),
                 micGain = link.byte(MIC_GAIN),
             )
+            capture.connected(mtu, info.codec)
             val battery = link.byte(BATTERY)
             if (info.hasButton && !link.subscribe(BUTTON)) return Outcome(DeviceError.FAILED)
             if (link.isClosed) return Outcome(DeviceError.FAILED)
