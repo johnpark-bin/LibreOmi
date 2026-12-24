@@ -180,11 +180,20 @@ fn open(dir: &Path, fake: &Arc<Fake>, events: &Arc<Mutex<Vec<Event>>>) -> Engine
     Engine::open(&dir.join("app"), platform).unwrap()
 }
 
+/// 요약까지 대역이 맡는 구성.
+fn on_device() -> Settings {
+    Settings {
+        llm: Backend::OnDevice,
+        ..Settings::default()
+    }
+}
+
 impl Rig {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (fake, events) = (Arc::default(), Arc::default());
         let engine = open(dir.path(), &fake, &events);
+        engine.save_settings(&on_device()).unwrap();
         Self {
             dir,
             fake,
@@ -250,7 +259,7 @@ fn a_session_becomes_a_summarized_conversation_with_a_note() {
     rig.engine
         .save_settings(&Settings {
             vault_folder: "v".into(),
-            ..Settings::default()
+            ..on_device()
         })
         .unwrap();
     rig.engine.start(Source::PhoneMic, None).unwrap();
@@ -292,7 +301,7 @@ fn an_edit_beats_a_waiting_summary_and_reprocessing_replaces_it() {
     rig.engine
         .save_settings(&Settings {
             vault_folder: "v".into(),
-            ..Settings::default()
+            ..on_device()
         })
         .unwrap();
     rig.engine.start(Source::PhoneMic, None).unwrap();

@@ -20,6 +20,7 @@ pub enum CloudStt {
 #[serde(rename_all = "snake_case")]
 pub enum CloudLlm {
     Gemini,
+    OpenAi,
     Anthropic,
     /// 주소를 직접 넣는 OpenAI 호환 서비스. 키가 없어도 된다.
     Custom,
@@ -30,6 +31,7 @@ pub enum SecretKey {
     Gemini,
     Deepgram,
     Anthropic,
+    OpenAi,
     CustomLlm,
     ServerToken,
 }
@@ -40,6 +42,7 @@ impl SecretKey {
             Self::Gemini => "gemini",
             Self::Deepgram => "deepgram",
             Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
             Self::CustomLlm => "custom_llm",
             Self::ServerToken => "server_token",
         }
@@ -91,9 +94,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            // 키와 네트워크 없이 시작할 수 있어야 한다.
+            // 녹음과 전사는 키와 네트워크 없이 시작한다. 요약은 폰에서 돌리기 무거워 업체에 맡기고, 키를
+            // 넣을 때까지 기다린다.
             stt: Backend::OnDevice,
-            llm: Backend::OnDevice,
+            llm: Backend::Cloud,
             speech_language: String::new(),
             cloud_stt: CloudStt::Gemini,
             cloud_llm: CloudLlm::Gemini,
@@ -194,6 +198,7 @@ fn stt_price(model: &str) -> Option<f64> {
 fn llm_price(model: &str) -> Option<LlmPrice> {
     let (input, output) = match model {
         "gemini-3.5-flash-lite" => (0.30, 2.50),
+        "gpt-6-luna" => (0.10, 0.50),
         "claude-haiku-5-5" => (0.10, 0.50),
         _ => return None,
     };
@@ -210,7 +215,7 @@ mod tests {
         let mut settings = Settings::load(&store).unwrap();
         assert_eq!(
             (settings.stt, settings.llm),
-            (Backend::OnDevice, Backend::OnDevice)
+            (Backend::OnDevice, Backend::Cloud)
         );
         settings.server_url = "https://mac.local".into();
         settings.save(&store).unwrap();

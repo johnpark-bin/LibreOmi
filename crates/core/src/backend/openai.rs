@@ -12,6 +12,9 @@ use super::{
     server::PROTOCOL_HEADER,
 };
 
+/// 가장 싸고 빠른 현재 모델. 근거는 docs/13-model-selection.md §4.
+pub const OPENAI_MODEL: &str = "gpt-6-luna";
+const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -25,6 +28,8 @@ pub struct OpenAi {
     /// 사고 토큰도 `max_tokens`에서 나간다. 답이 잘리지 않게 더해 보내는 여유분.
     thinking_room: u32,
     max_input_chars: usize,
+    /// OpenAI 본가. 출력 상한의 새 이름을 쓰고 대화를 저장하지 말라고 적는다.
+    reasoning: bool,
     /// 자체 서버만 받는 버전 헤더를 붙인다.
     own_server: bool,
     timeout: Duration,
@@ -47,6 +52,23 @@ impl OpenAi {
         }
     }
 
+    /// `model`이 비어 있으면 [`OPENAI_MODEL`].
+    pub fn official(key: &str, model: &str) -> Self {
+        let model = if model.trim().is_empty() {
+            OPENAI_MODEL
+        } else {
+            model
+        };
+        Self {
+            missing: key.trim().is_empty().then_some("key"),
+            thinking_room: 4_096,
+            // 27만 토큰을 넘으면 단가가 오른다. 한국어 한 글자를 한 토큰으로 잡는다.
+            max_input_chars: 200_000,
+            reasoning: true,
+            ..Self::custom(OPENAI_URL, key, model)
+        }
+    }
+
     /// `/v1`까지 담은 주소. 키는 비어 있어도 된다.
     pub fn custom(url: &str, key: &str, model: &str) -> Self {
         let url = url.trim().trim_end_matches('/');
@@ -64,6 +86,7 @@ impl OpenAi {
             // ponytail: 모델의 문맥 길이를 모르므로 32k 토큰에 한국어가 들어가는 값으로 둔다.
             // 모자라면 설정으로 받는다.
             max_input_chars: 24_000,
+            reasoning: false,
             own_server: false,
             timeout: TIMEOUT,
         }
@@ -134,6 +157,14 @@ impl LlmBackend for OpenAi {
         ));
         let max_tokens = request.max_tokens + self.thinking_room;
         let mut body = json!({"model": self.model, "messages": messages, "max_tokens": max_tokens});
+        if self.reasoning {
+            body = json!({
+                "model": self.model,
+                "messages": messages,
+                "max_completion_tokens": max_tokens,
+                "store": false,
+            });
+        }
         if let Some(schema) = &request.json_schema {
             body["response_format"] = json!({
                 "type": "json_schema",
@@ -234,6 +265,23 @@ mod tests {
         assert_eq!(body["model"], GEMINI_MODEL);
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["response_format"]["type"], "json_schema");
+    }
+
+    #[test]
+    fn openai_uses_the_new_limit_and_asks_not_to_store() {
+        let server = serve(|_| reply());
+        let mut llm = OpenAi::official("k", " ");
+        llm.url = server.url.clone();
+        llm.complete(&request(None), &Cancel::default()).unwrap();
+        let body = server.request(0).json();
+        assert_eq!(
+            (&body["model"], &body["store"]),
+            (&json!(OPENAI_MODEL), &json!(false))
+        );
+        assert_eq!(body["max_completion_tokens"], 10 + 4_096);
+        assert_eq!(body.get("max_tokens"), None);
+        let no_key = OpenAi::official("", "").complete(&request(None), &Cancel::default());
+        assert_eq!(no_key.unwrap_err(), BackendError::NotConfigured("key"));
     }
 
     #[test]
