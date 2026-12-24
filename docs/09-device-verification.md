@@ -2,7 +2,7 @@
 
 이 런북의 독자는 폰과 Omi 기기를 손에 들고 한 줄씩 따라가는 프로젝트 소유자 한 명이라
 소유자 언어인 한국어로 쓴다. `docs/` 를 포함한 마크다운 전체를 한국어로 쓰는 규칙은
-[`AGENTS.md`](../AGENTS.md) §3.1 에 있다.
+[`AGENTS.md`](../AGENTS.md) §5 에 있다.
 
 M0~M6 의 병합된 PR **39건**(#40~#86 중 실존하는 전부) 본문에 흩어져 있던
 "소유자 확인 필요" 절차를 중복을 걷어내고 **검증 동선 순서**로 재배열한 것이다.
@@ -138,8 +138,7 @@ mise exec -- flutter run -d <android-device-id>
 2. `android/key.properties` 에 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 를 적는다(gitignore 됨).
 3. `scripts/release.sh --dry-run` — 자세한 순서는 `08-dev-workflow.md` §7.2·§7.3.
 
-> GitHub Actions 는 계정 수준에서 꺼져 있다(#43). CI 가 빨간 것은 브랜치 문제가 아니므로
-> 이 검증에서 CI 결과는 보지 않는다.
+> CI 는 분석, 테스트, 디버그 APK 컴파일만 확인한다. 초록이어도 아래 실기기 항목을 대신하지 않는다.
 
 ### 0.4 미리 받아 둘 모델
 

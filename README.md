@@ -5,8 +5,7 @@ Omi 웨어러블(Friend / DevKit)을 위한 Android 우선 Flutter 앱입니다.
 API 키는 사용자가 앱에서 직접 넣습니다.
 
 이 문서는 **프로젝트 매뉴얼의 진입점**입니다. 세부 절차는 아래 "문서 지도"의 링크를
-따르고, 한 주제가 길어지면 `docs/manual/`로 분리해 여기에는 요약과 링크만 남깁니다
-(규칙: [`AGENTS.md`](AGENTS.md) §3.2).
+따릅니다.
 
 ## 핵심 원칙
 
@@ -24,7 +23,7 @@ API 키는 사용자가 앱에서 직접 넣습니다.
 Android 실기기에서 빌드·실행 가능한 상태이고, 아래 기능이 `main`에 구현되어 있습니다.
 공개 릴리스 전 남은 일은 [`docs/06-roadmap.md`](docs/06-roadmap.md)의 마일스톤과
 [`docs/09-device-verification.md`](docs/09-device-verification.md)의 실기기 검증
-런북에 정리되어 있습니다. 변경 이력은 [`CHANGELOG.md`](CHANGELOG.md)를 봅니다.
+런북에 정리되어 있습니다. 변경 이력은 Git과 GitHub PR에 있습니다.
 
 ## 주요 기능
 
@@ -47,18 +46,14 @@ Android 실기기에서 빌드·실행 가능한 상태이고, 아래 기능이 
 ## 빠른 시작
 
 ```bash
-mise trust
-mise install
-mise exec -- flutter pub get
+mise trust && mise install
 mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초록 확인
-mise exec -- flutter run -d <android-device-id>
+./build.sh run                     # 연결된 폰에 빌드·설치·실행
 ```
 
-디버그 APK만 빌드하려면:
-
-```bash
-mise exec -- flutter build apk --debug --target-platform android-arm64
-```
+빌드만 하려면 `./build.sh build`, 테스트는 `./build.sh test`입니다. 기본값은 Android 디버그
+빌드이고 산출물은 `build/app/outputs/`에 생깁니다. 릴리스, iOS, 정리 명령은
+[`docs/manual/build.md`](docs/manual/build.md)에 있습니다.
 
 ## 앱 사용법 (요약)
 
@@ -89,13 +84,10 @@ mise exec -- flutter build apk --debug --target-platform android-arm64
 
 ## 개발
 
-- **규칙 원본**: [`AGENTS.md`](AGENTS.md) — 브랜치, gitmoji 커밋, `--no-ff` 병합,
-  문서 언어 정책.
-- **아키텍처**: [`docs/03-architecture.md`](docs/03-architecture.md).
-- **검사**: `mise exec -- flutter analyze`, `mise exec -- flutter test`.
-  CI는 `.github/workflows/ci.yml`이 같은 명령을 실행합니다.
-- **언어**: 코드·주석·커밋 메시지는 English, 마크다운 문서는 한국어, 이슈/PR은 한국어
-  (PR 끝에 English summary 한 줄).
+- **작업 규칙**: [`AGENTS.md`](AGENTS.md). 브랜치, 커밋, 병합, 릴리스 절차는
+  [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md)에 있습니다.
+- **검사**: `mise exec -- flutter analyze`, `./build.sh test`. CI도 같은 명령을 씁니다.
+- **언어**: 문서, 주석, 커밋, 이슈, PR은 한국어로 씁니다.
 
 ## 문서 지도
 
@@ -110,13 +102,16 @@ mise exec -- flutter build apk --debug --target-platform android-arm64
 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md) | GitHub 이슈 백로그(작업 항목당 한 항목) |
 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 브랜치·PR·릴리스·기기 스모크 체크리스트 |
 | [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북(소유자용) |
+| [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
+| [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 화면 구성, 상태 표시, 확인 항목 |
+| [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
+| [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) | `build.sh` 동작 계약 |
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 결정과 근거, 소유자가 직접 해야 하는 일 요약 |
 | [`AGENTS.md`](AGENTS.md) | 코딩 에이전트·기여자를 위한 작업 규칙 |
 
 ## 기여
 
-이슈와 PR은 한국어로 작성하고, PR 본문 마지막에 English summary 한 줄을 남깁니다.
-브랜치·커밋·병합 규칙은 [`AGENTS.md`](AGENTS.md) §4를 따릅니다. PR 템플릿은
+이슈와 PR은 한국어로 작성합니다. PR 템플릿은
 [`.github/pull_request_template.md`](.github/pull_request_template.md)입니다.
 
 ## 출처와 라이선스
