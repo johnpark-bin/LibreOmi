@@ -1,0 +1,241 @@
+//! 설정과 사용량. 비밀이 아닌 값만 SQLite에 JSON 하나로 둔다. 키는 [`SecretKey`]로 플랫폼에 맡긴다.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    model::Backend,
+    store::{Result, Store},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloudStt {
+    Gemini,
+    Deepgram,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloudLlm {
+    Gemini,
+    Anthropic,
+    /// 주소를 직접 넣는 OpenAI 호환 서비스. 키가 없어도 된다.
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKey {
+    Gemini,
+    Deepgram,
+    Anthropic,
+    CustomLlm,
+    ServerToken,
+}
+
+impl SecretKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::Deepgram => "deepgram",
+            Self::Anthropic => "anthropic",
+            Self::CustomLlm => "custom_llm",
+            Self::ServerToken => "server_token",
+        }
+    }
+}
+
+/// 필드를 더할 때는 기본값만 정하면 옛 저장값이 그대로 읽힌다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub stt: Backend,
+    pub llm: Backend,
+    /// 말하는 언어(`ko`, `en`). 비어 있으면 자동 감지.
+    pub speech_language: String,
+    pub cloud_stt: CloudStt,
+    pub cloud_llm: CloudLlm,
+    /// 비어 있으면 업체별 기본 모델.
+    pub cloud_stt_model: String,
+    pub cloud_llm_model: String,
+    pub custom_llm_url: String,
+    pub custom_llm_model: String,
+    pub server_url: String,
+    pub on_device_stt_model: String,
+    pub on_device_llm_model: String,
+    /// 고른 폴더를 플랫폼이 알아보는 값. 비어 있으면 Markdown을 쓰지 않는다.
+    pub vault_folder: String,
+    pub saved_device_id: String,
+    pub saved_device_name: String,
+    /// 앱 표시 언어. 비어 있으면 시스템을 따른다.
+    pub app_language: String,
+    pub notify_battery: bool,
+    pub notify_task_reminders: bool,
+    pub notify_processing: bool,
+    pub exact_task_reminders: bool,
+    pub capture_ble_session: bool,
+    pub rationale_shown: bool,
+    pub battery_prompt_shown: bool,
+    /// 모델 이름마다 100만 토큰당 달러 (입력, 출력). 기본 단가를 덮어쓴다.
+    pub llm_prices: BTreeMap<String, (f64, f64)>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            // 키와 네트워크 없이 시작할 수 있어야 한다.
+            stt: Backend::OnDevice,
+            llm: Backend::OnDevice,
+            speech_language: String::new(),
+            cloud_stt: CloudStt::Gemini,
+            cloud_llm: CloudLlm::Gemini,
+            cloud_stt_model: String::new(),
+            cloud_llm_model: String::new(),
+            custom_llm_url: String::new(),
+            custom_llm_model: String::new(),
+            server_url: String::new(),
+            on_device_stt_model: String::new(),
+            on_device_llm_model: String::new(),
+            vault_folder: String::new(),
+            saved_device_id: String::new(),
+            saved_device_name: String::new(),
+            app_language: String::new(),
+            notify_battery: true,
+            notify_task_reminders: true,
+            notify_processing: true,
+            exact_task_reminders: false,
+            capture_ble_session: false,
+            rationale_shown: false,
+            battery_prompt_shown: false,
+            llm_prices: BTreeMap::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(store: &Store) -> Result<Self> {
+        Ok(store.get("settings")?.unwrap_or_default())
+    }
+
+    pub fn save(&self, store: &Store) -> Result<()> {
+        store.put("settings", self)
+    }
+}
+
+/// 클라우드 사용량. 온디바이스와 자체 서버는 세지 않는다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    /// 모델 이름마다 전사한 초.
+    pub stt_seconds: BTreeMap<String, f64>,
+    /// 모델 이름마다 (입력, 출력) 토큰.
+    pub llm_tokens: BTreeMap<String, (u64, u64)>,
+}
+
+impl Usage {
+    pub fn load(store: &Store) -> Result<Self> {
+        Ok(store.get("usage")?.unwrap_or_default())
+    }
+
+    pub fn reset(store: &Store) -> Result<()> {
+        store.put("usage", &Self::default())
+    }
+
+    pub fn add_stt(store: &Store, model: &str, seconds: f64) -> Result<()> {
+        let mut usage = Self::load(store)?;
+        *usage.stt_seconds.entry(model.into()).or_default() += seconds;
+        store.put("usage", &usage)
+    }
+
+    pub fn add_llm(store: &Store, model: &str, input: u64, output: u64) -> Result<()> {
+        let mut usage = Self::load(store)?;
+        let entry = usage.llm_tokens.entry(model.into()).or_default();
+        entry.0 += input;
+        entry.1 += output;
+        store.put("usage", &usage)
+    }
+
+    /// 예상 비용(달러). 단가를 모르는 모델이 하나라도 있으면 `None`이다. 0으로 보이면 안 된다.
+    pub fn cost(&self, settings: &Settings) -> Option<f64> {
+        let mut total = 0.0;
+        for (model, seconds) in &self.stt_seconds {
+            total += seconds / 3_600.0 * stt_price(model)?;
+        }
+        for (model, (input, output)) in &self.llm_tokens {
+            let (input_price, output_price) = settings
+                .llm_prices
+                .get(model)
+                .copied()
+                .or_else(|| llm_price(model))?;
+            total += (*input as f64 * input_price + *output as f64 * output_price) / 1e6;
+        }
+        Some(total)
+    }
+}
+
+/// 실시간 한 시간당 달러. 출처와 확인 날짜는 docs/13-model-selection.md §6.
+fn stt_price(model: &str) -> Option<f64> {
+    match model {
+        "gemini-transcribe-live-1" => Some(0.384),
+        "gemini-transcribe-1" => Some(0.192),
+        "nova-3" => Some(0.288),
+        _ => None,
+    }
+}
+
+fn llm_price(model: &str) -> Option<(f64, f64)> {
+    match model {
+        "gemini-3.5-flash-lite" => Some((0.30, 2.50)),
+        "claude-haiku-5-5" => Some((0.10, 0.50)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_need_no_key_and_old_values_still_load() {
+        let store = Store::open_in_memory().unwrap();
+        let mut settings = Settings::load(&store).unwrap();
+        assert_eq!(
+            (settings.stt, settings.llm),
+            (Backend::OnDevice, Backend::OnDevice)
+        );
+        settings.server_url = "https://mac.local".into();
+        settings.save(&store).unwrap();
+        assert_eq!(Settings::load(&store).unwrap(), settings);
+
+        // 필드가 적은 옛 값과 모르는 필드가 든 새 값.
+        store
+            .put(
+                "settings",
+                &serde_json::json!({"stt": "cloud", "future": 1}),
+            )
+            .unwrap();
+        let old = Settings::load(&store).unwrap();
+        assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
+    }
+
+    #[test]
+    fn usage_adds_up_and_unknown_prices_are_not_zero() {
+        let store = Store::open_in_memory().unwrap();
+        let mut settings = Settings::default();
+        assert_eq!(Usage::load(&store).unwrap().cost(&settings), Some(0.0));
+        Usage::add_stt(&store, "nova-3", 1_800.0).unwrap();
+        Usage::add_stt(&store, "nova-3", 1_800.0).unwrap();
+        Usage::add_llm(&store, "claude-haiku-5-5", 1_000_000, 2_000_000).unwrap();
+        let cost = Usage::load(&store).unwrap().cost(&settings).unwrap();
+        assert!((cost - 1.388).abs() < 1e-9, "{cost}");
+
+        Usage::add_llm(&store, "my-model", 1_000_000, 0).unwrap();
+        let usage = Usage::load(&store).unwrap();
+        assert_eq!(usage.cost(&settings), None);
+        settings.llm_prices.insert("my-model".into(), (1.0, 1.0));
+        assert!((usage.cost(&settings).unwrap() - 2.388).abs() < 1e-9);
+        Usage::reset(&store).unwrap();
+        assert_eq!(Usage::load(&store).unwrap(), Usage::default());
+    }
+}

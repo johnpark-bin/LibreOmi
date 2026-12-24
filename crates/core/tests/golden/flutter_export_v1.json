@@ -1,0 +1,77 @@
+{
+  "format_version": 1,
+  "app_version": "0.1.0",
+  "exported_at": "2026-12-24T10:34:53.569685",
+  "conversations": [
+    {
+      "id": "c1",
+      "created_at": 1788848000000,
+      "title": "장보기 계획",
+      "summary": "우유와 \"달걀\"을 산다.\n둘째 줄",
+      "transcript": "[{\"text\":\"우유 사야 해\",\"speaker_id\":0,\"start\":0.0,\"end\":1.25,\"is_user\":true,\"start_at\":1788848000000,\"end_at\":1788848001250},{\"text\":\"eggs too 🥚\",\"speaker_id\":1,\"start\":1.5,\"end\":2.0,\"is_user\":false}]"
+    },
+    {
+      "id": "c2",
+      "created_at": 1788848005000,
+      "title": "",
+      "summary": "",
+      "transcript": "[]"
+    }
+  ],
+  "memories": [
+    {
+      "id": "m1",
+      "content": "User drinks milk",
+      "category": "preference",
+      "created_at": 1788848000010,
+      "source_conversation_id": "c1"
+    },
+    {
+      "id": "m2",
+      "content": "직접 추가한 메모",
+      "category": "fact",
+      "created_at": 1788848000020,
+      "source_conversation_id": null
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "우유 사기",
+      "description": "저지방",
+      "due_date": 1788934400000,
+      "created_at": 1788848000010,
+      "source_conversation_id": "c1",
+      "is_completed": 0,
+      "notification_id": 2141604874
+    },
+    {
+      "id": "t2",
+      "title": "done one",
+      "description": null,
+      "due_date": null,
+      "created_at": 1788848000030,
+      "source_conversation_id": null,
+      "is_completed": 1,
+      "notification_id": 2141604894
+    }
+  ],
+  "chat_messages": [
+    {
+      "id": "h1",
+      "conversation_id": null,
+      "text": "무엇을 사야 해?",
+      "is_user": 1,
+      "created_at": 1788848000040,
+      "seq": 1
+    },
+    {
+      "id": "h2",
+      "conversation_id": "c1",
+      "text": "우유입니다.",
+      "is_user": 0,
+      "created_at": 1788848000040,
+      "seq": 2
+    }
+  ]
+}
