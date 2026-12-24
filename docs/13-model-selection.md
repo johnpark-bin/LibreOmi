@@ -174,8 +174,8 @@ MMMLU는 원본 모델의 여러 언어 평균이다. 양자화 모델의 한국
 | Groq Whisper | large-v3 CER 2.69 (Cohere 측정) | 확인한 표에 없음 / 지원 | 탈락: 파일 전사는 가장 싸지만 실시간 경로를 확인하지 못했다 |
 | AssemblyAI, Mistral Voxtral | 한국어 지원 여부를 따로 확인하지 않음 | 지원 / 지원 | 탈락: 가격 이점이 없다 |
 
-Gemini의 화자 분리는 파일 전사에서 15분 이하 녹음에만 된다. Deepgram의 한국어 지원 표에서 여러 언어를
-한 번에 받는 `multi`는 의료용 모델에만 있고 한국어가 없었으므로, 한국어를 지정해서 쓴다.
+Gemini의 화자 분리는 파일 전사에서 15분 이하 녹음에만 된다. Deepgram Nova-3는 `ko`를 지정할
+수도 있고 여러 언어를 한 번에 받는 `multi`로도 한국어를 받는다(Deepgram 언어 문서, 2026-12-24 확인).
 
 출처: [Transcribe Live 1](https://aistudio.google.com/docs/models/gemini-transcribe-live-1),
 [Gemini 파일 전사](https://aistudio.google.com/docs/transcribe),
