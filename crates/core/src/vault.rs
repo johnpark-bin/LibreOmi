@@ -323,7 +323,7 @@ pub fn render(
                 format!(
                     "- {} **{speaker} {}:** {}",
                     local(at, tz).strftime("%H:%M:%S"),
-                    s.speaker_id,
+                    s.speaker_id + 1, // 화면과 같이 1부터 센다.
                     escape(&s.text)
                 )
             })
@@ -547,13 +547,13 @@ mod tests {
              # 주간 회의\n\n## 요약\n\n요약 한 줄\n\n\
              ## 할 일\n\n- [ ] 보고서 📅 2026-06-22\n    - 표 포함\n- [x] 예약\n\n\
              ## 메모리\n\n- 차를 좋아함\n\n\
-             ## 전사문\n\n- 09:00:00 **화자 1:** 안녕하세요\n"
+             ## 전사문\n\n- 09:00:00 **화자 2:** 안녕하세요\n"
         );
         let english = render(&c, &memories, &tasks, &seoul(), NoteLanguage::English);
         for heading in ["## Summary", "## Tasks", "## Memories", "## Transcript"] {
             assert!(english.contains(heading), "{heading}");
         }
-        assert!(english.contains("**Speaker 1:**"));
+        assert!(english.contains("**Speaker 2:**"));
     }
 
     #[test]
