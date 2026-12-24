@@ -1,5 +1,6 @@
 //! 자체 호스팅 서버. 스펙: docs/specs/server.md, 프로토콜: docs/specs/server-protocol.md.
 
+pub mod acp;
 pub mod admin;
 pub mod api;
 pub mod config;

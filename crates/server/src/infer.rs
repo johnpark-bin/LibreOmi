@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    acp::{self, Agent, AgentError},
     config::{Store, random_secret},
     models::{self, Role},
 };
@@ -87,6 +88,9 @@ struct Wanted {
 pub struct Llama {
     store: Arc<Store>,
     slots: [Mutex<Slot>; 2],
+    /// 에이전트를 부른 마지막 결과. 부르는 동안 잡고 있어 한 번에 하나만 돈다.
+    agent: Mutex<()>,
+    agent_error: Mutex<Option<(&'static str, String)>>,
 }
 
 impl Llama {
@@ -95,6 +99,8 @@ impl Llama {
         let llama = Arc::new(Self {
             store,
             slots: Default::default(),
+            agent: Mutex::default(),
+            agent_error: Mutex::default(),
         });
         for role in [Role::Stt, Role::Llm] {
             let llama = llama.clone();
@@ -157,6 +163,13 @@ impl Llama {
     fn supervise(&self, role: Role) {
         let mut backoff = Duration::from_secs(1);
         loop {
+            if role == Role::Llm
+                && let Some(agent) = self.agent()
+            {
+                self.watch_agent(agent);
+                thread::sleep(POLL);
+                continue;
+            }
             let wanted = match self.wanted(role) {
                 Ok(wanted) => wanted,
                 Err((model, reason)) => {
@@ -186,6 +199,43 @@ impl Llama {
             }
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
+    }
+
+    fn agent(&self) -> Option<&'static Agent> {
+        acp::find(&self.store.get().llm_model?)
+    }
+
+    fn watch_agent(&self, agent: &'static Agent) {
+        let missing = agent.missing(&self.store.dir);
+        let failed = self.agent_error.lock().unwrap().clone();
+        let mut slot = self.slot(Role::Llm);
+        slot.endpoint = None;
+        slot.status = RoleStatus {
+            model: Some(agent.id.into()),
+            ready: missing.is_none(),
+            detail: match (missing, failed) {
+                (Some(todo), _) => todo,
+                (None, Some((id, reason))) if id == agent.id => {
+                    format!("마지막 요청 실패: {reason}")
+                }
+                _ => "준비됨. 요약할 글이 업체로 나간다".into(),
+            },
+        };
+    }
+
+    fn ask_agent(&self, agent: &'static Agent, body: &Value) -> Result<Value, InferError> {
+        let _one = self.agent.lock().unwrap();
+        let result = acp::complete(agent, &self.store.dir, body, COMPLETE_TIMEOUT);
+        let reason = result.as_ref().err().map(|e| match e {
+            AgentError::Login => "로그인이 필요하다".to_owned(),
+            AgentError::Refused => "모델이 거절함".to_owned(),
+            AgentError::Failed(reason) => reason.clone(),
+        });
+        if let Some(reason) = &reason {
+            log::warn!("event=agent_failed agent={} reason=\"{reason}\"", agent.id);
+        }
+        *self.agent_error.lock().unwrap() = reason.map(|r| (agent.id, r));
+        result.map_err(|e| (&e).into())
     }
 
     /// 자식이 스스로 끝나면 이유를, 설정이 바뀌어 끝냈으면 `None`을 돌려준다.
@@ -352,6 +402,9 @@ impl Inference for Llama {
     }
 
     fn complete(&self, body: &Value) -> Result<Value, InferError> {
+        if let Some(agent) = self.agent() {
+            return self.ask_agent(agent, body);
+        }
         self.post(
             Role::Llm,
             "/v1/chat/completions",

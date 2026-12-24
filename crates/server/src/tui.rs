@@ -408,9 +408,14 @@ fn model_lines(s: &Snapshot) -> Vec<String> {
                     gb(p.total)
                 ),
                 _ if chosen.as_ref() == Some(&m.id) => "쓰는 중".into(),
+                _ if m.size == 0 && m.installed => "쓸 수 있음".into(),
+                _ if m.size == 0 => "설치 필요".into(),
                 _ if m.installed => "받음".into(),
                 _ => "받지 않음".into(),
             };
+            if m.size == 0 {
+                return format!("{}  {state}", m.name);
+            }
             format!("{}  {}  {state}", m.name, gb(m.size))
         })
         .collect()

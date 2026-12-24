@@ -18,7 +18,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Service,
+    Service, acp,
     config::Config,
     infer::RoleStatus,
     logs,
@@ -171,6 +171,10 @@ impl Service {
 
     fn download(self: &Arc<Self>, id: &str) -> io::Result<()> {
         let model = models::find(id).ok_or(io::Error::other("모르는 모델"))?;
+        if let Some(agent) = acp::find(id) {
+            let todo = agent.missing(&self.store.dir);
+            return Err(io::Error::other(todo.unwrap_or("이미 설치됨".into())));
+        }
         let cancel = self
             .downloads
             .begin(model)

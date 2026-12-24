@@ -14,7 +14,7 @@ use libreomi_core::backend::Cancel;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::hex;
+use crate::{acp, config::hex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
@@ -34,6 +34,7 @@ pub struct Model {
     pub name: &'static str,
     /// 없으면 추론 런타임이다.
     pub role: Option<Role>,
+    /// 비어 있으면 내려받지 않고 에이전트([`acp`])에 맡긴다.
     pub files: &'static [RemoteFile<'static>],
 }
 
@@ -92,6 +93,24 @@ pub static CATALOG: &[Model] = &[
             sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
         }],
     },
+    Model {
+        id: "claude-haiku",
+        name: "Claude Haiku (요약, 이 Mac의 Claude Code에 맡김)",
+        role: Some(Role::Llm),
+        files: &[],
+    },
+    Model {
+        id: "claude-sonnet",
+        name: "Claude Sonnet (요약, 이 Mac의 Claude Code에 맡김)",
+        role: Some(Role::Llm),
+        files: &[],
+    },
+    Model {
+        id: "codex",
+        name: "OpenAI GPT-6 Luna (요약, 이 Mac의 Codex에 맡김)",
+        role: Some(Role::Llm),
+        files: &[],
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Model> {
@@ -127,6 +146,9 @@ impl Model {
 
     /// 검증이 끝난 파일만 제 이름을 얻으므로 있는지만 본다.
     pub fn installed(&self, dir: &Path) -> bool {
+        if let Some(agent) = acp::find(self.id) {
+            return agent.is_installed();
+        }
         match self.role {
             None => runtime_program(dir).is_file(),
             Some(_) => self.files.iter().all(|f| f.path(dir).is_file()),
