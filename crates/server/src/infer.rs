@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::{
     acp::{self, Agent, AgentError},
+    admin::Level,
     config::{Store, random_secret},
     models::{self, Role},
 };
@@ -38,6 +39,21 @@ pub struct RoleStatus {
     pub ready: bool,
     /// 관리 화면에 보여 줄 설명.
     pub detail: String,
+}
+
+const LOADING: &str = "모델을 올리는 중";
+const STOPPING: &str = "멈추는 중";
+const LAST_FAILED: &str = "마지막 요청 실패";
+
+impl RoleStatus {
+    pub fn level(&self) -> Level {
+        match self.detail.as_str() {
+            _ if self.model.is_none() => Level::Off,
+            LOADING | STOPPING => Level::Busy,
+            detail if self.ready && !detail.starts_with(LAST_FAILED) => Level::Ok,
+            _ => Level::Warn,
+        }
+    }
 }
 
 /// 블로킹이다. 비동기 코드는 `spawn_blocking`이나 전용 스레드에서 부른다.
@@ -137,7 +153,7 @@ impl Llama {
             return Err((Some(id), "모델을 내려받지 않음"));
         }
         let Some(program) = models::llama_server(&self.store.dir) else {
-            return Err((Some(id), "llama-server가 없음"));
+            return Err((Some(id), "모델 화면에서 llama.cpp를 받으세요"));
         };
         let mut args: Vec<OsString> = Vec::new();
         for (flag, file) in ["-m", "--mmproj"].iter().zip(model.files) {
@@ -216,7 +232,7 @@ impl Llama {
             detail: match (missing, failed) {
                 (Some(todo), _) => todo,
                 (None, Some((id, reason))) if id == agent.id => {
-                    format!("마지막 요청 실패: {reason}")
+                    format!("{LAST_FAILED}: {reason}")
                 }
                 _ => agent.notice().into(),
             },
@@ -227,7 +243,7 @@ impl Llama {
         let _one = self.agent.lock().unwrap();
         let result = acp::complete(agent, &self.store.dir, body, COMPLETE_TIMEOUT);
         let reason = result.as_ref().err().map(|e| match e {
-            AgentError::Login => "로그인이 필요하다".to_owned(),
+            AgentError::Login => "로그인이 필요합니다".to_owned(),
             AgentError::Refused => "모델이 거절함".to_owned(),
             AgentError::Failed(reason) => reason.clone(),
         });
@@ -240,7 +256,7 @@ impl Llama {
 
     /// 자식이 스스로 끝나면 이유를, 설정이 바뀌어 끝냈으면 `None`을 돌려준다.
     fn run_child(&self, role: Role, wanted: &Wanted) -> Option<String> {
-        self.set(role, Some(wanted.model), "모델을 올리는 중".into(), None);
+        self.set(role, Some(wanted.model), LOADING.into(), None);
         let port = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|l| l.local_addr()) {
             Ok(addr) => addr.port(),
             Err(e) => return Some(e.to_string()),
@@ -304,7 +320,7 @@ impl Llama {
                 Err(e) => return Some(e.to_string()),
             }
             if self.wanted(role).as_ref() != Ok(wanted) {
-                self.set(role, Some(wanted.model), "멈추는 중".into(), None);
+                self.set(role, Some(wanted.model), STOPPING.into(), None);
                 // `wait`가 stdin을 먼저 닫아 셸이 자식을 끝낸다.
                 let _ = child.wait();
                 log::info!(

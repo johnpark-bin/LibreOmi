@@ -107,17 +107,23 @@ impl Agent {
     pub fn missing(&self, dir: &Path) -> Option<String> {
         let cli = self.kind.cli();
         if program(cli).is_none() {
-            return Some(format!("{cli} CLI를 설치하고 로그인한다"));
+            return Some(format!("{cli} CLI를 설치하고 로그인하세요"));
         }
         if let Some((adapter, _)) = self.kind.adapter()
             && program(adapter).is_none()
         {
-            return Some(format!("npm install -g @agentclientprotocol/{adapter}"));
+            return Some(format!(
+                "터미널에서 실행하세요: npm install -g @agentclientprotocol/{adapter}"
+            ));
         }
         // 사용자의 설정, MCP 서버, 기록과 섞이지 않게 Codex는 폴더를 따로 쓰고 로그인도 따로 한다.
         let home = codex_home(dir);
-        (self.kind == Kind::Codex && !home.join("auth.json").is_file())
-            .then(|| format!("CODEX_HOME=\"{}\" codex login", home.display()))
+        (self.kind == Kind::Codex && !home.join("auth.json").is_file()).then(|| {
+            format!(
+                "터미널에서 실행하세요: CODEX_HOME=\"{}\" codex login",
+                home.display()
+            )
+        })
     }
 
     pub fn is_installed(&self) -> bool {
@@ -132,9 +138,9 @@ impl Agent {
     pub fn notice(&self) -> &'static str {
         match self.kind {
             Kind::Antigravity => {
-                "준비됨. 요약할 글이 Google로 나간다. 데이터 사용을 끄지 않으면 사람이 볼 수 있다"
+                "준비됨. 요약할 글을 Google로 보냅니다. 데이터 사용을 끄지 않으면 사람이 볼 수 있습니다"
             }
-            _ => "준비됨. 요약할 글이 업체로 나간다",
+            _ => "준비됨. 요약할 글을 업체로 보냅니다",
         }
     }
 

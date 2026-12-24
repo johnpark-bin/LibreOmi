@@ -110,6 +110,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
 | [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 색, 글자, 움직임, 아이콘, 화면 구성, 확인 항목 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 네이티브 재작성 계획, 작업 목록과 상태 |
+| [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md) | 서버 TUI와 웹 관리 화면의 기준 |
 | [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 조사, 선정, 측정 |
 | [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) | `build.sh` 동작 계약 |
