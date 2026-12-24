@@ -1,0 +1,150 @@
+package org.libreomi.app
+
+import java.io.File
+import java.nio.file.Files
+import java.util.Collections
+import kotlin.concurrent.thread
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.libreomi.CancelHandle
+import uniffi.libreomi.Core
+import uniffi.libreomi.CoreException
+import uniffi.libreomi.Event
+import uniffi.libreomi.EventListener
+import uniffi.libreomi.InferenceFailure
+import uniffi.libreomi.LocalLlmReply
+import uniffi.libreomi.LocalLlmRequest
+import uniffi.libreomi.LogLevel
+import uniffi.libreomi.LogSink
+import uniffi.libreomi.OnDevice
+import uniffi.libreomi.SecretKey
+import uniffi.libreomi.SecretStore
+import uniffi.libreomi.Source
+import uniffi.libreomi.State
+import uniffi.libreomi.SttSinkHandle
+import uniffi.libreomi.SttStream
+import uniffi.libreomi.VaultFolder
+
+/** 코어를 JVM에서 불러 픽스처 세션 하나를 끝까지 처리한다. */
+class CoreBindingTest {
+    private val dir = Files.createTempDirectory("libreomi").toFile()
+    private val events = Collections.synchronizedList(mutableListOf<Event>())
+    private val notes = Collections.synchronizedMap(mutableMapOf<String, ByteArray>())
+    private val secrets = mutableMapOf<String, String>()
+    private var modelReady = true
+
+    private val core = Core.open(
+        dir.path,
+        object : SecretStore {
+            override fun get(key: String) = secrets[key]
+            override fun set(key: String, value: String) {
+                check(value != "거부") { "keystore" }
+                secrets[key] = value
+            }
+        },
+        object : VaultFolder {
+            override fun read(path: String) = notes[path]
+            override fun write(path: String, bytes: ByteArray) {
+                notes[path] = bytes
+            }
+            override fun delete(path: String) {
+                notes.remove(path)
+            }
+        },
+        FakeInference(),
+        object : EventListener {
+            override fun onEvent(event: Event) {
+                events += event
+            }
+        },
+        object : LogSink {
+            override fun log(level: LogLevel, message: String) = println("$level $message")
+        },
+    )
+
+    /** 1초마다 조각 하나를 낸다. */
+    private inner class FakeInference : OnDevice {
+        override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream {
+            if (!modelReady) throw InferenceFailure.ModelMissing()
+            sink.ready()
+            return object : SttStream {
+                var bytes = 0
+                override fun feed(pcm: ByteArray, at: Long): UInt {
+                    bytes += pcm.size
+                    if (bytes >= 32_000) {
+                        bytes = 0
+                        sink.segment("조각", at - 900, at)
+                    }
+                    return 0u
+                }
+                override fun finish() {
+                    thread { sink.finished() }
+                }
+                override fun abort() = Unit
+            }
+        }
+
+        override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle) =
+            LocalLlmReply("""{"title":"픽스처","summary":"요약","memories":[],"tasks":[]}""")
+
+        override fun maxInputChars(model: String) = 8_000u
+        override fun hasLlm(model: String) = true
+    }
+
+    @After
+    fun close() {
+        core.shutdown()
+        core.close()
+        dir.deleteRecursively()
+    }
+
+    private fun waitFor(what: String, done: () -> Boolean) {
+        val until = System.nanoTime() + 5_000_000_000
+        while (!done()) {
+            assertTrue(what, System.nanoTime() < until)
+            Thread.sleep(5)
+        }
+    }
+
+    @Test
+    fun `픽스처 세션이 요약된 대화와 노트가 된다`() {
+        core.saveSettings(core.settings().copy(vaultFolder = "test"))
+        core.start(Source.OMI, 20u)
+        waitFor("listening") { core.session().state == State.LISTENING }
+        val fixture = File(System.getProperty("libreomi.fixtures")!!, "opus_tone.jsonl")
+        val packet = Regex(""""ch":"audio","b":"([^"]+)"""")
+        val packets = fixture.readLines().mapNotNull { packet.find(it)?.groupValues?.get(1) }
+        assertTrue(packets.size > 100)
+        packets.forEach { core.onAudioPacket(java.util.Base64.getDecoder().decode(it)) }
+        waitFor("segment") { core.session().segments.isNotEmpty() }
+        core.stop()
+        waitFor("saved") { core.conversations("", 10u, 0u).any { it.title == "픽스처" } }
+        waitFor("jobs") { core.jobs().isEmpty() }
+
+        val id = core.conversations("픽스처", 10u, 0u).single().id
+        assertEquals("조각", core.conversation(id)!!.segments.first().text)
+        assertTrue(notes.keys.single().endsWith("픽스처.md"))
+        assertEquals(0uL, core.session().packetGaps)
+    }
+
+    @Test
+    fun `오류가 종류를 지닌 채 넘어온다`() {
+        assertThrows(CoreException.UnsupportedCodec::class.java) { core.start(Source.OMI, null) }
+        assertThrows(CoreException.BadBackup::class.java) {
+            core.importBackup("{}", uniffi.libreomi.ImportMode.MERGE)
+        }
+        // 플랫폼이 던진 예상 밖의 예외도 죽지 않고 돌아온다.
+        assertThrows(CoreException.Secret::class.java) { core.setSecret(SecretKey.GEMINI, "거부") }
+        core.setSecret(SecretKey.GEMINI, " key ")
+        assertEquals("key", secrets["gemini"])
+        assertTrue(core.hasSecret(SecretKey.GEMINI))
+
+        modelReady = false
+        core.start(Source.PHONE_MIC, null)
+        waitFor("start failed") { events.any { it is Event.StartFailed } }
+        assertEquals(State.IDLE, core.session().state)
+    }
+}

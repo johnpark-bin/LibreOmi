@@ -353,6 +353,11 @@ impl Core {
         Ok(self.engine.network_available()?)
     }
 
+    /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다.
+    pub fn test_server(&self) -> Result<ServerInfo, CoreError> {
+        Ok(self.engine.test_server()?)
+    }
+
     /// 모든 노트를 다시 쓴다. 사용자가 지운 노트도 다시 만든다.
     pub fn export_notes(&self) -> Result<(), CoreError> {
         Ok(self.engine.export_notes()?)

@@ -89,7 +89,7 @@ pub trait SttStream: Send + Sync {
     /// 남은 것을 처리한 뒤 `sink.finished()`를 부른다. 막지 않는다.
     fn finish(&self);
     /// 남은 것을 버리고 끝낸다. 여러 번 불릴 수 있다.
-    fn close(&self);
+    fn abort(&self);
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -193,7 +193,7 @@ struct Live(Arc<dyn SttStream>);
 
 impl Drop for Live {
     fn drop(&mut self) {
-        self.0.close();
+        self.0.abort();
     }
 }
 

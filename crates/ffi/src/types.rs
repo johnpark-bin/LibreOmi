@@ -12,6 +12,7 @@ use libreomi_core::{
     store::StoreError,
 };
 pub use libreomi_core::{
+    backend::server::{ModelStatus, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     engine::{Snapshot as SessionSnapshot, Topic},
     model::{
@@ -240,6 +241,20 @@ pub struct Settings {
     pub rationale_shown: bool,
     pub battery_prompt_shown: bool,
     pub llm_prices: HashMap<String, LlmPrice>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ModelStatus {
+    pub model: String,
+    pub ready: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub stt: ModelStatus,
+    pub llm: ModelStatus,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

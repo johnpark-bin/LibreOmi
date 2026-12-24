@@ -10,9 +10,9 @@ repo="$work/repo"
 bin="$work/bin"
 none="$work/none"
 sdk="$work/sdk"
-mkdir -p "$repo" "$bin" "$none" "$sdk/platforms/android-36" "$sdk/build-tools/36.0.0"
+mkdir -p "$repo" "$bin" "$none" "$sdk/platforms/android-36" "$sdk/platforms/android-37.2" "$sdk/build-tools/36.0.0"
 (cd "$root" && git ls-files -co --exclude-standard -z -- \
-    build.sh lib/main.dart android/app/build.gradle.kts ios/Podfile.lock test \
+    build.sh lib/main.dart android/app/build.gradle.kts apps/android/app/build.gradle.kts ios/Podfile.lock test \
     crates Cargo.toml Cargo.lock pubspec.yaml pubspec.lock l10n.yaml mise.toml .gitignore | xargs -0 tar cf - ) | tar xf - -C "$repo"
 cd "$repo"
 git init -q .
@@ -48,7 +48,8 @@ case "$*" in
     *install*) echo "${INSTALL_RESULT:-Success}" ;;
 esac
 EOF
-chmod +x "$bin"/*
+printf '#!/bin/sh\necho "gradlew $*" >>"$CALLS"\nexit "${GRADLE_EXIT:-0}"\n' >"$repo/apps/android/gradlew"
+chmod +x "$bin"/* "$repo/apps/android/gradlew"
 
 # 실제 mise·adb·flutter가 섞이지 않도록 시스템 경로만 남긴다. CI의 /usr/bin에 adb가 있어도 대역이 앞선다.
 system_path=/usr/bin:/bin:/usr/sbin:/sbin
@@ -82,12 +83,13 @@ expect 2 "알 수 없는 명령" deploy
 expect 2 "android, ios" build --platform windows
 expect 2 "지원하지 않는 조합" build --format docker
 expect 2 "지원하지 않는 조합" build --format aab
-expect 2 "가능한 값: app, core, server" build --target api
-expect 2 "가능한 값: app, core, server" build --target all
+expect 2 "가능한 값: app, next, core, server" build --target api
+expect 2 "가능한 값: app, next, core, server" build --target all
 expect 2 "build와 test만" install --target core
 expect 2 "받지 않습니다" test --target core --type unit
 expect 2 "받지 않습니다" build --target server --format apk
 expect 1 "Rust 버전이 맞지 않습니다" test --target core
+expect 2 "clean을 지원하지 않습니다" clean --target next --scope all
 expect 2 "값이 필요" build --mode
 expect 2 "값이 필요" build --mode --format apk
 expect 2 "받지 않습니다" build --scope all
@@ -181,7 +183,15 @@ called "cargo fmt --check -p libreomi-core -p libreomi-ffi"
 called "cargo clippy --locked --all-targets -p libreomi-core -p libreomi-ffi -- -D warnings"
 called "cargo test --locked -p libreomi-core -p libreomi-ffi"
 not_called "flutter test"
+rmdir "$sdk/platforms/android-37.2"
+expect 1 "platforms;android-37.2" test --target next
+mkdir -p "$sdk/platforms/android-37.2"
+expect 0 "새 Android 앱 검사" test --target next
+called "cargo build --locked -p libreomi-ffi --lib"
+called ":app:testDebugUnitTest :app:lintDebug"
+GRADLE_EXIT=1 expect 1 "테스트나 린트가 실패했습니다" test --target next
 expect 0 "Rust 검사" test
+called "gradlew"
 called "cargo test --locked -p libreomi-core -p libreomi-ffi -p libreomi-server"
 called "flutter test"
 for step in fmt clippy test; do
@@ -193,5 +203,11 @@ expect 1 "Android NDK가 없습니다" build --target core
 mkdir -p "$sdk/ndk/$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
 expect 0 "liblibreomi.so" build --target core
 called "cargo ndk -t arm64-v8a"
+expect 0 "apk/release/" build --target next --mode release
+called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked --release"
+called ":app:assembleRelease"
+expect 0 "org.libreomi.app.next/org.libreomi.app.MainActivity" run --target next
+called "install -r apps/android/app/build/outputs/apk/debug/app-debug.apk"
+expect 2 "서명이 없어" install --target next --mode release
 
 echo "build.sh 계약 확인 ${passed}건 통과"

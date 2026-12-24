@@ -14,6 +14,8 @@ use crate::{
 
 /// 이보다 짧은 끊김은 이어 보내고, 길면 파일로 전사한다.
 const REPLAY_MS: i64 = 10_000;
+/// 끊김을 알아채기 전에 보낸 오디오를 되찾으려고 들고 있는 길이. 서버의 무응답 제한과 같다.
+const RECENT_MS: i64 = 60_000;
 /// 도착 시각이 이만큼 어긋나면 실제로 비었던 것이다. 그 안의 흔들림은 샘플 수로 센 시각을 쓴다.
 const DRIFT_MS: i64 = 1_000;
 const TEST_SAMPLES: usize = 30 * SAMPLE_RATE as usize;
@@ -30,6 +32,8 @@ pub(super) struct AudioPath {
     gaps: GapCounter,
     next_at: Option<i64>,
     pending: VecDeque<(i64, Vec<u8>)>,
+    /// 보냈지만 아직 조각으로 돌아오지 않은 오디오.
+    recent: VecDeque<(i64, Vec<u8>)>,
     pending_ms: i64,
     pending_for: Option<String>,
     spool: Option<Spool>,
@@ -45,6 +49,7 @@ impl AudioPath {
             gaps: GapCounter::default(),
             next_at: None,
             pending: VecDeque::new(),
+            recent: VecDeque::new(),
             pending_ms: 0,
             pending_for: None,
             spool: None,
@@ -58,6 +63,7 @@ impl AudioPath {
         self.gaps = GapCounter::default();
         self.next_at = None;
         self.discard_pending();
+        self.recent.clear();
         self.fed_ms = 0;
     }
 
@@ -103,11 +109,32 @@ impl AudioPath {
 
     pub fn feed(&mut self, transcriber: &mut dyn LiveTranscriber, frame: &[u8], at: i64) {
         self.fed_ms += frame_ms(self.format, frame);
+        self.recent.push_back((at, frame.to_vec()));
+        self.transcribed_until(at - RECENT_MS);
         if transcriber.format() == self.format {
             transcriber.feed(frame, at);
         } else if let Some(pcm) = self.decode(frame) {
             transcriber.feed(&pcm_to_bytes(&pcm), at);
         }
+    }
+
+    /// 이 시각까지는 조각을 받았다.
+    pub fn transcribed_until(&mut self, at: i64) {
+        while self.recent.front().is_some_and(|(start, _)| *start < at) {
+            self.recent.pop_front();
+        }
+    }
+
+    /// 연결이 죽었다. 조각을 받지 못한 오디오를 다시 보낼 것으로 돌린다.
+    pub fn reclaim(&mut self, conversation_id: &str) {
+        if self.recent.is_empty() || self.spool.is_some() {
+            return;
+        }
+        for (at, frame) in std::mem::take(&mut self.recent).into_iter().rev() {
+            self.pending_ms += frame_ms(self.format, &frame);
+            self.pending.push_front((at, frame));
+        }
+        self.pending_for = Some(conversation_id.into());
     }
 
     pub fn take_fed_seconds(&mut self) -> f64 {

@@ -4,7 +4,8 @@
 use std::{fs, path::Path};
 
 use libreomi_core::{
-    capture::{Channel, parse_capture},
+    audio::OpusDecoder,
+    capture::{CaptureEvent, Channel, parse_capture},
     protocol::*,
 };
 use serde_json::{Value, json};
@@ -73,6 +74,47 @@ fn matches_the_dart_parsers() {
             );
         }
     }
+}
+
+/// 앱의 테스트가 쓰는, 실제로 디코드되는 440 Hz 신호음 3초. 형식이 바뀌면 `UPDATE_FIXTURES=1`로 다시 만든다.
+#[test]
+fn the_tone_fixture_decodes() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/opus_tone.jsonl");
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        let mut encoder =
+            opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+        encoder.set_bitrate(opus::Bitrate::Bits(16_000)).unwrap();
+        let lines: String = (0..300u16)
+            .map(|i| {
+                let pcm: Vec<i16> = (0..160)
+                    .map(|n| {
+                        let t = f32::from(i) * 0.01 + n as f32 / 16_000.0;
+                        ((t * 440.0 * std::f32::consts::TAU).sin() * 8_000.0) as i16
+                    })
+                    .collect();
+                let [lo, hi] = i.to_le_bytes();
+                let mut bytes = vec![lo, hi, 0];
+                bytes.extend(encoder.encode_vec(&pcm, 80).unwrap());
+                let event = CaptureEvent {
+                    at_ms: u64::from(i) * 10,
+                    channel: Channel::Audio,
+                    bytes,
+                };
+                event.to_line() + "\n"
+            })
+            .collect();
+        std::fs::write(path, lines).unwrap();
+    }
+    let events = parse_capture(&std::fs::read_to_string(path).unwrap());
+    let mut decoder = OpusDecoder::new().unwrap();
+    let samples: usize = events
+        .iter()
+        .map(|e| {
+            let packet = parse_audio(&e.bytes).unwrap();
+            decoder.decode(packet.payload).unwrap().len()
+        })
+        .sum();
+    assert_eq!(samples, 3 * 16_000);
 }
 
 #[test]

@@ -131,7 +131,7 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         return Ok(Outcome::Finish);
     };
     let path = shared.recordings.join(&recording.path);
-    let segments = if path.exists() {
+    let (segments, file) = if path.exists() {
         let format = AudioFormat::parse(&recording.codec)
             .ok_or_else(|| BackendError::Permanent("unknown codec".into()))?;
         let file = RecordingFile {
@@ -153,10 +153,10 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
                 log::warn!("task=usage result=failed error={e}");
             }
         }
-        segments
+        (segments, Some(file))
     } else {
         log::warn!("task=transcribe result=missing_file");
-        Vec::new()
+        (Vec::new(), None)
     };
     let (reply, done) = mpsc::channel();
     let msg = Msg::Transcribed(recording, segments, settings.stt, reply);
@@ -164,6 +164,14 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
     done.recv()
         .map_err(|_| BackendError::Cancelled)?
         .map_err(|e| storage(&e))?;
+    // 저장한 뒤에 서버의 사본을 지운다. 못 지워도 서버가 7일 뒤에 지운다.
+    if settings.stt == Backend::Server
+        && let Some(file) = file
+        && let Err(e) = providers::server(shared, &settings)
+            .and_then(|server| server.forget(&file, &shared.shutdown))
+    {
+        log::warn!("task=transcribe.forget result=failed error={e}");
+    }
     Ok(Outcome::Settled)
 }
 

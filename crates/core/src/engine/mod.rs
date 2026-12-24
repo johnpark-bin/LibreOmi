@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     backend::{
         AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttEvent, SttOptions,
+        server::ServerInfo,
     },
     backup::{self, BackupError, ImportMode, ImportReport},
     model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
@@ -419,6 +420,12 @@ impl Engine {
         self.shared.store().release_jobs(now_ms())?;
         self.jobs_changed();
         Ok(())
+    }
+
+    /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다. 화면 스레드에서 부르지 않는다.
+    pub fn test_server(&self) -> Result<ServerInfo, EngineError> {
+        let settings = self.settings()?;
+        Ok(providers::server(&self.shared, &settings)?.info(&self.shared.shutdown)?)
     }
 
     /// 네트워크가 돌아왔다.
@@ -843,6 +850,9 @@ impl Core {
         match event {
             SttEvent::Segment(segment) => {
                 self.partial.clear();
+                if let Some(end) = segment.end_at {
+                    self.audio.transcribed_until(end);
+                }
                 self.session.segment(segment, now);
             }
             SttEvent::Partial(text) => {
@@ -855,11 +865,16 @@ impl Core {
             }
             SttEvent::Interrupted(reason) => {
                 log::warn!("task=stt.live result=interrupted reason={reason}");
+                // 온디바이스는 밀렸을 뿐 받은 오디오를 갖고 있다.
+                if self.stt != Backend::OnDevice {
+                    self.audio.reclaim(self.session.conversation_id());
+                }
                 self.session.set_link(Link::Down);
             }
             SttEvent::Failed(e) => {
                 log::warn!("task=stt.live result=failed error={e}");
                 self.transcriber = None;
+                self.audio.reclaim(self.session.conversation_id());
                 self.session.transcriber_closed();
                 self.shared.emit(Event::TranscriberFailed(e));
             }

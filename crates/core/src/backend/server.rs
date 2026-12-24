@@ -23,6 +23,20 @@ use crate::{model::Segment, recording::RecordingFile};
 pub const PROTOCOL_HEADER: (&str, &str) = ("x-libreomi-protocol", "1");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ModelStatus {
+    pub model: String,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub stt: ModelStatus,
+    pub llm: ModelStatus,
+}
+
 #[derive(Clone)]
 pub struct Server {
     url: String,
@@ -50,6 +64,20 @@ impl Server {
             poll: (Duration::from_secs(2), Duration::from_secs(30)),
             patience: Duration::from_secs(600),
         }
+    }
+
+    /// 연결 시험. 서버가 준 이름과 모델 상태를 돌려준다.
+    pub fn info(&self, cancel: &Cancel) -> BackendResult<ServerInfo> {
+        self.check()?;
+        let request = agent(self.request_timeout)
+            .get(format!("{}/v1/info", self.url))
+            .header("Authorization", bearer(&self.token))
+            .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
+        cancellable(cancel, move || {
+            let json = read_json(request.call())?;
+            serde_json::from_value(json)
+                .map_err(|_| BackendError::Permanent("not a LibreOmi server".into()))
+        })
     }
 
     /// 서버에 남은 결과와 오디오를 지운다. 결과를 저장한 뒤 부른다.
@@ -382,6 +410,21 @@ mod tests {
             assert_eq!(got, Err(expected));
             assert!(fake.lines()[1].starts_with("PUT"));
         }
+    }
+
+    #[test]
+    fn info_tells_a_libreomi_server_from_others() {
+        let body = json!({"name": "mac", "version": "0.1.0", "protocol": 1,
+            "stt": {"model": "a", "ready": true}, "llm": {"model": "b", "ready": false}});
+        let fake = script(&[(200, body)]);
+        let info = server(&fake.url).info(&Cancel::default()).unwrap();
+        assert_eq!((info.stt.ready, info.llm.ready), (true, false));
+        assert_eq!(fake.lines(), ["GET /v1/info"]);
+        let other = script(&[(200, json!({"hello": 1}))]);
+        assert!(matches!(
+            server(&other.url).info(&Cancel::default()),
+            Err(BackendError::Permanent(_))
+        ));
     }
 
     #[test]

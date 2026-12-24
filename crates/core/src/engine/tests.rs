@@ -308,6 +308,29 @@ fn a_short_gap_is_replayed_and_a_long_one_is_transcribed_later() {
 }
 
 #[test]
+fn audio_sent_into_a_dead_connection_is_not_lost() {
+    let rig = Rig::new();
+    let mut audio = AudioPath::new(rig.dir.path().into());
+    audio.reset(AudioFormat::Pcm16);
+    let sink: Arc<SttSink> = Arc::new(Box::new(|_| {}));
+    let mut dead = Live { sink };
+    for second in 0..5 {
+        audio.feed(&mut dead, &[second; 32_000], i64::from(second) * 1_000);
+    }
+    audio.transcribed_until(2_000);
+    audio.reclaim("c1");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let out = seen.clone();
+    let sink: Arc<SttSink> = Arc::new(Box::new(move |e| {
+        if let SttEvent::Segment(s) = e {
+            lock(&out).push(s.start_at.unwrap());
+        }
+    }));
+    audio.replay(&mut Live { sink });
+    assert_eq!(*lock(&seen), [2_000, 3_000, 4_000]);
+}
+
+#[test]
 fn an_interrupted_run_is_recovered() {
     let mut rig = Rig::new();
     rig.engine.start(Source::PhoneMic, None).unwrap();
