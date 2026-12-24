@@ -460,7 +460,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
   기존 모델이 남는다.
 - **검증**: 실기기 측정값을 `docs/13-model-selection.md`에 추가한다.
 - **검증 근거**: `./build.sh test --target next`의 `ModelStoreTest`, `SpeechStreamTest`. 앱의 전사와 LLM 코드를 macOS에서 실제 모델로 돌렸다([`13-model-selection.md`](13-model-selection.md) §9).
-- **남은 쟁점**: Android에서 실행(`InferenceDeviceTest`)과 폰 측정이 남았다. 전사는 sherpa-onnx 정식판이 Cohere Nano를 지원할 때까지 Nemotron 3.5를 쓴다. 디코드 중 메모리가 모자라면 앱이 죽을 수 있다.
+- **남은 쟁점**: 전사는 에뮬레이터에서 실제 모델로 확인했다. LLM은 M4의 에뮬레이터에서 돌지 않아 Android 실행을 아직 확인하지 못했고, 폰 측정도 남았다. 전사는 sherpa-onnx 정식판이 Cohere Nano를 지원할 때까지 Nemotron 3.5를 쓴다. 디코드 중 메모리가 모자라면 앱이 죽을 수 있다.
 
 #### RW-25 · 폴더 선택과 Markdown 쓰기
 - **상태**: 진행
