@@ -11,6 +11,7 @@ pub mod models;
 pub mod queue;
 pub mod tui;
 mod vad;
+mod web;
 
 use std::{
     collections::HashMap,

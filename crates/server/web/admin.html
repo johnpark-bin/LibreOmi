@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreOmi 서버</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d3dc, #3b3945); --soft: light-dark(#5c5966, #aaa7b5); }
+  * { box-sizing: border-box; }
+  body { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; font: 1rem/1.5 system-ui, sans-serif;
+    background: light-dark(#fff, #141318); color: light-dark(#1b1a20, #ebe9f0); }
+  h1 { font-size: 1.4rem; margin: 0; }
+  h2 { font-size: 1.05rem; margin: 2rem 0 .25rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: .75rem; align-items: center; justify-content: space-between; min-height: 3.5rem;
+    padding: .5rem 0; border-top: 1px solid var(--line); }
+  li > div { min-width: 0; overflow-wrap: anywhere; }
+  small { display: block; color: var(--soft); font-size: .875rem; }
+  button, input { font: inherit; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line);
+    border-radius: .6rem; background: transparent; color: inherit; }
+  button { cursor: pointer; flex: none; }
+  button.main { background: #5b3fd6; border-color: #5b3fd6; color: #fff; }
+  button.danger { color: light-dark(#b3261e, #ffb4ab); }
+  :focus-visible { outline: 3px solid #8f7bf0; outline-offset: 2px; }
+  form { display: flex; gap: .5rem; padding: .5rem 0; }
+  input { flex: 1; min-width: 0; }
+  pre { overflow-x: auto; max-height: 20rem; font-size: .8rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+  dialog { max-width: 30rem; border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; }
+  dialog code { display: block; margin: .75rem 0; overflow-wrap: anywhere; user-select: all; }
+  dialog div { display: flex; gap: .5rem; justify-content: flex-end; }
+  #message { min-height: 1.5rem; margin: .25rem 0; color: light-dark(#8a4b00, #ffc46b); }
+</style>
+<h1>LibreOmi 서버</h1>
+<p id="message" role="status"></p>
+<ul id="status"></ul>
+<h2>모델</h2>
+<ul id="models"></ul>
+<h2>토큰</h2>
+<form id="issue"><input id="name" aria-label="새 토큰의 이름" placeholder="새 토큰의 이름 (예: 내 폰)" required maxlength="60"
+  autocomplete="off"><button class="main">만들기</button></form>
+<ul id="tokens"></ul>
+<h2>대기열</h2>
+<ul id="jobs"></ul>
+<h2>로그</h2>
+<pre id="logs" tabindex="0" aria-label="로그"></pre>
+<p><small>여는 주소와 접속을 허용할 사용자는 이 Mac의 관리 화면(TUI)에서만 바꾼다.</small></p>
+<dialog id="dialog"><p id="text"></p><code id="secret"></code>
+  <div><button id="no">취소</button><button id="yes" class="main">확인</button></div></dialog>
+<script src="/admin/app.js"></script>
+</html>

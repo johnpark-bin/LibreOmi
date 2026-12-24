@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
-use crate::{Service, infer::InferError, live, models::Role, now_ms, queue::Job};
+use crate::{Service, infer::InferError, live, models::Role, now_ms, queue::Job, web};
 
 const PROTOCOL: u32 = 1;
 const MAX_CHAT_BODY: usize = 4 * 1024 * 1024;
@@ -85,11 +85,19 @@ pub fn router(service: Arc<Service>) -> Router {
             )
         })
         .layer(middleware::from_fn_with_state(service.clone(), authorize))
-        .with_state(service)
+        .with_state(service.clone())
+        .merge(web::router(service))
 }
 
 fn check(service: &Service, headers: &HeaderMap) -> Result<String, ApiError> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if !service.store.get().admits(header("tailscale-user-login")) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "forbidden_user",
+            "this Tailscale user is not allowed",
+        ));
+    }
     let caller = header("authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
         .and_then(|token| service.store.authorize(token))

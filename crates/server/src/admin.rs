@@ -31,6 +31,10 @@ use crate::{
 pub enum Command {
     Status,
     Listen(SocketAddr),
+    /// 받아 줄 Tailscale 로그인. 비우면 확인하지 않는다.
+    Users(Vec<String>),
+    /// 브라우저 관리 화면을 열거나 닫는다.
+    Web(bool),
     Download(String),
     CancelDownload,
     /// 고른 모델을 다시 고르면 끈다.
@@ -133,7 +137,12 @@ impl Service {
         let mut token = None;
         let result = match command {
             Command::Status => Ok(()),
-            Command::Listen(addr) => self.store.update(|c| c.listen = addr),
+            Command::Listen(addr) => self.reach(|c| c.listen = addr),
+            Command::Users(users) => self.reach(|c| {
+                c.web &= !users.is_empty();
+                c.users = users;
+            }),
+            Command::Web(on) => self.reach(|c| c.web = on),
             Command::Download(id) => self.download(&id),
             Command::CancelDownload => {
                 self.downloads.cancel();
@@ -149,6 +158,25 @@ impl Service {
             token,
             error: result.err().map(|e| e.to_string()),
         }
+    }
+
+    /// 사용자 확인을 켠 채 다른 기기에 여는 조합은 모든 요청을 막으므로 저장하지 않는다.
+    fn reach(&self, change: impl FnOnce(&mut Config)) -> io::Result<()> {
+        let mut next = self.store.get();
+        change(&mut next);
+        if !next.users.is_empty() && !next.listen.ip().is_loopback() {
+            return Err(io::Error::other(
+                "Tailscale 사용자를 확인하려면 주소가 127.0.0.1이어야 한다",
+            ));
+        }
+        if next.web && next.users.is_empty() {
+            return Err(io::Error::other("먼저 u로 Tailscale 사용자를 적는다"));
+        }
+        self.store.update(|c| {
+            c.listen = next.listen;
+            c.users = next.users;
+            c.web = next.web;
+        })
     }
 
     fn toggle(&self, id: &str) -> io::Result<()> {

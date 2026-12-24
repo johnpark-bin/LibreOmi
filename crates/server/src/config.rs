@@ -23,6 +23,10 @@ pub struct Config {
     pub stt_model: Option<String>,
     pub llm_model: Option<String>,
     pub tokens: Vec<Token>,
+    /// 받아 줄 Tailscale 로그인. 비어 있으면 토큰만 본다.
+    pub users: Vec<String>,
+    /// 브라우저 관리 화면을 연다. `users`가 있어야 한다.
+    pub web: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +44,19 @@ impl Default for Config {
             stt_model: None,
             llm_model: None,
             tokens: Vec::new(),
+            users: Vec::new(),
+            web: false,
         }
+    }
+}
+
+impl Config {
+    /// 로그인은 `tailscale serve`가 붙인 헤더로 안다. 다른 기기가 곧바로 닿으면 헤더를 지어낼 수 있으므로
+    /// 이 Mac에만 연 주소에서만 믿는다.
+    pub fn admits(&self, login: Option<&str>) -> bool {
+        self.users.is_empty()
+            || self.listen.ip().is_loopback()
+                && login.is_some_and(|l| self.users.iter().any(|u| u.eq_ignore_ascii_case(l)))
     }
 }
 
