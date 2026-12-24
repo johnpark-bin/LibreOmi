@@ -57,8 +57,8 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 ./build.sh build --target next
 mise exec -- apps/android/gradlew -p apps/android :app:assembleDebugAndroidTest
 cd apps/android/app/build/outputs/apk
-adb install -r debug/app-debug.apk
-adb install -r androidTest/debug/app-debug-androidTest.apk
+adb install -r --user 0 debug/app-debug.apk
+adb install -r --user 0 androidTest/debug/app-debug-androidTest.apk
 adb push sample.wav /data/local/tmp/sample.wav
 adb shell am instrument -w -e class org.libreomi.app.inference.InferenceDeviceTest \
   -e wav /data/local/tmp/sample.wav -e lang ko \

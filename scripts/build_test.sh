@@ -126,7 +126,7 @@ called "flutter build apk --no-pub --debug --target-platform android-arm64"
 expect 0 "재사용" install
 not_called "flutter build"
 not_called "pub get"
-called "adb -s one install -r $apk"
+called "adb -s one install -r --user 0 $apk"
 not_called "am start"
 expect 0 "재사용" run
 called "am start -n org.libreomi.app/.MainActivity"
@@ -217,12 +217,12 @@ expect 0 "apk/release/app-release-unsigned.apk" build --target next --mode relea
 called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked --release"
 called ":app:assembleRelease"
 expect 0 "org.libreomi.app.next/org.libreomi.app.MainActivity" run --target next
-called "install -r apps/android/app/build/outputs/apk/debug/app-debug.apk"
+called "install -r --user 0 apps/android/app/build/outputs/apk/debug/app-debug.apk"
 expect 1 "서명 설정이 없어" install --target next --mode release
 not_called "install -r"
 # 서명한 release는 Flutter 앱과 같은 id로 뜬다. 앞선 빌드의 unsigned 파일이 남아 있어도 새 것을 고른다.
 NEXT_RELEASE=app-release.apk expect 0 "실행: org.libreomi.app/.MainActivity" run --target next --mode release
-called "install -r apps/android/app/build/outputs/apk/release/app-release.apk"
+called "install -r --user 0 apps/android/app/build/outputs/apk/release/app-release.apk"
 printf '#!/bin/sh\necho Linux\n' >"$bin/uname"
 chmod +x "$bin/uname"
 expect 1 "macOS에서만" build --target next --platform ios

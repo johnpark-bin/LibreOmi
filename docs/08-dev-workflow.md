@@ -269,7 +269,7 @@ CI에서는 같은 키스토어를 저장소 시크릿 `LIBREOMI_KEYSTORE_BASE64
   내부 빌드의 SQLite 스키마는 v1부터 현재 버전까지 `lib/data/db.dart`가 순서대로 올린다.
 - **확인**: 스키마나 설정 저장 방식을 바꾸면 `test/data/db_test.dart`에 이전 버전에서 바로 올라오는
   테스트를 추가한다. 릴리스 후보는 직전 공개 APK에서 만든 데이터 위에 중간 개발판 없이
-  `adb install -r`로 설치해 확인한다. 절차는 [`09-device-verification.md`](09-device-verification.md) §8이다.
+  `adb install -r --user 0`으로 설치해 확인한다. 절차는 [`09-device-verification.md`](09-device-verification.md) §8이다.
 - **순서가 필요한 변환**: 단계를 건너뛸 수 없으면 순서와 거쳐야 할 버전을 릴리스 노트에 적는다.
 - **복구**: Android는 `versionCode`가 낮은 APK로 되돌릴 수 없고 앱을 지우면 데이터가 사라진다.
   문제가 생기면 수정한 버전을 더 높은 code로 낸다. 데이터 형식을 바꾸는 릴리스는 업데이트 전에

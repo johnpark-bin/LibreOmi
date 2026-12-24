@@ -528,7 +528,8 @@ install_apk() {
     echo "==> 설치: $apk -> $device"
     # -r은 앱 데이터를 보존한다. 서명이 다르면 실패하는데, 삭제 후 재설치는 데이터를 지우므로 하지 않는다.
     # 오래된 adb는 설치에 실패해도 0으로 끝나므로 출력도 확인한다.
-    output="$("$adb_bin" -s "$device" install -r "$apk" 2>&1)" || { echo "$output" >&2; die "설치에 실패했습니다."; }
+    # 사용자를 정하지 않으면 앱 클론(듀얼 앱) 프로필에도 설치된다.
+    output="$("$adb_bin" -s "$device" install -r --user 0 "$apk" 2>&1)" || { echo "$output" >&2; die "설치에 실패했습니다."; }
     echo "$output"
     case "$output" in *Success*) ;; *) die "설치에 실패했습니다." ;; esac
 }
