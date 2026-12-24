@@ -69,6 +69,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
    `기록`, 추출된 항목은 `메모리`·`태스크`에서 확인합니다.
 5. **백그라운드 유지** — 설정에서 배터리 최적화 예외를 허용하는 것을 권장합니다.
 6. **녹음 끄기** — 새 Android 앱은 `듣기 중지`를 누르면 다시 켤 때까지 Omi가 붙어도 녹음하지 않습니다.
+   홈 화면에 LibreOmi 위젯을 놓으면 앱을 열지 않고 켜고 끌 수 있습니다.
 
 권한별 근거와 API 레벨 차이는
 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §3을 봅니다.
@@ -120,6 +121,7 @@ mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초�
 | [`docs/specs/processing-backends.md`](docs/specs/processing-backends.md) | 전사·LLM 백엔드 계약 |
 | [`docs/specs/markdown-vault.md`](docs/specs/markdown-vault.md) | Markdown 저장 계약 |
 | [`docs/specs/device-status.md`](docs/specs/device-status.md) | 기기 상태(배터리, 저장소)의 값과 표시 계약 |
+| [`docs/specs/widget.md`](docs/specs/widget.md) | 홈 화면 위젯의 동작 계약 |
 | [`docs/specs/upstream-features.md`](docs/specs/upstream-features.md) | 업스트림 신기능 후보표와 펌웨어 호환성 이슈 |
 | [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
 | [`docs/specs/server.md`](docs/specs/server.md) | 자체 서버와 관리 화면의 동작 계약 |

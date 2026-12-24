@@ -151,6 +151,12 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 것이 없으면 줄을 만들지 않는다. 문턱값과 문구의 조건은 [`specs/device-status.md`](specs/device-status.md)에
 있다. 높이가 480dp보다 낮은 화면(눕힌 폰)에서는 듣는 중 카드만 고정하고 나머지는 목록과 함께 민다.
 
+### 홈 화면 위젯
+
+짧은 상태 하나, 한눈에 볼 줄 최대 셋, 녹음 버튼 하나만 둔다. 문구는 앱 화면보다 짧게 적고 설명은 앱에 맡긴다.
+색은 `res/values*/colors.xml`에 있으며 `Theme.kt`의 같은 역할과 맞춘다. 옆 사람이 볼 수 있으므로 대화 내용을
+넣지 않는다. 동작은 [`specs/widget.md`](specs/widget.md)에 있다.
+
 ### 화면
 
 | 여는 곳 | 화면 |
