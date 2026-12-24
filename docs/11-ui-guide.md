@@ -111,7 +111,11 @@
 5. 버전을 올릴 때는 스크립트의 `VERSION`과 `COMMIT`을 바꾸고 모두 다시 받는다. 이름이 바뀌는 일이 있다(1.96.0의
    `rotate-ccw-clock`은 예전 `history`다). `assets/licenses/lucide.txt`도 그 버전의 `LICENSE`로 바꾼다.
 
-상태 표시줄의 알림은 `ic_mic`를 쓴다. 런처 아이콘은 소유자가 정하며 이 규칙을 따르지 않는다.
+상태 표시줄의 알림은 `ic_mic`를 쓴다. 런처 아이콘은 이 규칙을 따르지 않는다.
+
+런처 아이콘은 Omi의 여덟 점 고리에서 노란 점 하나가 웃으며 뛰쳐나오는 그림이다. 공식 앱의 검은 아이콘과 헷갈리지
+않게 보라 배경을 쓴다. `ic_launcher_foreground.xml`을 고치면 테마 아이콘용 `ic_launcher_monochrome.xml`도 함께
+고치고, 그림은 가운데 지름 66dp 원 안에 둔다.
 
 ## 8. 부품, 상태, 문구
 

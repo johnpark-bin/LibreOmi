@@ -331,6 +331,40 @@ fn every_path_needs_a_token_and_the_right_version() {
 // --- 파일 전사 ----------------------------------------------------------------
 
 #[test]
+fn only_listed_tailscale_users_pass_and_only_through_loopback() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(dir.path());
+    let bearer = format!("Bearer {}", s.token);
+    let info = |login: Option<&str>, bearer: &str| {
+        let mut headers = vec![("authorization", bearer), ("x-libreomi-protocol", "1")];
+        headers.extend(login.map(|l| ("tailscale-user-login", l)));
+        let body = ureq::SendBody::none();
+        let (status, answer) = call(s.addr, "GET", "/v1/info", &headers, body);
+        (status, answer["error"]["code"].as_str().map(str::to_owned))
+    };
+    let refused = (403, Some("forbidden_user".to_owned()));
+    assert_eq!(info(None, &bearer).0, 200);
+    let error = |command| s.service.execute(command).error;
+    assert_eq!(error(Command::Users(vec!["me@example.com".into()])), None);
+    assert_eq!(info(None, &bearer), refused);
+    assert_eq!(info(Some("you@example.com"), &bearer), refused);
+    assert_eq!(info(Some("Me@example.com"), &bearer).0, 200);
+    assert_eq!(info(Some("me@example.com"), "Bearer x").0, 401);
+
+    let open = Command::Listen("0.0.0.0:7443".parse().unwrap());
+    assert!(error(open.clone()).is_some());
+    assert!(s.service.store.get().listen.ip().is_loopback());
+    // 설정 파일을 손으로 고쳐 다른 기기에 열어도 헤더를 믿지 않는다.
+    s.service
+        .store
+        .update(|c| c.listen = "0.0.0.0:7443".parse().unwrap())
+        .unwrap();
+    assert_eq!(info(Some("me@example.com"), &bearer), refused);
+    assert_eq!(error(Command::Users(Vec::new())), None);
+    assert_eq!(error(open), None);
+}
+
+#[test]
 fn recording_is_transcribed_once_and_then_forgotten() {
     let dir = tempfile::tempdir().unwrap();
     let s = start(dir.path());
@@ -768,6 +802,65 @@ fn admin_socket_changes_the_running_server() {
     );
     send(Command::RevokeToken(snapshot.config.tokens[1].hash.clone()));
     assert_eq!(s.call("GET", "/v1/info", b"").0, 401);
+}
+
+#[test]
+fn web_admin_is_off_by_default_and_only_for_listed_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(dir.path());
+    const ME: (&str, &str) = ("tailscale-user-login", "me@example.com");
+    const HOST: (&str, &str) = ("host", "mac.example.ts.net:8443");
+    const ADMIN: (&str, &str) = ("x-libreomi-admin", "1");
+    const TYPE: (&str, &str) = ("content-type", "application/json");
+    let post = |headers: &[(&str, &str)], command: &Command| {
+        // 거절은 JSON이 아닐 수 있어 상태 줄만 읽는다.
+        let body = serde_json::to_string(command).unwrap();
+        let mut raw = TcpStream::connect(s.addr).unwrap();
+        let mut head = "POST /admin/api HTTP/1.1\r\nconnection: close\r\n".to_owned();
+        for (name, value) in headers {
+            head += &format!("{name}: {value}\r\n");
+        }
+        write!(raw, "{head}content-length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        raw.read_to_string(&mut answer).unwrap();
+        let status: u16 = answer[9..12].parse().unwrap();
+        (status, answer)
+    };
+    let all = [ME, HOST, ADMIN, TYPE];
+    let error = |command| s.service.execute(command).error;
+    assert_eq!(post(&all, &Command::Status).0, 404);
+    assert!(error(Command::Web(true)).is_some(), "사용자가 없다");
+    assert_eq!(error(Command::Users(vec![ME.1.into()])), None);
+    assert_eq!(post(&all, &Command::Status).0, 404);
+    assert_eq!(error(Command::Web(true)), None);
+
+    let (status, answer) = post(&all, &Command::IssueToken("웹".into()));
+    assert_eq!(status, 200);
+    assert!(answer.contains("frame-ancestors 'none'"));
+    assert_eq!(s.service.store.get().tokens.len(), 2);
+
+    let you = ("tailscale-user-login", "you@example.com");
+    let rebound = ("host", "evil.example:7443");
+    for headers in [
+        &[HOST, ADMIN, TYPE][..],
+        &[you, HOST, ADMIN, TYPE],
+        &[ME, rebound, ADMIN, TYPE],
+        &[ME, HOST, TYPE],
+    ] {
+        let status = post(headers, &Command::IssueToken("침입".into())).0;
+        assert_eq!(status, 403, "{headers:?}");
+    }
+    for command in [
+        Command::Web(false),
+        Command::Users(Vec::new()),
+        Command::Listen("0.0.0.0:1".parse().unwrap()),
+    ] {
+        assert_eq!(post(&all, &command).0, 403);
+    }
+    let config = s.service.store.get();
+    assert_eq!((config.tokens.len(), config.web), (2, true));
+    assert_eq!(error(Command::Users(Vec::new())), None);
+    assert!(!s.service.store.get().web);
 }
 
 // --- 코어의 클라이언트 ---------------------------------------------------------

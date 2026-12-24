@@ -327,6 +327,11 @@
     <string name="preset_phone_cloud_hint">오디오는 휴대폰에 남습니다. 전사문만 본인의 키로 OpenAI, Google, Claude 중 고른 곳에 보냅니다.</string>
     <string name="preset_server_cloud">Mac 전사, 클라우드 요약</string>
     <string name="preset_server_cloud_hint">오디오는 직접 운영하는 Mac으로, 전사문은 고른 서비스로 보냅니다.</string>
+    <string name="preset_phone_server">휴대폰 전사, Mac 요약</string>
+    <string name="preset_phone_server_hint">오디오는 휴대폰에 남습니다. 전사문만 직접 운영하는 Mac으로 보내고, Mac의 모델이나 Claude Code, Codex, Antigravity로 요약합니다.</string>
+    <string name="preset_server">모두 Mac에서</string>
+    <string name="preset_cloud">모두 클라우드에서</string>
+    <string name="preset_cloud_hint">오디오와 전사문을 본인의 키로 고른 서비스에 보냅니다. 휴대폰 모델과 Mac이 필요 없습니다.</string>
     <string name="preset_phone">모두 휴대폰에서</string>
     <string name="processing_on_device_hint">키와 네트워크가 필요 없습니다. 요약 모델은 메모리를 많이 씁니다.</string>
     <string name="processing_server_hint">Mac이 전사하고, Mac의 모델이나 Claude Code, Codex, Antigravity로 요약합니다.</string>

@@ -327,6 +327,11 @@
     <string name="preset_phone_cloud_hint">Audio stays on this phone. Only the transcript goes to OpenAI, Google or Claude, with your own key.</string>
     <string name="preset_server_cloud">Mac transcribes, cloud summarizes</string>
     <string name="preset_server_cloud_hint">Audio goes to your own Mac. The transcript goes to the service you choose.</string>
+    <string name="preset_phone_server">Phone transcribes, Mac summarizes</string>
+    <string name="preset_phone_server_hint">Audio stays on the phone. Only the transcript goes to the Mac you run, which summarizes it with its own model or through Claude Code, Codex or Antigravity.</string>
+    <string name="preset_server">All on your Mac</string>
+    <string name="preset_cloud">All in the cloud</string>
+    <string name="preset_cloud_hint">Audio and transcripts go to the services you choose, with your own keys. No phone models or Mac needed.</string>
     <string name="preset_phone">All on this phone</string>
     <string name="processing_on_device_hint">No key or network needed. The summary model needs a lot of memory.</string>
     <string name="processing_server_hint">Your Mac transcribes, then summarizes with its own model or with Claude Code, Codex or Antigravity.</string>

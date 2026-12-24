@@ -669,7 +669,7 @@
 | DF-A35, DF-A37 | 반영됨 | 화면별 파일과 `ui/Theme.kt:LibreOmiTheme`, `device/BleController.kt:BleController` |
 | DF-A38–A40 | 의도적으로 바꿈 | 폐기: 옮기지 않았다 |
 | DF-A41 | 반영됨 | `apps/ios/LibreOmi.xcodeproj/project.pbxproj:PRODUCT_BUNDLE_IDENTIFIER` |
-| DF-A42 | 빠짐 | 아이콘 파일이 옛 앱과 같다. 디자인은 소유자가 정한다. `../res/drawable-xxxhdpi/ic_launcher_foreground.png` |
+| DF-A42 | 반영됨 | 새 벡터 아이콘. 안전 영역(지름 66dp)을 채운다. `../res/drawable/ic_launcher_foreground.xml` |
 | DF-A43 | 실기기에서만 확인 가능 | 화면과 기기 정보는 있다. `ui/DeviceScreen.kt:DeviceScreen` ([`09`](../09-device-verification.md) §11) |
 | DF-A44 | 실기기에서만 확인 가능 | 유형은 고쳤다. `session/RecordingService.kt:type` ([`09`](../09-device-verification.md) §11) |
 

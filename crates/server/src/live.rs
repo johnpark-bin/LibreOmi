@@ -172,7 +172,7 @@ async fn serve(
     caller: &api::Caller,
 ) -> Result<(), Failure> {
     const LATE: Failure = Failure("model_not_ready", "the model is not ready", true);
-    let listen = service.store.get().listen;
+    let opened = service.store.get();
     let mut ping = interval(PING);
     let mut heard = Instant::now();
     let mut session: Option<Session> = None;
@@ -229,7 +229,9 @@ async fn serve(
                 }
                 // 폐기한 토큰과 닫은 주소로 열린 연결을 남기지 않는다.
                 let config = service.store.get();
-                if config.listen != listen || !config.tokens.iter().any(|t| t.hash == caller.0) {
+                if config.listen != opened.listen
+                    || config.users != opened.users
+                    || !config.tokens.iter().any(|t| t.hash == caller.0) {
                     return Err(Failure("closed", "the server settings changed", true));
                 }
                 socket.send(Message::Ping(Bytes::new())).await

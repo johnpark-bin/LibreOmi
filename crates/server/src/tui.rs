@@ -200,6 +200,17 @@ impl App {
                     },
                 });
             }
+            (0, KeyCode::Char('u')) => {
+                self.popup = Some(Popup::Input {
+                    title: "받아 줄 Tailscale 로그인 (쉼표로 나눔, 비우면 토큰만 확인)",
+                    text: s.config.users.join(", "),
+                    submit: |text| {
+                        let users = text.split(',').map(str::trim).filter(|u| !u.is_empty());
+                        Ok(Command::Users(users.map(str::to_owned).collect()))
+                    },
+                });
+            }
+            (0, KeyCode::Char('w')) => return Some(Command::Web(!s.config.web)),
             (1, KeyCode::Enter) => {
                 let model = s.models.get(self.selected)?;
                 return Some(if !model.installed {
@@ -287,7 +298,7 @@ impl App {
         };
         frame.render_widget(Line::styled(warning, Color::Yellow), note);
         let keys = [
-            "a 주소 바꾸기",
+            "a 주소 바꾸기  u Tailscale 사용자  w 웹 관리 화면 켜기·끄기",
             "↑↓ 고르기  Enter 받기·쓰기·끄기  c 받기 취소",
             "↑↓ 고르기  n 새 토큰  d 폐기",
             "↑↓ 고르기  d 지우기",
@@ -364,6 +375,18 @@ fn status_lines(s: &Snapshot) -> Vec<Line<'static>> {
             "      다른 기기에 열려 있다. 암호화하지 않으므로 VPN 같은 사설망에서만 쓴다",
             Color::Yellow,
         ));
+    }
+    if !s.config.users.is_empty() {
+        lines.push(Line::from(format!(
+            "      Tailscale 사용자만: {}",
+            s.config.users.join(", ")
+        )));
+        let web = if s.config.web {
+            "켜짐. tailscale serve 주소 뒤에 /admin"
+        } else {
+            "꺼짐"
+        };
+        lines.push(Line::from(format!("웹 관리 화면  {web}")));
     }
     let count = |status| s.jobs.iter().filter(|j| j.status == status).count();
     let seen = s.last_seen.iter().flatten().max();
@@ -614,6 +637,12 @@ mod tests {
         press(&mut app, &typed(":80"));
         let listen = press(&mut app, &[KeyCode::Enter]);
         assert_eq!(listen, Some(Command::Listen("0.0.0.0:80".parse().unwrap())));
+
+        press(&mut app, &typed("ua@x.com, b@x.com,"));
+        let users = press(&mut app, &[KeyCode::Enter]);
+        let want = vec!["a@x.com".into(), "b@x.com".into()];
+        assert_eq!(users, Some(Command::Users(want)));
+        assert_eq!(press(&mut app, &typed("w")), Some(Command::Web(true)));
     }
 
     #[test]

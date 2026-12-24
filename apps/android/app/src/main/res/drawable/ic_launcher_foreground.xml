@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Omi의 여덟 점 고리에서 한 점이 뛰쳐나와 자유로워졌다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M65.1,58.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM59.24,72.64a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM45.1,78.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM30.96,72.64a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM25.1,58.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM30.96,44.36a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM45.1,38.5a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0z" />
+    <path
+        android:strokeColor="#FFD54A"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M62.09,41.39l2.12,-2.12M66.61,45.91l2.12,-2.12" />
+    <path
+        android:fillColor="#FFD54A"
+        android:pathData="M66.03,35.17a6.8,6.8 0 1,0 13.6,0a6.8,6.8 0 1,0 -13.6,0z" />
+    <path
+        android:fillColor="#2A1A7A"
+        android:pathData="M68.63,34.27a1,1.5 0 1,0 2,0a1,1.5 0 1,0 -2,0zM72.63,34.27a1,1.5 0 1,0 2,0a1,1.5 0 1,0 -2,0z" />
+    <path
+        android:strokeColor="#2A1A7A"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M69.43,37.47q2.2,2.2 4.4,0" />
+</vector>
