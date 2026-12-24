@@ -386,6 +386,9 @@ class SessionController extends ChangeNotifier {
     // The session continues on the phone mic, so there is no interrupted Omi
     // session left to hold the service open for.
     endAwaitingReconnect();
+    // 유예 중이던 서비스는 connectedDevice 유형으로 떠 있고, 떠 있는 서비스의 유형은 바꿀 수
+    // 없다. 내리지 않으면 아래 start가 무시돼 microphone 유형 없이 녹음한다.
+    await releaseBackgroundServiceIfIdle();
 
     // Microphone-type foreground services may only be started while the app is
     // in the foreground on Android 14+ (docs/04 §3/§4), and this method is only

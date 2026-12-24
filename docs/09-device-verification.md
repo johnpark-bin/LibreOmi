@@ -350,6 +350,8 @@ adb shell ls /data/user/0/org.libreomi.app/files/models
   [ ] 연결된 상태에서 세션 시작 → 기기를 들고 범위 밖으로 이탈
   [ ] 알림 앞부분이 "Omi disconnected" 로 바뀌고 포그라운드 서비스가 유지된다(5분 이내)
   [ ] 5분 안에 범위 복귀 → 30초 내 자동 재연결, 자막(오디오) 재개
+  [ ] 범위 밖에서 5분 안에 폰 마이크로 시작 → `adb shell dumpsys activity services org.libreomi.app` 의
+      서비스 유형에 microphone 이 있고, 화면을 꺼도 자막이 계속 쌓인다
   [ ] 5분을 넘겨 이탈 → 알림/서비스가 내려간다. 복귀 후 앱을 열면 다시 붙는다
   [ ] 설정 화면 Disconnect → 다시 붙지 않는다(알림도 사라진다)
   [ ] Connect 버튼 → 다시 붙는다
