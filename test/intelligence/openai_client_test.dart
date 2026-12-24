@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -31,6 +33,54 @@ OpenAiClient _clientReturning(http.Response response) {
 }
 
 void main() {
+  group('응답이 오지 않을 때', () {
+    OpenAiClient hanging() => OpenAiClient(
+          service: OpenAIService(
+            apiKey: 'test-key',
+            model: 'gpt-4.1-mini',
+            client: MockClient((_) => Completer<http.Response>().future),
+            timeout: const Duration(milliseconds: 20),
+          ),
+        );
+
+    test('summarize는 재시도할 수 있는 실패로 끝난다', () async {
+      await expectLater(
+        hanging().summarize('t').timeout(const Duration(seconds: 2)),
+        throwsA(isA<LlmRetryableException>()),
+      );
+    });
+
+    test('chat은 재시도할 수 있는 실패로 끝난다', () async {
+      await expectLater(
+        hanging().chat('q').timeout(const Duration(seconds: 2)),
+        throwsA(isA<LlmRetryableException>()),
+      );
+    });
+
+    test('실제 연결도 시간 제한에 걸리면 닫는다', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      final closed = Completer<void>();
+      // 요청을 받기만 하고 답하지 않는다.
+      server.listen((socket) => socket.listen(
+            (_) {},
+            onError: (Object _) {},
+            onDone: closed.complete,
+          ));
+      final client = OpenAiClient(
+        service: OpenAIService(
+          apiKey: 'test-key',
+          model: 'gpt-4.1-mini',
+          baseUrl: 'http://127.0.0.1:${server.port}/v1',
+          timeout: const Duration(milliseconds: 100),
+        ),
+      );
+
+      await expectLater(client.chat('q'), throwsA(isA<LlmRetryableException>()));
+      await closed.future.timeout(const Duration(seconds: 2));
+    });
+  });
+
   group('OpenAiClient.summarize', () {
     test('returns typed insights on a well-formed 200 response', () async {
       final content = jsonEncode({
