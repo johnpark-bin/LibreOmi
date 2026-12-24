@@ -323,9 +323,13 @@
     <string name="processing_title">Processing</string>
     <string name="processing_open">Processing settings</string>
     <string name="processing_preset">Where to process</string>
-    <string name="processing_on_device_hint">Everything stays on this phone. No key or network needed.</string>
-    <string name="processing_cloud_hint">Sends audio and transcripts to the service you choose, with your own key.</string>
-    <string name="processing_server_hint">Sends audio and transcripts to a Mac you run yourself.</string>
+    <string name="preset_phone_cloud">Phone transcribes, cloud summarizes (recommended)</string>
+    <string name="preset_phone_cloud_hint">Audio stays on this phone. Only the transcript goes to OpenAI, Google or Claude, with your own key.</string>
+    <string name="preset_server_cloud">Mac transcribes, cloud summarizes</string>
+    <string name="preset_server_cloud_hint">Audio goes to your own Mac. The transcript goes to the service you choose.</string>
+    <string name="preset_phone">All on this phone</string>
+    <string name="processing_on_device_hint">No key or network needed. The summary model needs a lot of memory.</string>
+    <string name="processing_server_hint">Your Mac transcribes, then summarizes with its own model or with Claude Code, Codex or Antigravity.</string>
     <string name="processing_stages">By step</string>
     <string name="processing_stt">Transcription</string>
     <string name="processing_llm">Summaries and answers</string>
@@ -353,6 +357,7 @@
     <string name="secret_from_gemini">Get one at aistudio.google.com</string>
     <string name="secret_from_deepgram">Get one at console.deepgram.com</string>
     <string name="secret_from_anthropic">Get one at platform.claude.com</string>
+    <string name="secret_from_openai">Get one at platform.openai.com</string>
     <string name="secret_from_server">Create one in the server\'s admin screen</string>
     <string name="secret_shared">Uses the same API key as cloud transcription.</string>
     <string name="secret_show">Show</string>
@@ -563,7 +568,7 @@
     <string name="privacy_collects">What LibreOmi collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: audio and transcripts go to the service you chose, with your key.\nOwn server: audio and transcripts go to the address you entered.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>

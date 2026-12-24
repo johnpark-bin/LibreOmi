@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.libreomi.Backend
 import uniffi.libreomi.CancelHandle
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
@@ -112,7 +113,7 @@ class CoreBindingTest {
 
     @Test
     fun `픽스처 세션이 요약된 대화와 노트가 된다`() {
-        core.saveSettings(core.settings().copy(vaultFolder = "test"))
+        core.saveSettings(core.settings().copy(vaultFolder = "test", llm = Backend.ON_DEVICE))
         core.start(Source.OMI, 20u)
         waitFor("listening") { core.session().state == State.LISTENING }
         val fixture = File(System.getProperty("libreomi.fixtures")!!, "opus_tone.jsonl")
