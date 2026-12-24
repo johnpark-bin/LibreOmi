@@ -64,6 +64,7 @@ class BleController(
     private val core: Core,
     private val data: AppData,
     private val scope: CoroutineScope,
+    private val onAudio: () -> Unit,
 ) : DeviceController, Wearable {
     private class Target(val id: String, val name: String, val byUser: Boolean)
 
@@ -289,6 +290,7 @@ class BleController(
                     Log.i(AndroidLog.TAG, "task=ble.audio result=first_packet bytes=${bytes.size}")
                 }
                 core.onAudioPacket(bytes)
+                onAudio()
                 capture.add("audio", bytes)
             }
             BUTTON -> {

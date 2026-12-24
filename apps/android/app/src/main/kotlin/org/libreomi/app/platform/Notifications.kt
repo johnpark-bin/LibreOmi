@@ -128,6 +128,9 @@ class Notifications(private val context: Context, private val data: AppData) {
         .filter { it.notification.channelId == ANSWERS || it.notification.channelId == REMINDERS }
         .forEach { manager.cancel(it.tag, it.id) }
 
+    fun silent() = post("silence", builder(DEVICE, text(R.string.notify_silent), text(R.string.notify_silent_body)))
+    fun clearSilent() = manager.cancel("silence", 0)
+
     fun clearDisconnected() = manager.cancel("link", 0)
 
     /** 뒤에 있어 녹음을 시작하지 못했다. 누르면 앱이 앞으로 오고 녹음이 시작된다. */

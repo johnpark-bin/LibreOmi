@@ -67,6 +67,7 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 |------|---------|
 | `device/BleController` | 원하는 기기 하나를 붙들고 연결과 재연결을 코루틴 하나로 차례로 한다. `GattQueue`가 GATT 작업을 하나씩 하고, 콜백이 10초 안에 오지 않으면 연결을 버린다 |
 | `device/DeviceOverview` | 연결, 배터리, 저장소, 전송을 한 값으로 모으고 끊긴 동안에는 마지막 값을 내놓는다 |
+| `device/SilenceAlert` | 하루 동안 Omi의 소리를 받지 못하면 한 번 알린다. 알람 하나와 `Reminders`의 수신자를 쓴다 |
 | `device/SdSync` | 코어의 SD 명령을 기기에 쓴다. 옮기다 끊기면 같은 기기가 돌아왔을 때 이어서 옮긴다 |
 | `session/Recorder` | 사용자 조작, 연결 변화, 코어의 사건을 한 줄로 세워 서비스, 입력, 세션을 함께 켜고 끈다 |
 | `session/SyncService` | SD 전송 동안의 포그라운드 유지와 웨이크락. 끊기면 5분까지 기다린다 |

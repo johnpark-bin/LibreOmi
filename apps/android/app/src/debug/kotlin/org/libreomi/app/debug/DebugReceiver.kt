@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.core.content.edit
 import kotlinx.coroutines.launch
 import org.libreomi.app.App
 import org.libreomi.app.platform.AndroidLog
@@ -37,6 +38,19 @@ class DebugReceiver : BroadcastReceiver() {
                     "exact" -> graph.data.updateSettings { copy(exactTaskReminders = true) }
                     "task" -> graph.data.io {
                         saveTask(null, "debug $number", null, System.currentTimeMillis() + number * 1_000L)
+                    }
+                    // 실제로 쓰는 기기의 등록은 덮지 않는다.
+                    "pair" -> graph.data.updateSettings {
+                        if (savedDeviceId.isEmpty()) copy(savedDeviceId = "00:00:00:00:00:00", savedDeviceName = "debug") else this
+                    }
+                    "heard" -> graph.silence.sync(heard = true)
+                    // 마지막 소리를 n분 앞당긴다.
+                    "silent" -> {
+                        val prefs = context.getSharedPreferences("silence", Context.MODE_PRIVATE)
+                        prefs.edit {
+                            for (key in listOf("wall", "uptime")) putLong(key, prefs.getLong(key, 0) - number * 60_000L)
+                        }
+                        graph.silence.sync()
                     }
                     "state" -> Log.i(
                         TAG,
