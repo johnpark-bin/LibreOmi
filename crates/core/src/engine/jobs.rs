@@ -27,6 +27,8 @@ use crate::{
 const FIRST_RETRY_MS: i64 = 60_000;
 const MAX_RETRY_MS: i64 = 30 * 60_000;
 const MAX_ATTEMPTS: u32 = 10;
+/// 요약할 때 보여 줄 주제의 수. 글자 수는 `insights`가 다시 줄인다.
+const KNOWN_TOPICS: u32 = 50;
 /// 앱이 이 문장을 보고 안내를 고른다.
 const NO_SPEECH: &str = "no speech was recognized";
 /// 기다릴 작업이 없을 때도 이만큼마다 다시 본다. 폰이 잠들면 타이머가 늦을 수 있다.
@@ -232,11 +234,12 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
 }
 
 fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
-    let (conversation, settings) = {
+    let (conversation, settings, topics) = {
         let store = shared.store();
         (
             store.conversation(&job.target).map_err(|e| storage(&e))?,
             Settings::load(&store).map_err(|e| storage(&e))?,
+            store.used_topics(KNOWN_TOPICS).map_err(|e| storage(&e))?,
         )
     };
     let Some(conversation) = conversation else {
@@ -246,6 +249,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let (usage, result) = insights::summarize(
         llm.as_ref(),
         &conversation.segments,
+        &topics,
         conversation.created_at,
         &TimeZone::system(),
         &shared.shutdown,
@@ -280,6 +284,7 @@ fn apply(
         return Ok(());
     }
     store.update_insights(id, &insights.title, &insights.summary, llm)?;
+    store.set_topics(id, &insights.topics)?;
     let now = now_ms();
     for content in &insights.memories {
         if !store.has_similar_memory(content)? {

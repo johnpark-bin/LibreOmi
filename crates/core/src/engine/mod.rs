@@ -650,6 +650,7 @@ fn merge_conversation(
         source: Some(source),
         stt_backend: Some(stt),
         llm_backend: None,
+        topics: Vec::new(),
     });
     conversation.segments.extend(segments);
     conversation.segments.sort_by_key(|s| s.start_at);

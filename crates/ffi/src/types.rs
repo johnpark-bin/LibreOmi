@@ -146,6 +146,7 @@ pub struct Conversation {
     pub source: Option<Source>,
     pub stt_backend: Option<Backend>,
     pub llm_backend: Option<Backend>,
+    pub topics: Vec<String>,
 }
 
 #[uniffi::remote(Record)]

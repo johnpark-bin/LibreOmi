@@ -107,6 +107,49 @@ pub struct Conversation {
     pub source: Option<Source>,
     pub stt_backend: Option<Backend>,
     pub llm_backend: Option<Backend>,
+    /// [`clean_topics`]를 거친 1–3개. 요약하기 전이거나 모델이 내지 않았으면 비어 있다.
+    pub topics: Vec<String>,
+}
+
+const MAX_TOPICS: usize = 3;
+const TOPIC_MAX_CHARS: usize = 30;
+
+/// 모델이나 백업 파일이 준 주제에서 쓸 수 있는 것만 남긴다. 긴 것은 주제가 아니라 문장이다.
+pub fn clean_topics<'a>(raw: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut topics: Vec<String> = Vec::new();
+    for topic in raw {
+        let topic = topic.replace(char::is_control, " ");
+        let topic = topic.split_whitespace().collect::<Vec<_>>().join(" ");
+        let topic = topic.trim_start_matches('#').trim();
+        let key = topic_key(topic);
+        if key.is_empty()
+            || topic.chars().count() > TOPIC_MAX_CHARS
+            || topics.iter().any(|t| topic_key(t) == key)
+        {
+            continue;
+        }
+        topics.push(topic.to_owned());
+        if topics.len() == MAX_TOPICS {
+            break;
+        }
+    }
+    topics
+}
+
+/// `부엌 공사`를 `부엌-공사`로. Obsidian이 태그로 읽지 않는 글자를 줄표로 바꾼다. 숫자만 남아도
+/// 언제나 `topic/`을 붙여 쓰므로 태그가 된다.
+pub fn topic_tag(topic: &str) -> String {
+    topic
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// 띄어쓰기, 기호, 대소문자만 다른 주제는 같은 것이다.
+pub fn topic_key(topic: &str) -> String {
+    let letters = topic.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
 }
 
 /// 목록용. 전사문을 읽지 않는다.
@@ -190,6 +233,30 @@ mod tests {
         assert_eq!(duration_ms(&[b.clone(), a.clone()]), 0);
         let relative = Segment { end_at: None, ..b };
         assert_eq!(duration_ms(&[a, relative]), 3_500);
+    }
+
+    #[test]
+    fn topics_are_short_unique_and_valid_as_tags() {
+        let long = "가".repeat(31);
+        let raw = [
+            " #부엌\n공사 ",
+            "부엌공사",
+            "",
+            "!?",
+            &long,
+            "C++/Rust",
+            "2026",
+            "넷째",
+        ];
+        assert_eq!(clean_topics(raw), ["부엌 공사", "C++/Rust", "2026"]);
+        for (topic, tag) in [
+            ("부엌 공사", "부엌-공사"),
+            ("C++/Rust", "C-Rust"),
+            ("a_b #c]]", "a_b-c"),
+            ("2026", "2026"),
+        ] {
+            assert_eq!(topic_tag(topic), tag);
+        }
     }
 
     #[test]

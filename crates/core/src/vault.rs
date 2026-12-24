@@ -3,9 +3,10 @@
 use std::sync::Mutex;
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use serde_json::json;
 
 use crate::{
-    model::{Conversation, Memory, Source, Task, duration_ms},
+    model::{Conversation, Memory, Source, Task, duration_ms, topic_tag},
     platform::{PlatformError, VaultFolder},
     store::{Store, StoreError, VaultNote},
 };
@@ -254,7 +255,7 @@ pub fn render(
     let seconds = duration_ms(&c.segments) / 1_000;
     let mut front = vec![
         // JSON 문자열은 그대로 YAML 문자열이다.
-        format!("id: {}", serde_json::Value::from(c.id.as_str())),
+        format!("id: {}", json!(c.id)),
         // Obsidian의 날짜 속성은 시간대 표기를 받지 않는다.
         local(c.created_at, tz)
             .strftime("created: %Y-%m-%dT%H:%M:%S")
@@ -277,7 +278,15 @@ pub fn render(
     if !backends.is_empty() {
         front.push(format!("backend:{}", backends.concat()));
     }
-    front.push("tags:\n  - libreomi".into());
+    if !c.topics.is_empty() {
+        let items = c.topics.iter().map(|t| format!("\n  - {}", json!(t)));
+        front.push(format!("topics:{}", items.collect::<String>()));
+    }
+    let tags = c
+        .topics
+        .iter()
+        .map(|t| format!("\n  - topic/{}", topic_tag(t)));
+    front.push(format!("tags:\n  - libreomi{}", tags.collect::<String>()));
     let mut blocks = vec![format!("---\n{}\n---", front.join("\n"))];
 
     let title = escape(&c.title);
@@ -473,6 +482,7 @@ mod tests {
             source: Some(Source::Omi),
             stt_backend: Some(Backend::OnDevice),
             llm_backend: Some(Backend::Cloud),
+            topics: vec![],
         }
     }
 
@@ -562,6 +572,22 @@ mod tests {
             assert!(english.contains(heading), "{heading}");
         }
         assert!(english.contains("**Speaker 2:**"));
+    }
+
+    #[test]
+    fn topics_become_properties_and_tags() {
+        let c = Conversation {
+            topics: vec!["부엌 공사".into(), "yes: \"no\"".into()],
+            ..conversation("a", "x")
+        };
+        let note = render(&c, &[], &[], &seoul(), NoteLanguage::Korean);
+        assert!(
+            note.contains(
+                "topics:\n  - \"부엌 공사\"\n  - \"yes: \\\"no\\\"\"\n\
+                 tags:\n  - libreomi\n  - topic/부엌-공사\n  - topic/yes-no\n---"
+            ),
+            "{note}"
+        );
     }
 
     #[test]

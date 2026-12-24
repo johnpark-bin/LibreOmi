@@ -89,6 +89,17 @@ CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     "
 ALTER TABLE conversations ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
 ",
+    // `topics`는 JSON 문자열 배열이고 없으면 NULL이다. `vault_writes`는 노트마다 마지막으로 시작한
+    // 쓰기다. 쓰고 나서 `vault_notes`에 남기기 전에 멈춘 것을 여기서 알아본다.
+    "
+ALTER TABLE conversations ADD COLUMN topics TEXT;
+CREATE TABLE vault_writes (
+    target TEXT PRIMARY KEY NOT NULL,
+    path TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    base TEXT NOT NULL
+);
+",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -187,11 +198,11 @@ impl Store {
         self.conn
             .prepare_cached(
                 "INSERT INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     duration_ms, source, stt_backend, llm_backend, topics)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (id) DO UPDATE SET created_at = ?2, title = ?3, summary = ?4,
                      transcript = ?5, duration_ms = ?6, source = ?7, stt_backend = ?8,
-                     llm_backend = ?9",
+                     llm_backend = ?9, topics = ?10",
             )?
             .execute(params![
                 c.id,
@@ -203,6 +214,7 @@ impl Store {
                 c.source.map(Source::as_str),
                 c.stt_backend.map(Backend::as_str),
                 c.llm_backend.map(Backend::as_str),
+                topics_json(&c.topics)?,
             ])?;
         Ok(())
     }
@@ -240,12 +252,14 @@ impl Store {
             .conn
             .prepare_cached(
                 "SELECT id, created_at, title, summary, transcript, source, stt_backend,
-                     llm_backend FROM conversations WHERE id = ?1",
+                     llm_backend, topics FROM conversations WHERE id = ?1",
             )?
             .query_row([id], |r| {
                 let transcript: String = r.get(4)?;
+                let topics: Option<String> = r.get(8)?;
                 Ok((
                     transcript,
+                    topics,
                     Conversation {
                         id: r.get(0)?,
                         created_at: r.get(1)?,
@@ -255,15 +269,19 @@ impl Store {
                         source: text_enum(r, 5, Source::parse)?,
                         stt_backend: text_enum(r, 6, Backend::parse)?,
                         llm_backend: text_enum(r, 7, Backend::parse)?,
+                        topics: Vec::new(),
                     },
                 ))
             })
             .optional()?;
-        let Some((transcript, mut conversation)) = found else {
+        let Some((transcript, topics, mut conversation)) = found else {
             return Ok(None);
         };
         if !transcript.is_empty() {
             conversation.segments = serde_json::from_str(&transcript)?;
+        }
+        if let Some(topics) = topics {
+            conversation.topics = serde_json::from_str(&topics)?;
         }
         Ok(Some(conversation))
     }
@@ -283,6 +301,27 @@ impl Store {
             params![id, title, summary, llm_backend.as_str()],
         )?;
         Ok(())
+    }
+
+    /// 빈 결과로 있던 주제를 지우지 않는다.
+    pub fn set_topics(&self, id: &str, topics: &[String]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE conversations SET topics = ifnull(?2, topics) WHERE id = ?1",
+            params![id, topics_json(topics)?],
+        )?;
+        Ok(())
+    }
+
+    /// 최근 대화 200건이 쓴 주제를 자주 쓴 것부터.
+    pub fn used_topics(&self, limit: u32) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT value FROM (SELECT topics, created_at FROM conversations
+                 WHERE topics IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 200),
+                 json_each(topics)
+             GROUP BY value ORDER BY COUNT(*) DESC, MAX(created_at) DESC, value LIMIT ?1",
+            [limit],
+            |r| r.get(0),
+        )
     }
 
     /// 사용자가 고친 제목과 요약. 기다리던 요약이 나중에 덮어쓰지 않게 함께 지운다.
@@ -788,6 +827,13 @@ impl Store {
     }
 }
 
+pub(crate) fn topics_json(topics: &[String]) -> Result<Option<String>> {
+    if topics.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_string(topics)?))
+}
+
 /// 모르는 값은 버리지 않고 `None`으로 읽는다. 화면에 "알 수 없음"으로 보이면 충분하다.
 fn text_enum<T>(
     r: &Row<'_>,
@@ -870,6 +916,7 @@ mod tests {
             source: Some(Source::Omi),
             stt_backend: Some(Backend::Cloud),
             llm_backend: None,
+            topics: vec![],
         }
     }
 
@@ -921,6 +968,51 @@ mod tests {
             .unwrap();
         drop(again);
         assert!(matches!(Store::open(&path), Err(StoreError::TooNew(_))));
+    }
+
+    /// 스키마 2의 파일을 연다. 있던 대화와 노트 기록은 그대로다.
+    #[test]
+    fn a_version_two_file_is_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let old = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..2] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO conversations (id, created_at, title, summary, transcript, duration_ms)
+                 VALUES ('c1', 1, '제목', '요약', '[]', 0);
+             INSERT INTO vault_notes (conversation_id, path, hash) VALUES ('c1', 'a.md', '1');
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        drop(old);
+        let s = Store::open(&path).unwrap();
+        let c = s.conversation("c1").unwrap().unwrap();
+        assert_eq!((c.title.as_str(), c.topics.len()), ("제목", 0));
+        assert_eq!(s.vault_note("c1").unwrap().unwrap().path, "a.md");
+        s.set_topics("c1", &["여행".into()]).unwrap();
+        assert_eq!(s.conversation("c1").unwrap().unwrap().topics, ["여행"]);
+    }
+
+    #[test]
+    fn topics_survive_empty_results_and_are_listed_by_use() {
+        let s = store();
+        for (id, at, topics) in [
+            ("c1", 1, vec!["여행", "일정"]),
+            ("c2", 2, vec!["책"]),
+            ("c3", 3, vec!["일정"]),
+            ("c4", 4, vec![]),
+        ] {
+            s.save_conversation(&Conversation {
+                topics: topics.into_iter().map(Into::into).collect(),
+                ..conversation(id, at)
+            })
+            .unwrap();
+        }
+        s.set_topics("c1", &[]).unwrap();
+        assert_eq!(s.used_topics(10).unwrap(), ["일정", "책", "여행"]);
+        assert_eq!(s.used_topics(1).unwrap(), ["일정"]);
     }
 
     #[test]

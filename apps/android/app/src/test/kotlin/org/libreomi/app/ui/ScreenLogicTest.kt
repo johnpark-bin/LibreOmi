@@ -181,7 +181,7 @@ class ScreenLogicTest {
         val day = 86_400_000L
         val now = 100 * day
         fun conversation(at: Long, vararg segments: Segment) =
-            Conversation("$at", at, "", "", segments.toList(), null, null, null)
+            Conversation("$at", at, "", "", segments.toList(), null, null, null, emptyList())
         val totals = totals(
             sequenceOf(
                 conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null)),
