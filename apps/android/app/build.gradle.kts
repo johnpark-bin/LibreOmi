@@ -1,3 +1,5 @@
+import java.net.URI
+import java.security.MessageDigest
 import org.gradle.process.ExecOperations
 
 plugins {
@@ -20,6 +22,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         debug {
@@ -52,6 +55,12 @@ android {
         // JVM 테스트는 호스트용 코어를 부른다.
         it.systemProperty("jna.library.path", repo.resolve("target/debug").path)
         it.systemProperty("libreomi.fixtures", repo.resolve("crates/core/tests/golden").path)
+        // 실제 모델을 호스트에서 돌릴 때만 준다 (NativeInferenceTest).
+        // litertlm의 클래스가 Java 25용이라 실행할 JVM도 따로 받는다.
+        System.getenv("LIBREOMI_NATIVE_LIBS")?.let { dir ->
+            it.jvmArgs("-Djava.library.path=$dir")
+            it.setExecutable(System.getenv("LIBREOMI_NATIVE_JAVA"))
+        }
     }
 }
 
@@ -90,6 +99,37 @@ androidComponents.onVariants { variant ->
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::output)
 }
 
+/** Maven에 없는 AAR을 받아 해시를 확인한다. 바이너리는 커밋하지 않는다. */
+abstract class FetchAar : DefaultTask() {
+    @get:Input
+    abstract val url: Property<String>
+
+    @get:Input
+    abstract val sha256: Property<String>
+
+    @get:OutputFile
+    abstract val output: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val file = output.get().asFile
+        URI(url.get()).toURL().openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+        val actual = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        if (actual != sha256.get()) {
+            file.delete()
+            throw GradleException("${url.get()}의 SHA-256이 다릅니다: $actual")
+        }
+    }
+}
+
+// onnxruntime이 정적으로 들어 있어 다른 라이브러리의 것과 겹치지 않는다.
+val sherpaVersion = "2.0.4"
+val fetchSherpa = tasks.register<FetchAar>("fetchSherpa") {
+    url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-static-link-onnxruntime-$sherpaVersion.aar"
+    sha256 = "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"
+    output = layout.buildDirectory.file("sherpa/sherpa-onnx-$sherpaVersion.aar")
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
@@ -102,9 +142,15 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    implementation("androidx.work:work-runtime:2.12.0")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation(files(fetchSherpa.flatMap { it.output }))
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("net.java.dev.jna:jna:5.19.1")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

@@ -6,9 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.device.NoDevice
+import org.libreomi.app.inference.LocalInference
+import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
-import org.libreomi.app.inference.NoInference
-import org.libreomi.app.inference.NoModels
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.KeystoreSecrets
 import org.libreomi.app.platform.SafVault
@@ -25,8 +25,8 @@ class AppGraph(val context: Context) {
     private val events = CoreEvents()
     val vault = SafVault(context)
 
-    val models: ModelManager = NoModels
-    private val inference: OnDevice = NoInference
+    val models: ModelManager = ModelDownloads(context, scope) { this.core.retryJobs() }
+    private val inference: OnDevice = LocalInference(context, scope)
 
     val core: Core = Core.open(
         context.filesDir.resolve("core").apply { mkdirs() }.path,

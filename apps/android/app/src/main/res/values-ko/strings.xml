@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">LibreOmi</string>
+    <!-- 온디바이스 -->
+    <string name="model_download_channel">모델 내려받기</string>
+    <string name="model_download_title">%1$s 내려받는 중</string>
 </resources>

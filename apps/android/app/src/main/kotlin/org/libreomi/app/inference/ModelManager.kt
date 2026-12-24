@@ -1,14 +1,6 @@
 package org.libreomi.app.inference
 
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import uniffi.libreomi.CancelHandle
-import uniffi.libreomi.InferenceFailure
-import uniffi.libreomi.LocalLlmReply
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.OnDevice
-import uniffi.libreomi.SttSinkHandle
-import uniffi.libreomi.SttStream
 
 enum class ModelKind { STT, LLM }
 
@@ -44,23 +36,4 @@ interface ModelManager {
     fun download(id: String)
     fun cancel(id: String)
     fun delete(id: String)
-}
-
-object NoModels : ModelManager {
-    override val models = emptyList<ModelInfo>()
-    override val states = MutableStateFlow(emptyMap<String, ModelState>())
-    override fun download(id: String) = Unit
-    override fun cancel(id: String) = Unit
-    override fun delete(id: String) = Unit
-}
-
-object NoInference : OnDevice {
-    override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream =
-        throw InferenceFailure.ModelMissing()
-
-    override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =
-        throw InferenceFailure.ModelMissing()
-
-    override fun maxInputChars(model: String) = 4_000u
-    override fun hasLlm(model: String) = false
 }
