@@ -1,18 +1,30 @@
 //! 백엔드들이 함께 쓰는 HTTP와 실패 분류.
 
 use std::{
+    io::{self, Read},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
 
 use super::{BackendError, BackendResult, Cancel};
+use crate::{
+    audio::{SAMPLE_RATE, WAV_HEADER_LEN, pcm_to_bytes, wav_header},
+    model::Segment,
+    recording::{PcmFrames, RecordingFile},
+};
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCEL_POLL: Duration = Duration::from_millis(200);
 const MAX_REASON_CHARS: usize = 200;
+/// 여러 시간짜리 녹음의 단어 목록은 ureq의 기본 한도 10 MB를 넘는다.
+const MAX_BODY: u64 = 256 * 1024 * 1024;
+/// 말이 이만큼 끊기면 조각을 나눈다. 자체 서버의 발화 기준과 같다.
+const SEGMENT_GAP_MS: i64 = 1_000;
+/// 긴 녹음을 자를 때 끝에서 이만큼 안의 가장 조용한 곳을 고른다.
+const CUT_WINDOW: u64 = 60 * SAMPLE_RATE as u64;
 
 /// 상태 코드를 오류로 바꾸지 않는 에이전트. `total`은 연결부터 응답 본문까지의 상한이다.
 pub fn agent(total: Duration) -> ureq::Agent {
@@ -89,7 +101,7 @@ pub fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 429 | 500..=599)
 }
 
-fn short(text: &str) -> String {
+pub fn short(text: &str) -> String {
     text.chars().take(MAX_REASON_CHARS).collect()
 }
 
@@ -101,6 +113,8 @@ pub fn read_json(
     let status = response.status().as_u16();
     let body = response
         .body_mut()
+        .with_config()
+        .limit(MAX_BODY)
         .read_to_string()
         .map_err(transport_error)?;
     if !(200..300).contains(&status) {
@@ -110,11 +124,352 @@ pub fn read_json(
         .map_err(|_| BackendError::Retryable("response is not valid JSON".into()))
 }
 
+/// 요청의 모양을 거부한 응답인가. 스키마 없이 다시 보낼 가치가 있을 때만 참이다.
+pub fn is_rejected_shape(error: &BackendError) -> bool {
+    matches!(error, BackendError::Permanent(m)
+        if ["HTTP 400", "HTTP 404", "HTTP 415", "HTTP 422"].iter().any(|s| m.starts_with(s)))
+}
+
+pub fn bearer(key: &str) -> String {
+    format!("Bearer {key}")
+}
+
+/// 취소를 살피며 기다린다.
+pub fn wait(cancel: &Cancel, duration: Duration) -> BackendResult<()> {
+    let until = Instant::now() + duration;
+    loop {
+        cancel.check()?;
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        thread::sleep(left.min(CANCEL_POLL));
+    }
+}
+
+// --- 녹음 올리기 ---------------------------------------------------------------
+
+/// 메시지에 경로를 넣지 않는다.
+pub fn file_error(error: &io::Error) -> BackendError {
+    BackendError::Permanent(format!("cannot read the recording: {}", error.kind()))
+}
+
+pub fn samples_to_duration(samples: u64) -> Duration {
+    Duration::from_millis(samples * 1_000 / u64::from(SAMPLE_RATE))
+}
+
+/// 녹음을 `max` 샘플 이하로 자른 길이들. 말 중간을 자르지 않도록 조용한 프레임 뒤에서 자른다.
+// ponytail: 길이를 먼저 알아야 해서 Opus를 두 번 푼다. 느리면 패킷 길이만 읽는다.
+pub fn split(recording: &RecordingFile, max: u64, cancel: &Cancel) -> BackendResult<Vec<u64>> {
+    let mut chunks = Vec::new();
+    let (mut len, mut level, mut quietest) = (0u64, 0f64, (f64::MAX, 0u64));
+    for pcm in recording.pcm().map_err(|e| file_error(&e))? {
+        cancel.check()?;
+        let pcm = pcm.map_err(|e| file_error(&e))?;
+        if pcm.is_empty() {
+            continue;
+        }
+        if len + pcm.len() as u64 > max && quietest.1 > 0 {
+            chunks.push(quietest.1);
+            len -= quietest.1;
+            quietest = (f64::MAX, 0);
+        }
+        len += pcm.len() as u64;
+        let energy = pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len() as f64;
+        // 프레임 하나는 파열음 사이의 짧은 틈에도 조용하므로 앞의 200 ms쯤을 함께 본다.
+        level = level * 0.9 + energy * 0.1;
+        if len.saturating_add(CUT_WINDOW) > max && level <= quietest.0 {
+            quietest = (level, len);
+        }
+    }
+    if len > 0 {
+        chunks.push(len);
+    }
+    Ok(chunks)
+}
+
+/// 녹음의 다음 `samples`개를 WAV로 흘려보낸다. 취소하면 읽기가 실패해 올리기가 멈춘다.
+pub struct WavBody<'a> {
+    pcm: &'a mut PcmFrames,
+    cancel: Cancel,
+    buffer: Vec<u8>,
+    at: usize,
+    /// 아직 `buffer`에 넣지 않은 PCM 바이트.
+    left: usize,
+    pub len: usize,
+}
+
+impl<'a> WavBody<'a> {
+    pub fn new(pcm: &'a mut PcmFrames, samples: u64, cancel: &Cancel) -> BackendResult<Self> {
+        let bytes = u32::try_from(samples * 2)
+            .map_err(|_| BackendError::Permanent("recording is too long".into()))?;
+        Ok(Self {
+            pcm,
+            cancel: cancel.clone(),
+            buffer: wav_header(bytes).to_vec(),
+            at: 0,
+            left: bytes as usize,
+            len: WAV_HEADER_LEN + bytes as usize,
+        })
+    }
+}
+
+impl Read for WavBody<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while self.at == self.buffer.len() && self.left > 0 {
+            if self.cancel.is_cancelled() {
+                return Err(io::Error::other("cancelled"));
+            }
+            let pcm = self.pcm.next().ok_or(io::ErrorKind::UnexpectedEof)??;
+            self.buffer = pcm_to_bytes(&pcm);
+            self.at = 0;
+            self.left = self
+                .left
+                .checked_sub(self.buffer.len())
+                .ok_or(io::ErrorKind::InvalidData)?;
+        }
+        let n = out.len().min(self.buffer.len() - self.at);
+        out[..n].copy_from_slice(&self.buffer[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+// --- 단어를 조각으로 -----------------------------------------------------------
+
+/// `text`는 앞의 띄어쓰기까지 담는다. 시각은 유닉스 밀리초다.
+pub struct Word {
+    pub text: String,
+    pub speaker: i64,
+    pub start: i64,
+    pub end: i64,
+}
+
+pub fn segment(text: &str, speaker_id: i64, start: i64, end: i64) -> Segment {
+    Segment {
+        text: text.trim().to_owned(),
+        speaker_id,
+        start: 0.0,
+        end: 0.0,
+        is_user: false,
+        start_at: Some(start),
+        end_at: Some(end.max(start)),
+    }
+}
+
+/// 화자가 바뀌거나 말이 끊기면 나눈다.
+pub fn group_words(words: impl IntoIterator<Item = Word>) -> Vec<Segment> {
+    let mut groups: Vec<Word> = Vec::new();
+    for word in words {
+        match groups.last_mut() {
+            Some(last)
+                if last.speaker == word.speaker && word.start - last.end < SEGMENT_GAP_MS =>
+            {
+                last.text += &word.text;
+                last.end = word.end;
+            }
+            _ => groups.push(word),
+        }
+    }
+    groups
+        .iter()
+        .filter(|g| !g.text.trim().is_empty())
+        .map(|g| segment(&g.text, g.speaker, g.start, g.end))
+        .collect()
+}
+
+/// 테스트용 HTTP 대역 서버와 녹음.
+#[cfg(test)]
+pub mod fake {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    use crate::{
+        backend::AudioFormat,
+        recording::{RecordingFile, RecordingWriter},
+    };
+
+    #[derive(Debug, Clone)]
+    pub struct Request {
+        /// `POST /path`
+        pub line: String,
+        /// 이름은 소문자.
+        pub headers: String,
+        pub body: Vec<u8>,
+    }
+
+    impl Request {
+        pub fn json(&self) -> serde_json::Value {
+            serde_json::from_slice(&self.body).unwrap()
+        }
+
+        pub fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+        }
+    }
+
+    pub struct Server {
+        pub url: String,
+        pub requests: Arc<Mutex<Vec<Request>>>,
+    }
+
+    impl Server {
+        pub fn lines(&self) -> Vec<String> {
+            let requests = self.requests.lock().unwrap();
+            requests.iter().map(|r| r.line.clone()).collect()
+        }
+
+        pub fn request(&self, index: usize) -> Request {
+            self.requests.lock().unwrap()[index].clone()
+        }
+    }
+
+    /// `reply`는 (상태, 추가 헤더 줄, 본문)을 돌려준다.
+    pub fn serve(
+        mut reply: impl FnMut(&Request) -> (u16, String, String) + Send + 'static,
+    ) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut headers = String::new();
+                while reader.read_line(&mut headers).unwrap() > 2 {}
+                let headers: String = headers
+                    .lines()
+                    .filter_map(|l| l.split_once(": "))
+                    .map(|(k, v)| format!("{}: {v}\n", k.to_lowercase()))
+                    .collect();
+                let mut request = Request {
+                    line: line.rsplit_once(' ').unwrap().0.to_owned(),
+                    headers,
+                    body: Vec::new(),
+                };
+                let len = request
+                    .header("content-length")
+                    .map_or(0, |v| v.parse().unwrap());
+                request.body.resize(len, 0);
+                if reader.read_exact(&mut request.body).is_err() {
+                    continue;
+                }
+                seen.lock().unwrap().push(request.clone());
+                let (status, extra, body) = reply(&request);
+                // 취소한 쪽은 이미 떠났을 수 있다.
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Server { url, requests }
+    }
+
+    pub fn ok(body: impl ToString) -> (u16, String, String) {
+        (200, String::new(), body.to_string())
+    }
+
+    /// `frames`개의 20 ms PCM 프레임.
+    pub fn recording(dir: &tempfile::TempDir, frames: usize) -> RecordingFile {
+        let path = dir.path().join("rec-1.rec");
+        let mut writer = RecordingWriter::create(&path).unwrap();
+        for _ in 0..frames {
+            writer.write(&[1; 640]).unwrap();
+        }
+        writer.finish().unwrap();
+        RecordingFile {
+            path,
+            format: AudioFormat::Pcm16,
+            started_at: 1_000_000,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
+    use crate::audio::parse_wav;
+
+    #[test]
+    fn long_recordings_are_cut_at_the_quietest_place_and_nothing_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rec");
+        let mut writer = crate::recording::RecordingWriter::create(&path).unwrap();
+        // 100초 중 70~71초만 조용하다.
+        for i in 0..1_000 {
+            let sample: i16 = if (700..710).contains(&i) { 0 } else { 9_000 };
+            writer.write(&pcm_to_bytes(&[sample; 1_600])).unwrap();
+        }
+        writer.finish().unwrap();
+        let recording = RecordingFile {
+            path,
+            format: super::super::AudioFormat::Pcm16,
+            started_at: 0,
+        };
+        let cancel = Cancel::default();
+        let rate = u64::from(SAMPLE_RATE);
+        assert_eq!(
+            split(&recording, 90 * rate, &cancel).unwrap(),
+            [71 * rate, 29 * rate]
+        );
+        assert_eq!(split(&recording, u64::MAX, &cancel).unwrap(), [100 * rate]);
+
+        let mut pcm = recording.pcm().unwrap();
+        for seconds in [71, 29] {
+            let mut body = WavBody::new(&mut pcm, seconds * rate, &cancel).unwrap();
+            let mut bytes = Vec::new();
+            body.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes.len(), body.len);
+            assert_eq!(
+                parse_wav(&bytes).unwrap().duration_seconds(),
+                seconds as f64
+            );
+        }
+        assert!(pcm.next().is_none());
+
+        let mut pcm = recording.pcm().unwrap();
+        let mut body = WavBody::new(&mut pcm, rate, &cancel).unwrap();
+        cancel.cancel();
+        assert!(body.read_to_end(&mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn words_split_on_speaker_change_and_silence() {
+        let word = |text: &str, speaker, start, end| Word {
+            text: text.into(),
+            speaker,
+            start,
+            end,
+        };
+        let segments = group_words([
+            word(" a", 0, 0, 100),
+            word(" b.", 0, 200, 300),
+            word(" c", 1, 300, 400),
+            word(" d", 1, 1_400, 1_500),
+        ]);
+        let got: Vec<_> = segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.speaker_id, s.start_at, s.end_at))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a b.", 0, Some(0), Some(300)),
+                ("c", 1, Some(300), Some(400)),
+                ("d", 1, Some(1_400), Some(1_500)),
+            ]
+        );
+    }
 
     #[test]
     fn statuses_are_split_by_whether_retrying_helps() {
