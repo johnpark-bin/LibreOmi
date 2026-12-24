@@ -183,6 +183,10 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
             language: settings.speech_language.clone(),
             terms: settings.terms.clone(),
         };
+        // 서버는 끝난 결과를 7일 동안 돌려준다. 말이 없다던 결과를 버려야 다시 전사한다.
+        if settings.stt == Backend::Server && job.last_error.as_deref() == Some(NO_SPEECH) {
+            providers::server(shared, &settings)?.forget(&file, &shared.shutdown)?;
+        }
         let stt = providers::stt(shared, &settings)?;
         let segments = stt.transcribe(&file, &options, &shared.shutdown)?;
         if settings.stt == Backend::Cloud {

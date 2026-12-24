@@ -490,6 +490,9 @@
     <string name="queue_delete">녹음 삭제</string>
     <string name="queue_delete_title">이 녹음을 삭제할까요?</string>
     <string name="queue_delete_body">전사하지 않고 지웁니다. 되돌릴 수 없습니다.</string>
+    <string name="queue_delete_silent">말이 없는 녹음 모두 삭제</string>
+    <string name="queue_delete_silent_title">말이 없는 녹음 %1$d개를 삭제할까요?</string>
+    <string name="queue_delete_silent_body">말을 찾지 못한 녹음이지만, 작거나 먼 말소리는 놓쳤을 수 있습니다. 기기의 원본은 이미 지웠으므로 되돌릴 수 없습니다.</string>
 
     <!-- 백업 -->
     <string name="backup_export">백업 내보내기</string>

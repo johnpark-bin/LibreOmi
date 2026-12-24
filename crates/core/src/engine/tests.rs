@@ -824,6 +824,63 @@ fn an_sd_recording_without_speech_is_kept() {
 }
 
 #[test]
+fn retrying_a_silent_recording_makes_the_server_transcribe_it_again() {
+    use crate::backend::http::fake::{ok, serve};
+    let mut stored = true;
+    let server = serve(move |r| match r.line.split(' ').next() {
+        Some("DELETE") => {
+            stored = false;
+            (204, String::new(), String::new())
+        }
+        Some("GET") if !stored => (404, String::new(), "{}".into()),
+        _ => {
+            stored = true;
+            ok(serde_json::json!({"status": "done", "segments": []}))
+        }
+    });
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            server_url: server.url.clone(),
+            ..on_device()
+        })
+        .unwrap();
+    rig.engine.secrets().set("server_token", "t").unwrap();
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+        ring: false,
+    };
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    let methods = || -> Vec<String> {
+        let lines = server.lines();
+        lines
+            .iter()
+            .map(|l| l.split(' ').next().unwrap().to_owned())
+            .collect()
+    };
+    let held = |r: &Rig| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.len() == 1 && jobs[0].held
+    };
+    rig.wait("held", held);
+    assert_eq!(methods(), ["GET"]);
+    rig.engine.retry_jobs().unwrap();
+    rig.wait("held again", |r| methods().len() == 4 && held(r));
+    assert_eq!(methods(), ["GET", "DELETE", "GET", "PUT"]);
+    assert_eq!(rig.recording_files(), 1);
+}
+
+#[test]
 fn a_kept_recording_can_be_deleted_by_the_user() {
     let rig = Rig::new();
     rig.fake.silent.store(true, Relaxed);
