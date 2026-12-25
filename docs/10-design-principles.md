@@ -1,8 +1,7 @@
 # 10 — 설계와 검증 원칙
 
 새 코드를 설계하고 검증 방법을 고를 때 쓰는 공통 기준이다. 모듈 경계, 스레드, 세션 상태는
-[`03-architecture.md`](03-architecture.md)에, 기능마다의 계약은 [`specs/`](specs/)에 있다. Flutter 구현(`lib/`)에
-달리 적용되는 것은 §6에 모았다.
+[`03-architecture.md`](03-architecture.md)에, 기능마다의 계약은 [`specs/`](specs/)에 있다.
 
 ## 1. 대상과 주요 부하
 
@@ -53,12 +52,12 @@
 | 계층 | 맡는 것 | 실행 |
 |------|---------|------|
 | 코어와 서버의 테스트 | 파서, 상태 머신, 저장소, 재시도, 대역 서버를 쓴 백엔드와 프로토콜 | `./build.sh test --target core`, `--target server` |
-| 새 앱의 JVM 테스트와 린트 | 화면 로직, 기기 제어, 바인딩, 두 언어의 문자열 | `./build.sh test --target next` |
+| 앱의 JVM 테스트와 린트 | 화면 로직, 기기 제어, 바인딩, 두 언어의 문자열 | `./build.sh test --target app` |
 | 에뮬레이터 | 화면 구성과 입력(`ScreensTest`) | [`manual/build.md`](manual/build.md) |
-| 빌드 | 컴파일, 네이티브 결합 | `./build.sh build --target next` |
+| 빌드 | 컴파일, 네이티브 결합 | `./build.sh build` |
 | 실기기 | BLE, 권한, 백그라운드, 폴더 쓰기, 온디바이스 추론 | [`09-device-verification.md`](09-device-verification.md) §11–§12 |
 
-- 오디오 흐름은 `test/fixtures/`를 재생한다. 같은 시나리오를 계층마다 따로 만들지 않는다.
+- 오디오 흐름은 `crates/core/tests/fixtures/`를 재생한다. 같은 시나리오를 계층마다 따로 만들지 않는다.
 - 기기 테스트를 더하면 더 저렴한 계층으로 안 되는 이유를 남긴다. 기기 하나는 한 작업만 쓴다.
 - 테스트는 변경 경로로 나누지 않고 병합 전에 항상 전체를 돌린다. 느려지면 느린 계층부터 원인을 찾는다.
 
@@ -67,14 +66,3 @@
 - 화면을 이미지로 비교하는 도구가 없다. 배치 회귀는 사람이 본다.
 - CI가 없어 검증은 각자 로컬 실행에 달려 있다. 에뮬레이터와 실제 모델 테스트는 조건을 갖춰 따로 돌린다.
 - 실기기에서 남은 확인은 [`09-device-verification.md`](09-device-verification.md) §11–§12에 있다.
-
-## 6. Flutter 구현
-
-RW-41에서 지울 때까지 결함만 고친다. §3의 원칙은 같고 수단이 다르다.
-
-- 한 프레임을 넘길 연산과 블로킹 FFI는 워커 isolate로 보낸다. BLE 콜백과 상태는 메인 isolate에 둔다.
-- 세션 상태는 `RecordingSession`, 재시도 대기열은 `FinalizationQueue`가 소유한다. `session/` 아래는 위젯을
-  import하지 않는다. 로그는 `core/log.dart`를 쓴다.
-- 스키마를 바꾸면 `lib/data/db.dart`의 버전과 마이그레이션, `test/data/db_test.dart`를 함께 고친다.
-- 테스트는 `./build.sh test --type unit|widget|native|network`로 나눈다. 화면 테스트는
-  `test/pages/controller_harness.dart`의 페이크를 쓴다. native는 모델이, network는 네트워크가 필요하다.

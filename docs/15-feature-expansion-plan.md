@@ -7,7 +7,7 @@
 - 작성: 2026-12-24. 근거가 된 소유자 요구와 답변은 §2에 옮겨 적었다.
 - 재작성 계획([`12-native-rewrite-plan.md`](12-native-rewrite-plan.md))과 함께 진행한다. 이 문서의
   작업은 `FX-nn`, 재작성 작업은 `RW-nn`이다. 두 문서가 다르게 말하면 §2.4의 표가 기준이다.
-- 대상은 새 Android 앱(`apps/android`)과 Rust 코어(`crates/`)다. Flutter 앱에는 넣지 않는다.
+- 대상은 Android 앱(`apps/android`)과 Rust 코어(`crates/`)다.
 
 ## 1. 목표
 
@@ -89,7 +89,6 @@
 
 | 제외 | 이유 | 다시 볼 때 |
 |------|------|------------|
-| Flutter 앱에 같은 기능 넣기 | FA-1 | 없음 |
 | MCP로 데이터 바꾸기, Obsidian에서 앱으로의 역방향 동기화 | FD-7, 재작성 계획 A-4 | 소유자가 요구할 때 |
 | Mac 서버나 vault를 읽는 MCP, 공개 HTTPS 주소 | FD-6, FA-7 | 폰이 닿지 않는 일이 잦을 때 |
 | 앱 안의 질문·채팅 기능 확장 | FD-4 | 소유자가 요구할 때 |
@@ -207,8 +206,8 @@
 ### 7.2 회귀 검증 방법
 
 - **기존 명령.** [`AGENTS.md`](../AGENTS.md) §3. 코어를 건드리면 `./build.sh test --target core`,
-  바인딩이나 앱을 건드리면 `--target next`와 `./build.sh build --target next`를 돌린다. 병합 전에는
-  [`08-dev-workflow.md`](08-dev-workflow.md) §2의 명령을 모두 돌린다. Flutter 쪽은 건드리지 않는다.
+  바인딩이나 앱을 건드리면 `--target app`과 `./build.sh build`를 돌린다. 병합 전에는
+  [`08-dev-workflow.md`](08-dev-workflow.md) §2의 명령을 모두 돌린다.
 - **유지해야 하는 동작.** 바꾸기 전에 기존 테스트와 계약을 확인한다.
   - 대화 노트: [`specs/markdown-vault.md`](specs/markdown-vault.md)의 계약 1–8과 `vault.rs`의 테스트.
     경로 규칙의 기본값은 지금 경로와 같아야 하고, 그 기본값에서 기존 테스트가 고치지 않고 통과해야 한다.
@@ -428,7 +427,7 @@ flowchart LR
 - **할 일**: HTTP 수신, 토큰 발급과 폐기, 여는 주소의 제한을 만들고 바인딩으로 켜고 끄기를 낸다.
 - **완료 조건**: FAC-8의 자동 확인 부분. 프로토콜을 직접 말하는 클라이언트의 통합 테스트가 초기화,
   도구 목록, 도구 호출, 틀린 토큰, 꺼진 뒤의 접속 거절을 확인한다.
-- **검증**: `./build.sh test --target core`, `--target next`.
+- **검증**: `./build.sh test --target core`, `--target app`.
 - **검증 근거**: 실제 소켓의 통합 테스트(두 세대의 클라이언트, 토큰의 없음·틀림·폐기, 느린 연결과 많은 연결, 끈 뒤의 거절)와 `CoreBindingTest`(켜고 끄기, 토큰, 오류의 종류). Claude Code 2.1.354를 127.0.0.1에 붙여 지어낸 자료를 찾아 읽었다
 - **남은 쟁점**: tailnet 밖에서 닿지 않는 것은 실기기로 확인하지 않았다(FX-33). 앱은 VPN 인터페이스의 주소만 넘겨야 한다. 옛 판의 실제 클라이언트로는 붙여 보지 않았고, 날짜 묶음과 기기 상태 도구는 실제 클라이언트로 부르지 않았다.
 
@@ -468,7 +467,7 @@ flowchart LR
 | 작업 | 먼저 읽을 문서 |
 |------|----------------|
 | 모든 작업 | [`03-architecture.md`](03-architecture.md), [`10-design-principles.md`](10-design-principles.md), [`08-dev-workflow.md`](08-dev-workflow.md) §2–§3 |
-| FX-10–FX-13 | [`05-omi-ble-protocol.md`](05-omi-ble-protocol.md), [`11-ui-guide.md`](11-ui-guide.md), [`04-android-platform-notes.md`](04-android-platform-notes.md) §4·§11, [`09-device-verification.md`](09-device-verification.md) §11 |
+| FX-10–FX-13 | [`05-omi-ble-protocol.md`](05-omi-ble-protocol.md), [`11-ui-guide.md`](11-ui-guide.md), [`04-android-platform-notes.md`](04-android-platform-notes.md) §4·§10, [`09-device-verification.md`](09-device-verification.md) §11 |
 | FX-20–FX-23 | [`specs/markdown-vault.md`](specs/markdown-vault.md), [`specs/storage.md`](specs/storage.md), [`specs/processing-backends.md`](specs/processing-backends.md), [`11-ui-guide.md`](11-ui-guide.md) |
 | FX-30–FX-33 | [`specs/storage.md`](specs/storage.md), [`specs/server.md`](specs/server.md)(토큰과 Tailscale), [`08-dev-workflow.md`](08-dev-workflow.md) §8.3 |
 | FX-40 | [`11-ui-guide.md`](11-ui-guide.md) §8–§9 |

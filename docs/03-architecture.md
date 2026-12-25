@@ -1,9 +1,7 @@
 # 03 — 구조
 
 Rust 코어를 Android 앱, iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
-[`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에 있다. 전환이 끝날 때까지 동작 기준인 Flutter
-구현의 구조는 [`03-architecture-flutter.md`](03-architecture-flutter.md)에 있다. Dart 코드의 주석이
-가리키는 `docs/03-architecture.md`의 절 번호는 그 문서의 것이다.
+[`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에 있다.
 
 ## 1. 디렉터리와 경계
 
@@ -15,7 +13,6 @@ crates/
 apps/
   android/     Kotlin, Jetpack Compose
   ios/         Swift 셸 (RW-42)
-lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 ```
 
 | 코드 | 가져다 쓸 수 있는 것 | 쓸 수 없는 것 |
@@ -136,7 +133,7 @@ idle ─start→ starting ─준비됨→ listening ─싱글탭→ asking ─�
 
 ## 8. 검증
 
-- 코어: 모듈 안의 단위 테스트, `crates/core/tests/`의 픽스처 재생과 Dart 기준값 비교, 대역 서버를 쓴
+- 코어: 모듈 안의 단위 테스트, `crates/core/tests/`의 픽스처 재생과 Flutter 구현이 냈던 기준값 비교, 대역 서버를 쓴
   백엔드 테스트.
 - 바인딩: 호스트 JVM에서 Kotlin이 픽스처 세션 하나를 끝까지 처리한다.
 - 앱: 단위 테스트, 린트, 에뮬레이터에서 화면 조작.

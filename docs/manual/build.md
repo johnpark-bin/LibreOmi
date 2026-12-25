@@ -11,38 +11,26 @@ mise trust && mise install
 ```
 
 Android SDK는 [`docs/04-android-platform-notes.md`](../04-android-platform-notes.md) §1대로 한 번
-설치한다. Linux에서는 `ANDROID_HOME`을 직접 지정한다. `mise.toml`의 기본값은 macOS 경로다. Dart
-패키지는 빌드와 테스트가 `pubspec.lock`대로 복원한다.
+설치한다. Linux에서는 `ANDROID_HOME`을 직접 지정한다. `mise.toml`의 기본값은 macOS 경로다.
 
 ## 자주 쓰는 명령
 
 | 할 일 | 명령 |
 |-------|------|
-| 디버그 APK 빌드 | `./build.sh build` |
 | 폰에 설치하고 실행 | `./build.sh run` |
 | 폰에 설치만 | `./build.sh install` |
-| 릴리스 APK (arm64, armv7) | `./build.sh build --mode release` |
-| Play용 App Bundle | `./build.sh build --mode release --format aab` |
-| iOS 빌드 확인 (macOS) | `./build.sh build --platform ios` |
-| 전체 테스트 | `./build.sh test` |
-| 새 Android 앱 설치·실행 | `./build.sh run --target next` |
-| 새 iOS 셸 빌드 (macOS) | `./build.sh build --target next --platform ios` |
-| 새 Android 앱 테스트와 린트 | `./build.sh test --target next` |
-| Rust 코어 테스트만 | `./build.sh test --target core` |
-| 서버 테스트만 | `./build.sh test --target server` |
-| 코어를 Android arm64로 빌드 | `./build.sh build --target core` |
+| 디버그 APK 빌드 | `./build.sh build` |
+| 릴리스 APK 빌드 | `./build.sh build --mode release` |
+| iOS 셸 빌드 (macOS) | `./build.sh build --platform ios` |
 | 서버 빌드 | `./build.sh build --target server --mode release` |
-| 화면 테스트만 | `./build.sh test --type widget` |
-| 디버그 산출물 삭제 | `./build.sh clean --scope output` |
-| 릴리스 중간 파일과 APK 삭제 | `./build.sh clean --scope all --mode release` |
+| 전체 테스트 | `./build.sh test` |
+| 하나만 테스트 | `./build.sh test --target core` (`server`, `app`) |
+| 빌드 파일 삭제 | `cargo clean`, `apps/android/gradlew -p apps/android clean` |
 
-폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다. 소스가 그대로면 `run`과
-`install`은 다시 빌드하지 않는다. 핫 리로드가 필요하면 `mise exec -- flutter run -d <ID>`를 쓴다.
+폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다.
 
-새 Android 앱의 release는 서명 설정([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.2)이 있어야 설치된다.
-Flutter 앱과 id가 같아 같은 키면 그 앱을 덮어쓰고, 다른 키면 설치가 실패한다.
-
-배포할 빌드는 서명 확인까지 하는 `scripts/release.sh`로 만든다
+릴리스는 서명 설정([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.2)이 있어야 설치된다. 디버그 앱과 id가 달라 함께
+설치되고 기록은 나누지 않는다. 배포할 빌드는 서명까지 확인하는 `scripts/release.sh`로 만든다
 ([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.3).
 
 ## 온디바이스 모델 시험
@@ -54,7 +42,7 @@ Flutter 앱과 id가 같아 같은 키면 그 앱을 덮어쓰고, 다른 키면
 
 ```bash
 export ANDROID_HOME="$HOME/Library/Android/sdk"
-./build.sh build --target next
+./build.sh build
 mise exec -- apps/android/gradlew -p apps/android :app:assembleDebugAndroidTest
 cd apps/android/app/build/outputs/apk
 adb install -r --user 0 debug/app-debug.apk
@@ -80,9 +68,5 @@ mise exec -- apps/android/gradlew -p apps/android :app:testDebugUnitTest --rerun
 ## 문제 해결
 
 - **버전이 맞지 않는다는 오류**: `mise trust && mise install`을 실행한다.
-- **패키지를 복원하지 못함**: `pubspec.yaml`을 바꿨다면 `mise exec -- flutter pub get`으로 잠금 파일을
-  갱신하고 함께 커밋한다.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: 설치된 앱과 서명이 다르다. 앱을 지우면 대화와 녹음도
   지워지므로 먼저 설정에서 데이터를 내보낸다. SD 카드에서 동기화한 녹음 파일은 내보내기에 들어가지 않는다.
-- **테스트가 `미실행`으로 표시됨**: 모델이나 네트워크가 필요한 테스트다. 조건은
-  `./build.sh test --help`에 있다.

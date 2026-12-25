@@ -13,6 +13,9 @@ M0~M6 의 병합된 PR **39건**(#40~#86 중 실존하는 전부) 본문에 흩�
 에이전트는 BLE·실기기·API 키에 접근할 수 없다. 아래 항목은 전부 **사람만 확인할 수 있는 것**이고,
 그래서 여기 남아 있다.
 
+> **지금 쓰는 절은 §11과 §12다.** §0~§10과 부록은 2026-12-25에 지운 Flutter 앱의 절차다. RW-40에서 새 앱 기준으로 다시
+> 쓸 때까지 확인할 항목의 목록으로만 본다. 그 코드와 명령은 커밋 `6631a3c`에 있다.
+
 ## 이 문서를 쓰는 법
 
 - §0 을 먼저 끝낸다. 준비물이 없으면 중간에 멈춘다.
@@ -1036,14 +1039,13 @@ adb logcat -s flutter:V | grep -i "Starting SD card sync\|Saved N frames to:\|Sy
 
 ---
 
-## §11 새 Android 앱의 플랫폼 계층 (RW-21, RW-22, RW-26)
+## §11 Android 앱의 플랫폼 계층 (RW-21, RW-22, RW-26)
 
-§1~§10은 Flutter 앱의 절차다. 새 앱(`org.libreomi.app.next`)은 여기서 확인한다. Flutter 앱과 함께
-설치할 수 있지만 Omi는 한 번에 한 앱만 붙으므로 먼저 Flutter 앱에서 연결을 끊는다. 결과는 재작성 계획의
+앱(`org.libreomi.app.next`)을 여기서 확인한다. Omi는 한 번에 한 앱만 붙으므로 다른 앱의 연결을 먼저 끊는다. 결과는 재작성 계획의
 해당 작업 "검증 근거"에 기기, 펌웨어, 커밋과 함께 적는다.
 
 ```bash
-./build.sh run --target next
+./build.sh run
 adb logcat -s LibreOmi LibreOmiDebug
 adb shell dumpsys activity services org.libreomi.app.next | grep -E "isForeground|types="
 ```
