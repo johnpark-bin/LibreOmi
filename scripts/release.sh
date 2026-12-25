@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 릴리스 APK를 빌드하고, --dry-run이 아니면 드래프트 GitHub Release에 붙인다.
-# .github/workflows/release.yml도 이 스크립트를 쓴다. 절차는 docs/08-dev-workflow.md §7.
+# 소유자가 로컬에서 돌린다. 절차는 docs/08-dev-workflow.md §7.
 #
 # 사용법:
 #   scripts/release.sh --dry-run     # 빌드와 확인만 한다. GitHub는 건드리지 않는다

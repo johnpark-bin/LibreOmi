@@ -15,8 +15,8 @@
 
 ## 2. 브랜치, 커밋, 병합
 
-GitHub Actions는 크레딧이 없어 쓰지 않는다. CI가 없는 것으로 보고 병합 전에 로컬에서 다음을 모두
-실행한다. 워크플로 파일은 남아 있지만 그 결과를 기다리거나 병합 근거로 삼지 않는다.
+GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우고 저장소 설정에서도 껐다(2026-12-25, 소유자 결정).
+병합 전에 로컬에서 다음을 모두 실행한다.
 
 ```bash
 ./scripts/build_test.sh
@@ -153,7 +153,7 @@ adb shell dumpsys deviceidle whitelist | grep libreomi
 
 ## 6. 비밀키와 테스트 계정
 
-- Deepgram 키와 LLM 키는 앱에서만 입력하며 절대 커밋하지 않는다. CI에는 키가 없고,
+- Deepgram 키와 LLM 키는 앱에서만 입력하며 절대 커밋하지 않는다.
   테스트는 페이크를 쓴다.
 
 ## 7. 릴리스 (LO-63)
@@ -212,7 +212,7 @@ Play에는 배포하지 않는다(소유자 결정, 2026-12-25). GitHub Release�
 3. `scripts/release.sh --dry-run`으로 arm64 APK를 만들고 크기, sha256, 서명 인증서를 본다. 아무것도 올리지 않는다.
 4. APK를 폰에 설치하고 §5를 기기 두 대에서 실행한다.
 5. 소유자가 요청하면 `git tag vX.Y.Z && git push origin vX.Y.Z`를 실행한 뒤 `scripts/release.sh`를 돌린다. APK가 붙은
-   드래프트가 만들어진다. `.github/workflows/release.yml`에는 기대지 않는다.
+   드래프트가 만들어진다. 태그를 push해도 저절로 빌드되거나 게시되지 않는다.
 6. 자동으로 만들어진 노트를 사용자 관점의 한국어로 다듬고, 호환성이 바뀌었으면 할 일을 적은 뒤 공개한다.
 
 ### 7.4 업그레이드와 복구
