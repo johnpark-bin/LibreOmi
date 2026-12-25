@@ -544,6 +544,14 @@
     <string name="settings_language_system">휴대폰 설정 따르기</string>
     <string name="settings_about">정보</string>
     <string name="settings_version">버전</string>
+    <string name="about_title">LibreOmi 정보</string>
+    <string name="about_body">Omi가 들은 말을 전사문, 요약, 태스크로 정리합니다.</string>
+    <string name="about_build">빌드</string>
+    <string name="about_app_id">앱 ID</string>
+    <string name="about_android">Android</string>
+    <string name="about_phone">휴대폰</string>
+    <string name="about_copy">모두 복사</string>
+    <string name="about_copied">버전 정보를 복사했습니다</string>
     <string name="settings_developer">개발자</string>
     <string name="settings_capture">블루투스 세션 캡처</string>
     <string name="settings_capture_hint">시험에 쓰도록 오디오가 든 원본 패킷을 앱 전용 폴더에 저장합니다</string>

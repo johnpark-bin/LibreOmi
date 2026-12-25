@@ -79,7 +79,7 @@ fun SettingsScreen() {
         }
         Section(R.string.settings_about) {
             Line(stringResource(R.string.privacy_title), stringResource(R.string.privacy_hint), R.drawable.ic_shield_check, onClick = { ui.go(Routes.PRIVACY) })
-            Line(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME, R.drawable.ic_info)
+            Line(stringResource(R.string.about_title), BuildConfig.VERSION_NAME, R.drawable.ic_info, onClick = { ui.go(Routes.ABOUT) })
         }
         Section(R.string.settings_developer) {
             SwitchLine(

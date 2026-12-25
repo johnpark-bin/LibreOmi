@@ -85,6 +85,7 @@ object Routes {
     const val AUDIO_TEST = "audio-test"
     const val BATTERY = "battery"
     const val PRIVACY = "privacy"
+    const val ABOUT = "about"
 
     fun conversation(id: String) = "conversation/$id"
 }
@@ -189,6 +190,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.AUDIO_TEST) { AudioTestScreen() }
                 composable(Routes.BATTERY) { BatteryScreen() }
                 composable(Routes.PRIVACY) { PrivacyScreen() }
+                composable(Routes.ABOUT) { AboutScreen() }
             }
         }
     }

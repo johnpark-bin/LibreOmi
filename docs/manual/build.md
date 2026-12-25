@@ -67,6 +67,8 @@ mise exec -- apps/android/gradlew -p apps/android :app:testDebugUnitTest --rerun
 
 ## 문제 해결
 
+- **설치한 것이 어느 빌드인지 모를 때**: 앱은 `설정` → `LibreOmi 정보`, 서버는 관리 화면의 `i`나 `--version`에 커밋과 그
+  날짜가 나온다. `-dirty`는 커밋하지 않은 변경이 들어 있다는 뜻이다.
 - **버전이 맞지 않는다는 오류**: `mise trust && mise install`을 실행한다.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: 설치된 앱과 서명이 다르다. 앱을 지우면 대화와 녹음도
   지워지므로 먼저 설정에서 데이터를 내보낸다. SD 카드에서 동기화한 녹음 파일은 내보내기에 들어가지 않는다.
