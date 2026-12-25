@@ -535,7 +535,7 @@
 | KB-C26, DF-C32 | 반영됨 | `session/Microphone.kt:Microphone`, `session/Recorder.kt:microphoneFailed` |
 | KB-C27 | 반영됨 | `audio.rs:wav_header`, `audio.rs:parse_wav` |
 | KB-C28 | 의도적으로 바꿈 | 시작과 정지도 상태다. `session.rs:State` ([`03`](../03-architecture.md) §4) |
-| KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start` |
+| KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start`. KB-C33의 꼬리 1.5초 뒤에도 들은 것이 없으면 누른 때부터 10초까지 더 기다리고, 질문의 조각이 오면 바로 묻는다(`session.rs:ASK_WAIT_MS`) |
 | KB-C35, DF-C23 | 의도적으로 바꿈 | 빈 제목을 저장하고 화면이 문구를 정한다. `engine/mod.rs:merge_conversation` |
 | KB-C36 | 반영됨 | 빈 제목과 요약은 있던 것을 바꾸지 않는다. `store.rs:update_insights` |
 | KB-C37, KB-C38, KB-C52 | 반영됨 | `engine/jobs.rs:retry_delay`, `engine/jobs.rs:settle`, `store.rs:put_job`, `store.rs:next_due_job`, `store.rs:hurry_jobs` |

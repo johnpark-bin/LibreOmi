@@ -11,6 +11,10 @@ use crate::{
 pub const SILENCE_MS: i64 = 120_000;
 /// 질문을 끝낸 뒤 꼬리 조각을 기다리는 시간.
 pub const ASK_TAIL_MS: i64 = 1_500;
+/// 그때까지 들은 것이 없으면 더 기다리는 상한. 전사기는 말이 끝나고 잠잠해져야 조각을 내므로, 누른 뒤에도
+/// 소리가 이어지면 꼬리 시간보다 늦는다.
+// ponytail: 앞부분만 온 질문은 나머지를 더 기다리지 않는다. 질문이 잘리는 일이 보이면 전사기에 "발화 중"을 묻는다.
+pub const ASK_WAIT_MS: i64 = 10_000;
 /// 정지한 뒤 전사기의 남은 조각을 기다리는 시간.
 pub const STOP_WAIT_MS: i64 = 10_000;
 /// 쉬는 중의 싱글탭은 플랫폼에 시작을 부탁한다. 이보다 늦게 시작된 세션은 그 탭과 무관하다.
@@ -83,6 +87,8 @@ pub struct Session {
     question: String,
     silence_at: Option<i64>,
     ask_until: Option<i64>,
+    /// 질문을 끝내려고 누른 때.
+    asked_at: Option<i64>,
     stop_at: Option<i64>,
     ask_on_start: Option<i64>,
     out: Vec<Effect>,
@@ -99,6 +105,7 @@ impl Default for Session {
             question: String::new(),
             silence_at: None,
             ask_until: None,
+            asked_at: None,
             stop_at: None,
             ask_on_start: None,
             out: Vec::new(),
@@ -196,6 +203,7 @@ impl Session {
             _ => {
                 self.silence_at = None;
                 self.ask_until = None;
+                self.asked_at = None;
                 self.question.clear();
                 if self.link == Link::Ready {
                     self.stop_at = Some(now + STOP_WAIT_MS);
@@ -223,8 +231,15 @@ impl Session {
         }
         // 질문도 방에서 한 말이므로 대화에 함께 남긴다.
         if self.state == State::Asking {
-            self.question.push(' ');
-            self.question.push_str(&segment.text);
+            let tail = self.asked_at.map(|at| at + ASK_TAIL_MS);
+            // 누르고 한참 뒤에 시작한 말은 질문이 아니다.
+            if tail.is_none_or(|end| segment.start_at.is_none_or(|at| at <= end)) {
+                self.question.push(' ');
+                self.question.push_str(&segment.text);
+                if tail.is_some_and(|end| end < now) {
+                    self.ask_until = Some(now);
+                }
+            }
         }
         if self.state != State::Stopping {
             self.silence_at = Some(now + SILENCE_MS);
@@ -292,9 +307,10 @@ impl Session {
             }
             (ButtonEvent::SingleTap, State::Starting) => self.ask_on_start = Some(now),
             (ButtonEvent::SingleTap, State::Listening) => self.begin_question(),
-            (ButtonEvent::SingleTap, State::Asking) if self.ask_until.is_none() => {
+            (ButtonEvent::SingleTap, State::Asking) if self.asked_at.is_none() => {
                 self.out.push(Effect::Haptic(Haptic::Short));
                 self.ask_until = Some(now + ASK_TAIL_MS);
+                self.asked_at = Some(now);
             }
             _ => {}
         }
@@ -311,12 +327,17 @@ impl Session {
         let due = |at: &mut Option<i64>| at.take_if(|at| *at <= now).is_some();
         if due(&mut self.ask_until) {
             let question = mem::take(&mut self.question).trim().to_owned();
-            if question.is_empty() {
-                self.out.push(Effect::Notice(Notice::QuestionUnheard));
-                self.enter(State::Listening);
-            } else {
+            let give_up = self.asked_at.map_or(now, |at| at + ASK_WAIT_MS);
+            if !question.is_empty() {
+                self.asked_at = None;
                 self.out.push(Effect::Ask(question));
                 self.enter(State::Answering);
+            } else if now < give_up {
+                self.ask_until = Some(give_up);
+            } else {
+                self.asked_at = None;
+                self.out.push(Effect::Notice(Notice::QuestionUnheard));
+                self.enter(State::Listening);
             }
         }
         if due(&mut self.silence_at) {
@@ -329,6 +350,7 @@ impl Session {
 
     fn begin_question(&mut self) {
         self.question.clear();
+        self.asked_at = None;
         self.out.push(Effect::Haptic(Haptic::Medium));
         self.enter(State::Asking);
     }
@@ -357,6 +379,7 @@ impl Session {
         self.new_conversation();
         self.question.clear();
         self.ask_until = None;
+        self.asked_at = None;
         self.stop_at = None;
         self.ask_on_start = None;
         self.enter(State::Idle);
@@ -505,6 +528,9 @@ mod tests {
         s.button(ButtonEvent::SingleTap, 0);
         s.button(ButtonEvent::SingleTap, 100);
         s.tick(100 + ASK_TAIL_MS);
+        assert_eq!(s.state(), State::Asking);
+        assert_eq!(s.deadline(), Some(100 + ASK_WAIT_MS));
+        s.tick(100 + ASK_WAIT_MS);
         assert_eq!(s.state(), State::Listening);
         assert!(
             s.take_effects()
@@ -519,6 +545,40 @@ mod tests {
         s.transcriber_closed();
         s.answered();
         assert_eq!(s.state(), State::Idle);
+    }
+
+    /// 실기기에서 잰 시각. 누르고 1.1초 뒤에야 발화가 끝나 조각이 꼬리 시간을 넘겨 왔다.
+    #[test]
+    fn a_question_transcribed_after_the_tail_is_still_asked() {
+        let mut s = listening();
+        s.button(ButtonEvent::SingleTap, 0);
+        s.button(ButtonEvent::SingleTap, 5_400);
+        s.tick(5_400 + ASK_TAIL_MS);
+        // 기다리는 동안 또 눌러도 처음부터 다시 듣지 않는다.
+        s.button(ButtonEvent::SingleTap, 7_000);
+        s.segment(segment("오늘 뭐 했어", 0), 7_400);
+        s.tick(s.deadline().unwrap());
+        assert_eq!(s.state(), State::Answering);
+        let effects = s.take_effects();
+        assert!(effects.contains(&Effect::Ask("오늘 뭐 했어".into())));
+        assert!(!effects.contains(&Effect::Notice(Notice::QuestionUnheard)));
+    }
+
+    #[test]
+    fn talk_that_starts_after_the_question_is_not_part_of_it() {
+        let mut s = listening();
+        s.button(ButtonEvent::SingleTap, 0);
+        s.button(ButtonEvent::SingleTap, 1_000);
+        s.tick(1_000 + ASK_TAIL_MS);
+        s.segment(segment("다른 말", 4_000), 6_000);
+        assert_eq!(s.state(), State::Asking);
+        s.tick(1_000 + ASK_WAIT_MS);
+        assert_eq!(s.state(), State::Listening);
+        assert_eq!(s.segments().len(), 1);
+        assert!(
+            s.take_effects()
+                .contains(&Effect::Notice(Notice::QuestionUnheard))
+        );
     }
 
     #[test]
