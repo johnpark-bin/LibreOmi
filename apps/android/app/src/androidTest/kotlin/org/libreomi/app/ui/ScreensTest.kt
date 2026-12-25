@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
@@ -82,6 +84,8 @@ class ScreensTest {
             if (Build.VERSION.SDK_INT >= 31) {
                 add(Manifest.permission.BLUETOOTH_SCAN)
                 add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -464,7 +468,8 @@ class ScreensTest {
         waitFor(hasText("Ask about your conversations"))
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performTextInput("  When do we meet?  ")
-        compose.onNodeWithContentDescription("Send").performClick()
+        // 키보드가 올라오는 동안 버튼이 움직여 좌표로 누르면 빗나간다.
+        compose.onNodeWithContentDescription("Send").performSemanticsAction(SemanticsActions.OnClick)
         waitFor(hasText("Try again"))
         fun chat() = runBlocking { data.io { chat(10u) } }
         val first = chat().single()
@@ -618,8 +623,12 @@ class ScreensTest {
         waitFor(hasText("Privacy and permissions"))
         compose.onNodeWithText("Privacy and permissions").performScrollTo().performClick()
         fun row(title: String, status: String) = waitFor(hasText(title) and hasText("$status\n", substring = true))
-        for (title in listOf("Bluetooth", "Phone microphone", "Notifications")) row(title, "Allowed")
-        compose.onNodeWithText("Granted automatically\n", substring = true).assertExists()
+        row(if (Build.VERSION.SDK_INT >= 31) "Bluetooth" else "Bluetooth (location permission)", "Allowed")
+        row("Phone microphone", "Allowed")
+        // 누를 것이 없는 행은 제목과 설명이 따로 읽힌다.
+        fun plain(status: String) = compose.onNodeWithText("$status\n", substring = true).assertExists()
+        if (Build.VERSION.SDK_INT >= 33) row("Notifications", "Allowed") else plain("Not needed on this Android version")
+        plain("Granted automatically")
         row("Battery optimization", "Not allowed")
         exempt(true)
         try {
