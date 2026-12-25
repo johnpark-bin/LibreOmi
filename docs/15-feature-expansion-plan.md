@@ -441,7 +441,7 @@ flowchart LR
 - **완료 조건**: FAC-7, FAC-8. 소유자의 Mac에서 실제 클라이언트로 대화를 찾아 읽는다.
 - **검증**: 실기기와 Mac. 토큰은 문서와 로그에 남기지 않는다.
 - **검증 근거**: `McpServerTest`, `ScreensTest`의 `anMcpTokenIsShownOnceAndCanBeRevoked`. Android 15 에뮬레이터의 앱에 실제 Claude Code를 붙여 하루 모아 보기, 기기 상태, 검색을 불렀고, 끄기와 폐기가 바로 먹히고 logcat에 토큰이 없었다. 시험용 VPN으로 tailnet 주소에서만 열리고 주소가 바뀌면 따라가는 것도 보았다. 자세한 것은 [`specs/mcp.md`](specs/mcp.md), 매뉴얼은 [`manual/mcp.md`](manual/mcp.md)
-- **남은 쟁점**: 실제 Tailscale을 켠 폰과 Mac 사이의 연결, 같은 Wi-Fi에서 닿지 않는 것, 폰에서의 검색 시간은 [`09-device-verification.md`](09-device-verification.md) §12.9로 남았다. FQ-4의 답에 따라 녹음하지 않을 때에도 열어 두게 했다. 실제 폰의 깊은 잠에서 답하는지와 배터리 사용량도 §12.9에서 본다.
+- **남은 쟁점**: 실제 Tailscale로 Mac에서 폰의 도구를 부르고 검색 시간을 쟀다(§12.10). 폰에 붙인 실제 Claude Code와 같은 Wi-Fi에서 닿지 않는 것은 [`09-device-verification.md`](09-device-verification.md) §12.9로 남았다. FQ-4의 답에 따라 녹음하지 않을 때에도 열어 두게 했다. 실제 폰의 깊은 잠에서 답하는지와 배터리 사용량도 §12.9에서 본다.
 
 ### 8.6 E — 다국어
 

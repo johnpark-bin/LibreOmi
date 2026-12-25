@@ -24,7 +24,7 @@ front of the transport.
 | Settings | `19b10010-e8f2-537e-4f6c-d104768a1214` | LED dim ratio | `19b10011-…` | read, write | 1 byte 0–100 |
 | | | Mic gain | `19b10012-…` | read, write | 1 byte 0–100 |
 | Time sync | `19b10030-e8f2-537e-4f6c-d104768a1214` | Time write | `19b10031-…` | write | unix seconds, uint32 LE (ring firmware) |
-| Speaker / haptic | `cab1ab95-2ea5-4f4d-bb56-874b72cfc984` | Speaker data | `cab1ab96-…` | write | 1 byte haptic level (*observed*: 1 = 20 ms, 2 = 50 ms, 3 = 500 ms) |
+| Speaker / haptic | `cab1ab95-2ea5-4f4d-bb56-874b72cfc984` | Speaker data | `cab1ab96-…` | write | 1 byte haptic level (CV1 firmware 3.0.21 [`haptic.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.21/omi/firmware/omi/src/haptic.c): 1 = 100 ms, 2 = 300 ms, 3 = 500 ms) |
 | Button | `23ba7924-0000-1000-7450-346eac492e92` | Button trigger | `23ba7925-…` | notify | 4+ bytes |
 | Storage (SD card) | `30295780-4301-eabd-2904-2849adfeae43` | Storage data stream | `30295781-…` | write, notify | commands in, data out |
 | | | Storage read control | `30295782-…` | read | list of int32 LE |
