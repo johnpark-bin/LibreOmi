@@ -1,26 +1,14 @@
-# Toolchain pin for LibreOmi (LO-02). See docs/04-android-platform-notes.md §1.
-#
-# `mise install` gives every human and agent working on this repo the same Flutter and JDK.
-# Flutter is pinned to a concrete stable version, never the moving "stable" alias, so a
-# fresh clone reproduces the build that was tested.
-#
-# A fresh clone must run `mise trust` once before mise will read this file.
+# LibreOmi의 도구 버전. docs/04-android-platform-notes.md §1. 클론마다 `mise trust`를 한 번 실행해야 읽힌다.
 
 [tools]
-# Flutter 3.47.2 (stable, released 2026-08-27) ships Dart 3.13.2, which satisfies the
-# upstream pubspec constraint `^3.9.2`.
-flutter = "3.47.2"
-# AGP 8.x requires JDK 17. This tracks the latest Temurin 17 patch; mise exports JAVA_HOME
-# for it automatically, so no shell rc file is needed. After a patch bump, re-run the
-# `flutter config --jdk-dir` step in docs/04 §1 — it stores an absolute path.
+# Gradle이 mise가 내보내는 JAVA_HOME을 읽는다.
 java = "temurin-17"
-# 재작성 코어, 바인딩, 서버 (docs/12-native-rewrite-plan.md RW-10).
+# 코어, 바인딩, 서버.
 rust = { version = "1.100.1", targets = "aarch64-linux-android", components = "clippy,rustfmt" }
 "cargo:cargo-ndk" = "4.1.2"
 
 [env]
-# Android SDK location used by the sdkmanager steps in docs/04 §1. An already-set
-# ANDROID_HOME wins, so CI images that ship their own SDK (LO-04) are left alone.
+# docs/04 §1에서 SDK를 설치하는 위치. 이미 정한 ANDROID_HOME이 있으면 그 값을 쓴다.
 ANDROID_HOME = "{{env.ANDROID_HOME | default(value=env.HOME ~ '/Library/Android/sdk')}}"
 # Some Android/Gradle tooling still reads the older variable name.
 ANDROID_SDK_ROOT = "{{env.ANDROID_HOME | default(value=env.HOME ~ '/Library/Android/sdk')}}"
