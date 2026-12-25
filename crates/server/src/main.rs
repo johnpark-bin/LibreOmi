@@ -6,7 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use libreomi_server::{MAX_UPLOAD, Service, config::Store, infer::Llama, logs, tui};
+use libreomi_server::{
+    BUILD, MAX_UPLOAD, Service, VERSION, config::Store, infer::Llama, logs, tui,
+};
 
 const USAGE: &str = "\
 사용법: libreomi-server [serve] [--dir <폴더>]
@@ -14,7 +16,8 @@ const USAGE: &str = "\
   (명령 없음)     관리 화면. 서비스가 떠 있으면 거기에 붙고, 없으면 서버를 함께 띄운다
   serve           화면 없이 서버만 띄운다 (launchd용). 로그는 stderr에 쓴다
   --dir <폴더>    설정, 모델, 대기열을 둘 폴더
-                  (기본 ~/Library/Application Support/libreomi-server)";
+                  (기본 ~/Library/Application Support/libreomi-server)
+  --version       버전과 빌드를 보인다";
 
 fn main() -> ExitCode {
     let mut serve = false;
@@ -29,6 +32,10 @@ fn main() -> ExitCode {
             },
             Some("-h" | "--help") => {
                 println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            Some("-V" | "--version") => {
+                println!("libreomi-server {VERSION} ({BUILD})");
                 return ExitCode::SUCCESS;
             }
             _ => return usage_error(),

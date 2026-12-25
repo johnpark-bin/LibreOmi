@@ -16,6 +16,7 @@ use ratatui::{
 };
 
 use crate::{
+    BUILD, VERSION,
     admin::{Command, Health, JobRow, Level, ModelRow, Reply, Snapshot, request},
     infer::RoleStatus,
     models::{Role, gb},
@@ -41,6 +42,8 @@ enum Popup {
     Confirm(String, Option<Command>),
     /// 다시 볼 수 없는 토큰. 다른 키로 실수로 닫히지 않게 Enter만 받는다.
     Token(String),
+    /// 떠 있는 서버의 버전과 빌드.
+    About { version: String, build: String },
 }
 
 struct App {
@@ -147,7 +150,8 @@ impl App {
             (popup @ Popup::Token(_), _) => self.popup = Some(popup),
             (Popup::Confirm(_, None), KeyCode::Char('y')) => self.quit = true,
             (Popup::Confirm(_, command), KeyCode::Char('y')) => return command,
-            (Popup::Confirm(..), _) | (Popup::Input { .. }, KeyCode::Esc) => {}
+            (Popup::Confirm(..) | Popup::About { .. }, _) | (Popup::Input { .. }, KeyCode::Esc) => {
+            }
             (
                 Popup::Input {
                     title,
@@ -223,6 +227,12 @@ impl App {
     fn tab_key(&mut self, code: KeyCode) -> Option<Command> {
         let s = self.snapshot.as_ref()?;
         match (self.tab, code) {
+            (0, KeyCode::Char('i')) => {
+                self.popup = Some(Popup::About {
+                    version: s.version.clone(),
+                    build: s.build.clone(),
+                });
+            }
             (0, KeyCode::Char('a')) => {
                 self.popup = Some(Popup::Input {
                     title: "여는 주소",
@@ -401,6 +411,7 @@ impl App {
                             },
                         ));
                     }
+                    keys.push(("i", "정보"));
                 }
                 1 => {
                     if let Some(model) = s.models.get(self.selected)
@@ -644,10 +655,49 @@ fn draw_popup(frame: &mut Frame, popup: &Popup, error: &str) {
             let keys = vec![("Enter", "옮겼습니다. 닫기")];
             ("새 토큰", lines, keys, Style::new().fg(ACCENT), None)
         }
+        Popup::About { version, build } => {
+            let known = |build: &str| match build {
+                "" => "알 수 없음".to_owned(),
+                build => build.to_owned(),
+            };
+            let mut lines = vec![
+                "LibreOmi 서버".bold().into(),
+                Line::from("녹음을 이 Mac에서 전사하고 요약합니다").dim(),
+                Line::default(),
+                pair("버전", vec![version.clone().fg(ACCENT)]),
+                pair("빌드", vec![known(build).fg(ACCENT)]),
+            ];
+            // 새 파일로 바꾸고 서비스를 다시 띄우지 않으면 옛 서버에 붙는다.
+            if (version.as_str(), build.as_str()) != (VERSION, BUILD) {
+                lines.push(pair(
+                    "이 화면",
+                    vec![format!("{VERSION}, {}", known(BUILD)).into()],
+                ));
+                lines.push(Line::from(vec![
+                    mark(Level::Warn),
+                    Span::styled(
+                        "서버와 화면의 빌드가 다릅니다. 서비스를 다시 시작하세요",
+                        color(Level::Warn),
+                    ),
+                ]));
+            }
+            (
+                "정보",
+                lines,
+                vec![("Esc", "닫기")],
+                Style::new().fg(ACCENT),
+                None,
+            )
+        }
     };
-    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     // 줄 수는 전각 낱말의 줄바꿈 때문에 넉넉히 잡는다.
-    let height = area.height.min(if cursor.is_some() { 5 } else { 7 });
+    let height = match popup {
+        Popup::Input { .. } => 5,
+        Popup::About { .. } => lines.len() as u16 + 2,
+        _ => 7,
+    };
+    let height = area.height.min(height);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     let [area] = Layout::horizontal([Constraint::Length(width)])
         .flex(Flex::Center)
         .areas(area);
@@ -885,7 +935,8 @@ mod tests {
             installed,
         };
         Snapshot {
-            version: "0".into(),
+            version: VERSION.into(),
+            build: BUILD.into(),
             health: Health {
                 level: Level::Ok,
                 text: "폰에서 쓸 수 있습니다".into(),
@@ -1088,6 +1139,24 @@ mod tests {
         let want = vec!["a@x.com".into(), "b@x.com".into()];
         assert_eq!(users, Some(Command::Users(want)));
         assert_eq!(press(&mut app, &typed("w")), Some(Command::Web(true)));
+    }
+
+    #[test]
+    fn about_names_the_build_and_warns_when_the_service_is_another() {
+        let mut app = app(false);
+        press(&mut app, &typed("i"));
+        let shown = sized(&app, 60, 16);
+        assert!(shown.contains(VERSION) && shown.contains(&BUILD.replace(' ', "")));
+        assert!(!shown.contains("다릅니다"), "{shown}");
+        press(&mut app, &[KeyCode::Esc]);
+
+        app.snapshot.as_mut().unwrap().build = "0ld0ld00, 2026-01-01".into();
+        press(&mut app, &typed("i"));
+        let shown = sized(&app, 60, 16);
+        assert!(
+            shown.contains("0ld0ld00,2026-01-01") && shown.contains("다시시작하세요"),
+            "{shown}"
+        );
     }
 
     #[test]
