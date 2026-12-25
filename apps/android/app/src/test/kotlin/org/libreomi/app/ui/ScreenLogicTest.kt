@@ -193,6 +193,39 @@ class ScreenLogicTest {
     }
 
     @Test
+    fun eachAndroidVersionIsAskedOnlyForWhatItHas() {
+        fun names(need: Need, sdk: Int) = need.permissions(sdk).map { it.substringAfterLast('.') }
+        assertEquals(listOf("ACCESS_FINE_LOCATION"), names(Need.BLUETOOTH, 30))
+        assertEquals(listOf("BLUETOOTH_SCAN", "BLUETOOTH_CONNECT"), names(Need.BLUETOOTH, 31))
+        assertEquals(emptyList<String>(), names(Need.NOTIFICATIONS, 32))
+        assertEquals(listOf("POST_NOTIFICATIONS"), names(Need.NOTIFICATIONS, 33))
+        for (sdk in listOf(29, 37)) assertEquals(listOf("RECORD_AUDIO"), names(Need.MICROPHONE, sdk))
+    }
+
+    @Test
+    fun theBatteryGuideFollowsTheMaker() {
+        for ((name, vendor) in listOf(
+            "samsung" to Vendor.SAMSUNG, " Xiaomi " to Vendor.XIAOMI, "Redmi" to Vendor.XIAOMI, "POCO" to Vendor.XIAOMI,
+            "blackshark" to Vendor.XIAOMI, "HONOR" to Vendor.HUAWEI, "HUAWEI" to Vendor.HUAWEI, "OnePlus" to Vendor.ONEPLUS,
+            "realme" to Vendor.REALME, "OPPO" to Vendor.OPPO, "vivo" to Vendor.VIVO, "Google" to Vendor.GOOGLE,
+            "LENOVO" to Vendor.OTHER, "" to Vendor.OTHER, null to Vendor.OTHER,
+        )) assertEquals("$name", vendor, Vendor.of(name))
+    }
+
+    /** 린트의 `HardcodedText`는 XML만 본다. 화면 코드의 고정 문장은 여기서 찾는다. */
+    @Test
+    fun screensHaveNoHardcodedText() {
+        val shown = Regex("""(?:\bText\(|\bHint\(|\bLine\(|\bPlaceholder\([^"\n]*|contentDescription = |\b(?:label|title|text|detail) = )\s*"([^"]*)"""")
+        fun found(code: String) = shown.findAll(code)
+            .map { it.groupValues[1].replace(Regex("""\$\{[^}]*}|\$\w+"""), "") }
+            .filter { text -> text.any(Char::isLetter) }.toList()
+        assertEquals(listOf("Save", "저장"), found("Text(\"Save\") Text(stringResource(id)) Hint(\"저장\") Text(\"\$who: \${it.text}\")"))
+        val files = java.io.File("src/main/kotlin").walk().filter { it.extension == "kt" }.toList()
+        assertEquals(true, files.size > 40)
+        assertEquals(emptyList<String>(), files.flatMap { file -> found(file.readText()).map { "${file.name}: $it" } })
+    }
+
+    @Test
     fun totalsCountWordsTimeAndTheLastWeek() {
         val day = 86_400_000L
         val now = 100 * day

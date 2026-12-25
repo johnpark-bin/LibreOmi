@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,10 +52,15 @@ class RecorderTest {
     private class FakeWearable : Wearable {
         override val state = MutableStateFlow(DeviceState(id = "a", name = "Omi"))
         @Volatile var resumed = 0
+        /** 소리를 켜 달라고 할 때마다 부른다. */
+        @Volatile var onStream: () -> Unit = {}
         override fun resume() {
             resumed++
         }
-        override suspend fun setStreaming(on: Boolean) = state.value.link == DeviceLink.CONNECTED
+        override suspend fun setStreaming(on: Boolean): Boolean {
+            if (on) onStream()
+            return state.value.link == DeviceLink.CONNECTED
+        }
         override suspend fun vibrate(level: Haptic) = Unit
 
         fun set(link: DeviceLink) {
@@ -151,6 +157,54 @@ class RecorderTest {
         recorder.leave()
         waitRecording(false)
         assertFalse(recorder.paused.value)
+    }
+
+    /** 서비스보다 소리를 먼저 켜면 화면이 꺼진 동안 Android가 프로세스를 얼린다. */
+    @Test
+    fun theServiceIsUpBeforeAudioIsAskedFor() = runBlocking {
+        val upFirst = CompletableDeferred<Boolean>()
+        device.onStream = { upFirst.complete(serviceRunning()) }
+        device.set(DeviceLink.CONNECTED)
+        assertTrue(withTimeout(20_000) { upFirst.await() })
+        waitRecording(true)
+    }
+
+    @Test
+    fun disconnectingOnPurposeDoesNotWaitForTheDevice() = runBlocking {
+        device.set(DeviceLink.CONNECTED)
+        waitRecording(true)
+        device.set(DeviceLink.DISCONNECTED)
+        waitRecording(false)
+
+        // 기다리던 중에 끊어도 서비스를 내린다.
+        device.set(DeviceLink.CONNECTED)
+        waitRecording(true)
+        device.set(DeviceLink.RECONNECTING)
+        withTimeout(20_000) { recorder.snapshot.first { it?.state == State.IDLE } }
+        assertTrue(serviceRunning())
+        device.set(DeviceLink.DISCONNECTED)
+        waitRecording(false)
+    }
+
+    @Test
+    fun theMicrophoneSendsShortPcmUntilStopped() = runBlocking {
+        val chunks = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+        val failed = CompletableDeferred<Unit>()
+        val microphone = Microphone(scope) { chunks += it }
+        assertTrue(microphone.start { failed.complete(Unit) })
+        assertTrue("이미 켜져 있으면 그대로 둔다", microphone.start { failed.complete(Unit) })
+        withTimeout(10_000) { while (chunks.size < 5) delay(20) }
+        assertTrue(chunks.all { it.size in 2..3_200 && it.size % 2 == 0 })
+        microphone.stop()
+        delay(500)
+        chunks.clear()
+        delay(500)
+        assertTrue(chunks.isEmpty())
+        assertFalse(failed.isCompleted)
+        // 멈춘 뒤 다시 켤 수 있다.
+        assertTrue(microphone.start {})
+        withTimeout(10_000) { while (chunks.isEmpty()) delay(20) }
+        microphone.stop()
     }
 
     @Test
