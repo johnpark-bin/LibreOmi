@@ -1,150 +1,131 @@
 # LibreOmi
 
-Omi 웨어러블(Friend / DevKit)을 위한 Android 우선 Flutter 앱입니다. BLE로 오디오를
-받아 전사하고, 대화·메모리·태스크를 기기 안 SQLite에 저장합니다. 서버도 계정도 없으며,
-API 키는 사용자가 앱에서 직접 넣습니다.
+Omi 웨어러블(Friend / DevKit / CV 1)을 위한 Android 우선 앱입니다. BLE로 받은 오디오를 전사하고
+대화·메모리·태스크를 폰의 SQLite에 저장합니다. 계정은 없고, 외부 서비스의 키는 사용자가 앱에 직접 넣습니다.
 
 이 문서는 **프로젝트 매뉴얼의 진입점**입니다. 세부 절차는 아래 "문서 지도"의 링크를 따릅니다.
 
 ## 핵심 원칙
 
-- **로컬 우선**: 대화, 메모리, 태스크, 녹음은 앱 전용 저장소에 남습니다. 내보내기(JSON)와
-  백업에서 가져오기를 지원합니다.
-- **키는 사용자 소유**: Deepgram·LLM 키는 앱 설정에서 입력하고 Android Keystore로 보호해
-  저장합니다. 키가 없으면 어떤 오디오도 외부로 나가지 않습니다.
-- **오프라인 옵션**: sherpa-onnx 온디바이스 모델(영어·한국어)로 기기 안에서 전사할 수
-  있습니다.
-- **Android 우선**: Android가 1차 타깃이고, iOS는 같은 트리에서 빌드 가능한 상태로
-  유지합니다.
+- **로컬 우선**: 기록의 원본은 앱 전용 저장소에 있습니다. JSON으로 내보내고 가져올 수 있습니다.
+- **고른 곳으로만 전송**: 오디오와 전사문은 사용자가 고른 업체나 자기 서버로만 나갑니다. 전사와 요약을 모두
+  폰에서 하면 키도 네트워크도 필요 없습니다. 키는 Android Keystore로 보호합니다.
+- **Android 우선**: iOS는 빌드되는 상태만 유지합니다.
 
 ## 현재 상태
 
-Android 실기기에서 빌드·실행 가능한 상태이고, 아래 기능이 `main`에 구현되어 있습니다.
-공개 릴리스 전 남은 일은 [`docs/06-roadmap.md`](docs/06-roadmap.md)의 마일스톤과
-[`docs/09-device-verification.md`](docs/09-device-verification.md)의 실기기 검증
-런북에 정리되어 있습니다. 변경 이력은 Git과 GitHub PR에 있습니다.
+Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이라 저장소에 두 구현이 함께 있습니다. 공개
+릴리스는 아직 없습니다.
 
-다음 단계는 Rust 코어와 Kotlin·Swift 앱으로의 재작성, 처리 구성 세 가지(온디바이스·클라우드·자체
-서버), Obsidian용 Markdown 저장입니다. 계획과 진행 상태는
-[`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)에 있습니다.
+| 구현 | 위치 | 상태 |
+|------|------|------|
+| 새 Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중. 새 기능은 여기에만 넣습니다 |
+| 자체 서버 | `crates/server` | Apple Silicon Mac에서 도는 선택 기능. 폰과 이어 확인했습니다 |
+| iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
+| Flutter 앱 | `lib/`, `test/`, `android/`, `ios/` | 전환이 끝날 때까지 동작 기준. 고장만 고칩니다 |
 
-## 주요 기능
+남은 일과 소유자가 정할 것은 [`SUMMARY.ko.md`](SUMMARY.ko.md)에, 작업별 상태는 문서 지도의 "계획"에 있습니다.
+
+## 주요 기능 (새 Android 앱)
 
 | 영역 | 내용 |
 |------|------|
-| 실시간 | 기기 스캔·연결, 캡처 시작/중지, 라이브 자막, 더블탭 대화 저장, 싱글탭 질문 |
-| 전사 | 클라우드(Deepgram 스트리밍) 또는 로컬(sherpa-onnx, 영어/한국어) |
-| 백그라운드 | 포그라운드 서비스로 화면이 꺼져도 캡처 유지, 배터리 최적화 예외 안내, 자동 재연결 |
-| 기록 | 대화 목록·상세, 메모리, 태스크(알림 리마인더 포함), 채팅 |
-| 데이터 | SD 카드 녹음 동기화, JSON 내보내기/가져오기, 통계, 기기 설정(배터리·펌웨어·게인) |
+| 녹음 | Omi나 휴대폰 마이크, 실시간 자막, 자동 재연결, 화면이 꺼져도 유지, 일시 중지, 홈 화면 위젯 |
+| 처리 | 전사와 요약을 각각 폰, 클라우드, 자체 서버에서. 권장은 폰 전사와 클라우드 요약 |
+| 기록 | 대화, 메모리, 태스크와 리마인더, 질문하기, 이름과 용어 목록, 통계 |
+| 기기 | 밀린 녹음 옮기기, 배터리·저장소 상태, 마이크 감도와 LED |
+| 연동 | Obsidian용 [Markdown 노트](docs/manual/notes.md), 읽기 전용 [MCP 서버](docs/manual/mcp.md), JSON 백업 |
+| 언어 | 영어, 한국어 |
 
 ## 요구사항
 
-- **Flutter 3.47.2 + JDK 17** — `mise.toml`에 고정되어 있고 `mise install`로 재현합니다.
-- **Android SDK** — platform 36/35, build-tools 36.0.0/35.0.0, platform-tools,
-  cmdline-tools 22.0. 설치는 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1.
-- **물리 Android 기기** — 에뮬레이터에는 BLE가 없습니다. Android 12 이상을 권장합니다.
-- **Omi 기기**(Friend 또는 DevKit) — 연결·녹음 검증에 필요합니다.
+- **macOS나 Linux**와 [mise](https://mise.jdx.dev). Flutter, JDK 17, Rust, cargo-ndk의 버전은 `mise.toml`에
+  고정돼 있습니다.
+- **Android SDK와 NDK**: 설치는 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1.
+- **Android 폰**(8.0 이상, 12 이상 권장)과 **Omi 기기**: 에뮬레이터로는 실제 BLE를 확인할 수 없습니다.
+- 선택: 자체 서버는 Apple Silicon Mac, iOS 빌드는 Xcode가 필요합니다.
 
 ## 빠른 시작
 
 ```bash
 mise trust && mise install
-mise exec -- flutter doctor -v     # Flutter / Android toolchain / licenses 초록 확인
-./build.sh run                     # 연결된 폰에 빌드·설치·실행
+./build.sh run --target next     # 새 Android 앱을 연결된 폰에 빌드·설치·실행
+./build.sh run                   # Flutter 앱
+./build.sh test                  # 전체 테스트
 ```
 
-빌드만 하려면 `./build.sh build`, 테스트는 `./build.sh test`입니다. 기본값은 Android 디버그
-빌드이고 산출물은 `build/app/outputs/`에 생깁니다. 릴리스, iOS, 정리 명령은
+두 앱의 디버그 빌드는 id가 달라 한 폰에 함께 설치됩니다. 나머지 명령은
 [`docs/manual/build.md`](docs/manual/build.md)에 있습니다.
 
-## 앱 사용법 (요약)
+## 앱 사용법 (새 Android 앱)
 
-1. **첫 실행** — 권한 안내 화면을 확인하고 알림·BLE·마이크 권한을 허용합니다.
-2. **전사 방식 선택** — 설정에서 `클라우드 (Deepgram)` 또는 `로컬 (오프라인 모델)`을
-   고릅니다. 클라우드면 Deepgram API 키를, 대화 요약을 쓰려면 LLM 키를 입력합니다.
-   로컬이면 `모델 관리`에서 영어·한국어 모델을 내려받습니다.
-3. **기기 연결** — `실시간` 탭에서 스캔 후 Omi 기기에 연결하고 `시작`을 누릅니다.
-4. **대화 다루기** — 더블탭은 대화 저장, 싱글탭은 질문과 답변입니다. 저장된 대화는
-   `기록`, 추출된 항목은 `메모리`·`태스크`에서 확인합니다.
-5. **백그라운드 유지** — 설정에서 배터리 최적화 예외를 허용하는 것을 권장합니다.
-6. **녹음 끄기** — 새 Android 앱은 `듣기 중지`를 누르면 다시 켤 때까지 Omi가 붙어도 녹음하지 않습니다.
-   홈 화면에 LibreOmi 위젯을 놓으면 앱을 열지 않고 켜고 끌 수 있습니다.
-
-권한별 근거와 API 레벨 차이는
-[`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §3을 봅니다.
+1. **첫 실행**: 개인정보와 권한 안내를 확인하고 요청하는 권한을 허용합니다.
+2. **처리하는 곳**: `설정` → `처리 구성`에서 고릅니다. 폰에서 전사하려면 `온디바이스 모델`에서 모델을 받고,
+   클라우드는 그 업체의 키를, [자체 서버](docs/manual/server.md)는 주소와 토큰을 넣습니다. 요약 키가 없어도
+   녹음과 전사는 됩니다.
+3. **연결**: `실시간` 탭의 `기기 찾기`로 Omi에 연결하면 녹음이 저절로 시작됩니다. Omi가 없으면 휴대폰
+   마이크로 녹음합니다.
+4. **대화**: 2분 동안 말이 없거나 Omi를 두 번 누르면 저장됩니다. 한 번 누르면 질문이 시작되고, 다시 누르면
+   답이 알림으로 옵니다.
+5. **끄기**: `듣기 중지`를 누르면 다시 켤 때까지 Omi가 붙어도 녹음하지 않습니다. 위젯으로도 켜고 끕니다.
+6. **백그라운드**: 배터리 최적화에서 제외하는 것을 권합니다.
 
 ## 문제 해결
 
-- **기기가 보이지 않음** — BLE·위치 권한, 이미 연결된 다른 앱, 기기 페어링 상태를
-  확인합니다. Android 11 이하에서는 BLE 스캔에 위치 권한이 필요합니다.
-- **자막이 끊기거나 늦음** — logcat에서 MTU(`>= 86`)와 오디오 패킷 길이(`83`)를
-  확인합니다. 필터는 [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) §5에 있습니다.
-- **백그라운드에서 멈춤** — 배터리 최적화 예외와 제조사별 절전 정책을 확인합니다.
-- **키 관련 오류** — 키는 앱에만 저장되며 저장소·CI에는 없습니다. 설정에서 다시
-  입력하고 연결 테스트를 실행합니다.
-
-실기기 전체 점검은 [`docs/09-device-verification.md`](docs/09-device-verification.md)를
-순서대로 따라갑니다.
-
-## 개발
-
-- **작업 규칙**: [`AGENTS.md`](AGENTS.md). 브랜치, 커밋, 병합, 릴리스 절차는
-  [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md)에 있습니다.
-- **검사**: `mise exec -- flutter analyze`, `./build.sh test`. GitHub Actions 없이 로컬에서 확인합니다.
-- **언어**: 문서, 주석, 커밋, 이슈, PR은 한국어로 씁니다.
+- **기기가 보이지 않음**: 블루투스 권한과, Omi에 이미 연결된 다른 앱이 있는지 봅니다. Android 11 이하는 스캔에
+  위치 권한이 필요합니다.
+- **화면을 끄면 멈춤**: 배터리 최적화 예외와 제조사의 절전 설정을 확인합니다. 앱의 배터리 안내에 단계가 있습니다.
+- **요약이 없음**: `설정` → `처리 대기열`에서 멈춘 이유를 보고, 키나 모델을 고친 뒤 다시 시도합니다.
+- 노트, MCP, 서버, 빌드의 문제는 각 매뉴얼 끝에 있습니다. 실기기 점검 절차는
+  [`docs/09-device-verification.md`](docs/09-device-verification.md)입니다.
 
 ## 문서 지도
 
-| 문서 | 내용 |
+**매뉴얼**: [빌드·실행·테스트](docs/manual/build.md) · [자체 서버](docs/manual/server.md) ·
+[Markdown 노트](docs/manual/notes.md) · [AI 도구 연결(MCP)](docs/manual/mcp.md)
+
+| 계획과 요구사항 | 내용 |
 |------|------|
-| [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md) | 업스트림 omibutfree 분석, 이식 가능/불가능한 부분 |
-| [`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md) | 포크 당시의 기술 선택 근거 (`docs/12`가 대체) |
-| [`docs/03-architecture.md`](docs/03-architecture.md) | Rust 코어, 바인딩, 앱, 서버의 구조와 경계 |
-| [`docs/03-architecture-flutter.md`](docs/03-architecture-flutter.md) | 기존 Flutter 구현의 구조. RW-41까지 동작 기준 |
-| [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) | 권한, 포그라운드 서비스, BLE MTU, 빌드 도구, 함정 |
-| [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md) | 이 앱이 쓰는 Omi BLE GATT 레퍼런스 |
-| [`docs/06-roadmap.md`](docs/06-roadmap.md) | Flutter 구현의 마일스톤(M0–M6)과 인수 조건 |
-| [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md) | GitHub 이슈 백로그(작업 항목당 한 항목) |
-| [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 브랜치·PR·릴리스·기기 스모크 체크리스트 |
-| [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북(소유자용) |
-| [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택 근거, 검증 계층 |
-| [`docs/11-ui-guide.md`](docs/11-ui-guide.md) | 색, 글자, 움직임, 아이콘, 화면 구성, 확인 항목 |
-| [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 네이티브 재작성 계획, 작업 목록과 상태 |
-| [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md) | 서버 TUI와 웹 관리 화면의 기준 |
-| [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 위젯, 기기 상태, Markdown 구조, MCP, 다국어, 업스트림 이식의 계획과 상태 |
-| [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 조사, 선정, 측정 |
-| [`docs/manual/build.md`](docs/manual/build.md) | 빌드·실행·설치·테스트·정리 매뉴얼 |
-| [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) | `build.sh` 동작 계약 |
-| [`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md) | 기존 구현 감사: 유지할 동작, 결함, 테스트 대응표 |
-| [`docs/specs/storage.md`](docs/specs/storage.md) | 저장소, 작업 대기열, 내보내기 JSON 계약 |
-| [`docs/specs/processing-backends.md`](docs/specs/processing-backends.md) | 전사·LLM 백엔드 계약 |
-| [`docs/specs/markdown-vault.md`](docs/specs/markdown-vault.md) | Markdown 저장 계약 |
-| [`docs/specs/device-status.md`](docs/specs/device-status.md) | 기기 상태(배터리, 저장소)의 값과 표시 계약 |
-| [`docs/specs/widget.md`](docs/specs/widget.md) | 홈 화면 위젯의 동작 계약 |
-| [`docs/specs/upstream-features.md`](docs/specs/upstream-features.md) | 업스트림 신기능 후보표와 펌웨어 호환성 이슈 |
-| [`docs/specs/server-protocol.md`](docs/specs/server-protocol.md) | 자체 서버 프로토콜 v1 |
-| [`docs/specs/server.md`](docs/specs/server.md) | 자체 서버와 관리 화면의 동작 계약 |
-| [`docs/manual/mcp.md`](docs/manual/mcp.md) | AI 도구(Claude Code 등)를 폰에 연결하는 법 |
-| [`docs/manual/notes.md`](docs/manual/notes.md) | Markdown 노트와 Obsidian 사용법 |
-| [`docs/specs/mcp.md`](docs/specs/mcp.md) | 폰이 여는 읽기 전용 MCP 서버의 계약 |
-| [`docs/manual/server.md`](docs/manual/server.md) | 자체 서버 설치와 사용법 |
-| [`SUMMARY.ko.md`](SUMMARY.ko.md) | 결정과 근거, 소유자가 직접 해야 하는 일 요약 |
-| [`AGENTS.md`](AGENTS.md) | 코딩 에이전트·기여자를 위한 작업 규칙 |
+| [`SUMMARY.ko.md`](SUMMARY.ko.md) | 지금의 결정, 남은 일, 소유자가 할 일 |
+| [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
+| [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
+| [`docs/06-roadmap.md`](docs/06-roadmap.md), [`07-backlog.ko.md`](docs/07-backlog.ko.md) | Flutter 구현의 마일스톤과 항목별 완료 기준(LO-nn) |
+
+| 스펙 (동작 계약) | 내용 |
+|------|------|
+| [`storage`](docs/specs/storage.md) | 저장소, 작업 대기열, 내보내기 JSON |
+| [`processing-backends`](docs/specs/processing-backends.md) | 전사·LLM 백엔드, 온디바이스 모델 |
+| [`markdown-vault`](docs/specs/markdown-vault.md) | 대화 노트, 날짜 노트, 경로 틀 |
+| [`device-status`](docs/specs/device-status.md), [`widget`](docs/specs/widget.md) | 기기 상태의 값과 표시, 홈 화면 위젯 |
+| [`mcp`](docs/specs/mcp.md) | 폰이 여는 읽기 전용 MCP 서버 |
+| [`server-protocol`](docs/specs/server-protocol.md), [`server`](docs/specs/server.md) | 폰과 서버의 프로토콜, 서버와 관리 화면 |
+| [`build-entrypoint`](docs/specs/build-entrypoint.md) | `build.sh` |
+| [`rewrite-audit`](docs/specs/rewrite-audit.md), [`upstream-features`](docs/specs/upstream-features.md) | 조사 기록: 기존 구현 감사, 업스트림 기능 후보 |
+
+| 설계와 작업 기준 | 내용 |
+|------|------|
+| [`AGENTS.md`](AGENTS.md), [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 작업 규칙, 브랜치·커밋·병합·릴리스 |
+| [`docs/03-architecture.md`](docs/03-architecture.md) | 코어, 바인딩, 앱, 서버의 구조와 경계 |
+| [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택, 검증 계층 |
+| [`docs/11-ui-guide.md`](docs/11-ui-guide.md), [`14-server-ui-guide.md`](docs/14-server-ui-guide.md) | 앱 화면, 서버 화면의 기준 |
+| [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) | SDK 준비, 권한, 포그라운드 서비스, iOS 빌드 |
+| [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md) | Omi BLE GATT 레퍼런스 |
+| [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북 |
+| [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 선정과 측정 |
+
+포크 당시의 기록: [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md)(업스트림 분석),
+[`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md)(기술 선택, `docs/12`가 대체),
+[`docs/03-architecture-flutter.md`](docs/03-architecture-flutter.md)(Flutter 구현의 구조)
 
 ## 기여
 
-이슈와 PR은 한국어로 작성합니다. PR 템플릿은 [`.github/pull_request_template.md`](.github/pull_request_template.md)입니다.
+이슈와 PR은 한국어로 씁니다. 병합 전 검사는 로컬에서 합니다([`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) §2).
 
 ## 출처와 라이선스
 
-MIT 라이선스이며 업스트림 저작권 고지를 유지합니다([`LICENSE`](LICENSE)).
-
-애플리케이션 코드(`lib/`, `assets/`, `test/`, `ios/`, `pubspec.yaml` 등)는
-[kbdevs/omibutfree](https://github.com/kbdevs/omibutfree)에서 커밋
-`98b912f4e46f03bcad818646b51c8f10f35563fe` 기준으로 가져왔습니다. 업스트림 히스토리는
-가져오지 않았고, 위 커밋 해시가 출처 기록입니다. 이후 패키지명은 `libreomi`,
-Android application id는 `org.libreomi.app`으로 바뀌었습니다.
+MIT 라이선스이며 업스트림 저작권 고지를 유지합니다([`LICENSE`](LICENSE)). Flutter 앱의 코드는
+[kbdevs/omibutfree](https://github.com/kbdevs/omibutfree)의 커밋 `98b912f4e46f03bcad818646b51c8f10f35563fe`에서
+히스토리 없이 가져왔고, 이 해시가 출처 기록입니다.
 
 새 Android 앱의 아이콘은 [Lucide](https://lucide.dev)입니다. ISC 라이선스이고 Feather에서 온 것은 MIT입니다. 고지는
 [`lucide.txt`](apps/android/app/src/main/assets/licenses/lucide.txt)에 있고 APK에도 들어갑니다.

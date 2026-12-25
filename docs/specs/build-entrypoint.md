@@ -6,7 +6,7 @@
 
 - macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. `scripts/release.sh`와
   남아 있는 GitHub Actions 워크플로도 같은 명령을 쓴다.
-- 대상은 `app`(Flutter), `core`(Rust 코어와 바인딩), `server`(자체 서버)다. `app`의 플랫폼은
+- 대상은 `app`(Flutter), `next`(새 Android 앱과 iOS 셸), `core`(Rust 코어와 바인딩), `server`(자체 서버)다. `app`의 플랫폼은
   `android`(지원)와 `ios`(서명 없는 빌드 확인)다. `core`와 `server`는 `build`와 `test`만 받는다.
 
 다음은 이 프로젝트에 해당하지 않아 넣지 않았다.
@@ -21,7 +21,7 @@
 ## 동작 계약
 
 1. `<명령> [옵션]` 형식이다. 기본값은 `--target app`, `--platform android`, `--mode dev`이고 형식은
-   android가 `apk`, ios가 `app`이다. `test`는 대상을 생략하면 세 대상을 모두 돌린다. `--type`이나
+   android가 `apk`, ios가 `app`이다. `test`는 대상을 생략하면 네 대상을 모두 돌린다. `--type`이나
    `--platform`은 Flutter 스위트의 구분이므로 대상 없이 주면 `app`만 돌린다.
 2. `--help`는 도구를 찾기 전에 출력한다. 잘못된 명령·옵션·조합은 가능한 값을 알리고 2로, 실행
    실패는 1로 끝난다. 명령이 쓰지 않는 옵션도 오류다.
@@ -65,7 +65,7 @@
 
 ## 미결 사항
 
-- 실기기 `run`·`install`, iOS 빌드, 릴리스 빌드는 새 진입점으로 아직 확인하지 않았다.
+- Flutter 앱의 실기기 `run`과 `install`은 이 진입점으로 확인하지 않았다(RW-02).
 - `ios/RunnerTests`는 Flutter 템플릿의 빈 예제라 `test`에 연결하지 않았다. 실제 테스트가 생기면
   연결한다.
 - NDK와 CMake가 SDK에 없으면 Gradle이 Android SDK 안에 받을 수 있다. 이는 기존 Gradle 동작이다.

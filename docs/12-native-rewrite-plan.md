@@ -5,8 +5,8 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 있어야 하므로, 작업을 하면 같은 브랜치에서 §8의 상태와 §9의 기록을 고친다.
 
 - 작성: 2026-12-24. 근거가 된 소유자 요구와 답변은 §2에 옮겨 적었다.
-- 이 문서가 [`02-tech-stack-decision.md`](02-tech-stack-decision.md)의 "Flutter 유지" 결정과
-  [`10-design-principles.md`](10-design-principles.md) §2의 "Rust 코어로 옮기지 않음"을 대체한다.
+- 이 문서가 [`02-tech-stack-decision.md`](02-tech-stack-decision.md)의 "Flutter 유지" 결정을
+  대체한다.
 - 기존 Flutter 구현의 구조는 [`03-architecture-flutter.md`](03-architecture-flutter.md)에 있다. 전환이 끝날 때까지
   그 구현이 동작 기준이다.
 
@@ -63,8 +63,8 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 | ID | 질문 | 기본값 | 막히는 작업 |
 |----|------|--------|-------------|
 | Q-1 | GPUI 데스크톱 클라이언트를 실제로 만드는가 | A-3 (만들지 않음) | 없음 |
-| Q-2 | Markdown의 폴더 구조, 파일 이름, 메모리·태스크를 별도 노트로 둘지. [`15`](15-feature-expansion-plan.md)의 FQ-1·FQ-2가 이어받았다 | §5.2의 초안 | 없음 |
-| Q-3 | Obsidian에서 고친 노트를 앱이 다시 쓸 때의 처리. [`15`](15-feature-expansion-plan.md)의 FQ-3이 이어받았다 | 덮어쓰지 않고 건너뛴 뒤 알린다 | 없음 |
+| Q-2 | Markdown의 폴더 구조, 파일 이름, 메모리·태스크를 별도 노트로 둘지. [`15`](15-feature-expansion-plan.md)의 FQ-1·FQ-2가 이어받았다 | **답(2026-12-25): 기본안.** [`specs/markdown-vault.md`](specs/markdown-vault.md)가 기준이다 | 없음 |
+| Q-3 | Obsidian에서 고친 노트를 앱이 다시 쓸 때의 처리. [`15`](15-feature-expansion-plan.md)의 FQ-3이 이어받았다 | **답(2026-12-25): 기본값.** 덮어쓰지 않고 건너뛴 뒤 알린다 | 없음 |
 | Q-4 | 폰이 집 밖에서 서버에 닿는 방법 | A-8 (사용자가 주소 입력) | RW-30 |
 | Q-5 | 서버가 닿지 않을 때의 동작 | 오디오를 폰에 쌓아 두고 닿으면 올린다. 다른 구성으로 자동 전환하지 않는다 | RW-30, RW-33 |
 | Q-6 | 답함: Gemini 전사 + Gemini 3.5 Flash-Lite가 Google AI Ultra 크레딧 안에서 $0이다. 정가로는 Soniox + Claude Haiku 5.5가 가장 싸다 | [`13`](13-model-selection.md) §5–§6 | 없음 |
@@ -86,7 +86,7 @@ RW-40의 동등성 점검에 넣지 않는다.
 | iOS 기능 동등성, 서명, 배포 | A-2 | Android 전환이 끝난 뒤 |
 | Obsidian에서 앱으로의 역방향 동기화 | A-4 | 요구가 생길 때 |
 | 계정, 다중 사용자, 서버의 공개 호스팅 | A-8 | 요구가 생길 때 |
-| 화자 분리, 캘린더·Notion 연동 | [`06-roadmap.md`](06-roadmap.md)의 Later 그대로 | 전환이 끝난 뒤 |
+| 화자 분리, 캘린더·Notion 연동 | [`06-roadmap.md`](06-roadmap.md)의 "일정에 없는 것" 그대로 | 전환이 끝난 뒤 |
 | `v*` 태그, GitHub Release, Play 게시 | [`AGENTS.md`](../AGENTS.md) §2 | 소유자가 요청할 때 |
 | Dart 코드의 구조 리팩터링 | A-1 | Q-7에 소유자가 달리 답할 때 |
 
@@ -114,60 +114,32 @@ RW-40의 동등성 점검에 넣지 않는다.
 - 스펙은 `docs/specs/<주제>.md`에 범위, 동작 계약, 수용 기준, 검증 방법, 미결 사항을 적는다. §8의
   각 작업에 만들어야 할 스펙을 적어 두었다.
 
-## 5. 목표 구조와 동작 계약 (초안)
+## 5. 목표 구조와 동작 계약
 
-아래는 처음 초안이다. 확정한 내용은 [`03-architecture.md`](03-architecture.md)와 스펙
-([저장소](specs/storage.md), [처리 백엔드](specs/processing-backends.md),
-[Markdown](specs/markdown-vault.md), [서버 프로토콜](specs/server-protocol.md))에 있고, 다르면 그쪽이 맞다.
+초안은 스펙으로 확정됐다. 아래에는 확정한 문서와, 스펙에 없는 요구만 남긴다. 절 번호는 §8의 작업이 가리킨다.
 
 ### 5.1 구성 요소와 책임
 
-| 구성 요소 | 언어 | 책임 |
-|-----------|------|------|
-| 코어 | Rust | Omi 패킷 파서, 오디오 프레이밍·디코드·WAV, 세션 상태 머신(녹음, 버튼, 침묵), 대화 마무리와 재시도 큐, SQLite 스키마·마이그레이션·저장소, 내보내기·가져오기, Markdown 렌더링, 처리 백엔드 인터페이스와 클라우드·자체 서버 클라이언트, 설정 모델 |
-| 바인딩 | Rust (UniFFI 등) | 코어를 Kotlin·Swift에 노출한다. 플랫폼이 구현할 인터페이스(BLE 전송, 비밀 저장, 파일 쓰기, 알림, 온디바이스 추론)를 정의한다 |
-| Android 앱 | Kotlin | 화면(Jetpack Compose), BLE 전송, 포그라운드 서비스, 권한과 고지, 알림과 알람, 폰 마이크, Keystore, 폴더 선택과 파일 쓰기, Android 전용 추론 런타임 연결 |
-| iOS 셸 | Swift | 코어 링크와 빌드 확인 (A-2) |
-| 서버 | Rust | 폰이 보낸 오디오를 받아 전사·요약하고 결과를 돌려준다. 코어를 공유한다 |
-| TUI | Rust | 서버 상태, 작업 큐, 모델 관리, 토큰 발급·폐기, 설정, 로그 |
-
-코어는 UI·플랫폼 API를 import하지 않는다. 플랫폼에 필요한 일은 바인딩의 인터페이스로 요청한다.
-이 규칙이 D-1의 "GPUI 클라이언트가 그대로 얹힌다"를 보장하는 방법이다.
+[`03-architecture.md`](03-architecture.md)가 기준이다. 코어는 UI와 플랫폼 API를 import하지 않고, 플랫폼에 필요한
+일은 바인딩의 인터페이스로 요청한다. D-1의 "GPUI 클라이언트가 그대로 얹힌다"를 이 규칙으로 지킨다.
 
 ### 5.2 Markdown 저장
 
-- 설정에서 폴더를 고른다. 고르지 않으면 Markdown을 쓰지 않고 SQLite만 쓴다.
-- 대화가 저장되거나 요약이 끝나 내용이 바뀌면 그 대화의 노트 하나를 쓴다. 같은 대화를 다시 써도
-  파일이 늘지 않는다(멱등). 대화 ID는 frontmatter에 넣고, 앱이 쓴 파일의 경로와 내용 해시는
-  SQLite에 기록한다.
-- 초안 형식 (Q-2): `<폴더>/Conversations/YYYY/MM/YYYY-MM-DD HHmm <제목>.md`. YAML frontmatter에
-  `id`, `created`, `duration`, `source`(omi·phone_mic·sdcard), `backend`, `tags`. 본문은 요약,
-  태스크(`- [ ]` 체크박스와 기한), 메모리, 전사문 순서다. 파일 이름에 쓸 수 없는 문자는 바꾼다.
-- 마지막으로 쓴 뒤 파일이 밖에서 바뀌었으면 덮어쓰지 않는다 (Q-3).
-- 폴더 권한이 사라졌거나 쓰기에 실패해도 대화는 SQLite에 남는다. 실패한 쓰기는 대기열에 남겨
-  다시 시도하고 설정 화면에 상태를 보여 준다. "전체 다시 내보내기"로 누락을 메울 수 있다.
-- 코어가 경로와 내용을 만들고 플랫폼이 쓴다. 같은 렌더러를 서버나 데스크톱이 쓸 수 있어야 한다.
+[`specs/markdown-vault.md`](specs/markdown-vault.md)가 기준이다. 경로와 내용은 코어가 만들고 플랫폼은 쓰기만 한다.
+서버나 데스크톱도 같은 렌더러를 쓸 수 있어야 한다.
 
 ### 5.3 처리 구성
 
-- 전사와 LLM 단계를 각각 온디바이스, 클라우드, 자체 서버 중에서 고른다. 한 번에 고르는 묶음
-  설정을 기본으로 두고 단계별로 바꿀 수 있게 한다.
-- 실시간 자막과 파일 전사(SD 카드 녹음) 둘 다 세 구성에서 동작해야 한다. 어느 구성이 어느 단계를
-  지원하지 못하면 설정 화면에서 고를 수 없게 하고 이유를 보여 준다.
-- 실패 분류는 재시도 가능과 불가능 두 가지로 통일하고, 재시도 큐가 구성에 상관없이 같은 규칙으로
-  다룬다. 기준은 기존 `LlmRetryableException`·`LlmPermanentException`과 `FinalizationQueue`다.
-- 구성을 바꿔도 이미 대기 중인 작업은 유실되지 않는다. 어떤 구성으로 처리했는지를 대화에 남긴다.
+[`specs/processing-backends.md`](specs/processing-backends.md)가 기준이다. 화면의 요구는 다음과 같다.
+
+- 한 번에 고르는 묶음 설정을 먼저 보이고, 전사와 LLM을 단계별로도 바꿀 수 있게 한다.
+- 실시간 자막과 파일 전사가 세 구성에서 모두 된다. 어느 구성이 한 단계라도 지원하지 못하게 되면 고를 수 없게
+  하고 이유를 보인다. 지금은 그런 구성이 없다.
 
 ### 5.4 자체 서버
 
-- 개념은 "폰에서 하기 어려운 온디바이스 처리를 대신하는 장비"다. 클라우드 API를 중계하는 프록시가
-  아니다. 폰용보다 큰 공개 모델을 Apple Silicon의 가속을 써서 돌린다.
-- 폰은 Omi에서 받은 오디오를 인증된 연결로 보내고 서버는 전사 조각과 요약 결과를 돌려준다. 결과의
-  저장과 Markdown 쓰기는 폰이 한다 (D-2).
-- 프로토콜에는 버전, 토큰 인증, 실시간 스트림과 파일 업로드, 작업 상태 조회, 재전송 시 중복 방지가
-  있어야 한다. 암호화되지 않은 주소를 넣으면 앱이 경고한다.
-- TUI만으로 처음 설정부터 운영까지 할 수 있어야 한다: 토큰 발급과 폐기, 모델 내려받기와 선택,
-  연결된 폰과 작업 큐 확인, 로그 보기, 설정 변경. 설정 파일을 손으로 고칠 필요가 없어야 한다.
+[`specs/server.md`](specs/server.md)와 [`specs/server-protocol.md`](specs/server-protocol.md)가 기준이다. 폰에서 하기
+어려운 처리를 대신하는 장비이고 클라우드 API의 중계기가 아니다. 결과의 저장과 Markdown 쓰기는 폰이 한다(D-2).
 
 ## 6. 영향받는 코드
 
@@ -192,26 +164,8 @@ RW-40의 동등성 점검에 넣지 않는다.
 | `build.sh`, `scripts/`, `mise.toml`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md) | 빌드 진입점과 툴체인 고정 | 코어·서버·새 앱 대상을 추가 | RW-10 |
 | `README.md`, `AGENTS.md`, `docs/02`–`11`, `docs/manual/` | 지침과 매뉴얼 | 작업마다 함께 고침 | RW-04, RW-41 |
 
-감사(RW-01)의 출발점으로, 이 문서를 쓰면서 확인한 문제는 다음과 같다. 전수 조사가 아니다.
-
-- `SettingsService.hasApiKeys`가 로컬 전사 모드에서도 LLM 키를 요구해 키 없는 사용이 막힌다.
-- LLM 호출은 OpenAI 호환 한 종류뿐이고 온디바이스 LLM이 없다. 클라우드 전사는 Deepgram뿐이다.
-- 내보내기는 공유 시트로 보내는 JSON뿐이다. 폴더에 쌓는 기능과 Markdown이 없다.
-- `SettingsService._setSecret`이 보안 저장소 쓰기 실패를 로그만 남기고 삼킨다. 다음 실행에서 키가 사라진다.
-- `debugPrint`·`print` 호출이 207줄인데 `core/log.dart`를 쓰는 파일은 3개다.
-- 업스트림 서비스 다섯 개가 어댑터 뒤에 그대로 남아 있다 ([`03-architecture-flutter.md`](03-architecture-flutter.md) §6).
-- `settings_page.dart` 1,680줄, `sdcard_sync_page.dart` 1,003줄, `home_page.dart` 996줄,
-  `session_controller.dart` 823줄이다.
-- 버리기로 한 iCloud 토글이 `settings_page.dart`와 `SettingsService.icloudBackupEnabled`에 남아 있다.
-- `ConversationFinalizer`와 `ConversationInsights.fromMap`의 기본 제목이 영어로 고정돼 있다.
-- `pubspec.yaml`의 `flutter_blue_plus`, `opus_flutter`, `sherpa_onnx`가 `^` 범위다. 잠금 파일이 실제
-  버전을 고정하지만 [`02-tech-stack-decision.md`](02-tech-stack-decision.md)의 고정 원칙과 어긋난다.
-  버전 변경은 전용 이슈가 필요하므로 여기서 고치지 않는다.
-- [`03-architecture-flutter.md`](03-architecture-flutter.md) §1이 없는 파일(`app/`, `intelligence/prompts.dart`,
-  `data/settings_repo.dart`, `platform/notifications.dart`, `ui/`)을 적고 있다.
-- 실기기 검증이 한 번도 이뤄지지 않았다. [`09-device-verification.md`](09-device-verification.md)
-  부록 B의 미확정 사항 일곱 개가 그대로다.
-- 열린 이슈: #74(SD 가져오기 메모리 사용과 손실 읽기), #87(iOS 번들 ID), #52, #13, #11.
+이 문서를 쓰면서 찾은 문제는 감사(RW-01)의 출발점이었고 [`specs/rewrite-audit.md`](specs/rewrite-audit.md)로 옮겼다.
+열린 이슈는 [`06-roadmap.md`](06-roadmap.md)에 있다.
 
 ## 7. 수용 기준과 회귀 검증
 
@@ -282,7 +236,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **선행**: 없음
 - **할 일**: `lib/` 전체와 `android/`, `ios/`, `test/`를 모듈별로 읽는다. `docs/specs/rewrite-audit.md`에
   (1) 유지할 동작 목록, (2) 결함과 구조 문제 목록(위치, 근거, 처리 방침), (3) Dart 테스트 대응표의
-  뼈대를 만든다. §6의 출발점 목록과 열린 이슈를 포함한다. 처리 방침은 "Flutter에서 지금 수정"
+  뼈대를 만든다. 이 계획을 쓰면서 찾은 문제와 열린 이슈를 포함한다. 처리 방침은 "Flutter에서 지금 수정"
   (A-1의 조건에 해당할 때만), "재작성에 반영", "폐기" 중 하나다.
 - **완료 조건**: `lib/`의 모든 파일이 세 목록 중 하나 이상에 나타난다. 결함마다 재현 방법이나 코드
   근거가 있다. "지금 수정" 항목은 재현 테스트와 함께 고쳐져 있거나 이슈로 등록돼 있다.
@@ -435,7 +389,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
   끔 항목을 실기기에서 통과한다.
 - **검증**: 실기기와 `adb logcat`. 재시도·백오프 규칙은 단위 테스트.
 - **검증 근거**: `GattQueueTest`, `PoliciesTest`. 에뮬레이터(API 35)에서 가짜 BLE 주변기기로 스캔, 연결, 재연결, 무응답 복구를 확인했다. 실제 Omi로 연결, MTU, 화면 끔 10분을 확인했다([`09-device-verification.md`](09-device-verification.md) §11.18).
-- **남은 쟁점**: 범위 이탈, 블루투스 껐다 켜기, 재부팅 확인이 남았다([`09-device-verification.md`](09-device-verification.md) §11). KB-A64와 달리 서비스가 막히면 세션을 시작하지 않고 "눌러서 녹음 시작" 알림을 낸다. 서비스가 없으면 프로세스가 얼어 녹음하는 것처럼만 보인다.
+- **남은 쟁점**: 범위를 벗어났다 돌아오면 다시 연결되는 것은 확인했다. 5분 넘는 이탈, 블루투스 껐다 켜기, 재부팅 확인이 남았다([`09-device-verification.md`](09-device-verification.md) §11). KB-A64와 달리 서비스가 막히면 세션을 시작하지 않고 "눌러서 녹음 시작" 알림을 낸다. 서비스가 없으면 프로세스가 얼어 녹음하는 것처럼만 보인다.
 
 #### RW-22 · 실시간 캡처에서 저장까지
 - **상태**: 진행
@@ -486,7 +440,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
   늘지 않는다.
 - **검증**: `omi_sdcard_transfer.jsonl` 재생 테스트, 실기기.
 - **검증 근거**: 코어의 `sdcard.rs` 테스트와 앱의 `SdSyncTest`. 가짜 주변기기로 완료, 취소, 재개를 확인했다.
-- **남은 쟁점**: 펌웨어 3.0.20부터의 링 저장소는 실기기에서 옮기는 중이다([`09-device-verification.md`](09-device-verification.md) §11.18). 취소, 이탈, 지우기의 실기기 확인이 남았다. 옛 펌웨어에서는 옮긴 뒤 지우기가 실패하고 그사이 녹음이 늘면 앞부분을 다시 옮길 수 있다.
+- **남은 쟁점**: 펌웨어 3.0.20부터의 링 저장소는 실기기에서 밀린 녹음을 옮겨 전사까지 끝냈다([`09-device-verification.md`](09-device-verification.md) §11.18). 취소, 이탈, 지우기의 실기기 확인이 남았다. 옛 펌웨어에서는 옮긴 뒤 지우기가 실패하고 그사이 녹음이 늘면 앞부분을 다시 옮길 수 있다.
 
 ### 8.5 D — 자체 서버
 

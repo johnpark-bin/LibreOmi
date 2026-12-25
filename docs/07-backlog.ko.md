@@ -1,9 +1,14 @@
-# 07 — 이슈 백로그 (한국어)
+# 07 — Flutter 구현의 요구사항과 완료 기준
 
-`scripts/create_issues.py` 가 이 파일을 파싱해 GitHub 마일스톤과 이슈를 생성합니다.
-형식 규칙: `## Mx — 제목` 은 마일스톤, `### LO-nn · 제목` 은 이슈, 이슈 첫 줄의
-`라벨:` 은 쉼표로 구분된 라벨 목록입니다. 완료 기준과 참고 문서는 영어 문서
-(`docs/06-roadmap.md`) 와 동일한 ID 로 대응됩니다.
+Flutter 구현(LO-nn)의 항목별 할 일과 완료 기준의 원본이다. 코드는 2026-09-08까지 모두 병합됐고 새 항목은 더하지
+않는다. 상태와 열린 이슈는 [`06-roadmap.md`](06-roadmap.md)에, 지금 구현의 동작과 결함은
+[`specs/rewrite-audit.md`](specs/rewrite-audit.md)에 있다.
+
+- 각 항목의 "확정"은 GitHub 이슈의 "방향성 기록"과 댓글에서 정한 것 가운데 처음 요구를 바꾸거나 좁힌 것이다.
+  2026-12-25에 이슈 49건을 대조해 옮겼다. 구현 절차와 기각한 대안의 자세한 내용은 이슈에 남아 있다.
+- 백로그 밖에서 생긴 이슈는 맨 끝의 "후속 이슈"에 있다.
+- `scripts/create_issues.py`가 이 파일을 읽는다. `## Mx — 제목`은 마일스톤, `### LO-nn · 제목`은 이슈, 이슈 첫 줄의
+  `라벨:`은 쉼표로 나눈 라벨이다. 이 형식을 바꾸지 않는다.
 
 ## M0 — 저장소 부트스트랩
 빌드는 아직 없지만 모든 규약이 갖춰진 깨끗한 포크를 만든다.
@@ -18,6 +23,8 @@
 - 히스토리 보존 여부 결정: `git filter-repo` 로 경로 필터링하거나 새로 시작(README 에 출처 명시)
 
 **완료 기준** `git log` 가 깨끗하고 `LICENSE` 에 두 저작권 줄이 있다.
+
+**확정** 히스토리는 새로 시작하고 업스트림 커밋 해시를 README에 적는다.
 
 **참고** `docs/01-upstream-analysis.md` §2
 
@@ -61,6 +68,8 @@
 
 **완료 기준** `main` 에서 녹색.
 
+**확정** GitHub Actions는 크레딧이 없어 쓰지 않는다. 병합은 로컬 검증으로 판단한다([`08-dev-workflow.md`](08-dev-workflow.md) §2).
+
 ### LO-05 · 이슈/PR 템플릿, 라벨, 마일스톤 생성
 라벨: area:repo, size:S
 **작업**
@@ -84,6 +93,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 실기기에서 `flutter run` 으로 업스트림 UI 가 뜬다.
 
+**확정** ABI 제한은 디버그 빌드에만 둔다. 릴리스는 `--split-per-abi`로 나눈다.
+
 **참고** `docs/04-android-platform-notes.md` §2, §7
 
 ### LO-11 · 권한 선언 및 런타임 권한 흐름
@@ -94,6 +105,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 - 앱 시작 시 알림 권한만 요청, 스캔 버튼에서 BLE 권한 요청
 
 **완료 기준** Android 12+ 와 Android 10 기기 모두에서 스캔이 동작한다.
+
+**확정** 권한은 쓰는 시점에 요청하고 한꺼번에 요청하지 않는다. 영구 거부면 앱 설정으로 안내한다.
 
 ### LO-12 · BLE: MTU 512 요청, 연결 우선순위, 캐릭터리스틱 캐시
 라벨: area:ble, size:M, needs-device-test
@@ -118,6 +131,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** Android 13+ 에서 즉시 알림이 표시된다.
 
+**확정** 알림음은 시스템 기본음을 쓴다.
+
 ### LO-14 · Deepgram 라이브 경로 Android 검증 및 사용량 집계 수정
 라벨: area:transcription, size:S, needs-device-test
 **작업**
@@ -126,6 +141,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 - Deepgram 모델명을 설정값으로 (기본 `nova-2` 유지, 이후 변경 가능)
 
 **완료 기준** 발화 후 2초 내 자막 표시.
+
+**확정** 사용량은 `is_final` 결과의 `duration`만 더한다. `Metadata`의 합계는 비정상 종료 때 잃으므로 쓰지 않는다.
 
 ### LO-15 · 폰 마이크 경로 Android 검증
 라벨: area:audio, size:S, needs-device-test
@@ -162,6 +179,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 화면 끄고 1시간 후에도 세션이 살아 있고 자막이 누적된다.
 
+**확정** LO-24를 함께 처리한다. 서비스 유형은 이유에 따라 고른다. Omi는 `connectedDevice`, 폰 마이크는 `microphone`을 더한다.
+
 **참고** `docs/03-architecture-flutter.md` §5, `docs/04 §4`
 
 ### LO-21 · 배터리 최적화 제외 요청 + 제조사별 안내 페이지
@@ -169,6 +188,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 **작업** 첫 세션 시작 시 설명 화면 → `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 인텐트; 거절 시 `device_info_plus` 제조사 기준 dontkillmyapp 링크.
 
 **완료 기준** 프롬프트가 1회만 뜨고 설정에서 다시 열 수 있다.
+
+**확정** 외부 링크는 열지 않고 주소를 복사하게 한다.
 
 ### LO-22 · 재연결 전략 (autoConnect, 백오프, GATT 133 재시도)
 라벨: area:ble, size:M, needs-device-test
@@ -179,11 +200,15 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 범위 이탈 후 복귀 시 30초 내 재연결되고 오디오가 재개된다.
 
+**확정** 끊긴 뒤 5분까지만 포그라운드 서비스를 유지한다. 사용자가 연결을 끊거나 기기를 지우면 바로 내린다.
+
 ### LO-23 · 마무리 요청 재시도 큐 (Doze 중 네트워크)
 라벨: area:session, size:M
 **작업** 요약/추출 요청을 SQLite 큐에 넣고 네트워크 복구 시 재시도 (`connectivity_plus`). 대화는 요약 없이 먼저 저장하고 나중에 갱신.
 
 **완료 기준** 비행기 모드에서 침묵 타임아웃 → 네트워크 복구 후 요약이 채워진다.
+
+**확정** 재시도 간격은 30초×2^n, 상한 30분, 최대 10회다. 다시 해도 안 되는 실패와 횟수를 넘긴 것은 보류한다.
 
 ### LO-24 · 웨이크락 및 유휴 시 서비스 종료
 라벨: area:android, size:S
@@ -194,6 +219,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 **작업** `flutter_secure_storage`(EncryptedSharedPreferences) 로 Deepgram/OpenAI 키 이전, 첫 실행 시 1회 마이그레이션, Auto Backup 제외.
 
 **완료 기준** 업그레이드 후 키가 유지되고 `shared_prefs` XML 에 평문이 없다.
+
+**확정** 두 키만 옮긴다. 대화 DB는 Android 자동 백업에 남긴다.
 
 ## M3 — 코어 리팩터링과 테스트
 `AppProvider` 를 `docs/03-architecture-flutter.md` 구조로 분해해 이후 작업을 테스트 가능하게 만든다.
@@ -215,6 +242,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 - `FakeOmiDevice` 가 픽스처를 리플레이해 바이트→SQLite 전체 파이프라인을 데스크톱 `flutter test` 에서 실행
 
 **완료 기준** 픽스처 기반 통합 테스트가 데스크톱에서 통과.
+
+**확정** 픽스처는 손으로 만들고 읽을 수 있는 JSONL이다. 실제 기기 캡처가 없어 합성 픽스처로 시작했다.
 
 ### LO-32 · AudioSource / StreamingTranscriber / LlmClient 인터페이스 도입
 라벨: area:core, size:M
@@ -251,11 +280,15 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** tiny 모델 다운로드 진행률 표시 후 삭제 가능.
 
+**확정** 모델을 앱에 넣어 배포하지 않는다. 설치는 임시 폴더에서 풀고 이름을 바꿔 끝낸다.
+
 ### LO-41 · Sherpa 스트리밍 Zipformer 백그라운드 isolate + 타임스탬프
 라벨: area:transcription, size:M, needs-device-test
 **작업** 디코딩을 `Isolate.run`/long-lived isolate 로 이동; 엔드포인트마다 벽시계 시작/종료 기록.
 
 **완료 기준** 인식 중 UI 60fps 유지, History 에 지속시간 표시.
+
+**확정** 중간 자막은 내지 않고 끝점마다 확정된 조각만 낸다.
 
 ### LO-42 · Whisper 배치 + Silero VAD
 라벨: area:transcription, size:M, needs-device-test
@@ -263,15 +296,21 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 2분 테스트에서 단어 중간 끊김 없음.
 
+**확정** 발화는 침묵 0.5초에서 나누고 20초를 넘으면 강제로 나눈다. VAD 모델이 없으면 시작하지 않고 설정으로 안내한다.
+
 ### LO-43 · 코덱 인식 라우팅
 라벨: area:audio, size:S
 **작업** 트랜스크라이버가 PCM 을 요구할 때만 Opus 디코드; Deepgram 경로는 패스스루 유지.
+
+**완료 기준** Deepgram 경로의 동작이 바뀌지 않는다.
 
 ### LO-44 · 한국어 오프라인 모델 옵션
 라벨: area:transcription, size:M
 **작업** sherpa-onnx 다국어 zipformer 또는 whisper 다국어 모델 선택지 추가.
 
 **완료 기준** 한국어 발화가 오프라인으로 인식된다.
+
+**확정** 언어는 사용자가 고르고 자동으로 감지하지 않는다. SenseVoice는 #71에서 더했다.
 
 ## M5 — SD 카드 동기화 완성
 
@@ -281,6 +320,8 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 5분 녹음이 진행률 표시와 함께 동기화된다.
 
+**확정** 파일은 앱 지원 디렉터리의 `sdcard/`에 둔다. 440바이트 패킷의 끝 레코드 해석은 실기기 캡처로 확정한다.
+
 ### LO-51 · 파일 트랜스크라이버 (Deepgram pre-recorded, sherpa offline)
 라벨: area:transcription, size:M
 **목적** 업스트림의 `_transcribeWith*` 는 플레이스홀더 문자열을 반환하는 스텁이다.
@@ -289,9 +330,13 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** 동기화된 파일이 요약이 있는 대화가 된다.
 
+**확정** 로컬 모드의 파일 전사는 스트리밍 모델이 아니라 VAD를 붙인 오프라인 모델을 쓴다.
+
 ### LO-52 · SD 카드 페이지 마무리
 라벨: area:ui, size:S
 **완료 기준** 플레이스홀더 없이 업스트림 UX 와 동일하게 동작.
+
+**확정** 실패하면 이유와 다시 시도를 보이고, 성공하면 만든 대화로 갈 수 있게 한다.
 
 ## M6 — 마무리와 릴리스
 
@@ -299,13 +344,19 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 라벨: area:intelligence, size:S
 **완료 기준** Ollama/OpenRouter 엔드포인트로 요약이 동작.
 
+**확정** JSON 모드를 거부하는 서버에는 그 옵션 없이 한 번 더 보낸다. 단가를 모르는 모델의 비용은 "—"로 보이고 짐작하지 않는다.
+
 ### LO-61 · JSON 내보내기/가져오기
 라벨: area:data, size:S
 **완료 기준** 라운드트립 후 모든 행 보존.
 
+**확정** 병합(같은 ID는 파일 값으로 덮어씀)과 교체 두 방식이다. 한 트랜잭션으로 처리하고 잘못된 행은 건너뛴 수를 알린다. 재시도 대기열은 내보내지 않는다.
+
 ### LO-62 · i18n 스캐폴딩 (영어/한국어)
 라벨: area:ui, size:M
 **완료 기준** 시스템 언어를 따른다.
+
+**확정** 설정에서 언어를 직접 고를 수도 있다. 알림도 고른 언어를 따른다.
 
 ### LO-63 · 릴리스 엔지니어링 (서명, split APK, App Bundle, CHANGELOG)
 라벨: area:ci, size:M
@@ -313,9 +364,33 @@ Omi → Android 폰 → Deepgram → 화면에 자막. 앱은 포그라운드 �
 
 **완료 기준** `v0.1.0` 태그로 다운로드 가능한 APK 생성.
 
+**확정** 버전은 `0.1.0+1`에서 시작한다. CHANGELOG는 두지 않기로 바꿨고, 릴리스는 소유자가 요청할 때 한다([`08-dev-workflow.md`](08-dev-workflow.md) §7).
+
 ### LO-64 · 권한/개인정보 안내 화면
 라벨: area:ui, size:S
+**완료 기준** 앱 데이터를 지우고 처음 실행하면 안내가 보이고, 계속을 누른 뒤에는 자동으로 다시 뜨지 않는다.
+
+**확정** 첫 실행에 한 번 보이고 다시 열 수 있다. 권한의 용도와 상태, 저장 위치, 내보내기와 지우는 방법을 알리되 권한을 요청하지는 않는다.
 
 ### LO-65 · iOS 빌드 재검증
 라벨: area:ios, size:S
 **완료 기준** `flutter build ios` 성공 (기능 추가 없음).
+
+**확정** 포그라운드 서비스, 정확 알람, 배터리 최적화는 iOS에서 아무 일도 하지 않는다. 기능을 맞추지 않는다.
+
+## 후속 이슈
+
+마일스톤 뒤에 생긴 이슈다. 열린 이슈의 남은 일은 [`06-roadmap.md`](06-roadmap.md)에 있다.
+
+| 이슈 | 상태 | 요구와 완료 기준 |
+|------|------|------------------|
+| #50 | 닫힘 | 정확 알람은 설정에서 켠 사람에게만 쓴다. 꺼져 있거나 권한이 없으면 부정확 알람으로 울린다. `USE_EXACT_ALARM`은 Play 정책 때문에 쓰지 않는다 |
+| #51 | 닫힘 | `docs/04`의 정확 알람 권한 설명을 Android 문서에 맞춘다 |
+| #52 | 열림 | 적응형 아이콘의 글리프가 작다. 전경 그림을 따로 만들지 소유자가 정한다 |
+| #64 | 닫힘 | `DatabaseService`를 지우고 테스트를 저장소 클래스로 옮긴다 |
+| #65 | 닫힘 | 같은 시각의 질문과 답이 넣은 순서대로 나온다(`chat_messages.seq`, 스키마 v6) |
+| #66 | 닫힘 | 모델을 `lib/core/models/`로 옮긴다. 동작은 바꾸지 않는다 |
+| #71 | 닫힘 | 온디바이스 전사에 다국어 모델 SenseVoice를 더한다 |
+| #74 | 열림 | SD 녹음을 통째로 메모리에 올리지 않는다. 1시간 녹음을 가져올 때의 최대 메모리를 재서 남긴다 |
+| #87 | 열림 | iOS 번들 ID와 표시 이름을 Android와 맞추고 쓰지 않는 iCloud 권한을 지운다 |
+| #88 | 닫힘 | PR #40–#86의 소유자 확인 항목을 [`09-device-verification.md`](09-device-verification.md) 하나로 모은다 |

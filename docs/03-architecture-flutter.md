@@ -1,8 +1,8 @@
 # 03 — Target architecture
 
-> **현재 Flutter 구현의 구조다 (2026-12-24).** 재작성 뒤의 구조는
-> [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) §5가 초안이고, 그 문서의 RW-04가 이 문서를
-> 새 구조로 바꾼다. 그때까지 이 문서는 이식할 동작의 기준으로 쓴다. §1의 `app/`,
+> **현재 Flutter 구현의 구조다 (2026-12-24).** 새 구조는
+> [`03-architecture.md`](03-architecture.md)에 있다. 이 문서는 RW-41에서 Flutter를 지울 때까지 옛 구현의
+> 참고로 둔다. §1의 `app/`,
 > `intelligence/prompts.dart`, `data/settings_repo.dart`, `platform/notifications.dart`, `ui/`는
 > 만들어지지 않았다.
 
