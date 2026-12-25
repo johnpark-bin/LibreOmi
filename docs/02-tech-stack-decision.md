@@ -1,9 +1,11 @@
 # 02 — Tech stack decision
 
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+
 > **대체됨 (2026-12-24).** 소유자가 Flutter를 걷어내고 Rust 코어 + Kotlin·Swift 네이티브 앱으로 다시
 > 쓰기로 결정했다. 현재 결정과 계획은 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에
-> 있다. 아래는 포크 당시의 판단 기록이고, 전환이 끝날 때까지 남아 있는 Flutter 구현의 제약(SDK
-> 레벨, 플러그인 버전 고정)에만 유효하다.
+> 있다. 아래는 포크 당시의 판단 기록이다.
 
 ## Decision
 

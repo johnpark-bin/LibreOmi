@@ -9,30 +9,25 @@ Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는
 대화·메모리·태스크를 로컬 SQLite에 저장한다. 계정은 없다. Android가 지원 대상이고 iOS는 빌드
 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
 
-현재 구현은 Flutter 앱이고, Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이다. 목표, 범위, 작업
-순서와 상태는 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가 기준이다. 새 앱에 더하는
-기능(위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식)은
-[`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가 기준이다. 두 문서의
-작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다. 전환이 끝날 때까지 Flutter
-구현이 동작 기준이고, 아래에서 `lib/`를 가리키는 규칙은 그 코드에 그대로 적용된다.
+Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
+Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작의 기준은
+[`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md)다. 재작성의 남은 작업과 상태는
+[`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 새 기능(위젯, 기기 상태 표시, Markdown 구조, MCP,
+다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가 기준이다. 두 문서의
+작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
-- `Platform.isAndroid` 분기는 `lib/platform/`에만 둔다. Flutter 앱에는 플랫폼 채널을 새로 넣지
-  않는다. Kotlin·Swift 코드는 재작성 계획이나 기능 확장 계획의 작업으로 새 앱에 넣는다. 새 기능은
-  Flutter 앱에 넣지 않는다.
-- Flutter 트리(`lib/`, `test/`, `android/`, `ios/`, `pubspec.*`)는 재작성 계획의 RW-41에서 소유자
-  승인을 받기 전까지 지우지 않는다.
+- 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
+  [`docs/03-architecture.md`](docs/03-architecture.md) §1에 있다.
 - BLE 프로토콜 상수는 [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md)에만 기록한다.
 - 파서·상태 머신·저장소를 바꾸면 단위 테스트를 함께 넣는다. BLE는 자동 테스트로 확인할 수 없으므로
-  `FakeOmiDevice` 픽스처와 실기기 확인 절차를 남긴다.
-- Flutter 앱에 넣는 문자열은 `lib/l10n/app_en.arb`와 `app_ko.arb`에 함께 넣는다.
-- 새 Android 앱의 문자열은 `apps/android/app/src/main/res/values/strings.xml`(영어)과
+  `crates/core/tests/fixtures/`의 재생 픽스처와 실기기 확인 절차를 남긴다.
+- Android 앱의 문자열은 `apps/android/app/src/main/res/values/strings.xml`(영어)과
   `values-ko/strings.xml`에 함께 넣는다. 한쪽에만 있으면 린트가 실패한다.
 - 문서가 코드와 어긋나면 같은 PR에서 문서를 고친다.
 
 ## 2. 금지와 승인 조건
 
-- `flutter_blue_plus`, `opus_flutter`, `sherpa_onnx`, `flutter_foreground_task`의 버전은 전용
-  이슈 없이 바꾸지 않는다.
+- sherpa-onnx의 버전은 전용 이슈 없이 바꾸지 않는다.
 - 비밀 키, 토큰, 개인정보, 기기 시리얼을 커밋하지 않는다.
 - `v*` 태그, GitHub Release, Play 게시는 소유자가 요청할 때만 한다.
 - `main` 직접 커밋·fast-forward 병합, squash, force push, 강제 삭제를 하지 않는다. push는
@@ -46,12 +41,9 @@ Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는
 
 ```bash
 mise trust && mise install        # 클론마다 한 번
-mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한다
-./build.sh test                   # 전체 테스트 (Rust, 새 Android 앱, Flutter). --target core|server|next|app으로 나눈다
-./build.sh build --target core    # Rust 코어 Android arm64 교차 컴파일 (NDK 필요)
-./build.sh build --target next    # 새 Android 앱 APK. --platform ios는 iOS 셸 (macOS)
-./build.sh build                  # Flutter Android 디버그 APK (Android SDK 필요)
-./scripts/build_test.sh           # build.sh나 테스트 분류를 바꿨을 때
+./build.sh test                   # 전체 테스트와 린트 (Rust, Android 앱). --target core|server|app으로 나눈다
+./build.sh build                  # Android 앱 APK (SDK와 NDK 필요). --platform ios는 iOS 셸 (macOS)
+./scripts/build_test.sh           # build.sh를 바꿨을 때
 ```
 
 명령과 옵션은 `./build.sh --help`에, Android SDK 준비는
@@ -68,7 +60,7 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
-| Flutter 항목(LO-nn)의 요구사항과 완료 기준을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 상태와 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
+| 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |
 | 브랜치, 커밋, 테스트 변경, 병합, 정리, 릴리스를 할 때 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) |

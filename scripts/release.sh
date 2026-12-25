@@ -1,182 +1,90 @@
 #!/usr/bin/env bash
-# Build the LibreOmi release artifacts and, unless --dry-run is given, attach them to a
-# draft GitHub Release. This script is the single definition of what a release contains:
-# .github/workflows/release.yml runs the very same steps so a tag push and a laptop
-# produce the same files. See docs/08-dev-workflow.md §7.
+# 릴리스 APK를 빌드하고, --dry-run이 아니면 드래프트 GitHub Release에 붙인다.
+# .github/workflows/release.yml도 이 스크립트를 쓴다. 절차는 docs/08-dev-workflow.md §7.
 #
-# Usage:
-#   scripts/release.sh --dry-run     # build + checksums only, touches nothing on GitHub
-#   scripts/release.sh               # the above, then `gh release create vX.Y.Z --draft`
-#   scripts/release.sh --version 0.2.0 --dry-run
+# 사용법:
+#   scripts/release.sh --dry-run     # 빌드와 확인만 한다. GitHub는 건드리지 않는다
+#   scripts/release.sh               # 이어서 `gh release create vX.Y.Z --draft`
 #
-# Signing: the Gradle build picks the release key up from the LIBREOMI_KEYSTORE_* environment
-# variables or android/key.properties, and falls back to the debug key with a warning when
-# neither is present (android/app/build.gradle.kts). This script does not handle key material
-# itself, and deliberately never echoes any of it.
+# 서명 키는 Gradle이 LIBREOMI_KEYSTORE_* 환경변수나 apps/android/key.properties에서 읽는다. 이 스크립트는
+# 키를 다루거나 출력하지 않는다. 서명 설정이 없으면 서명 없는 APK가 나오고 게시를 거부한다.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 dry_run=false
-version=""
+case "${1:-}" in
+    "") ;;
+    --dry-run) dry_run=true ;;
+    -h|--help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "알 수 없는 인자: $1" >&2; exit 2 ;;
+esac
 
-usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-}
-
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --dry-run) dry_run=true ;;
-        --version)
-            if [ $# -lt 2 ] || [ -z "$2" ]; then
-                echo "error: --version needs a value, e.g. --version 0.1.0" >&2
-                exit 2
-            fi
-            version="$2"
-            shift
-            ;;
-        -h|--help) usage; exit 0 ;;
-        *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
-    esac
-    shift
-done
-
-pubspec_version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' pubspec.yaml | head -n1)"
-if [ -z "$pubspec_version" ]; then
-    echo "error: could not read 'version:' out of pubspec.yaml" >&2
+gradle_file=apps/android/app/build.gradle.kts
+version="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' "$gradle_file")"
+code="$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' "$gradle_file")"
+core_version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+if [ -z "$version" ] || [ -z "$code" ]; then
+    echo "오류: $gradle_file에서 버전을 읽지 못했습니다." >&2
     exit 1
 fi
-build_name="${pubspec_version%%+*}"
-build_number="${pubspec_version##*+}"
-
-if [ -n "$version" ] && [ "$version" != "$build_name" ]; then
-    echo "error: --version $version does not match pubspec.yaml ($build_name). Bump pubspec.yaml first." >&2
+if [ "$version" != "$core_version" ]; then
+    echo "오류: 앱($version)과 Cargo.toml($core_version)의 버전이 다릅니다." >&2
     exit 1
 fi
-tag="v$build_name"
+tag="v$version"
 
-echo "==> LibreOmi $build_name (versionCode $build_number) -> $tag"
-if [ "$dry_run" = true ]; then
-    echo "    dry run: artifacts are built and hashed, no GitHub Release is created"
-fi
-
+echo "==> LibreOmi $version (versionCode $code) -> $tag"
 if ! git diff --quiet || ! git diff --cached --quiet; then
-    echo "    warning: the working tree has uncommitted changes; the build will include them"
+    echo "    경고: 커밋하지 않은 변경이 빌드에 들어갑니다"
 fi
 
-# 도구 점검, 패키지 복원, 빌드 옵션은 build.sh가 정한다.
-./build.sh build --platform android --mode release --format apk
-./build.sh build --platform android --mode release --format aab
+./build.sh build --mode release
+out=apps/android/app/build/outputs/apk/release
+name="$(sed -n 's/.*"outputFile": *"\([^"]*\)".*/\1/p' "$out/output-metadata.json" | head -n1)"
+apk="$out/$name"
 
-apk_dir="build/app/outputs/flutter-apk"
-aab="build/app/outputs/bundle/release/app-release.aab"
-artifacts=(
-    "$apk_dir/app-arm64-v8a-release.apk"
-    "$apk_dir/app-armeabi-v7a-release.apk"
-    "$aab"
-)
+if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum "$apk")"; else sum="$(shasum -a 256 "$apk")"; fi
+echo "==> $apk"
+echo "    크기 $(du -h "$apk" | cut -f1 | tr -d ' '), sha256 ${sum%% *}"
 
-missing=false
-for artifact in "${artifacts[@]}"; do
-    if [ ! -f "$artifact" ]; then
-        echo "error: expected artifact not produced: $artifact" >&2
-        missing=true
-    fi
-done
-[ "$missing" = false ] || exit 1
-
-# sha256 so the Release body can state exactly what was uploaded; `shasum` is what macOS has
-# and `sha256sum` is what the Linux runner has.
-sha256() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
-    else
-        shasum -a 256 "$1" | cut -d' ' -f1
-    fi
-}
-
-echo
-echo "==> Artifacts"
-printf '| %-34s | %9s | %s |\n' "file" "size" "sha256"
-printf '| %-34s | %9s | %s |\n' "----" "----" "------"
-for artifact in "${artifacts[@]}"; do
-    printf '| %-34s | %9s | %s |\n' \
-        "$(basename "$artifact")" \
-        "$(du -h "$artifact" | cut -f1 | tr -d ' ')" \
-        "$(sha256 "$artifact")"
-done
-echo
-
-# Which key actually signed the APK. Without this a debug-key build is indistinguishable from
-# a properly signed one until somebody tries to install the update over a Play build.
-apksigner_bin="$(command -v apksigner || true)"
-if [ -z "$apksigner_bin" ]; then
-    android_home="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-    apksigner_bin="$(ls -1 "$android_home"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+# 어느 키로 서명했는지 본다. 서명이 없거나 디버그 키면 배포할 수 없다.
+apksigner="$(command -v apksigner || true)"
+if [ -z "$apksigner" ]; then
+    sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+    apksigner="$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n1)"
 fi
-
-debug_signed=unknown
-if [ -n "$apksigner_bin" ]; then
-    echo "==> Signing certificate ($(basename "$(dirname "$apksigner_bin")")/apksigner)"
-    certs="$("$apksigner_bin" verify --print-certs "$apk_dir/app-arm64-v8a-release.apk")"
-    echo "$certs" | grep -E 'Signer #1 certificate (DN|SHA-256 digest)' || true
-    if echo "$certs" | grep -q 'CN=Android Debug'; then
-        debug_signed=yes
-    else
-        debug_signed=no
-    fi
+problem=""
+if [ -z "$apksigner" ]; then
+    problem="apksigner가 없어 서명을 확인하지 못했습니다"
+elif ! certs="$("$apksigner" verify --print-certs "$apk" 2>&1)"; then
+    problem="서명되지 않은 APK입니다"
 else
-    echo "==> apksigner not found; the signing certificate could NOT be checked"
-fi
-echo
-
-# A debug-signed build is useless as a release: it cannot update a properly signed install and
-# its key is on every machine that ever built this app. The warning alone is not enough - a
-# missing or misspelled signing secret would otherwise sail straight into a published Release
-# (docs/08 §7.2), so refuse to go any further than a dry run.
-if [ "$dry_run" = false ]; then
-    if [ "$debug_signed" = yes ]; then
-        echo "error: these artifacts are signed with the DEBUG key. Configure the release key" >&2
-        echo "       (docs/08-dev-workflow.md §7.2) and rebuild; refusing to create a release." >&2
-        exit 1
-    fi
-    if [ "$debug_signed" = unknown ]; then
-        echo "error: apksigner was not found, so the signing key could not be verified." >&2
-        echo "       Install the Android build-tools or set ANDROID_HOME; refusing to create" >&2
-        echo "       a release that might be debug-signed." >&2
-        exit 1
-    fi
-elif [ "$debug_signed" = yes ]; then
-    echo "    WARNING: signed with the DEBUG key. Do not publish this build."
-    echo
+    echo "$certs" | grep -E 'certificate (DN|SHA-256 digest)' || true
+    case "$certs" in *"CN=Android Debug"*) problem="디버그 키로 서명한 APK입니다" ;; esac
 fi
 
 if [ "$dry_run" = true ]; then
-    echo "==> Dry run finished. Nothing was uploaded."
+    [ -z "$problem" ] || echo "    경고: $problem. 배포하지 마세요 (docs/08-dev-workflow.md §7.2)"
+    echo "==> 확인만 했습니다. 아무것도 올리지 않았습니다."
     exit 0
 fi
-
-if ! command -v gh >/dev/null 2>&1; then
-    echo "error: gh is required to create the release (or pass --dry-run)" >&2
-    exit 1
-fi
-if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-    echo "==> Tag $tag already exists locally"
-else
-    echo "error: tag $tag does not exist. Create and push it first: git tag $tag && git push origin $tag" >&2
+if [ -n "$problem" ]; then
+    echo "오류: $problem. 릴리스를 만들지 않습니다 (docs/08-dev-workflow.md §7.2)." >&2
     exit 1
 fi
 
+command -v gh >/dev/null 2>&1 || { echo "오류: gh가 필요합니다." >&2; exit 1; }
+if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    echo "오류: 태그 $tag가 없습니다. 먼저 만들고 push하세요: git tag $tag && git push origin $tag" >&2
+    exit 1
+fi
 if gh release view "$tag" >/dev/null 2>&1; then
-    echo "error: a GitHub Release for $tag already exists. Delete it or bump the version" >&2
-    echo "       (gh release delete $tag)." >&2
+    echo "오류: $tag의 GitHub Release가 이미 있습니다." >&2
     exit 1
 fi
 
-echo "==> gh release create $tag --draft"
-gh release create "$tag" "${artifacts[@]}" \
-    --draft \
-    --title "LibreOmi $build_name" \
-    --generate-notes
-echo "==> Draft release created. Review it on GitHub, then publish manually."
+# 서명한 APK만 여기에 온다.
+gh release create "$tag" "$apk" --draft --title "LibreOmi $version" --generate-notes
+echo "==> 드래프트를 만들었습니다. GitHub에서 확인하고 직접 공개하세요."

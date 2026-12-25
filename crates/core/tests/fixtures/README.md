@@ -1,12 +1,8 @@
-# Replay fixtures (LO-31)
+# Replay fixtures
 
-`FakeOmiDevice` (`lib/device/fake_omi_device.dart`) replays a recorded BLE session so
-tests, and manual debugging, can exercise the same code paths as a real device without
-hardware. This directory holds those recordings.
-
-**File extension: `.jsonl`.** (`docs/03-architecture.md` §7 currently says
-`test/fixtures/*.bin`; that is stale — this README is the source of truth for the
-fixture format until the docs pass that owns `docs/` catches up.)
+Recorded or synthetic BLE sessions that `crates/core/tests/replay.rs` replays through the parsers and
+compares with `../golden/`. They came from the removed Flutter implementation (commit `6631a3c`), whose
+tests produced the golden values; `lib/`, `test/` and LO-nn names below refer to it.
 
 ## Format
 
@@ -47,12 +43,9 @@ crash, force-quit) must still replay everything captured before the truncated li
 
 ## Producing a fixture from a real device
 
-Turn on Settings → Developer → "Capture BLE session" before connecting. While the
-toggle is on, every connected device's audio, button, battery and storage
-notifications are written as `.jsonl` lines to a `ble_session_<timestamp>.jsonl` file
-in the app's support directory (`path_provider`'s `getApplicationSupportDirectory()`).
-Pull that file off the device/emulator and copy it into this directory (or wherever a
-test wants to load it from) to use it as a replay fixture.
+Turn on BLE recording in the app's settings before connecting. Files appear under `files/ble-captures/` in
+the app's private storage. They contain real speech: never commit one without removing it first
+(`docs/09-device-verification.md` §2.3).
 
 ## Hand-writing a fixture
 

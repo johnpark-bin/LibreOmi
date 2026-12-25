@@ -1,10 +1,9 @@
 # 03 — Target architecture
 
-> **현재 Flutter 구현의 구조다 (2026-12-24).** 새 구조는
-> [`03-architecture.md`](03-architecture.md)에 있다. 이 문서는 RW-41에서 Flutter를 지울 때까지 옛 구현의
-> 참고로 둔다. §1의 `app/`,
-> `intelligence/prompts.dart`, `data/settings_repo.dart`, `platform/notifications.dart`, `ui/`는
-> 만들어지지 않았다.
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+> 지금 구조는 [`03-architecture.md`](03-architecture.md)에 있다. §1의 `app/`, `intelligence/prompts.dart`,
+> `data/settings_repo.dart`, `platform/notifications.dart`, `ui/`는 만들어지지 않았다.
 
 Flutter application, Android-first, iOS kept buildable. This document describes the
 module layout we migrate *towards*; the first Android build (M1) ships with the upstream

@@ -243,7 +243,7 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 | VPN 인터페이스의 tailnet 주소만 고른다 | `McpServerTest.kt`, 아래의 에뮬레이터 확인 |
 | tailnet 밖에서 닿지 않는다 | 주소 범위는 단위 테스트, 망은 실기기(09 문서 §12.9) |
 
-실행: `./build.sh test --target core`, `--target next`
+실행: `./build.sh test --target core`, `--target app`
 
 실제 클라이언트 (2026-12-24, Claude Code 2.1.354, 127.0.0.1, 지어낸 자료): `--mcp-config`로 붙여 2026-07-28로 이어졌고,
 검색, 개요, 전사 쪽 넘기기, 태스크 목록을 불렀다. 틀린 토큰이면 401과 함께 토큰을 확인하라고 알렸다. GET, 세션,

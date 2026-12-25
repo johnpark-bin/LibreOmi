@@ -1,7 +1,7 @@
 # 11 — UI 가이드
 
-새 Android 앱(`apps/android`, Kotlin과 Compose)의 화면 기준이다. 화면을 바꾸기 전에 읽고, 새 기준이나
-예외가 필요하면 이유와 범위를 여기에 함께 적는다. 곧 없앨 Flutter 앱의 기준은 §10에만 있고, 서버의
+Android 앱(`apps/android`, Kotlin과 Compose)의 화면 기준이다. 화면을 바꾸기 전에 읽고, 새 기준이나
+예외가 필요하면 이유와 범위를 여기에 함께 적는다. 서버의
 TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 따른다.
 
 기준은 Material 3 Expressive다. 유행하는 모양과 읽기 쉬움이 부딪치면 읽기 쉬움과 접근성을 따른다.
@@ -213,9 +213,3 @@ ANDROID_HOME="$HOME/Library/Android/sdk" ANDROID_SERIAL=emulator-5554 mise exec 
   apps/android/gradlew -p apps/android connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.libreomi.app.ui.ScreensTest
 ```
-
-## 10. Flutter 앱
-
-RW-41에서 없앨 때까지 고장만 고치고 모양은 새 기준에 맞추지 않는다. 다크 테마만 쓰고 색은 `lib/main.dart`의
-`darkTheme`에서 가져온다. 문구는 `lib/l10n/*.arb`에 영어와 한국어를 함께 넣는다. §1과 §8의 상태 표시, 삭제 확인은
-똑같이 지키고, 화면을 고치면 `test/pages/`에 테스트를 넣는다.

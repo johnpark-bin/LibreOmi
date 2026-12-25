@@ -6,12 +6,9 @@ and the React Native SDK. Items marked *observed* come from omibutfree's runtime
 behaviour and should be re-verified against the firmware version you own
 (shown in Device Settings → Firmware).
 
-Since LO-30 the constants and the pure packet parsers described here live in
-`lib/device/omi_gatt.dart` (unit-tested in `test/device/omi_gatt_test.dart`). The Rust core
-keeps its copy in `crates/core/src/protocol.rs`.
-LO-31 deleted the `lib/services/ble/ble_protocol.dart` re-export shim and put
-the `OmiDevice` / `OmiStorage` interfaces of `docs/03-architecture-flutter.md` §2 in
-front of the transport.
+The constants and packet parsers live in `crates/core/src/protocol.rs`; the Android transport is
+`apps/android/app/src/main/kotlin/org/libreomi/app/device/`. LO-nn numbers and Dart names below refer to the
+removed Flutter implementation (commit `6631a3c`).
 
 ## GATT services and characteristics
 
@@ -86,11 +83,8 @@ Write to storage data characteristic (6 bytes):
 | 1 | clear / acknowledge file (delete on device) |
 | 3 | stop current transfer (a single byte `0x03`, **not** the 6-byte payload) |
 
-Since LO-50 the stop command has its own encoder (`buildStorageStopCommand()` in
-`lib/device/omi_gatt.dart`) and its own transport call (`OmiStorage.stopRead()`),
-because it is the one command that is not the 6-byte `[command, fileNumber, offset]`
-shape. A cancelled sync sends it so the firmware stops streaming into a listener that
-is already gone.
+The stop command is the one command that is not the 6-byte `[command, fileNumber, offset]` shape. A
+cancelled sync sends it so the firmware stops streaming into a listener that is already gone.
 
 Responses on the data characteristic:
 
@@ -114,7 +108,7 @@ recording stays on the device, and the sync is reported as failed.
 
 Local file format written by omibutfree (kept for compatibility):
 `sdcard_audio_{codec}_16000_1_{unixStart}.bin` = repeated `[len int32 LE][opus frame]`.
-`unixStart` is whole seconds since the epoch; `session/sdcard_import.dart` reads it back to
+`unixStart` is whole seconds since the epoch, read back to
 stamp the imported conversation and its segments with when the audio was *captured*.
 The length prefixes are load-bearing: an Opus decoder needs whole packets, so anything that
 concatenates the payloads (as `SdCardSyncService.readAudioFile` does) makes the recording
@@ -222,8 +216,6 @@ of 3.0.23, 3.0.24 and 3.0.26). The clock is lost with power, so the app writes t
    throw off Android, so they are Android-guarded.
 3. `discoverServices()` **once**; cache characteristics by UUID
 4. read codec, device info, battery; subscribe battery notify if present
-   (as of LO-12 the reads are implemented but the battery *notify* subscription is not —
-   `batteryStream` is only fed by polling callers; see LO-17)
 5. subscribe button notify
 6. probe storage control (presence ⇒ SD-card UI enabled)
 7. subscribe audio notify only when a session starts; unsubscribe on stop

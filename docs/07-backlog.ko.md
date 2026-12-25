@@ -1,5 +1,8 @@
 # 07 — Flutter 구현의 요구사항과 완료 기준
 
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+
 Flutter 구현(LO-nn)의 항목별 할 일과 완료 기준의 원본이다. 코드는 2026-09-08까지 모두 병합됐고 새 항목은 더하지
 않는다. 상태와 열린 이슈는 [`06-roadmap.md`](06-roadmap.md)에, 지금 구현의 동작과 결함은
 [`specs/rewrite-audit.md`](specs/rewrite-audit.md)에 있다.

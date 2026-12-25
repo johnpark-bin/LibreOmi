@@ -1,5 +1,8 @@
 # 06 — Flutter 구현의 로드맵
 
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+
 Flutter 구현(LO-nn)의 마일스톤과 상태다. 이후의 작업은 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)(RW-nn)와
 [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)(FX-nn)가 기준이고, 이 로드맵에는 새 항목을 더하지
 않는다. 항목마다의 할 일과 완료 기준은 [`07-backlog.ko.md`](07-backlog.ko.md)에만 적는다.

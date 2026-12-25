@@ -14,19 +14,17 @@ Omi 웨어러블(Friend / DevKit / CV 1)을 위한 Android 우선 앱입니다. 
 
 ## 현재 상태
 
-Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이라 저장소에 두 구현이 함께 있습니다. 공개
-릴리스는 아직 없습니다.
+Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코드는 지웠습니다. 공개 릴리스는 아직 없습니다.
 
 | 구현 | 위치 | 상태 |
 |------|------|------|
-| 새 Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중. 새 기능은 여기에만 넣습니다 |
+| Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중 |
 | 자체 서버 | `crates/server` | Apple Silicon Mac에서 도는 선택 기능. 폰과 이어 확인했습니다 |
 | iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
-| Flutter 앱 | `lib/`, `test/`, `android/`, `ios/` | 전환이 끝날 때까지 동작 기준. 고장만 고칩니다 |
 
 남은 일과 소유자가 정할 것은 [`SUMMARY.ko.md`](SUMMARY.ko.md)에, 작업별 상태는 문서 지도의 "계획"에 있습니다.
 
-## 주요 기능 (새 Android 앱)
+## 주요 기능
 
 | 영역 | 내용 |
 |------|------|
@@ -39,7 +37,7 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이라 �
 
 ## 요구사항
 
-- **macOS나 Linux**와 [mise](https://mise.jdx.dev). Flutter, JDK 17, Rust, cargo-ndk의 버전은 `mise.toml`에
+- **macOS나 Linux**와 [mise](https://mise.jdx.dev). JDK 17, Rust, cargo-ndk의 버전은 `mise.toml`에
   고정돼 있습니다.
 - **Android SDK와 NDK**: 설치는 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1.
 - **Android 폰**(8.0 이상, 12 이상 권장)과 **Omi 기기**: 에뮬레이터로는 실제 BLE를 확인할 수 없습니다.
@@ -49,15 +47,14 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰는 중이라 �
 
 ```bash
 mise trust && mise install
-./build.sh run --target next     # 새 Android 앱을 연결된 폰에 빌드·설치·실행
-./build.sh run                   # Flutter 앱
+./build.sh run                   # 연결된 폰에 빌드·설치·실행
 ./build.sh test                  # 전체 테스트
 ```
 
-두 앱의 디버그 빌드는 id가 달라 한 폰에 함께 설치됩니다. 나머지 명령은
+나머지 명령은
 [`docs/manual/build.md`](docs/manual/build.md)에 있습니다.
 
-## 앱 사용법 (새 Android 앱)
+## 앱 사용법
 
 1. **첫 실행**: 개인정보와 권한 안내를 확인하고 요청하는 권한을 허용합니다.
 2. **처리하는 곳**: `설정` → `처리 구성`에서 고릅니다. 폰에서 전사하려면 `온디바이스 모델`에서 모델을 받고,
@@ -89,7 +86,6 @@ mise trust && mise install
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 지금의 결정, 남은 일, 소유자가 할 일 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
-| [`docs/06-roadmap.md`](docs/06-roadmap.md), [`07-backlog.ko.md`](docs/07-backlog.ko.md) | Flutter 구현의 마일스톤과 항목별 완료 기준(LO-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|
@@ -113,9 +109,10 @@ mise trust && mise install
 | [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북 |
 | [`docs/13-model-selection.md`](docs/13-model-selection.md) | 전사·LLM 모델과 업체의 선정과 측정 |
 
-포크 당시의 기록: [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md)(업스트림 분석),
+지운 Flutter 구현의 기록: [`docs/01-upstream-analysis.md`](docs/01-upstream-analysis.md)(업스트림 분석),
 [`docs/02-tech-stack-decision.md`](docs/02-tech-stack-decision.md)(기술 선택, `docs/12`가 대체),
-[`docs/03-architecture-flutter.md`](docs/03-architecture-flutter.md)(Flutter 구현의 구조)
+[`docs/03-architecture-flutter.md`](docs/03-architecture-flutter.md)(구조),
+[`docs/06-roadmap.md`](docs/06-roadmap.md)(마일스톤과 열린 이슈), [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md)(항목별 완료 기준)
 
 ## 기여
 
@@ -123,9 +120,9 @@ mise trust && mise install
 
 ## 출처와 라이선스
 
-MIT 라이선스이며 업스트림 저작권 고지를 유지합니다([`LICENSE`](LICENSE)). Flutter 앱의 코드는
+MIT 라이선스이며 업스트림 저작권 고지를 유지합니다([`LICENSE`](LICENSE)). 처음의 Flutter 코드는
 [kbdevs/omibutfree](https://github.com/kbdevs/omibutfree)의 커밋 `98b912f4e46f03bcad818646b51c8f10f35563fe`에서
 히스토리 없이 가져왔고, 이 해시가 출처 기록입니다.
 
-새 Android 앱의 아이콘은 [Lucide](https://lucide.dev)입니다. ISC 라이선스이고 Feather에서 온 것은 MIT입니다. 고지는
+Android 앱의 아이콘은 [Lucide](https://lucide.dev)입니다. ISC 라이선스이고 Feather에서 온 것은 MIT입니다. 고지는
 [`lucide.txt`](apps/android/app/src/main/assets/licenses/lucide.txt)에 있고 APK에도 들어갑니다.

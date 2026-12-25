@@ -1,5 +1,8 @@
 # 01 — Upstream analysis: `kbdevs/omibutfree`
 
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+
 Analysed at commit `98b912f` ("failed swift transformation", 2026-02-17).
 Local clone: `/Users/daphne/workspace/omibutfree`.
 

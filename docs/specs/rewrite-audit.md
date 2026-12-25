@@ -1,5 +1,8 @@
 # 스펙: 기존 구현 감사 (RW-01)
 
+> **지난 기록이다.** Flutter 코드는 2026-12-25에 지웠다(RW-41). 여기서 가리키는 `lib/`, `test/`, `android/`, `ios/`의
+> 파일은 커밋 `6631a3c`에서 볼 수 있다.
+
 [`12-native-rewrite-plan.md`](../12-native-rewrite-plan.md) RW-01의 산출물이다. Flutter 구현을 전부 읽어
 유지할 동작, 결함, 테스트를 적었다. 재작성은 이 문서를 동작 기준으로 쓰고, 항목을 처리할 때마다
 표를 고친다.
@@ -257,6 +260,7 @@
 | `test/intelligence/openai_client_test.dart` | 23건. 상태 코드별 분류, 주소 조합, JSON 모드 거부 뒤 한 번 재시도, 코드 펜스와 앞 문장, 사용량 형식 오류, 연결 시험 | RW-14 | `backend/openai.rs`, `backend/http.rs`, `engine/tests.rs` |
 | `test/services/llm_endpoint_test.dart` | 18건. 주소 정규화, 프리셋 찾기, JSON 객체 추출 | RW-14 | `backend/openai.rs`, `insights.rs` |
 | `test/services/deepgram/deepgram_parser_test.dart` | 14건. 중간·최종 결과, 화자 묶기 고정(DF-C27), 이상한 형식, 과금 분, 접속 주소 | RW-14 | `backend/deepgram.rs`, `backend/http.rs` |
+| `test/services/deepgram/deepgram_service_test.dart` | 6건. 끊김을 한 번 알리고 재연결, 그동안의 오디오 보관과 상한, 끊긴 동안 정지, 마지막 결과 수신, 재연결 뒤 시각 | RW-14 | `backend/live.rs`, `backend/deepgram.rs`. 보관은 `engine/tests.rs`의 `a_short_gap_is_replayed_and_a_long_one_is_transcribed_later`, `audio_sent_into_a_dead_connection_is_not_lost` |
 | `test/transcription/deepgram_streaming_test.dart` | 11건. 조각 순서, 오류 전달, 정지 뒤 무시, 인코딩 대응. 끊김과 재연결은 확인하지 않는다(DF-C02) | RW-14 | `backend/deepgram.rs`, `backend/live.rs` |
 | `test/transcription/deepgram_prerecorded_test.dart` | 9건. 요청 형식, 화자 분리, 사용량, 실패 메시지에 키가 없음, 빈 결과, 연결 정리 | RW-14 | `backend/deepgram.rs` |
 | `test/transcription/isolate_channel_test.dart` | 7건. 왕복, 이벤트가 응답보다 먼저 옴, 오류 전달, 닫기, 워커 사망 | RW-24 | 폐기: 아이솔레이트가 없다 |

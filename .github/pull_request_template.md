@@ -5,7 +5,7 @@ Closes #
 -
 
 ## 테스트 방법
-- [ ] `flutter analyze` / `./build.sh test` 통과
+- [ ] `./build.sh test`와 `./build.sh build` 통과
 - [ ] 미실행·삭제·격리한 검증과 남은 위험: 없음 또는 설명
 - [ ] 실기기 스모크 체크리스트 (`docs/08-dev-workflow.md` §5) — BLE/오디오/세션/플랫폼 변경 시 필수
 

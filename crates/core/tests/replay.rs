@@ -1,5 +1,5 @@
 //! 같은 캡처를 재생한 결과가 Dart 파서와 같은지 본다. `golden/`은 Flutter 구현(커밋 579725c)의
-//! 파서가 `test/fixtures/`의 각 줄에 대해 낸 값이다.
+//! 파서가 `fixtures/`의 각 줄에 대해 낸 값이다.
 
 use std::{fs, path::Path};
 
@@ -59,7 +59,7 @@ fn matches_the_dart_parsers() {
         "omi_session_synthetic",
         "omi_sdcard_transfer",
     ] {
-        let events = parse_capture(&read(&format!("../../test/fixtures/{name}.jsonl")));
+        let events = parse_capture(&read(&format!("tests/fixtures/{name}.jsonl")));
         let golden: Vec<Value> = read(&format!("tests/golden/{name}.jsonl"))
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -121,7 +121,7 @@ fn the_tone_fixture_decodes() {
 fn synthetic_session_has_one_gap() {
     let mut counter = GapCounter::default();
     let mut packets = 0;
-    for event in parse_capture(&read("../../test/fixtures/omi_session_synthetic.jsonl")) {
+    for event in parse_capture(&read("tests/fixtures/omi_session_synthetic.jsonl")) {
         if event.channel == Channel::Audio {
             packets += 1;
             counter.note(parse_audio(&event.bytes).unwrap().index);
