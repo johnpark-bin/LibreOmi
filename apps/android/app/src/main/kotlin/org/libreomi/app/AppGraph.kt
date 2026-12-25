@@ -23,6 +23,7 @@ import org.libreomi.app.platform.AppForeground
 import org.libreomi.app.platform.AppLanguage
 import org.libreomi.app.platform.KeystoreSecrets
 import org.libreomi.app.platform.McpServer
+import org.libreomi.app.platform.McpService
 import org.libreomi.app.platform.Notifications
 import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
@@ -76,6 +77,12 @@ class AppGraph(val context: Application) {
         scope.launch { widgets.follow() }
         scope.launch { silence.follow() }
         scope.launch { mcp.follow() }
+        scope.launch {
+            // 뒤에서 막혔으면 앱이 앞으로 올 때 다시 띄운다. 언어가 바뀌면 알림을 다시 쓴다.
+            combine(data.settings, foreground) { it, visible -> Triple(it.mcpEnabled, it.appLanguage, visible) }
+                .distinctUntilChanged()
+                .collect { (on) -> McpService.set(context, on) }
+        }
         scope.launch {
             // 기기를 잊으면 꺼 둘 것이 없다. 언어가 바뀌면 다시 쓴다.
             combine(session.paused, data.settings) { paused, it -> (paused && it.savedDeviceId.isNotEmpty()) to it.appLanguage }

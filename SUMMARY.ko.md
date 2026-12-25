@@ -33,8 +33,6 @@
 
 | 질문 | 지금의 기본값 | ID |
 |------|---------------|----|
-| Play에도 배포하나, GitHub Release만 하나 | 미정 | Q-8 |
-| 녹음하지 않을 때도 MCP를 열어 둘까 | 열지 않음. 써 보고 답하면 됩니다 | FQ-4 |
 | 데스크톱 클라이언트를 만드나 | 만들지 않음 | Q-1 |
 | Google AI Ultra의 등급과 Claude 요금제 | 모름. 월간 크레딧이 달라집니다 | RW-03 |
 | Omi의 펌웨어를 3.0.23 이상으로 올릴까 | 올리지 않음. 먼저 밀린 녹음을 모두 옮깁니다 | [`upstream-features`](docs/specs/upstream-features.md) C-3 |

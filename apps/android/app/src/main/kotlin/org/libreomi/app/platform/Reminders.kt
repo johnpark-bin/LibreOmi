@@ -104,6 +104,8 @@ class ReminderReceiver : BroadcastReceiver() {
         graph.scope.launch {
             try {
                 withTimeoutOrNull(8_000) {
+                    // 재부팅 뒤 서비스를 띄울 수 있는 것은 이 방송을 받은 때뿐이다.
+                    if (graph.data.settings.value.mcpEnabled) McpService.set(context, on = true)
                     graph.silence.sync()
                     graph.reminders.sync()
                 }

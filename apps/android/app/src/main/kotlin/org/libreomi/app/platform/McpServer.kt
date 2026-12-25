@@ -23,7 +23,7 @@ import uniffi.libreomi.McpFailure
 /** [url]이 있으면 열려 있다. 켰는데 없으면 [failure]가 이유이고, 그것도 없으면 Tailscale 주소가 없다. */
 data class McpState(val url: String? = null, val hasToken: Boolean = false, val failure: McpFailure? = null)
 
-/** 설정과 VPN 주소에 맞춰 코어의 MCP 서버를 켜고 끈다. 프로세스가 살아 있는 동안만 답한다. */
+/** 설정과 VPN 주소에 맞춰 코어의 MCP 서버를 켜고 끈다. 켜 둔 동안 [McpService]가 프로세스를 붙든다. */
 class McpServer(context: Context, private val data: AppData) {
     private val network = context.getSystemService(ConnectivityManager::class.java)
     private val lock = Mutex()

@@ -141,6 +141,7 @@ warning only and does not fail the toolchain check.
 | `FOREGROUND_SERVICE` | ≥ 28 | no | |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | ≥ 34 | no | BLE session service type |
 | `FOREGROUND_SERVICE_MICROPHONE` | ≥ 34 | no | phone-mic session service type; on 34+ a mic FGS must be started while the app is in the foreground |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | ≥ 34 | no | new Android app only: keeps the opt-in MCP server up while not recording. No time limit and allowed from `BOOT_COMPLETED`; Play would review it, but the app is not published there |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | ≥ 23 | intent | keep BLE alive in Doze; Play policy allows it for "connected device" apps |
 | `WAKE_LOCK` | all | no | partial wake lock while listening (`allowWakeLock: true`) |
 | `RECEIVE_BOOT_COMPLETED` | all | no | **merged out**: contributed by `flutter_foreground_task`, unused because boot start is out of scope (see §4) |
