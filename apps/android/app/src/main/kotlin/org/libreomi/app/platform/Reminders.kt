@@ -11,6 +11,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -21,6 +22,7 @@ import org.libreomi.app.App
 import org.libreomi.app.AppData
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.Event
+import uniffi.libreomi.State
 import uniffi.libreomi.Task
 import uniffi.libreomi.Topic
 
@@ -106,8 +108,13 @@ class ReminderReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(8_000) {
                     // 재부팅 뒤 서비스를 띄울 수 있는 것은 이 방송을 받은 때뿐이다.
                     if (graph.data.settings.value.mcpEnabled) McpService.set(context, on = true)
+                    // 갱신하면 녹음하던 프로세스가 끝난다. 앱을 열 때까지 기다리지 않고 잇는다.
+                    val replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+                    if (replaced) graph.resumeDevice()
                     graph.silence.sync()
                     graph.reminders.sync()
+                    // 방송을 끝내면 시스템이 프로세스를 얼릴 수 있다. 녹음 서비스가 뜰 때까지 붙든다.
+                    if (replaced) graph.session.snapshot.first { it != null && it.state != State.IDLE }
                 }
             } finally {
                 pending.finish()
