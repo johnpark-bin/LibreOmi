@@ -58,7 +58,7 @@ android {
     }
     buildTypes {
         debug {
-            // Flutter 앱과 나란히 설치해 비교한다. RW-41에서 뗀다.
+            // 서명한 release와 나란히 설치한다. id를 바꾸면 다른 앱이 되어 기록이 넘어가지 않는다.
             applicationIdSuffix = ".next"
         }
         release {

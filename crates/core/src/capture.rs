@@ -1,5 +1,5 @@
 //! BLE 세션 캡처(`.jsonl`) 한 줄의 형식. 실기기 기록과 재생 테스트가 함께 쓴다.
-//! 형식 설명은 test/fixtures/README.md에 있다.
+//! 형식 설명은 crates/core/tests/fixtures/README.md에 있다.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
