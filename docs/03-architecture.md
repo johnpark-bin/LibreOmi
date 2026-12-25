@@ -73,6 +73,7 @@ lib/ test/ android/ ios/        Flutter 구현. RW-41에서 지운다
 | `session/Recorder` | 사용자 조작, 연결 변화, 코어의 사건을 한 줄로 세워 서비스, 입력, 세션을 함께 켜고 끈다 |
 | `session/SyncService` | SD 전송 동안의 포그라운드 유지와 웨이크락. 끊기면 5분까지 기다린다 |
 | `session/RecordingService` | 포그라운드 유지와 웨이크락만 맡는다. Omi는 `connectedDevice`, 폰 마이크는 `microphone` 유형이다 |
+| `platform/McpService` | MCP를 켜 둔 동안의 포그라운드 유지. `specialUse` 유형이고 웨이크락은 잡지 않는다. 여닫기는 `platform/McpServer`가 한다 |
 | `widget/StatusWidget` | 세션, 기기, 대기열의 상태를 위젯 하나의 값으로 모아 바뀔 때 밀어 넣는다. 누른 것은 `RecordingSwitch`가 `Recorder`에 넘긴다 |
 | `platform/Reminders` | 가장 이른 마감에 알람 하나만 건다. 울리면 그사이 마감된 것을 알리고 다음 것을 건다 |
 

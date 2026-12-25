@@ -31,6 +31,7 @@ class Notifications(private val context: Context, private val data: AppData) {
                 channel(ANSWERS, R.string.channel_answers, NotificationManager.IMPORTANCE_HIGH),
                 channel(REMINDERS, R.string.channel_reminders, NotificationManager.IMPORTANCE_HIGH),
                 channel(DEVICE, R.string.channel_device, NotificationManager.IMPORTANCE_DEFAULT),
+                channel(MCP, R.string.mcp_title, NotificationManager.IMPORTANCE_LOW),
             ),
         )
     }
@@ -81,6 +82,14 @@ class Notifications(private val context: Context, private val data: AppData) {
         .setProgress(100, (progress * 100).toInt(), false)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .build()
+
+    /** MCP를 켜 둔 동안 떠 있는 알림. 채널이 따로라 이것만 숨길 수 있다. */
+    fun mcp(): Notification = builder(MCP, text(R.string.notify_mcp), text(R.string.notify_mcp_body))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setShowWhen(false)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .build()
 
     fun updateSync(progress: Float) = manager.notify(SYNC_ID, sync(progress))
@@ -176,11 +185,13 @@ class Notifications(private val context: Context, private val data: AppData) {
         const val SESSION_ID = 1
         const val SYNC_ID = 2
         private const val PAUSED_ID = 3
+        const val MCP_ID = 4
 
         private const val SESSION = "session"
         private const val ANSWERS = "ai_responses"
         private const val REMINDERS = "task_reminders"
         private const val DEVICE = "device"
+        private const val MCP = "mcp"
 
         private const val THINKING = "thinking"
         private const val RECORDING = "recording"

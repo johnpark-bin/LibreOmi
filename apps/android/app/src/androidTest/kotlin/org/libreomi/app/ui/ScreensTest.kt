@@ -1,6 +1,7 @@
 package org.libreomi.app.ui
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -43,6 +44,7 @@ import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.demo.DemoDevice
 import org.libreomi.app.demo.DemoSession
 import org.libreomi.app.demo.demoBackup
+import org.libreomi.app.platform.McpService
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ImportMode
 import uniffi.libreomi.SdPending
@@ -289,6 +291,11 @@ class ScreensTest {
         }
     }
 
+    /** 다른 앱의 서비스는 막혔지만 자기 것은 돌려준다. */
+    @Suppress("DEPRECATION")
+    private fun mcpServiceRuns() = app.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+        .any { it.service.className == McpService::class.java.name && it.foreground }
+
     @Test
     fun anMcpTokenIsShownOnceAndCanBeRevoked() {
         val before = data.settings.value
@@ -300,6 +307,10 @@ class ScreensTest {
             tap("Allow access")
             // 에뮬레이터에는 Tailscale이 없다.
             waitFor(hasText("No Tailscale address", substring = true))
+            // 녹음하지 않아도 프로세스를 붙드는 서비스가 켜고 끄는 것을 따른다.
+            compose.waitUntil(5_000) { mcpServiceRuns() }
+            tap("Allow access")
+            compose.waitUntil(5_000) { !mcpServiceRuns() }
             tap("Create token")
             waitFor(hasText("It is not shown again", substring = true))
             tap("Done")

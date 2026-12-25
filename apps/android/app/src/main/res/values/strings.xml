@@ -639,14 +639,14 @@
     <string name="mcp_replace_body">The current token stops working right away. Update every assistant that uses it.</string>
     <string name="mcp_revoke_title">Revoke the token?</string>
     <string name="mcp_revoke_body">Connected assistants lose access right away.</string>
-    <string name="mcp_reach">Works only while LibreOmi is running. It stays running while it records. Otherwise Android may stop it after you leave the app.</string>
+    <string name="mcp_reach">Stays open while this is on, even when you are not recording, and opens again after a restart. A notification shows the whole time. If it stops answering, exempt LibreOmi from battery optimization.</string>
 
     <string name="privacy_title">Privacy and permissions</string>
     <string name="privacy_hint">What is collected, where it goes, permission status</string>
     <string name="privacy_collects">What LibreOmi collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on. When it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>
@@ -662,8 +662,8 @@
     <string name="privacy_bluetooth_legacy_body">Finds and connects to your Omi. Android 11 and older require location permission for this. LibreOmi does not read your location.</string>
     <string name="privacy_microphone_body">Used only while you record with the phone.</string>
     <string name="privacy_notifications_body">Shows that recording is running, and tells you about answers and reminders.</string>
-    <string name="privacy_service">Background recording</string>
-    <string name="privacy_service_body">Keeps recording while the screen is off, with a notification always showing.</string>
+    <string name="privacy_service">Running in the background</string>
+    <string name="privacy_service_body">Keeps recording while the screen is off, and keeps AI assistant access open while you have it on. A notification shows the whole time.</string>
     <string name="privacy_exact_body">Optional. Delivers task reminders at the exact minute.</string>
     <string name="privacy_battery_body">Optional. Exempt means some phones no longer stop a recording early.</string>
     <string name="privacy_note">This screen doesn\'t ask for anything. Each permission is requested when you first use what needs it.</string>
@@ -682,6 +682,8 @@
     <string name="session_waiting">Omi disconnected. Waiting for it to return</string>
     <string name="notify_paused">Recording off</string>
     <string name="notify_paused_tap">Recording is off, so the question wasn\'t heard</string>
+    <string name="notify_mcp">AI assistant access is on</string>
+    <string name="notify_mcp_body">Assistants with your token can read your records.</string>
     <string name="notify_sync">Syncing recordings from Omi</string>
     <string name="notify_thinking">Working on your question</string>
     <string name="notify_answer_failed">Could not answer your question</string>

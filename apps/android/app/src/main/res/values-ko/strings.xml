@@ -639,14 +639,14 @@
     <string name="mcp_replace_body">지금 토큰은 바로 쓸 수 없게 됩니다. 연결한 AI 도구마다 새 토큰을 넣어야 합니다.</string>
     <string name="mcp_revoke_title">토큰을 폐기할까요?</string>
     <string name="mcp_revoke_body">연결한 AI 도구가 바로 접근할 수 없게 됩니다.</string>
-    <string name="mcp_reach">LibreOmi가 실행 중일 때만 답합니다. 녹음하는 동안에는 계속 실행됩니다. 그 밖에는 앱을 벗어난 뒤 Android가 멈출 수 있습니다.</string>
+    <string name="mcp_reach">켜 둔 동안에는 녹음하지 않아도 열려 있고, 휴대폰을 다시 켜도 열립니다. 그동안 알림이 계속 보입니다. 답하지 않을 때가 있으면 LibreOmi를 배터리 최적화에서 제외하세요.</string>
 
     <string name="privacy_title">개인정보와 권한</string>
     <string name="privacy_hint">수집하는 정보, 보내는 곳, 권한 상태</string>
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열립니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
@@ -662,8 +662,8 @@
     <string name="privacy_bluetooth_legacy_body">Omi를 찾아 연결합니다. Android 11 이하는 여기에 위치 권한을 요구하지만 LibreOmi는 위치를 읽지 않습니다.</string>
     <string name="privacy_microphone_body">휴대폰으로 녹음하는 동안에만 씁니다.</string>
     <string name="privacy_notifications_body">녹음 중임을 보이고 답변과 리마인더를 알립니다.</string>
-    <string name="privacy_service">백그라운드 녹음</string>
-    <string name="privacy_service_body">화면이 꺼져 있어도 녹음을 이어 갑니다. 그동안 알림이 계속 보입니다.</string>
+    <string name="privacy_service">백그라운드 실행</string>
+    <string name="privacy_service_body">화면이 꺼져 있어도 녹음을 이어 가고, AI 도구 연결을 켜 두면 계속 열어 둡니다. 그동안 알림이 계속 보입니다.</string>
     <string name="privacy_exact_body">선택 사항입니다. 태스크 리마인더를 정한 시각에 맞춰 보냅니다.</string>
     <string name="privacy_battery_body">선택 사항입니다. 제외하면 녹음이 일찍 끊기는 일을 막습니다.</string>
     <string name="privacy_note">이 화면은 권한을 요청하지 않습니다. 권한은 필요한 기능을 처음 쓸 때 묻습니다.</string>
@@ -682,6 +682,8 @@
     <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>
     <string name="notify_paused">녹음 꺼짐</string>
     <string name="notify_paused_tap">녹음이 꺼져 있어 질문을 듣지 않았습니다</string>
+    <string name="notify_mcp">AI 도구 연결이 켜져 있습니다</string>
+    <string name="notify_mcp_body">토큰을 가진 AI 도구가 기록을 읽을 수 있습니다.</string>
     <string name="notify_sync">Omi의 녹음을 옮기는 중</string>
     <string name="notify_thinking">질문에 답하는 중</string>
     <string name="notify_answer_failed">질문에 답하지 못했습니다</string>
