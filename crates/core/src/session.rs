@@ -11,9 +11,8 @@ use crate::{
 pub const SILENCE_MS: i64 = 120_000;
 /// 질문을 끝낸 뒤 꼬리 조각을 기다리는 시간.
 pub const ASK_TAIL_MS: i64 = 1_500;
-/// 그때까지 들은 것이 없으면 더 기다리는 상한. 전사기는 말이 끝나고 잠잠해져야 조각을 내므로, 누른 뒤에도
-/// 소리가 이어지면 꼬리 시간보다 늦는다.
-// ponytail: 앞부분만 온 질문은 나머지를 더 기다리지 않는다. 질문이 잘리는 일이 보이면 전사기에 "발화 중"을 묻는다.
+/// 그때까지 들은 것이 없거나 아직 전사 중인 말이 있으면 더 기다리는 상한. 전사기는 말이 끝나고 잠잠해져야
+/// 조각을 내므로, 누른 뒤에도 소리가 이어지면 꼬리 시간보다 늦는다.
 pub const ASK_WAIT_MS: i64 = 10_000;
 /// 정지한 뒤 전사기의 남은 조각을 기다리는 시간.
 pub const STOP_WAIT_MS: i64 = 10_000;
@@ -85,6 +84,8 @@ pub struct Session {
     conversation_id: String,
     segments: Vec<Segment>,
     question: String,
+    /// 전사기가 아직 조각으로 내지 않은 말이 있다.
+    speaking: bool,
     silence_at: Option<i64>,
     ask_until: Option<i64>,
     /// 질문을 끝내려고 누른 때.
@@ -103,6 +104,7 @@ impl Default for Session {
             conversation_id: new_id(),
             segments: Vec::new(),
             question: String::new(),
+            speaking: false,
             silence_at: None,
             ask_until: None,
             asked_at: None,
@@ -161,6 +163,7 @@ impl Session {
         }
         self.source = source;
         self.link = Link::Connecting;
+        self.speaking = false;
         self.new_conversation();
         self.out.push(Effect::OpenTranscriber);
         self.enter(State::Starting);
@@ -225,7 +228,13 @@ impl Session {
         }
     }
 
+    /// 전사 중인 말의 자막. 비어 있으면 그 말이 끝났다.
+    pub fn partial(&mut self, text: &str) {
+        self.speaking = !text.trim().is_empty();
+    }
+
     pub fn segment(&mut self, segment: Segment, now: i64) {
+        self.speaking = false;
         if matches!(self.state, State::Idle | State::Starting) || segment.text.trim().is_empty() {
             return;
         }
@@ -236,9 +245,10 @@ impl Session {
             if tail.is_none_or(|end| segment.start_at.is_none_or(|at| at <= end)) {
                 self.question.push(' ');
                 self.question.push_str(&segment.text);
-                if tail.is_some_and(|end| end < now) {
-                    self.ask_until = Some(now);
-                }
+            }
+            // 기다리던 말이 왔다. 질문이 아닌 말이어도 그 앞의 말은 다 들었다.
+            if tail.is_some_and(|end| end < now) && !self.question.is_empty() {
+                self.ask_until = Some(now);
             }
         }
         if self.state != State::Stopping {
@@ -326,14 +336,14 @@ impl Session {
     pub fn tick(&mut self, now: i64) {
         let due = |at: &mut Option<i64>| at.take_if(|at| *at <= now).is_some();
         if due(&mut self.ask_until) {
-            let question = mem::take(&mut self.question).trim().to_owned();
             let give_up = self.asked_at.map_or(now, |at| at + ASK_WAIT_MS);
-            if !question.is_empty() {
+            if now < give_up && (self.speaking || self.question.is_empty()) {
+                self.ask_until = Some(give_up);
+            } else if !self.question.is_empty() {
+                let question = mem::take(&mut self.question).trim().to_owned();
                 self.asked_at = None;
                 self.out.push(Effect::Ask(question));
                 self.enter(State::Answering);
-            } else if now < give_up {
-                self.ask_until = Some(give_up);
             } else {
                 self.asked_at = None;
                 self.out.push(Effect::Notice(Notice::QuestionUnheard));
@@ -562,6 +572,42 @@ mod tests {
         let effects = s.take_effects();
         assert!(effects.contains(&Effect::Ask("오늘 뭐 했어".into())));
         assert!(!effects.contains(&Effect::Notice(Notice::QuestionUnheard)));
+    }
+
+    /// 말 중간에 쉬면 앞부분만 먼저 조각이 된다. 나머지가 전사되는 동안은 묻지 않는다.
+    #[test]
+    fn a_question_still_being_transcribed_is_not_cut_short() {
+        let asked = |s: &mut Session| {
+            s.take_effects().into_iter().find_map(|e| match e {
+                Effect::Ask(question) => Some(question),
+                _ => None,
+            })
+        };
+        let half_heard = || {
+            let mut s = listening();
+            s.button(ButtonEvent::SingleTap, 0);
+            s.segment(segment("오늘 회의에서", 100), 1_000);
+            s.partial("정한");
+            s.button(ButtonEvent::SingleTap, 2_000);
+            s.tick(2_000 + ASK_TAIL_MS);
+            assert_eq!(s.state(), State::Asking);
+            s
+        };
+        let mut s = half_heard();
+        s.segment(segment("정한 게 뭐야", 1_500), 4_000);
+        s.tick(s.deadline().unwrap());
+        assert_eq!(asked(&mut s).unwrap(), "오늘 회의에서 정한 게 뭐야");
+
+        // 이어진 말이 질문 뒤에 시작한 것이면 들은 것까지만 바로 묻는다.
+        let mut s = half_heard();
+        s.segment(segment("다른 말", 4_000), 5_000);
+        s.tick(5_000);
+        assert_eq!(asked(&mut s).unwrap(), "오늘 회의에서");
+
+        // 말이 끝나지 않아도 상한에서는 묻는다.
+        let mut s = half_heard();
+        s.tick(2_000 + ASK_WAIT_MS);
+        assert_eq!(asked(&mut s).unwrap(), "오늘 회의에서");
     }
 
     #[test]

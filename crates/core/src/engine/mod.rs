@@ -1027,6 +1027,7 @@ impl Core {
                 self.session.segment(segment, now);
             }
             SttEvent::Partial(text) => {
+                self.session.partial(&text);
                 self.partial = text;
                 self.publish();
             }
