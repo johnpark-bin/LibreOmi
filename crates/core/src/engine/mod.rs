@@ -33,7 +33,7 @@ use crate::{
     protocol::{Codec, parse_audio, parse_button, parse_storage_list},
     ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
-    session::{Effect, Haptic, Link, Notice, Session, State},
+    session::{Effect, Haptic, Link, Notice, SILENCE_MS, Session, State},
     settings::Settings,
     store::{self, Recording, Store, StoreError},
     vault,
@@ -674,6 +674,34 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
     Ok(())
 }
 
+/// 나중에 전사한 녹음을 실시간과 같은 침묵 기준으로 나눈다. 시각을 모르는 조각은 앞의 말에 붙인다.
+fn split_by_silence(mut segments: Vec<Segment>) -> Vec<Vec<Segment>> {
+    segments.retain(|s| !s.text.trim().is_empty());
+    segments.sort_by_key(|s| s.start_at);
+    let mut talks: Vec<Vec<Segment>> = Vec::new();
+    for segment in segments {
+        match talks.last_mut() {
+            Some(talk) if continues(talk, std::slice::from_ref(&segment)) => talk.push(segment),
+            _ => talks.push(vec![segment]),
+        }
+    }
+    talks
+}
+
+/// 두 말 사이가 침묵 기준보다 가깝거나 겹친다.
+fn continues(a: &[Segment], b: &[Segment]) -> bool {
+    // 시각순이라 대개 뒤에서 바로 찾는다.
+    a.iter().rev().any(|a| {
+        b.iter()
+            .any(|b| match (a.start_at, a.end_at, b.start_at, b.end_at) {
+                (Some(a_start), Some(a_end), Some(b_start), Some(b_end)) => {
+                    b_start - a_end < SILENCE_MS && a_start - b_end < SILENCE_MS
+                }
+                _ => true,
+            })
+    })
+}
+
 /// 조각을 대화에 더하고 요약과 노트를 등록한다. 대화가 없으면 만든다. 앞서 저장하지 못하고 남은 조각도
 /// 함께 넣는다. 트랜잭션 안에서 부른다.
 fn merge_conversation(
@@ -1161,6 +1189,31 @@ impl Core {
         let live = self.session.state() != State::Idle
             && self.session.conversation_id() == recording.conversation_id;
         let id = &recording.conversation_id;
+        // 듣는 동안이었으면 침묵에서 나뉘었을 말이다. 이 대화와 이어지는 것만 여기에 넣는다.
+        let mut near = if live {
+            self.session.segments().to_vec()
+        } else {
+            let store = self.shared.store();
+            let mut near = store.live_segments(id)?;
+            near.extend(store.conversation(id)?.map_or(Vec::new(), |c| c.segments));
+            near
+        };
+        let mut talks = split_by_silence(segments);
+        if near.is_empty() {
+            // 진행 중이면 방금까지 이어진 마지막 말이, 끝난 대화면 첫 말이 이 대화다.
+            let own = if live {
+                talks.last().filter(|t| {
+                    t.iter()
+                        .any(|s| s.end_at.is_none_or(|end| now - end < SILENCE_MS))
+                })
+            } else {
+                talks.first()
+            };
+            near = own.cloned().unwrap_or_default();
+        }
+        let (own, others): (Vec<_>, Vec<_>) =
+            talks.drain(..).partition(|talk| continues(&near, talk));
+        let segments: Vec<Segment> = own.into_iter().flatten().collect();
         let wanted = self.shared.store().transaction(|s| {
             // 전사하는 동안 사용자가 대화를 지웠다.
             if !s.recordings()?.iter().any(|r| r.id == recording.id) {
@@ -1173,6 +1226,9 @@ impl Core {
                 }
             } else {
                 merge_conversation(s, id, segments.clone(), recording.source, stt)?;
+            }
+            for talk in others {
+                merge_conversation(s, &new_id(), talk, recording.source, stt)?;
             }
             Ok(true)
         })?;
