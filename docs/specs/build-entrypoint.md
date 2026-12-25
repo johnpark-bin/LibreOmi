@@ -4,8 +4,8 @@
 
 ## 범위
 
-- macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. `scripts/release.sh`와
-  남아 있는 GitHub Actions 워크플로도 같은 명령을 쓴다.
+- macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. `scripts/release.sh`도
+  같은 명령을 쓴다.
 - 대상은 `app`(Android 앱과 iOS 셸), `core`(Rust 코어와 바인딩), `server`(자체 서버)다. `app`의 플랫폼은
   `android`(지원)와 `ios`(서명 없는 빌드 확인)다. `core`와 `server`는 `build`와 `test`만 받는다. 2026-12-25까지는
   `app`이 Flutter 앱, `next`가 지금의 `app`이었다.

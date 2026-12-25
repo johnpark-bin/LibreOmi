@@ -71,7 +71,7 @@ Flutter 구현(LO-nn)의 항목별 할 일과 완료 기준의 원본이다. 코
 
 **완료 기준** `main` 에서 녹색.
 
-**확정** GitHub Actions는 크레딧이 없어 쓰지 않는다. 병합은 로컬 검증으로 판단한다([`08-dev-workflow.md`](08-dev-workflow.md) §2).
+**확정** GitHub Actions는 크레딧 때문에 쓰지 않고 워크플로를 지웠다. 병합은 로컬 검증으로 판단한다([`08-dev-workflow.md`](08-dev-workflow.md) §2).
 
 ### LO-05 · 이슈/PR 템플릿, 라벨, 마일스톤 생성
 라벨: area:repo, size:S

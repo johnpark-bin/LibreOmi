@@ -44,7 +44,7 @@ exit "${GRADLE_EXIT:-0}"
 EOF
 chmod +x "$bin"/* "$repo/apps/android/gradlew"
 
-# 실제 mise와 adb가 섞이지 않도록 시스템 경로만 남긴다. CI의 /usr/bin에 adb가 있어도 대역이 앞선다.
+# 실제 mise와 adb가 섞이지 않도록 시스템 경로만 남긴다. /usr/bin에 adb가 있어도 대역이 앞선다.
 system_path=/usr/bin:/bin:/usr/sbin:/sbin
 passed=0
 fail() { echo "실패: $1" >&2; cat "$work/out" >&2; exit 1; }

@@ -497,7 +497,7 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **완료 조건**: AC-8. 남은 검증 명령이 모두 통과한다.
 - **검증**: 전체 빌드와 테스트, 실기기 스모크.
 - **검증 근거**: 2026-12-25. `./build.sh test`(Rust 308건, JVM 92건 중 모델이 필요한 2건 건너뜀, 린트), `./scripts/build_test.sh` 43건, `./build.sh build`의 dev와 release, `--platform ios` 통과. 앱 소스는 바뀌지 않았다. 대응표에 빠져 있던 `deepgram_service_test.dart`를 채운 뒤 지웠다. 지우기 전 커밋은 `6631a3c`다. 지운 뒤의 `b28f324`를 폰 세 대에 덮어 설치했다. Galaxy Z Fold7에서 녹음이 저절로 다시 시작되고 Omi 연결(MTU 498), 오디오 수신, 요약, MCP 응답을 확인했다. 나머지 두 대는 설치만 확인했다.
-- **남은 쟁점**: 지난 기록인 [`01`](01-upstream-analysis.md), [`02`](02-tech-stack-decision.md), [`03-architecture-flutter.md`](03-architecture-flutter.md), [`06`](06-roadmap.md), [`07`](07-backlog.ko.md)과 감사 문서는 안내를 붙여 남겼다. 고친 GitHub Actions 워크플로는 실행해 보지 않았다.
+- **남은 쟁점**: 지난 기록인 [`01`](01-upstream-analysis.md), [`02`](02-tech-stack-decision.md), [`03-architecture-flutter.md`](03-architecture-flutter.md), [`06`](06-roadmap.md), [`07`](07-backlog.ko.md)과 감사 문서는 안내를 붙여 남겼다. GitHub Actions 워크플로는 소유자 결정으로 지웠다.
 
 #### RW-42 · iOS Swift 셸
 - **상태**: 완료
