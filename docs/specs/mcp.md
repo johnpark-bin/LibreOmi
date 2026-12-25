@@ -1,7 +1,7 @@
 # 스펙: MCP 서버
 
 구현은 `crates/core/src/mcp/`와 `store.rs`의 `find_*`, `open_read_only`이고, 앱이 부르는 함수는 `crates/ffi/src/lib.rs`의
-`mcp_*`다. 화면과 수명 관리는 FX-33이 잇는다.
+`mcp_*`다. 화면은 앱의 `ui/McpScreen.kt`, 수명 관리는 `platform/McpServer.kt`에 있다.
 
 ## 범위
 
@@ -180,7 +180,7 @@ JSON이다. 같은 내용을 `structuredContent`로 두 번 보내지 않는다.
 
 ### 고지
 
-켜기 전에 화면이 알릴 내용이다. 문안과 두 언어 문자열은 FX-33이 정한다.
+켜기 전에 화면이 알릴 내용이다. 문안은 두 `strings.xml`에 있다.
 
 - 켜면 토큰을 가진 tailnet의 기기가 모든 대화, 전사, 메모리, 태스크와 기기의 배터리·저장소 상태를 읽을 수 있다. 바꾸거나 지울 수는 없다.
 - 읽은 내용은 그 클라이언트가 쓰는 AI 업체로 나갈 수 있다. 앱이 막을 수 없다.

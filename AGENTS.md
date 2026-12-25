@@ -68,7 +68,8 @@ mise exec -- flutter analyze      # 바꾼 파일에 새 경고가 없어야 한
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
-| Flutter 로드맵 항목(LO-nn)을 고칠 때 | [`docs/06-roadmap.md`](docs/06-roadmap.md) |
+| Flutter 항목(LO-nn)의 요구사항과 완료 기준을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 상태와 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
+| 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |
 | 브랜치, 커밋, 테스트 변경, 병합, 정리, 릴리스를 할 때 | [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) |
 | 실기기에서 확인할 때 | [`docs/09-device-verification.md`](docs/09-device-verification.md) |

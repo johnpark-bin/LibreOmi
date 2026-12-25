@@ -21,6 +21,8 @@ def parse(text):
     milestones = []
     for m_block in re.split(r"^## ", text, flags=re.M)[1:]:
         head, _, rest = m_block.partition("\n")
+        if not re.match(r"M\d", head):  # 마일스톤이 아닌 절(후속 이슈)
+            continue
         m_title = head.strip()
         desc_lines, issues = [], []
         parts = re.split(r"^### ", rest, flags=re.M)
@@ -68,7 +70,7 @@ def main():
             lo_id = i["title"].split("·")[0].strip()
             if only and lo_id not in only:
                 continue
-            body = i["body"] + f"\n\n---\n마일스톤 {ms_title} · 영어 로드맵: `docs/06-roadmap.md` ({lo_id})"
+            body = i["body"] + f"\n\n---\n마일스톤 {ms_title} · 로드맵: `docs/06-roadmap.md` ({lo_id})"
             if a.dry_run:
                 print(f"  [issue] {i['title']}  labels={i['labels']}")
                 continue

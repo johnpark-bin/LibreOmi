@@ -7,7 +7,8 @@
 | 산출물 | 기준 |
 |--------|------|
 | 문서, 주석, 커밋, 이슈, PR | 한국어 |
-| 앱 문자열 | `app_en.arb`가 템플릿이고 `app_ko.arb`를 같은 PR에서 번역한다. `test/l10n/arb_parity_test.dart`가 어긋남을 잡는다 |
+| 새 Android 앱의 문자열 | `values/strings.xml`(영어)과 `values-ko/strings.xml`에 함께 넣는다. 한쪽에만 있으면 린트가 실패한다 |
+| Flutter 앱의 문자열 | `app_en.arb`가 템플릿이고 `app_ko.arb`를 같은 PR에서 번역한다. `test/l10n/arb_parity_test.dart`가 어긋남을 잡는다 |
 | §8.1 Play Console 선언문 | English. Play Console에 그대로 붙여넣는 원문이다 |
 | 기존 영문 주석 | 일괄 번역하지 않는다. 고치는 주석만 한국어로 바꾼다 |
 | 기존 영문 문서 | 실질적으로 고치는 PR에서 통째로 한국어로 옮긴다. 링크나 사실 한두 줄만 고칠 때는 그대로 둔다 |
@@ -84,10 +85,11 @@ mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받�
 
 ## 3. 완료 정의
 
-1. 이슈나 스펙의 수용 기준을 충족했고 PR에 적었다. 로드맵 항목(LO-nn)은 `06-roadmap.md`, 재작성
+1. 이슈나 스펙의 수용 기준을 충족했고 PR에 적었다. Flutter 항목(LO-nn)은
+   [`07-backlog.ko.md`](07-backlog.ko.md), 재작성
    작업(RW-nn)은 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md), 기능 확장 작업(FX-nn)은
-   [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)가 기준이고, 두 문서의 작업은 그
-   문서의 상태와 검증 근거까지 고쳐야 끝난다.
+   [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)가 기준이고, 뒤의 두
+   문서에 있는 작업은 그 문서의 상태와 검증 근거까지 고쳐야 끝난다.
 2. 바꾼 파일에 새 `flutter analyze` 경고가 없고 `./build.sh test`가 통과했다.
 3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
 4. 네이티브 플러그인(BLE, opus, sherpa, foreground task)에 새 `^` 버전 범위를 추가하지 않았다.
@@ -108,7 +110,8 @@ mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받�
 
 ## 4. AI 코딩 에이전트와 작업하기
 
-백로그는 이슈 하나가 에이전트에게 자기완결적이도록 작성되어 있다. 이슈를 위임할 때:
+요구사항은 이슈에만 두지 않는다. 이슈나 댓글에서 정한 것은 같은 PR에서 해당 스펙이나 계획에 옮긴다. 이슈를
+위임할 때:
 
 1. 이슈 본문을 붙이고, 에이전트가 [`AGENTS.md`](../AGENTS.md)와 그 문서가 링크하는
    문서를 읽게 한다.
@@ -117,10 +120,6 @@ mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받�
    `FakeOmiDevice` 픽스처, 소유자가 폰에서 실행할 정확한 `adb logcat` 필터와 수동 절차를
    산출물로 내야 한다.
 4. 소유자가 기기 스모크 체크리스트를 실행하고 결과를 PR에 붙인다.
-
-분담 제안: 에이전트가 M0, M3(리팩터링+테스트), M4–M6 로직을 맡고, 소유자가 M1·M2를
-직접 기기에서 수행한다. 그 마일스톤은 기기별 동작과 사람이 관찰해야 하는 권한
-다이얼로그가 지배적이기 때문이다.
 
 재작성 작업(RW-nn)은 이슈 본문 대신 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)의 작업
 항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장 작업(FX-nn)도
@@ -134,6 +133,8 @@ mise exec -- flutter analyze --no-fatal-infos --no-fatal-warnings   # 물려받�
 워크스루로, 기대값과 캡처 방법까지 담고 있다:
 **[`09-device-verification.md`](09-device-verification.md)**. 배치 검증 세션에서는 긴
 형식을, PR마다는 아래 체크리스트를 쓴다. 둘이 어긋나면 같은 PR에서 둘 다 고친다.
+아래는 Flutter 앱 기준이다. 새 Android 앱은 [`09-device-verification.md`](09-device-verification.md) §11–§12에서 바꾼
+부분의 절을 수행하고 결과를 적는다.
 
 ```
 기기: <제조사/모델/Android 버전>   펌웨어: <Omi firmware>   빌드: <commit>
