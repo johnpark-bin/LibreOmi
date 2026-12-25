@@ -12,6 +12,8 @@ are the ones this project was actually set up and verified with (2026-09-06).
 | Flutter | **3.47.2** stable (Dart 3.13.2) | pinned in `mise.toml`; never the moving `stable` alias, so a fresh clone builds what was tested |
 | JDK | **Temurin 17** (`java = "temurin-17"`) | AGP 8.x requires 17. mise exports `JAVA_HOME`, which is what Gradle reads; Flutter's own tooling needs the separate `--jdk-dir` step below |
 | Android SDK | platform 36 (and 35), build-tools 36.0.0 (and 35.0.0), platform-tools, cmdline-tools 22.0 | installed under `$HOME/Library/Android/sdk`; `ANDROID_HOME` is injected by `mise.toml` |
+| Rust, cargo-ndk | **1.100.1**, **4.1.2** | pinned in `mise.toml`; build the core and the server |
+| NDK | **28.2.13676358** | `ANDROID_NDK_VERSION` in `mise.toml`; cross-compiles the core |
 | Android Studio | optional | useful for the emulator and logcat, not required |
 | Physical phone | **required** | Emulators have no BLE. Android 12+ recommended (new permission model), ideally one Samsung and one Pixel |
 

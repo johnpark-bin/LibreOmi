@@ -7,7 +7,8 @@ behaviour and should be re-verified against the firmware version you own
 (shown in Device Settings → Firmware).
 
 Since LO-30 the constants and the pure packet parsers described here live in
-`lib/device/omi_gatt.dart` (unit-tested in `test/device/omi_gatt_test.dart`).
+`lib/device/omi_gatt.dart` (unit-tested in `test/device/omi_gatt_test.dart`). The Rust core
+keeps its copy in `crates/core/src/protocol.rs`.
 LO-31 deleted the `lib/services/ble/ble_protocol.dart` re-export shim and put
 the `OmiDevice` / `OmiStorage` interfaces of `docs/03-architecture-flutter.md` §2 in
 front of the transport.
