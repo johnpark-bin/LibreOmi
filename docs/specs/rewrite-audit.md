@@ -668,7 +668,7 @@
 | DF-A21 | 반영됨 | `ui/ConversationScreen.kt:ConversationScreen` |
 | DF-A23, DF-A24 | 반영됨 | `ui/LiveScreen.kt:OmiCard`, `ui/LiveScreen.kt:FollowNewSegments` |
 | DF-A30 | 반영됨 | `platform/Notifications.kt:followLanguage`, `../res/values-ko/strings.xml:battery_steps_samsung` |
-| DF-A31 | 반영됨 | `apps/android/app/build.gradle.kts:versionName`, `ui/SettingsScreen.kt:SettingsScreen` |
+| DF-A31 | 반영됨 | `apps/android/app/build.gradle.kts:versionName`, `ui/AboutScreen.kt:AboutScreen` |
 | DF-A34 | 반영됨 | `ui/Common.kt:SwipeToDelete`, `ui/Common.kt:ConfirmDialog` |
 | DF-A35, DF-A37 | 반영됨 | 화면별 파일과 `ui/Theme.kt:LibreOmiTheme`, `device/BleController.kt:BleController` |
 | DF-A38–A40 | 의도적으로 바꿈 | 폐기: 옮기지 않았다 |

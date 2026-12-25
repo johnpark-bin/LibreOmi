@@ -33,6 +33,16 @@ if (missingSigning.isNotEmpty()) {
     logger.warn("LibreOmi: release는 서명하지 않습니다. 없는 것: ${missingSigning.joinToString()}")
 }
 
+fun git(vararg args: String): String = providers.exec {
+    workingDir = repo
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+
+// 정보 화면의 "커밋, 날짜". 커밋하지 않은 변경이 있으면 -dirty가 붙고, 저장소 밖이면 비어 있다.
+val build = listOf(git("describe", "--always", "--dirty", "--abbrev=8", "--exclude=*"), git("log", "-1", "--format=%cs"))
+    .filter(String::isNotEmpty).joinToString()
+
 android {
     namespace = "org.libreomi.app"
     compileSdk {
@@ -46,6 +56,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "BUILD", "\"$build\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     if (missingSigning.isEmpty()) {

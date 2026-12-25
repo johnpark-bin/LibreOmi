@@ -18,7 +18,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Service, acp,
+    BUILD, Service, VERSION, acp,
     config::Config,
     infer::RoleStatus,
     logs,
@@ -99,6 +99,9 @@ pub struct Reply {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: String,
+    /// 커밋과 그 날짜. 모르면 비어 있다.
+    #[serde(default)]
+    pub build: String,
     #[serde(default)]
     pub health: Health,
     pub config: Config,
@@ -150,7 +153,8 @@ impl Service {
         let llm = self.infer.status(Role::Llm);
         let roles = [("전사", &stt), ("요약", &llm)];
         Snapshot {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: VERSION.into(),
+            build: BUILD.into(),
             health: Health::of(&config, listen_error.as_deref(), roles),
             listen_error,
             runtime: models::llama_server(dir).map(|p| p.display().to_string()),

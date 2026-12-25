@@ -65,7 +65,7 @@ def snapshot(state):
               dict(name="아주 긴 이름을 붙인 오래된 태블릿 (거실)", hash="h2", created_at=now - 90 * minute)]
     config = dict(listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
                   stt_model=stt["model"], llm_model=llm["model"])
-    return dict(version="0.1.0", health=health, config=config, listen_error=error, runtime="llama-server" if has else None,
+    return dict(version="0.1.0", build="0123abcd, 2026-12-25", health=health, config=config, listen_error=error, runtime="llama-server" if has else None,
                 stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
                 download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs, logs=logs if has else [])
 

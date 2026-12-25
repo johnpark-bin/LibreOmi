@@ -47,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libreomi.app.App
+import org.libreomi.app.BuildConfig
 import org.libreomi.app.R
 import org.libreomi.app.demo.Demo
 import org.libreomi.app.demo.DemoActivity
@@ -613,6 +614,26 @@ class ScreensTest {
         assertTrue(armedExactly())
         choose(exact = false)
         assertFalse(armedExactly())
+    }
+
+    @Test
+    fun theAboutScreenNamesTheBuildAndCopiesIt() {
+        open()
+        tab("Settings")
+        waitFor(hasText("About LibreOmi"))
+        compose.onNodeWithText("About LibreOmi").performScrollTo().performClick()
+        waitFor(hasText("Copy all"))
+        assertTrue(BuildConfig.BUILD, Regex("[0-9a-f]{8,}(-dirty)?, \\d{4}-\\d{2}-\\d{2}").matches(BuildConfig.BUILD))
+        for (value in listOf("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", BuildConfig.BUILD)) {
+            compose.onNodeWithText(value).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithText("Copy all").performScrollTo().performClick()
+        compose.waitForIdle()
+        var copied = ""
+        scenario!!.onActivity {
+            copied = it.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
+        }
+        assertTrue(copied, "Build: ${BuildConfig.BUILD}" in copied)
     }
 
     @Test

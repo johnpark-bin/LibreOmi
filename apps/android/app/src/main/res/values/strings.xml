@@ -544,6 +544,14 @@
     <string name="settings_language_system">Follow the phone</string>
     <string name="settings_about">About</string>
     <string name="settings_version">Version</string>
+    <string name="about_title">About LibreOmi</string>
+    <string name="about_body">Turns what your Omi hears into transcripts, summaries and tasks.</string>
+    <string name="about_build">Build</string>
+    <string name="about_app_id">App ID</string>
+    <string name="about_android">Android</string>
+    <string name="about_phone">Phone</string>
+    <string name="about_copy">Copy all</string>
+    <string name="about_copied">Version details copied</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_capture">Capture Bluetooth session</string>
     <string name="settings_capture_hint">Saves raw packets, including audio, to the app\'s private folder for testing</string>

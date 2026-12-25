@@ -177,9 +177,9 @@ function show() {
       make("div", { level: name === "실패" && n ? "error" : "off" }, make("dt", {}, name), make("dd", {}, String(n)))));
 
   const seen = Math.max(0, ...s.last_seen);
-  draw("facts", [config.listen, config.users, s.version, ago(seen), config.tokens.length], () =>
+  draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length], () =>
     [["주소", `http://${config.listen}`], ["사용자", config.users.join(", ")], ["폰", `토큰 ${config.tokens.length}개, 마지막 요청 ${ago(seen)}`],
-      ["버전", s.version]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
+      ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
   draw("models", [s.models, config.stt_model, config.llm_model, download], () =>
     [["전사", "Stt"], ["요약", "Llm"], ["실행 프로그램", null]].flatMap(([title, role]) => [
