@@ -164,6 +164,7 @@ adb shell am broadcast -n org.libreomi.app.next/org.libreomi.app.debug.DebugRece
 | 11.15 | SD 전송 화면의 남은 시간을 실제로 걸린 시간과 비교한다. 취소했다 이어받아 한 번 더 | 크게 어긋나지 않는다. 이어받은 직후에도 0에 가까운 값으로 튀지 않는다 |
 | 11.16 | 5분 녹음을 기기에 남기고 "Omi의 녹음 지우기"를 누른다. 다시 녹음해 전송한다 | 확인한 뒤에만 지워지고 옮길 녹음이 없다고 나온다. 새 녹음은 처음부터 옮겨진다 |
 | 11.17 | BLE 기록을 켜고 연결했다가 끊는다 | 파일에 `"link":"connected"`(MTU와 코덱)와 `"link":"disconnected"`가 있고 주소와 시리얼은 없다 |
+| 11.19 | 녹음 중에 앱을 홈으로 내리고 새 빌드를 덮어 설치한다. 앱은 열지 않는다 | 30초 안에 `session.start source=OMI`가 나오고 녹음 서비스가 떠 있다. 녹음을 꺼 둔 채로 하면 연결만 된다 |
 
 조용한 곳에서는 11.1의 `first_packet`이 나오지 않을 수 있다. 펌웨어가 마이크를 재우기 때문이니 Omi 가까이에서
 말한다([`05-omi-ble-protocol.md`](05-omi-ble-protocol.md)의 Audio). 화면이 잠긴 채 디버그 명령으로 연결이나 녹음을
