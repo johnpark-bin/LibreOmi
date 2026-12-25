@@ -1,12 +1,15 @@
 package org.libreomi.app.ui
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,8 +26,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,11 +40,15 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libreomi.app.App
+import org.libreomi.app.R
+import org.libreomi.app.demo.Demo
 import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.demo.DemoDevice
 import org.libreomi.app.demo.DemoSession
@@ -75,6 +84,8 @@ class ScreensTest {
             if (Build.VERSION.SDK_INT >= 31) {
                 add(Manifest.permission.BLUETOOTH_SCAN)
                 add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -95,8 +106,18 @@ class ScreensTest {
         scenario?.close()
     }
 
-    private fun open() {
-        scenario = ActivityScenario.launch(Intent(app, DemoActivity::class.java))
+    private fun open(fail: Boolean = false) {
+        scenario = ActivityScenario.launch(Intent(app, DemoActivity::class.java).putExtra("fail", fail))
+    }
+
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString()
+    }
+
+    /** 시스템 화면에 다녀온 것처럼 화면을 다시 앞으로 올린다. */
+    private fun comeBack() {
+        scenario?.moveToState(Lifecycle.State.STARTED)
+        scenario?.moveToState(Lifecycle.State.RESUMED)
     }
 
     private fun waitFor(matcher: SemanticsMatcher, millis: Long = 10_000) = compose.waitUntilAtLeastOneExists(matcher, millis)
@@ -244,7 +265,7 @@ class ScreensTest {
     @Test
     fun aStoredKeyIsNeverShownAgain() {
         val before = runBlocking { data.io { hasSecret(SecretKey.GEMINI) } }
-        org.junit.Assume.assumeFalse("이미 넣은 키를 덮어쓰지 않는다", before)
+        assumeFalse("이미 넣은 키를 덮어쓰지 않는다", before)
         runBlocking { data.updateSettings { copy(stt = Backend.CLOUD) } }
         try {
             open()
@@ -407,6 +428,215 @@ class ScreensTest {
         tap("Delete")
         compose.waitUntil(10_000) { core.recordings().isEmpty() }
         waitFor(hasText("Nothing is waiting"))
+    }
+
+    @Test
+    fun aFailedSdSyncCanBeTriedAgainAndErasingAsksFirst() {
+        DemoDevice.connect("00:11:22:33:44:55", "Omi Demo")
+        open()
+        tap("Device settings")
+        waitFor(hasText("SD card sync"))
+        compose.onNodeWithText("SD card sync").performScrollTo().performClick()
+        waitFor(hasText("12m 34s of audio (6 MB)"))
+        Demo.fail = true
+        tap("Sync")
+        waitFor(hasText("Omi stopped sending data."))
+        compose.onNodeWithText("Recordings that did not arrive are still on the device.").assertExists()
+        Demo.fail = false
+        tap("Try again")
+        tap("Sync")
+        waitFor(hasText("Keep Omi close to the phone."))
+        tap("Cancel")
+        waitFor(hasText("12m 34s of audio (6 MB)"))
+        tap("Sync")
+        waitFor(hasText("Synced. Transcription continues in the queue."), 15_000)
+
+        tap("Erase recordings on Omi")
+        tap("Cancel")
+        waitFor(hasText("Synced. Transcription continues in the queue."))
+        tap("Erase recordings on Omi")
+        tap("Erase")
+        waitFor(hasText("There are no recordings to sync."))
+    }
+
+    /** 받은 모델이 없어 답하지 못한다. 다시 해도 같은 질문이 두 번 남지 않는다. */
+    @Test
+    fun aFailedQuestionExplainsAndIsNotDoubledByRetrying() {
+        open()
+        waitFor(hasContentDescription("Ask"))
+        compose.onNodeWithContentDescription("Ask").performClick()
+        waitFor(hasText("Ask about your conversations"))
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("  When do we meet?  ")
+        // 키보드가 올라오는 동안 버튼이 움직여 좌표로 누르면 빗나간다.
+        compose.onNodeWithContentDescription("Send").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor(hasText("Try again"))
+        fun chat() = runBlocking { data.io { chat(10u) } }
+        val first = chat().single()
+        assertEquals("When do we meet?", first.text)
+        tap("Try again")
+        compose.waitUntil(10_000) { chat().singleOrNull()?.let { it.id != first.id } == true }
+        waitFor(hasText("Try again"))
+        assertEquals(listOf("When do we meet?"), chat().map { it.text })
+    }
+
+    @Test
+    fun theLanguageChangesWithoutARestart() {
+        open()
+        waitFor(hasText("Ready when you are"))
+        runBlocking { data.updateSettings { copy(appLanguage = "ko") } }
+        waitFor(hasText("설정"))
+        compose.onNodeWithText("Ready when you are").assertDoesNotExist()
+        // 채널 이름도 따라간다. 시스템 설정에 보이는 것이다.
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val korean = app.withLanguage("ko").getString(R.string.channel_session)
+        compose.waitUntil(5_000) { manager.getNotificationChannel("session").name == korean }
+    }
+
+    @Test
+    fun onlyAnswersAndRemindersInterrupt() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        compose.waitUntil(5_000) { manager.notificationChannels.size >= 5 }
+        val importance = manager.notificationChannels.associate { it.id to it.importance }
+        assertEquals(
+            mapOf(
+                "session" to NotificationManager.IMPORTANCE_LOW,
+                "mcp" to NotificationManager.IMPORTANCE_LOW,
+                "device" to NotificationManager.IMPORTANCE_DEFAULT,
+                "ai_responses" to NotificationManager.IMPORTANCE_HIGH,
+                "task_reminders" to NotificationManager.IMPORTANCE_HIGH,
+            ),
+            importance,
+        )
+        assertEquals(
+            setOf("ai_responses", "task_reminders"),
+            manager.notificationChannels.filter { it.canShowBadge() }.map { it.id }.toSet(),
+        )
+    }
+
+    private fun exempt(on: Boolean) = shell("cmd deviceidle whitelist ${if (on) "+" else "-"}${app.packageName}")
+
+    @Test
+    fun theBatteryScreenFollowsTheSystemAndCopiesTheGuide() {
+        exempt(false)
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("Battery optimization"))
+            compose.onNodeWithText("Battery optimization").performScrollTo().performClick()
+            waitFor(hasText("Tap to ask Android for an exemption"))
+            exempt(true)
+            comeBack()
+            waitFor(hasText("LibreOmi is exempt"))
+            compose.onNodeWithText("Tap to ask Android for an exemption").assertDoesNotExist()
+            compose.onNodeWithText("Copy link").performScrollTo().performClick()
+            val url = "https://dontkillmyapp.com/${Vendor.of(Build.MANUFACTURER).page}"
+            compose.waitUntil(5_000) {
+                var copied: String? = null
+                scenario?.onActivity {
+                    copied = it.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+                }
+                copied == url
+            }
+        } finally {
+            exempt(false)
+        }
+    }
+
+    @Test
+    fun theBatteryQuestionComesOnceAndNeverBlocksRecording() {
+        exempt(false)
+        runBlocking { data.updateSettings { copy(batteryPromptShown = false) } }
+        open()
+        tap("Record with this phone")
+        waitFor(hasText("Keep recording with the screen off?"))
+        assertTrue("보이기 전에 남겨 두 번 묻지 않는다", data.settings.value.batteryPromptShown)
+        tap("Not now")
+        waitFor(hasText("Listening"))
+        tap("Stop listening")
+        tap("Record with this phone")
+        waitFor(hasText("Listening"))
+        compose.onNodeWithText("Keep recording with the screen off?").assertDoesNotExist()
+        tap("Stop listening")
+        waitFor(hasText("Ready when you are"))
+    }
+
+    /** 걸어 둔 알람이 정확한지는 시스템의 목록에서 본다. */
+    private fun armedExactly(): Boolean {
+        val alarms = shell("dumpsys alarm").split(Regex("(?=\\bRTC_WAKEUP #|\\bELAPSED_WAKEUP #|\\bRTC #|\\bELAPSED #)"))
+        val ours = alarms.filter { "ReminderReceiver" in it && "window=" in it }
+        assertTrue("걸어 둔 알람이 없다", ours.isNotEmpty())
+        return Regex("""window=(\S+)""").find(ours.first())!!.groupValues[1] == "0"
+    }
+
+    /**
+     * 허락과 설정이 모두 있을 때만 정확한 알람을 쓴다. 허락을 거두면 시스템이 앱을 죽이므로 한 시험에서 허락하지
+     * 않은 때부터 차례로 본다.
+     */
+    @Test
+    fun exactRemindersNeedBothThePermissionAndTheSwitch() {
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        assumeFalse("앞선 실행이 허락을 남겼다. 앱을 지우고 다시 한다", app.canUseExactAlarms())
+        val reminders = app.graph.reminders
+        fun choose(exact: Boolean) = runBlocking {
+            data.updateSettings { copy(exactTaskReminders = exact, notifyTaskReminders = true) }
+            reminders.sync()
+        }
+        choose(exact = true)
+        assertFalse("허락이 없으면 부정확한 알람으로 건다", armedExactly())
+        choose(exact = false)
+
+        open()
+        tab("Settings")
+        waitFor(hasText("Exact reminders"))
+        compose.onNodeWithText("Needs the Alarms & reminders permission").assertExists()
+        // 허락하지 않고 돌아오면 켜지지 않는다.
+        val denied = hasText("Reminders stay approximate until the permission is on.")
+        for (allow in listOf(false, true)) {
+            // 앞의 안내가 스위치를 가린다.
+            compose.waitUntilDoesNotExist(denied, 15_000)
+            compose.onNodeWithText("Exact reminders").performScrollTo().performClick()
+            tap("Open settings")
+            compose.waitUntil(10_000) { scenario?.state != Lifecycle.State.RESUMED }
+            if (allow) shell("appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            compose.waitUntil(10_000) { scenario?.state == Lifecycle.State.RESUMED }
+            if (allow) {
+                compose.waitUntil(5_000) { data.settings.value.exactTaskReminders }
+                waitFor(hasText("Alerts at the exact minute"))
+            } else {
+                waitFor(denied)
+                assertFalse(data.settings.value.exactTaskReminders)
+            }
+        }
+        choose(exact = true)
+        assertTrue(armedExactly())
+        choose(exact = false)
+        assertFalse(armedExactly())
+    }
+
+    @Test
+    fun thePrivacyScreenShowsWhatIsAllowed() {
+        exempt(false)
+        open()
+        tab("Settings")
+        waitFor(hasText("Privacy and permissions"))
+        compose.onNodeWithText("Privacy and permissions").performScrollTo().performClick()
+        fun row(title: String, status: String) = waitFor(hasText(title) and hasText("$status\n", substring = true))
+        row(if (Build.VERSION.SDK_INT >= 31) "Bluetooth" else "Bluetooth (location permission)", "Allowed")
+        row("Phone microphone", "Allowed")
+        // 누를 것이 없는 행은 제목과 설명이 따로 읽힌다.
+        fun plain(status: String) = compose.onNodeWithText("$status\n", substring = true).assertExists()
+        if (Build.VERSION.SDK_INT >= 33) row("Notifications", "Allowed") else plain("Not needed on this Android version")
+        plain("Granted automatically")
+        row("Battery optimization", "Not allowed")
+        exempt(true)
+        try {
+            comeBack()
+            row("Battery optimization", "Allowed")
+        } finally {
+            exempt(false)
+        }
     }
 
     @Test

@@ -170,6 +170,7 @@ impl core::OnDevice for OnDeviceAdapter {
         Ok(Box::new(LocalStt {
             platform: self.0.clone(),
             model: model.into(),
+            stall: STALL,
         }))
     }
 
@@ -187,6 +188,7 @@ impl core::OnDevice for OnDeviceAdapter {
 struct LocalStt {
     platform: Arc<dyn OnDevice>,
     model: String,
+    stall: Duration,
 }
 
 struct Live(Arc<dyn SttStream>);
@@ -265,7 +267,7 @@ impl SttBackend for LocalStt {
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     cancel.check()?;
-                    if last.elapsed() > STALL {
+                    if last.elapsed() > self.stall {
                         return Err(BackendError::Retryable("recognizer stalled".into()));
                     }
                     continue;
@@ -301,7 +303,7 @@ impl LocalStt {
             cancel.check()?;
             if backlog < last.1 {
                 last = (Instant::now(), backlog);
-            } else if last.0.elapsed() > STALL {
+            } else if last.0.elapsed() > self.stall {
                 return Err(BackendError::Retryable("recognizer stalled".into()));
             }
             thread::sleep(POLL);
@@ -346,5 +348,171 @@ impl LlmBackend for LocalLlm {
 
     fn max_input_chars(&self) -> usize {
         self.platform.max_input_chars(self.model.clone()) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, atomic::AtomicU32, atomic::Ordering::Relaxed};
+
+    use libreomi_core::recording::RecordingWriter;
+
+    use super::*;
+
+    /// 청크마다 조각 하나를 내다가 `ending`대로 끝나는 인식기.
+    struct Recognizer {
+        ending: Ending,
+        sink: Mutex<Option<Arc<SttSinkHandle>>>,
+        chunks: AtomicU32,
+        aborted: AtomicU32,
+    }
+
+    #[derive(PartialEq)]
+    enum Ending {
+        Finishes,
+        /// 조각을 낸 뒤 실패한다.
+        Fails,
+        /// `finish`에 답하지 않는다.
+        Hangs,
+        /// 받은 것이 줄지 않는다.
+        NeverCatchesUp,
+        NoModel,
+    }
+
+    struct Platform(Arc<Recognizer>);
+    struct Stream(Arc<Recognizer>);
+
+    impl OnDevice for Platform {
+        fn open_stt(
+            &self,
+            _: String,
+            _: String,
+            sink: Arc<SttSinkHandle>,
+        ) -> Result<Arc<dyn SttStream>, InferenceFailure> {
+            if self.0.ending == Ending::NoModel {
+                return Err(InferenceFailure::ModelMissing);
+            }
+            *self.0.sink.lock().unwrap() = Some(sink);
+            Ok(Arc::new(Stream(self.0.clone())))
+        }
+        fn complete(
+            &self,
+            _: String,
+            _: LocalLlmRequest,
+            _: Arc<CancelHandle>,
+        ) -> Result<LocalLlmReply, InferenceFailure> {
+            unreachable!()
+        }
+        fn max_input_chars(&self, _: String) -> u32 {
+            0
+        }
+        fn has_llm(&self, _: String) -> bool {
+            false
+        }
+    }
+
+    impl SttStream for Stream {
+        fn feed(&self, pcm: Vec<u8>, at: i64) -> u32 {
+            if !pcm.is_empty() {
+                let n = self.0.chunks.fetch_add(1, Relaxed);
+                let sink = self.0.sink.lock().unwrap().clone().unwrap();
+                sink.segment(format!("{n}"), at, at + 100);
+            }
+            if self.0.ending == Ending::NeverCatchesUp {
+                MAX_BACKLOG_MS + 1
+            } else {
+                0
+            }
+        }
+        fn finish(&self) {
+            let sink = self.0.sink.lock().unwrap().clone().unwrap();
+            match self.0.ending {
+                Ending::Fails => sink.failed("out of memory".into()),
+                Ending::Hangs => {}
+                _ => sink.finished(),
+            }
+        }
+        fn abort(&self) {
+            self.0.aborted.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// 1초짜리 녹음을 전사한다.
+    fn transcribe(ending: Ending, cancel: &Cancel) -> (BackendResult<Vec<Segment>>, u32, u32) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rec");
+        let mut writer = RecordingWriter::create(&path).unwrap();
+        for _ in 0..100 {
+            writer.write(&[0; 320]).unwrap();
+        }
+        writer.finish().unwrap();
+        let recognizer = Arc::new(Recognizer {
+            ending,
+            sink: Mutex::new(None),
+            chunks: AtomicU32::new(0),
+            aborted: AtomicU32::new(0),
+        });
+        let stt = LocalStt {
+            platform: Arc::new(Platform(recognizer.clone())),
+            model: String::new(),
+            stall: Duration::from_millis(250),
+        };
+        let recording = RecordingFile {
+            path,
+            format: AudioFormat::Pcm16,
+            started_at: 5_000,
+        };
+        let options = SttOptions {
+            input: AudioFormat::Pcm16,
+            language: "ko".into(),
+            terms: Vec::new(),
+        };
+        let result = stt.transcribe(&recording, &options, cancel);
+        let count = |n: &AtomicU32| n.load(Relaxed);
+        (
+            result,
+            count(&recognizer.chunks),
+            count(&recognizer.aborted),
+        )
+    }
+
+    #[test]
+    fn a_recording_is_fed_in_small_timed_chunks() {
+        let (result, chunks, _) = transcribe(Ending::Finishes, &Cancel::default());
+        let starts: Vec<_> = result.unwrap().iter().map(|s| s.start_at).collect();
+        assert_eq!(chunks, 10);
+        assert_eq!(starts[..2], [Some(5_000), Some(5_100)]);
+    }
+
+    /// 앞부분만 전사된 것을 다 된 것으로 치면 나머지 녹음이 지워진다(DF-C05).
+    #[test]
+    fn a_partly_transcribed_recording_is_a_failure() {
+        let (result, chunks, aborted) = transcribe(Ending::Fails, &Cancel::default());
+        assert_eq!(
+            result,
+            Err(BackendError::Retryable("out of memory".into())),
+            "{chunks}"
+        );
+        assert_eq!(aborted, 1, "인식기를 놓아준다");
+    }
+
+    #[test]
+    fn a_recognizer_that_stops_moving_is_given_up_and_released() {
+        let stalled = Err(BackendError::Retryable("recognizer stalled".into()));
+        for (ending, fed) in [(Ending::Hangs, 10), (Ending::NeverCatchesUp, 1)] {
+            let (result, chunks, aborted) = transcribe(ending, &Cancel::default());
+            assert_eq!((result, chunks, aborted), (stalled.clone(), fed, 1));
+        }
+    }
+
+    #[test]
+    fn a_missing_model_and_a_cancelled_job_are_told_apart() {
+        let (result, ..) = transcribe(Ending::NoModel, &Cancel::default());
+        assert_eq!(result, Err(BackendError::NotConfigured("stt model")));
+        let cancel = Cancel::default();
+        cancel.cancel();
+        let (result, chunks, aborted) = transcribe(Ending::Finishes, &cancel);
+        assert_eq!((result, chunks), (Err(BackendError::Cancelled), 0));
+        assert_eq!(aborted, 1);
     }
 }

@@ -231,14 +231,14 @@
 | `test/device/fake_omi_device_test.dart` | 18건. 캡처 줄 왕복, 깨진 줄 건너뜀, 합성 픽스처 200패킷 재생, 스트림 시작 전 차단 | RW-11 | `capture.rs`, `replay.rs` |
 | `test/device/fixture_replay_test.dart` | 5건. 프레임 200개의 순서와 헤더 제거, 100번 공백 감지, 오디오와 버튼의 상대 순서 | RW-11 | `replay.rs` |
 | `test/device/ble_session_capture_test.dart` | 4건. 꺼짐, 이벤트당 한 줄, 중복 시작, 파일 열기 실패 | RW-21 | `BleCaptureTest` |
-| `test/device/device_manager_test.dart` | 12건. 스캔 전달, 성공 때만 기기 저장, 저장 기기 요청과 거부, 재연결 뒤 스트림 유지, 캡처 시작·정지 | RW-21 | 없음: 스캔, 기기 저장, 재연결 뒤 구독 |
+| `test/device/device_manager_test.dart` | 12건. 스캔 전달, 성공 때만 기기 저장, 저장 기기 요청과 거부, 재연결 뒤 스트림 유지, 캡처 시작·정지 | RW-21 | 실제 무선이 필요해 실기기로 본다([`09`](../09-device-verification.md) §11.1, §11.4–11.7 통과) |
 | `test/services/ble/connection_ownership_test.dart` | 3건. 소유자, 무소유, 다른 소유자일 때의 정리 범위 | RW-21 | 폐기: 원하는 기기가 하나다 |
 | `test/services/ble/gatt_retry_test.dart` | 15건. 133·257만 재시도, 오류 문자열에서 상태 추출, 재시도 횟수와 대기 수 일치 | RW-21 | `PoliciesTest` |
 | `test/services/ble/reconnect_backoff_test.dart` | 9건. 5–60초 단계, 상한, 초기화, 지터 범위 | RW-21 | `PoliciesTest` |
 | `test/audio/audio_routing_test.dart` | 4건. 인코딩 조합 네 가지 | RW-11 | `engine/tests.rs` |
 | `test/audio/audio_source_test.dart` | 1건. 청크 필드 보관 | RW-11 | 폐기: 청크 클래스가 없다 |
 | `test/audio/omi_audio_source_test.dart` | 10건. 헤더 제거, 짧은 패킷, 정지·재시작, 공백 세기, uint16 순환, 로그 상한 | RW-11 | `protocol.rs`, `engine/tests.rs` |
-| `test/audio/phone_mic_source_test.dart` | 6건. PCM16 청크, 준비 실패와 스트림 오류, 중복 시작, 정지 | RW-22 | 없음: `Microphone` |
+| `test/audio/phone_mic_source_test.dart` | 6건. PCM16 청크, 준비 실패와 스트림 오류, 중복 시작, 정지 | RW-22 | `RecorderTest` |
 | `test/audio/wav_test.dart` | 6건. 44바이트 헤더, 왕복, 추가 청크, 잘린 파일, 지원하지 않는 형식 | RW-11 | `audio.rs` |
 | `test/session/button_handler_test.dart` | 6건. 버튼과 명령 대응, 처리 중 이벤트 차단과 해제 | RW-13 | `session.rs` |
 | `test/session/silence_detector_test.dart` | 10건. 2분 기본값, 재설정, 만료, 취소, 해제 | RW-13 | `session.rs` |
@@ -268,7 +268,7 @@
 | `test/transcription/sherpa_worker_test.dart` | 15건. PCM 변환, 끝점마다 조각 하나, 빈 텍스트, 시각 계산, 정지 때 꼬리 배출, 초기화 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/offline_batch_test.dart` | 22건. 모델·언어 보정, 조각 변환, 오류, 시작 실패, 정지 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/offline_worker_test.dart` | 18건. 발화별 디코드, 시각 계산, 오류 뒤 계속 처리, flush와 정지, 모델별 설정, 파일 이름 해석 | RW-24 | `SpeechStreamTest` |
-| `test/transcription/offline_file_transcriber_test.dart` | 8건. 청크 크기, flush 뒤 정지, 형식 거부, 모델 없음, 조각 없는 오류. 일부만 성공한 경우는 확인하지 않는다(DF-C05) | RW-24 | 없음: `on_device.rs`의 부분 실패와 멈춤(DF-C05) |
+| `test/transcription/offline_file_transcriber_test.dart` | 8건. 청크 크기, flush 뒤 정지, 형식 거부, 모델 없음, 조각 없는 오류. 일부만 성공한 경우는 확인하지 않는다(DF-C05) | RW-24 | `crates/ffi/src/on_device.rs` |
 | `test/transcription/vad_test.dart` | 10건. 샘플과 시각 변환, 기본값, 버퍼와 최대 발화의 관계 | RW-24 | `SpeechStreamTest` |
 | `test/transcription/model_catalog_test.dart` | 26건. ID 중복, 주소와 폴더 이름 일치, 필요한 파일, 알 수 없는 값의 기본값 | RW-24 | 폐기: 목록이 상수 셋이다 |
 | `test/transcription/model_store_test.dart` | 20건. 설치, 진행률, 취소, 실패 때 기존 모델 유지, 동시 설치, 빈 파일, 임시 파일 정리, 옛 위치 이전 | RW-24 | `ModelStoreTest` |
@@ -435,12 +435,12 @@
 | ID | 위치 | 문제와 근거 | 심각도 | 처리 방침 |
 |----|------|-------------|--------|-----------|
 | DF-A01 | `lib/controllers/session_controller.dart:383-396`, `lib/platform/android_foreground_runner.dart` `start()` | 재연결 유예 중에는 connectedDevice 서비스가 떠 있다. 이때 폰 마이크를 시작하면 `endAwaitingReconnect()`가 유예만 끝내고 서비스는 두며, `start()`는 이미 실행 중이라며 돌아온다. microphone 유형 없이 녹음하므로 앱이 뒤로 가면 Android가 마이크를 막아 말소리를 잃는다(소리가 막히는 단계는 실기기 미확인). 재현: 듣는 중 끊기게 하고 5분 안에 폰 마이크 시작, `dumpsys activity services`의 유형 확인. 단위 재현은 실행 중이면 시작을 무시하는 대역으로 한다. | 높음 | Flutter에서 지금 수정 |
-| DF-A02 | `lib/pages/chat_page.dart:8` | `ChatPage`를 여는 곳이 `lib/`와 `test/`에 없다. 채팅과 버튼 질문 기록을 볼 수 없다. 런북 §4.1의 채팅 화면 캡처도 할 수 없다. | 높음 | 재작성에 반영 |
+| DF-A02 | `lib/pages/chat_page.dart:8` | `ChatPage`를 여는 곳이 `lib/`와 `test/`에 없다. 채팅과 버튼 질문 기록을 볼 수 없다. 옛 런북 §4.1의 채팅 화면 캡처도 할 수 없다. | 높음 | 재작성에 반영 |
 | DF-A03 | `lib/services/settings_service.dart:136`, `lib/controllers/session_controller.dart:477,695` | 클라우드 전사 언어를 바꾸는 호출이 없어 항상 `en`이다. 한국어를 클라우드로 전사할 수 없다. 기준선은 영어 발화나 로컬 한국어로 잡을 수 있다. | 높음 | 재작성에 반영 |
 | DF-A04 | `lib/services/settings_service.dart:273`, `lib/controllers/session_controller.dart:298`, `lib/pages/home_page.dart:229,273,591` | `hasApiKeys`가 로컬 전사에서도 LLM 키를 요구한다. 키가 없으면 자동 시작, 폰 마이크 카드, 시작 버튼이 막힌다. 연결 화면의 큰 버튼은 이 조건을 보지 않아 같은 동작이 버튼에 따라 다르다. 전사 가능과 요약 가능을 나눠야 한다. | 높음 | 재작성에 반영 |
 | DF-A05 | `lib/controllers/chat_controller.dart:77`, `lib/controllers/session_controller.dart:583` | 키가 필요 없는 엔드포인트(Ollama 프리셋)도 키가 비면 채팅과 요약을 하지 않는다. | 중간 | 재작성에 반영 |
 | DF-A06 | `lib/services/settings_service.dart:113-125` | `_setSecret`이 보안 저장소 쓰기 실패를 로그만 남긴다. 화면에는 저장된 것처럼 보이고 다음 실행에서 키가 사라진다. 설정 화면이 글자마다 저장해 기다리지 않는 쓰기가 겹친다. | 중간 | 재작성에 반영 |
-| DF-A07 | `lib/services/notification_service.dart:29-33`, `lib/main.dart:22-31` | 알림 초기화가 첫 화면 전에 알림 권한을 요청한다. 고지 화면을 먼저 보이려는 `main.dart`의 순서를 우회하며 런북 §1.2의 기대와 다르다. | 중간 | 재작성에 반영 |
+| DF-A07 | `lib/services/notification_service.dart:29-33`, `lib/main.dart:22-31` | 알림 초기화가 첫 화면 전에 알림 권한을 요청한다. 고지 화면을 먼저 보이려는 `main.dart`의 순서를 우회하며 옛 런북 §1.2의 기대와 다르다. | 중간 | 재작성에 반영 |
 | DF-A08 | `lib/controllers/session_controller.dart:604`, `lib/controllers/device_controller.dart:183,261` | 시작 도중(`_isStarting`) 끊기면 `isListening`이 아직 false라 중지가 불리지 않는다. 시작이 끝나면 끊긴 링크에서 "듣는 중"이 되고 재연결 시도도 이 상태를 보고 건너뛴다. 모델 로딩이 길수록 창이 넓다. | 높음 | 재작성에 반영 |
 | DF-A09 | `lib/controllers/device_controller.dart:139-210` | 상태 리스너가 비동기라 이벤트가 겹친다. 배터리를 읽는 동안 끊기면 옛 connected 값으로 자동 시작을 부른다. 중지가 끝나기 전에 다시 붙으면 157행 조건 때문에 자동 시작을 건너뛴다. 이벤트를 차례로 처리해야 한다. | 높음 | 재작성에 반영 |
 | DF-A10 | `lib/controllers/device_controller.dart:161` | 자동 시작의 Future를 기다리지도 잡지도 않는다. 모델 없음이나 Deepgram 실패가 화면에 나오지 않고 처리되지 않은 예외가 된다. | 중간 | 재작성에 반영 |
@@ -486,27 +486,27 @@
 | `test/widget_test.dart` | 정상: 빈 설정으로 앱이 뜨고 제목이 보인다. | RW-20 | `ScreensTest` |
 | `test/support/localized_app.dart` | 테스트 도우미. 언어를 정해 화면을 띄우고 화면 밖 문자열 언어도 맞춘다. | RW-20 | 폐기: Compose 테스트가 리소스를 쓴다 |
 | `test/l10n/arb_parity_test.dart` | 두 언어의 키와 자리표시자 일치, 영어 설명 존재, 번역 누락. | RW-20 | 린트 `MissingTranslation`, `ExtraTranslation` |
-| `test/l10n/korean_rendering_test.dart` | 정상: 한국어 렌더링. 전이: 설정 변경이 재시작 없이 적용. 경계: 지원하지 않는 언어는 영어. | RW-20 | `ScreensTest`. 없음: 실행 중 언어 전환 |
-| `test/l10n/no_hardcoded_strings_test.dart` | `lib/pages`의 고정 영어 문장과 낡은 예외 목록. 한 단어와 다른 폴더는 보지 않는다. | RW-20 | 없음: 린트 `HardcodedText`는 XML만 본다 |
+| `test/l10n/korean_rendering_test.dart` | 정상: 한국어 렌더링. 전이: 설정 변경이 재시작 없이 적용. 경계: 지원하지 않는 언어는 영어. | RW-20 | `ScreensTest` |
+| `test/l10n/no_hardcoded_strings_test.dart` | `lib/pages`의 고정 영어 문장과 낡은 예외 목록. 한 단어와 다른 폴더는 보지 않는다. | RW-20 | `ScreenLogicTest`. 화면 코드의 고정 문장을 찾는다 |
 | `test/pages/controller_harness.dart` | 테스트 도우미. BLE, DB, 플러그인 없이 컨트롤러 넷을 대역으로 만든다. | RW-23 | `Fakes.kt` |
 | `test/pages/first_run_routing_test.dart` | 새 설치는 고지 화면, 표시 기록 뒤에는 홈, 기록을 지우면 다시 고지. | RW-20 | `ScreensTest` |
 | `test/pages/home_page_test.dart` | 전이: 연결 전 화면에서 연결 화면으로. 듣기 상태에 따른 버튼. 스캔 버튼은 확인하지 않는다. | RW-22 | `ScreensTest` |
 | `test/pages/models_page_test.dart` | 정상: 미설치·설치 표시, 확인 후 삭제, 진행률. 실패: 오류 뒤 원래 행으로. 전이: 취소. | RW-24 | `ScreensTest`, `ModelStoreTest` |
-| `test/pages/permissions_rationale_page_test.dart` | 요청하지 않음, 허용·거부·영구 거부·알 수 없음 표시. 경계: API 30 문구, 배터리 세 상태. 실패: 조회 예외, 설정 저장 실패에도 계속. 첫 실행과 재진입의 차이. | RW-20 | `ScreensTest`. 없음: 권한 상태별 표시 |
-| `test/pages/battery_guidance_page_test.dart` | 단계와 주소 표시, 주소 복사. 경계: 모르는 제조사. 실패: 조회 실패는 일반 안내. 진행 표시. | RW-21 | 없음: 제조사 대응과 주소 복사 |
-| `test/pages/settings_page_test.dart` | Deepgram 모델, 로컬 언어와 모델 선택의 표시 조건, 배터리 상태와 요청·실패, 정확 알람의 허용·거부·조회 실패, 고지 다시 열기. | RW-20, 배터리·알람은 RW-21, RW-22 | `ScreenLogicTest`, `ScreensTest`. 없음: 배터리와 정확 알람 |
-| `test/pages/sdcard_sync_page_test.dart` | 미지원 화면, 파일 목록과 합계, 처리, 완료 카드가 원본 삭제 뒤에도 남음, 실패와 재시도, 취소, 삭제 확인. | RW-26 | `SdSyncTest`. 없음: 화면 |
-| `test/controllers/chat_controller_test.dart` | 정상: 질문과 답 저장과 순서, 버튼 답변 기록, 지우기. 경계: 빈 입력. 실패: LLM 오류를 답변으로 저장, 키 없음. | RW-14, RW-23 | `engine/tests.rs`. 없음: 실패와 다시 시도 |
-| `test/controllers/device_controller_test.dart` | 전이: 연결 뒤 자동 시작, 끊김 때 유예가 중지보다 먼저, 직접 해제는 유예 없음, 백오프 단계. 경계: 배터리 50·20과 재무장, SD 지원 유무, 배지. | RW-21 | `PoliciesTest`, `GattQueueTest`. 없음: 자동 시작과 유예 순서 |
+| `test/pages/permissions_rationale_page_test.dart` | 요청하지 않음, 허용·거부·영구 거부·알 수 없음 표시. 경계: API 30 문구, 배터리 세 상태. 실패: 조회 예외, 설정 저장 실패에도 계속. 첫 실행과 재진입의 차이. | RW-20 | `ScreensTest`(허용됨, 배터리의 두 상태), `ScreenLogicTest`(묻는 결과 셋). 거부된 권한의 표시는 [`09`](../09-device-verification.md) §1.3 |
+| `test/pages/battery_guidance_page_test.dart` | 단계와 주소 표시, 주소 복사. 경계: 모르는 제조사. 실패: 조회 실패는 일반 안내. 진행 표시. | RW-21 | `ScreenLogicTest`, `ScreensTest` |
+| `test/pages/settings_page_test.dart` | Deepgram 모델, 로컬 언어와 모델 선택의 표시 조건, 배터리 상태와 요청·실패, 정확 알람의 허용·거부·조회 실패, 고지 다시 열기. | RW-20, 배터리·알람은 RW-21, RW-22 | `ScreenLogicTest`, `ScreensTest` |
+| `test/pages/sdcard_sync_page_test.dart` | 미지원 화면, 파일 목록과 합계, 처리, 완료 카드가 원본 삭제 뒤에도 남음, 실패와 재시도, 취소, 삭제 확인. | RW-26 | `SdSyncTest`, `ScreensTest` |
+| `test/controllers/chat_controller_test.dart` | 정상: 질문과 답 저장과 순서, 버튼 답변 기록, 지우기. 경계: 빈 입력. 실패: LLM 오류를 답변으로 저장, 키 없음. | RW-14, RW-23 | `engine/tests.rs`, `ScreensTest` |
+| `test/controllers/device_controller_test.dart` | 전이: 연결 뒤 자동 시작, 끊김 때 유예가 중지보다 먼저, 직접 해제는 유예 없음, 백오프 단계. 경계: 배터리 50·20과 재무장, SD 지원 유무, 배지. | RW-21 | `PoliciesTest`, `GattQueueTest`, `RecorderTest` |
 | `test/controllers/library_controller_test.dart` | 조회·추가·수정·삭제, 메모리 공백 제거, 태스크 삭제·완료 때 리마인더 취소, 완료 해제 때 재예약, 내보내기 네 묶음. | RW-12, 리마인더는 RW-22 | `store.rs`, `RemindersTest` |
 | `test/controllers/sdcard_controller_test.dart` | 정상: 기록된 전송 끝까지, 처리 뒤 원본 삭제. 실패: 원본 유지, 시작 실패 뒤 재시도, 저장소 비우기 실패. 전이: 취소, 지원이 새로 생길 때만 갱신, 결과 카드 정리. | RW-26 | `SdSyncTest`, `engine/tests.rs` |
-| `test/controllers/session_controller_test.dart` | 전이: 서비스가 세션보다 먼저, 실패 때 되돌림, 중지 두 번, 겹친 시작, 유예 만료. 자막 갱신, 답변의 채팅 기록, 오디오 시험 정리. 폰 마이크 경로는 없다. | RW-13, 서비스 순서는 RW-21 | `session.rs`, `engine/tests.rs`. 없음: `Recorder`의 서비스 순서와 유예 |
+| `test/controllers/session_controller_test.dart` | 전이: 서비스가 세션보다 먼저, 실패 때 되돌림, 중지 두 번, 겹친 시작, 유예 만료. 자막 갱신, 답변의 채팅 기록, 오디오 시험 정리. 폰 마이크 경로는 없다. | RW-13, 서비스 순서는 RW-21 | `session.rs`, `engine/tests.rs`, `RecorderTest`. 5분이 지나는 것은 [`09`](../09-device-verification.md) §11.5 |
 | `test/platform/background_reasons_test.dart` | 유형 순서와 빈 값, 시간 표기 경계, 알림 출처 우선순위, 30초 제한과 즉시 갱신·초기화. | RW-21 | 폐기: 시간은 시스템이 그린다(KB-A63) |
 | `test/platform/background_runner_test.dart` | 아무 일도 안 하는 구현과 대역의 기록, 시작 실패 흉내. | RW-21 | 폐기(KB-A65) |
-| `test/platform/battery_optimization_test.dart` | 제조사 대응과 일반 안내, 설치당 한 번과 동시 호출, 허용·거부·해당 없음. | RW-21 | 없음: 제조사 대응, 설치당 한 번 |
-| `test/platform/exact_alarm_test.dart` | 켰고 허용됐을 때만 정확, 꺼졌으면 조회 안 함, 매번 다시 조회, 설정에서 돌아온 상태. | RW-22 | 없음: 권한에 따른 알람 선택 |
-| `test/platform/permissions_test.dart` | API 30·31·32·33 경계별 요청 권한, 여러 권한 합산, 조회는 요청하지 않음, 설정 열기. | RW-20, BLE는 RW-21 | `ScreenLogicTest`. 없음: API 경계별 권한 |
-| `test/services/notification_channels_test.dart` | 채널 넷과 중요도, 세션 채널의 조용함과 고정, 그룹, 없는 소리 파일 금지, 단색 아이콘. | RW-22 | 없음: 채널과 중요도 |
+| `test/platform/battery_optimization_test.dart` | 제조사 대응과 일반 안내, 설치당 한 번과 동시 호출, 허용·거부·해당 없음. | RW-21 | `ScreenLogicTest`, `ScreensTest` |
+| `test/platform/exact_alarm_test.dart` | 켰고 허용됐을 때만 정확, 꺼졌으면 조회 안 함, 매번 다시 조회, 설정에서 돌아온 상태. | RW-22 | `ScreensTest` |
+| `test/platform/permissions_test.dart` | API 30·31·32·33 경계별 요청 권한, 여러 권한 합산, 조회는 요청하지 않음, 설정 열기. | RW-20, BLE는 RW-21 | `ScreenLogicTest` |
+| `test/services/notification_channels_test.dart` | 채널 넷과 중요도, 세션 채널의 조용함과 고정, 그룹, 없는 소리 파일 금지, 단색 아이콘. | RW-22 | `ScreensTest` |
 | `test/services/notification_ids_test.dart` | 재시작과 DB 왕복 뒤 같은 ID, 31비트 양수 경계, 1970년 이전, 저장된 열 우선과 옛 행 대체. | RW-12 | `store.rs` |
 | `test/services/settings_service_test.dart` | 기본값과 왕복, 깨진 값 대체, 평문 키 이전과 부분 실패·재시도, 보안 저장소 실패, 옛 모델 키, 주소 정규화, 단가와 비용의 "모름". 평문 이전은 새 앱에 필요 없다. | RW-12, 키 저장은 RW-20 | `settings.rs`, `ScreensTest` |
 
@@ -539,7 +539,7 @@
 | KB-C26, DF-C32 | 반영됨 | `session/Microphone.kt:Microphone`, `session/Recorder.kt:microphoneFailed` |
 | KB-C27 | 반영됨 | `audio.rs:wav_header`, `audio.rs:parse_wav` |
 | KB-C28 | 의도적으로 바꿈 | 시작과 정지도 상태다. `session.rs:State` ([`03`](../03-architecture.md) §4) |
-| KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start`. KB-C33의 꼬리 1.5초 뒤에도 들은 것이 없으면 누른 때부터 10초까지 더 기다리고, 질문의 조각이 오면 바로 묻는다(`session.rs:ASK_WAIT_MS`) |
+| KB-C29–C34 | 반영됨 | `session.rs:opened`, `session.rs:SILENCE_MS`, `session.rs:button`, `session.rs:ASK_TAIL_MS`, `engine/mod.rs:audio_test_start`. KB-C33의 꼬리 1.5초 뒤에도 들은 것이 없으면 누른 때부터 10초까지 더 기다리고, 질문의 조각이 오면 바로 묻는다. 전사 중인 말(중간 자막)이 남아 있으면 이미 들은 것이 있어도 기다린다(`session.rs:ASK_WAIT_MS`) |
 | KB-C35, DF-C23 | 의도적으로 바꿈 | 빈 제목을 저장하고 화면이 문구를 정한다. `engine/mod.rs:merge_conversation` |
 | KB-C36 | 반영됨 | 빈 제목과 요약은 있던 것을 바꾸지 않는다. `store.rs:update_insights` |
 | KB-C37, KB-C38, KB-C52 | 반영됨 | `engine/jobs.rs:retry_delay`, `engine/jobs.rs:settle`, `store.rs:put_job`, `store.rs:next_due_job`, `store.rs:hurry_jobs` |

@@ -19,6 +19,8 @@ struct Fake {
     /// 전사기가 `Ready`를 보내지 않는다.
     offline: AtomicBool,
     no_llm: AtomicBool,
+    /// LLM이 다시 해 볼 만한 오류로 실패한다.
+    llm_fails: AtomicBool,
     asked: AtomicBool,
     /// 짧은 대화를 토막이라고 판정하고 아무것도 뽑지 않는다.
     fragment: AtomicBool,
@@ -32,6 +34,8 @@ struct Fake {
     file_gate: Mutex<()>,
     sink: Mutex<Option<Arc<SttSink>>>,
     transcribed: Mutex<Vec<RecordingFile>>,
+    /// 녹음 파일에서 더 찾는 말. 녹음이 시작한 때부터의 밀리초.
+    also_at: Mutex<Vec<i64>>,
 }
 
 struct Live {
@@ -96,7 +100,12 @@ impl SttBackend for Arc<Fake> {
         if self.silent.load(Relaxed) {
             return Ok(Vec::new());
         }
-        Ok(vec![segment("녹음", recording.started_at)])
+        let also = lock(&self.also_at).clone();
+        Ok([0]
+            .iter()
+            .chain(&also)
+            .map(|after| segment("녹음", recording.started_at + after))
+            .collect())
     }
 }
 
@@ -104,6 +113,9 @@ impl LlmBackend for Arc<Fake> {
     fn complete(&self, request: &LlmRequest, _: &Cancel) -> BackendResult<LlmReply> {
         self.asked.store(true, Relaxed);
         drop(lock(&self.llm_gate));
+        if self.llm_fails.load(Relaxed) {
+            return Err(BackendError::Retryable("busy".into()));
+        }
         let text = if request.json_schema.is_some() && self.fragment.load(Relaxed) {
             r#"{"title": "맞장구", "summary": "요약", "fragment": true}"#
         } else if request.json_schema.is_some() {
@@ -514,6 +526,42 @@ fn a_spoken_question_is_answered_and_kept_in_chat() {
 }
 
 #[test]
+fn a_question_that_failed_stays_and_can_be_asked_again() {
+    let rig = Rig::new();
+    let chat = || {
+        let chat = rig.engine.with_store(|s| s.chat(10)).unwrap();
+        chat.into_iter()
+            .map(|m| (m.is_user, m.text))
+            .collect::<Vec<_>>()
+    };
+    let question = (true, "몇 시야".to_owned());
+    rig.fake.llm_fails.store(true, Relaxed);
+    rig.engine.ask("몇 시야").unwrap();
+    rig.wait_event(&Event::AnswerFailed(BackendError::Retryable("busy".into())));
+    assert_eq!(
+        chat(),
+        std::slice::from_ref(&question),
+        "오류 문구를 답으로 남기지 않는다"
+    );
+
+    // 모델이 없으면 다른 이유로 실패한다.
+    rig.fake.no_llm.store(true, Relaxed);
+    rig.engine.ask("몇 시야").unwrap();
+    rig.wait_event(&Event::AnswerFailed(BackendError::NotConfigured(
+        "llm model",
+    )));
+
+    rig.fake.no_llm.store(false, Relaxed);
+    rig.fake.llm_fails.store(false, Relaxed);
+    rig.engine.ask("몇 시야").unwrap();
+    rig.wait_event(&Event::Answer {
+        question: question.1.clone(),
+        answer: "세 시예요".into(),
+    });
+    assert_eq!(chat().last().unwrap(), &(false, "세 시예요".to_owned()));
+}
+
+#[test]
 fn unknown_codecs_are_refused_and_opus_is_decoded() {
     let rig = Rig::new();
     for codec in [None, Some(1), Some(99)] {
@@ -739,6 +787,67 @@ fn a_recognizer_that_fails_while_audio_is_spilled_loses_nothing() {
     rig.wait("conversation", |r| r.conversations().len() == 1);
     rig.wait_jobs_done();
     assert_eq!(texts(&rig.conversations()[0]), ["녹음", "녹음"]);
+}
+
+/// 서버가 오래 닿지 않은 동안의 말도 침묵에서 나뉜다.
+#[test]
+fn a_long_offline_recording_is_split_at_silences() {
+    let minute = 60_000;
+    let sizes = |rig: &Rig| {
+        let mut all = rig.conversations();
+        all.sort_by_key(|c| c.created_at);
+        all.iter().map(|c| c.segments.len()).collect::<Vec<_>>()
+    };
+    let offline = |also: &[i64]| {
+        let rig = Rig::new();
+        rig.fake.offline.store(true, Relaxed);
+        *lock(&rig.fake.also_at) = also.to_vec();
+        rig.engine.start(Source::PhoneMic, None).unwrap();
+        rig.wait_state(State::Listening);
+        for _ in 0..3 {
+            rig.engine.mic_pcm(&[0; 6 * 32_000]);
+        }
+        rig.wait("spilled", |r| r.recording_files() == 1);
+        rig
+    };
+
+    // 멈춘 뒤에 전사된다.
+    let rig = offline(&[minute, 10 * minute, 11 * minute, 30 * minute]);
+    rig.engine.stop();
+    rig.wait("saved", |r| r.conversations().len() == 3);
+    rig.wait_jobs_done();
+    assert_eq!(sizes(&rig), [2, 2, 1]);
+    assert!(rig.conversations().iter().all(|c| c.title == "제목"));
+
+    // 듣는 중이면 방금까지 이어진 말만 진행 중인 대화에 남는다.
+    let rig = offline(&[-30 * minute, -29 * minute, -10 * minute]);
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Ready);
+    rig.wait("live", |r| r.engine.snapshot().segments.len() == 1);
+    assert_eq!(sizes(&rig), [2, 1]);
+    rig.engine.stop();
+    rig.wait("last", |r| r.conversations().len() == 3);
+    rig.wait_jobs_done();
+    assert_eq!(sizes(&rig), [2, 1, 2], "꼬리 조각이 더해진다");
+
+    // 진행 중인 대화와 떨어진 말은 모두 따로 저장된다.
+    let rig = offline(&[]);
+    rig.engine
+        .with_store(|s| {
+            let recordings = s.recordings()?;
+            let id = &recordings[0].conversation_id;
+            let hour_ago = recordings[0].started_at - 60 * minute;
+            merge_conversation(
+                s,
+                id,
+                vec![segment("앞", hour_ago)],
+                Source::Omi,
+                Backend::OnDevice,
+            )
+        })
+        .unwrap();
+    rig.engine.stop();
+    rig.wait("apart", |r| r.conversations().len() == 2);
 }
 
 #[test]
