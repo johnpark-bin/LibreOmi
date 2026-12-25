@@ -11,4 +11,4 @@ labels: [bug]
 
 **기대 동작**
 
-**실제 동작** (logcat 첨부: `adb logcat -s flutter:V FlutterBluePlus:V`)
+**실제 동작** (logcat 첨부: `adb logcat -s LibreOmi`)

@@ -1,14 +1,5 @@
-# Release build for LibreOmi (LO-63). See docs/08-dev-workflow.md §7.
-#
-# Triggered by pushing a `v*` tag. The steps mirror `scripts/release.sh` so that a tag push
-# and a laptop produce the same artifacts; the script stays the definition, this file only
-# adds the runner, the toolchain and the injected signing key.
-#
-# Like ci.yml, the Flutter and JDK versions are parsed out of `mise.toml` rather than repeated
-# here, because a second copy of a version pin is exactly the drift these jobs exist to prevent.
-#
-# 참고: 아직 `v*` 태그가 없어 이 워크플로는 실행된 적이 없다. 첫 릴리스에서 실패하면
-# `scripts/release.sh`를 로컬에서 실행한다 (docs/08 §7.3).
+# `v*` 태그를 push하면 scripts/release.sh로 드래프트 릴리스를 만든다. docs/08-dev-workflow.md §7.
+# 크레딧이 없고 실행된 적도 없다. 릴리스는 로컬에서 스크립트로 만든다(§7.3).
 name: Release
 
 on:
@@ -16,78 +7,31 @@ on:
     tags:
       - "v*"
 
-# The job uploads the artifacts to a GitHub Release, which needs write access to contents.
 permissions:
   contents: write
 
 jobs:
   release:
-    name: split APKs + App Bundle
+    name: 서명한 APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Read toolchain versions from mise.toml
-        id: toolchain
+      - name: 도구 설치 (mise.toml)
+        uses: jdx/mise-action@v3
+
+      - name: Android SDK와 NDK
         run: |
           set -euo pipefail
-          flutter_version="$(sed -n 's/^flutter[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml | head -n1)"
-          java_version="$(sed -n 's/^java[[:space:]]*=[[:space:]]*"temurin-\([^"]*\)".*/\1/p' mise.toml | head -n1)"
-          if [ -z "$flutter_version" ] || [ -z "$java_version" ]; then
-            echo "::error file=mise.toml::could not parse the flutter and/or temurin version out of mise.toml"
-            exit 1
-          fi
-          {
-            echo "flutter-version=$flutter_version"
-            echo "java-version=$java_version"
-          } >> "$GITHUB_OUTPUT"
+          ndk="$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.2" "build-tools;36.0.0" "ndk;$ndk" >/dev/null
 
-      - name: Set up JDK
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: ${{ steps.toolchain.outputs.java-version }}
-
-      - name: Set up Flutter
-        id: flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ steps.toolchain.outputs.flutter-version }}
-          channel: stable
-          cache: true
-          pub-cache: true
-
-      - name: Verify the installed Flutter matches mise.toml
-        env:
-          PINNED: ${{ steps.toolchain.outputs.flutter-version }}
-          RESOLVED: ${{ steps.flutter.outputs.VERSION }}
-        run: |
-          set -euo pipefail
-          if [ -z "${PINNED:-}" ] || [ "${RESOLVED:-}" != "${PINNED:-}" ]; then
-            echo "::error file=mise.toml::flutter-action installed ${RESOLVED:-<empty>} but mise.toml pins ${PINNED:-<empty>}"
-            exit 1
-          fi
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      # The tag is the source of truth for what is being released, so it must agree with the
-      # version that will actually be compiled into the APK.
-      - name: Check the tag against pubspec.yaml
+      - name: 태그와 앱 버전 대조
         env:
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          pubspec_version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' pubspec.yaml | head -n1)"
-          build_name="${pubspec_version%%+*}"
-          if [ "$REF_NAME" != "v$build_name" ]; then
-            echo "::error file=pubspec.yaml::tag $REF_NAME does not match pubspec.yaml version $build_name"
-            exit 1
-          fi
-          echo "releasing $build_name as $REF_NAME"
+        run: grep -Fq "versionName = \"${REF_NAME#v}\"" apps/android/app/build.gradle.kts
 
       # The keystore is stored as a base64 blob in a repository secret because Actions secrets
       # are text. It is written outside the workspace so it can never be picked up by a build
@@ -102,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           # All four are required: a missing password or alias does not fail the build, it
-          # silently drops the release signing config and the APK comes out debug-signed.
+          # silently drops the release signing config and the APK comes out unsigned.
           # Only emptiness is reported - never the value.
           missing=""
           [ -n "${KEYSTORE_BASE64:-}" ] || missing="$missing LIBREOMI_KEYSTORE_BASE64"
@@ -110,7 +54,7 @@ jobs:
           [ -n "${KEYSTORE_ALIAS:-}" ] || missing="$missing LIBREOMI_KEYSTORE_ALIAS"
           [ -n "${KEY_PASSWORD:-}" ] || missing="$missing LIBREOMI_KEY_PASSWORD"
           if [ -n "$missing" ]; then
-            echo "::error::missing repository secret(s):$missing - refusing to publish a debug-signed release"
+            echo "::error::missing repository secret(s):$missing - refusing to build an unsigned release"
             exit 1
           fi
           keystore_path="$RUNNER_TEMP/libreomi-release.jks"
@@ -119,64 +63,17 @@ jobs:
           (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore_path")
           echo "path=$keystore_path" >> "$GITHUB_OUTPUT"
 
-      # scripts/release.sh is the shared definition of a release build. --dry-run because the
-      # upload is done by the step below, which already has the tag and a token.
-      - name: Build the release artifacts
+      - name: 빌드하고 드래프트 만들기
         env:
+          GH_TOKEN: ${{ github.token }}
           LIBREOMI_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           LIBREOMI_KEYSTORE_PASSWORD: ${{ secrets.LIBREOMI_KEYSTORE_PASSWORD }}
           LIBREOMI_KEYSTORE_ALIAS: ${{ secrets.LIBREOMI_KEYSTORE_ALIAS }}
           LIBREOMI_KEY_PASSWORD: ${{ secrets.LIBREOMI_KEY_PASSWORD }}
-        run: ./scripts/release.sh --dry-run
+        run: ./scripts/release.sh
 
-      # scripts/release.sh only enforces this when it is the thing creating the release; here
-      # the upload is a separate step, so the same fact has to be re-checked before it runs.
-      - name: Refuse to upload a debug-signed build
-        run: |
-          set -euo pipefail
-          apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n1)"
-          if [ -z "$apksigner" ]; then
-            echo "::error::apksigner not found under $ANDROID_HOME/build-tools"
-            exit 1
-          fi
-          # Capture first: inside an `if` condition `set -e` is suspended, so piping apksigner
-          # straight into grep would treat "apksigner failed" as "not debug-signed" and upload
-          # anyway. The assignment aborts the step when apksigner exits non-zero.
-          certs="$("$apksigner" verify --print-certs \
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk)"
-          if printf '%s' "$certs" | grep -q 'CN=Android Debug'; then
-            echo "::error::the release artifacts are signed with the debug key; not uploading"
-            exit 1
-          fi
-
-      - name: Remove the keystore
+      - name: 키스토어 지우기
         if: ${{ always() }}
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
         run: rm -f "$KEYSTORE_PATH"
-
-      # 드래프트로만 만든다. 소유자가 자동 생성된 노트를 다듬고 기기 체크리스트(docs/08 §5)를
-      # 마친 뒤 공개한다.
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          gh release create "$REF_NAME" \
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
-            build/app/outputs/bundle/release/app-release.aab \
-            --draft \
-            --title "LibreOmi ${REF_NAME#v}" \
-            --generate-notes
-
-      # The App Bundle is what goes to Play internal testing. Keeping it as a job artifact as
-      # well means it survives even if the draft release is deleted and recreated.
-      - name: Upload the App Bundle as a job artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-aab
-          path: build/app/outputs/bundle/release/app-release.aab
-          if-no-files-found: error
-          retention-days: 30
