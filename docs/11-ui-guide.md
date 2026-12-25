@@ -207,6 +207,7 @@ adb shell settings put global debug.force_rtl 1             # 앱을 다시 연�
 ```
 
 `ScreensTest`도 앱의 기록을 바꾸고 끝나면 앱을 지우므로 `ANDROID_SERIAL`로 에뮬레이터를 정해 돌린다.
+에뮬레이터는 `-no-audio`로 켠다. macOS에서 이 옵션이 없으면 마이크 테스트 중에 멈출 수 있다.
 
 ```bash
 ANDROID_HOME="$HOME/Library/Android/sdk" ANDROID_SERIAL=emulator-5554 mise exec -- \
