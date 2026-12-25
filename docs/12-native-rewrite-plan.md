@@ -490,14 +490,14 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 - **남은 쟁점**: 런북을 새 앱 기준으로 다시 썼고, 대응표에 "없음"으로 남아 있던 화면·플랫폼 확인은 자동 테스트로 채웠다. 남은 것은 손으로 하는 런북의 항목이다. 끝나면 application id에서 `.next`를 뗄지 정한다. 떼면 다른 앱으로 설치되어 JSON으로 옮기고 키, 토큰, 모델을 다시 넣어야 한다.
 
 #### RW-41 · Flutter 제거와 문서 정리
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: 소유자 승인(2026-12-25, D-11로 RW-40보다 먼저)
 - **할 일**: Flutter 트리와 Dart 테스트를 지운다.
   `README.md`, `AGENTS.md`, `docs/`, `SUMMARY.ko.md`, PR 템플릿, 빌드 진입점에서 Flutter 내용을 걷어낸다.
 - **완료 조건**: AC-8. 남은 검증 명령이 모두 통과한다.
 - **검증**: 전체 빌드와 테스트, 실기기 스모크.
-- **검증 근거**: 2026-12-25. `./build.sh test`(Rust 308건, JVM 92건 중 모델이 필요한 2건 건너뜀, 린트), `./scripts/build_test.sh` 43건, `./build.sh build`의 dev와 release, `--platform ios` 통과. 앱 소스는 바뀌지 않았다. 대응표에 빠져 있던 `deepgram_service_test.dart`를 채운 뒤 지웠다. 지우기 전 커밋은 `6631a3c`다.
-- **남은 쟁점**: 지난 기록인 [`01`](01-upstream-analysis.md), [`02`](02-tech-stack-decision.md), [`03-architecture-flutter.md`](03-architecture-flutter.md), [`06`](06-roadmap.md), [`07`](07-backlog.ko.md)과 감사 문서는 안내를 붙여 남겼다. 고친 GitHub Actions 워크플로는 실행해 보지 않았다. 지운 뒤의 실기기 스모크가 남았다.
+- **검증 근거**: 2026-12-25. `./build.sh test`(Rust 308건, JVM 92건 중 모델이 필요한 2건 건너뜀, 린트), `./scripts/build_test.sh` 43건, `./build.sh build`의 dev와 release, `--platform ios` 통과. 앱 소스는 바뀌지 않았다. 대응표에 빠져 있던 `deepgram_service_test.dart`를 채운 뒤 지웠다. 지우기 전 커밋은 `6631a3c`다. 지운 뒤의 `b28f324`를 폰 세 대에 덮어 설치했다. Galaxy Z Fold7에서 녹음이 저절로 다시 시작되고 Omi 연결(MTU 498), 오디오 수신, 요약, MCP 응답을 확인했다. 나머지 두 대는 설치만 확인했다.
+- **남은 쟁점**: 지난 기록인 [`01`](01-upstream-analysis.md), [`02`](02-tech-stack-decision.md), [`03-architecture-flutter.md`](03-architecture-flutter.md), [`06`](06-roadmap.md), [`07`](07-backlog.ko.md)과 감사 문서는 안내를 붙여 남겼다. 고친 GitHub Actions 워크플로는 실행해 보지 않았다.
 
 #### RW-42 · iOS Swift 셸
 - **상태**: 완료
@@ -561,3 +561,4 @@ RW-01, RW-02, RW-03은 서로 독립이라 함께 진행할 수 있다. RW-11과
 | 2026-12-25 | RW-21 | 실기기에서 이탈, 재부팅, 블루투스 재연결을 확인하고 작업을 끝냄 | [`09-device-verification.md`](09-device-verification.md) §11.18의 11.3–11.7 |
 | 2026-12-25 | RW-02, RW-41 | 소유자 승인으로 Flutter 트리와 Dart 테스트를 지우고 `build.sh`를 새 앱 기준으로 줄임(`--target next`는 기본값 `app`이 됨). 재생 픽스처는 `crates/core/tests/fixtures/`로 옮김. RW-02는 폐기 | RW-41의 검증 근거 |
 | 2026-12-25 | RW-20, RW-22, RW-33, RW-40 | 잘리던 버튼 질문과 오래 끊긴 뒤의 긴 대화를 고침. 런북을 새 앱 기준으로 다시 쓰고 대응표의 빈 테스트를 채움. API 30과 release 빌드를 에뮬레이터에서 처음 확인. RW-20 완료 | `./build.sh test` 통과(코어 248건), 에뮬레이터 계측 테스트 통과 |
+| 2026-12-25 | RW-41 | 새 빌드를 폰 세 대에 설치하고 Galaxy Z Fold7에서 스모크를 마쳐 작업을 끝냄. 이슈 #52, #74, #87을 닫음 | RW-41의 검증 근거 |
