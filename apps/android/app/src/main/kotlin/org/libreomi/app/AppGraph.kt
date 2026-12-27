@@ -68,6 +68,9 @@ class AppGraph(val context: Application) {
     val mcp = McpServer(context, data)
     val widgets = StatusWidgets(context, data, session, device)
 
+    /** 저장한 기기를 기다리기 시작한다. */
+    fun resumeDevice() = ble.resume()
+
     /** 화면이 없어도 해야 하는 일을 시작한다. */
     fun start() {
         vault.follow(data.settings, scope)
@@ -93,8 +96,9 @@ class AppGraph(val context: Application) {
         scope.launch { DeviceAlerts(data, notifications, foreground).follow(device.state) }
         scope.launch {
             // 알람이나 재부팅으로 깨어났을 때는 기기에 붙지 않는다. 사용자가 앱을 열면 시작한다.
+            // 앱을 갱신한 뒤에는 ReminderReceiver가 곧바로 잇는다.
             foreground.first { it }
-            ble.resume()
+            resumeDevice()
         }
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
