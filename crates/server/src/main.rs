@@ -10,14 +10,48 @@ use libreomi_server::{
     BUILD, MAX_UPLOAD, Service, VERSION, config::Store, infer::Llama, logs, tui,
 };
 
-const USAGE: &str = "\
+#[cfg(target_os = "macos")]
+const DEFAULT_DIR_HELP: &str = "~/Library/Application Support/libreomi-server";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_DIR_HELP: &str = "~/.local/share/libreomi-server";
+
+fn usage() -> String {
+    format!(
+        "\
 사용법: libreomi-server [serve] [--dir <폴더>]
 
   (명령 없음)     관리 화면. 서비스가 떠 있으면 거기에 붙고, 없으면 서버를 함께 띄운다
-  serve           화면 없이 서버만 띄운다 (launchd용). 로그는 stderr에 쓴다
+  serve           화면 없이 서버만 띄운다 (launchd/systemd용). 로그는 stderr에 쓴다
   --dir <폴더>    설정, 모델, 대기열을 둘 폴더
-                  (기본 ~/Library/Application Support/libreomi-server)
-  --version       버전과 빌드를 보인다";
+                  (기본 {DEFAULT_DIR_HELP})
+  --version       버전과 빌드를 보인다"
+    )
+}
+
+fn default_dir() -> Option<PathBuf> {
+    default_dir_from(std::env::var_os("XDG_DATA_HOME"), std::env::home_dir())
+}
+
+fn default_dir_from(
+    xdg_data_home: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = xdg_data_home;
+        home.map(|h| h.join("Library/Application Support/libreomi-server"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(xdg) = xdg_data_home {
+            let path = PathBuf::from(xdg);
+            if path.is_absolute() {
+                return Some(path.join("libreomi-server"));
+            }
+        }
+        home.map(|h| h.join(".local/share/libreomi-server"))
+    }
+}
 
 fn main() -> ExitCode {
     let mut serve = false;
@@ -31,7 +65,7 @@ fn main() -> ExitCode {
                 None => return usage_error(),
             },
             Some("-h" | "--help") => {
-                println!("{USAGE}");
+                println!("{}", usage());
                 return ExitCode::SUCCESS;
             }
             Some("-V" | "--version") => {
@@ -41,9 +75,7 @@ fn main() -> ExitCode {
             _ => return usage_error(),
         }
     }
-    let Some(dir) = dir.or_else(|| {
-        std::env::home_dir().map(|h| h.join("Library/Application Support/libreomi-server"))
-    }) else {
+    let Some(dir) = dir.or_else(default_dir) else {
         return usage_error();
     };
     match run(dir, serve) {
@@ -56,7 +88,7 @@ fn main() -> ExitCode {
 }
 
 fn usage_error() -> ExitCode {
-    eprintln!("{USAGE}");
+    eprintln!("{}", usage());
     ExitCode::from(2)
 }
 
@@ -88,5 +120,41 @@ fn run(dir: PathBuf, serve: bool) -> io::Result<()> {
     } else {
         runtime.spawn(service.listen_forever());
         tui::run(&dir, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+
+    #[test]
+    fn default_dir_follows_platform_conventions() {
+        let home = Some(PathBuf::from("/home/alice"));
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                default_dir_from(Some(OsString::from("/data")), home),
+                Some(PathBuf::from(
+                    "/home/alice/Library/Application Support/libreomi-server"
+                ))
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(
+                default_dir_from(Some(OsString::from("/data/xdg")), home.clone()),
+                Some(PathBuf::from("/data/xdg/libreomi-server"))
+            );
+            assert_eq!(
+                default_dir_from(Some(OsString::from("relative/path")), home.clone()),
+                Some(PathBuf::from("/home/alice/.local/share/libreomi-server"))
+            );
+            assert_eq!(
+                default_dir_from(None, home),
+                Some(PathBuf::from("/home/alice/.local/share/libreomi-server"))
+            );
+        }
     }
 }

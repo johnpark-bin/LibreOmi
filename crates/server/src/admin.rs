@@ -107,6 +107,9 @@ pub struct Snapshot {
     pub config: Config,
     pub listen_error: Option<String>,
     pub runtime: Option<String>,
+    /// 카탈로그 런타임 중 현재 쓰이고 있는 항목의 ID. 시스템 `llama-server`만 있으면 `None`.
+    #[serde(default)]
+    pub active_runtime: Option<String>,
     pub stt: RoleStatus,
     pub llm: RoleStatus,
     #[serde(default)]
@@ -152,12 +155,14 @@ impl Service {
         let stt = self.infer.status(Role::Stt);
         let llm = self.infer.status(Role::Llm);
         let roles = [("전사", &stt), ("요약", &llm)];
+        let preferred_runtime = config.runtime.as_deref();
         Snapshot {
             version: VERSION.into(),
             build: BUILD.into(),
             health: Health::of(&config, listen_error.as_deref(), roles),
             listen_error,
-            runtime: models::llama_server(dir).map(|p| p.display().to_string()),
+            runtime: models::llama_server(dir, preferred_runtime).map(|p| p.display().to_string()),
+            active_runtime: models::active_runtime_id(dir, preferred_runtime).map(str::to_owned),
             stt_level: stt.level(),
             llm_level: llm.level(),
             stt,
@@ -249,7 +254,7 @@ impl Service {
             return Err(io::Error::other("먼저 모델을 받으세요"));
         }
         let Some(role) = model.role else {
-            return Ok(());
+            return self.store.update(|c| c.runtime = Some(id.into()));
         };
         self.store.update(|c| {
             let slot = selected(c, role);
@@ -275,12 +280,16 @@ impl Service {
             if !service.downloads.run(model, &service.store.dir, &cancel) {
                 return;
             }
-            // 처음 받은 모델은 바로 쓴다. 이미 고른 것이 있으면 바꾸지 않는다.
-            if let Some(role) = model.role
-                && let Err(e) = service.store.update(|c| {
+            // 처음 받은 모델이나 런타임은 바로 쓴다. 이미 고른 것이 있으면 바꾸지 않는다.
+            let save = match model.role {
+                Some(role) => service.store.update(|c| {
                     selected(c, role).get_or_insert_with(|| model.id.into());
-                })
-            {
+                }),
+                None => service.store.update(|c| {
+                    c.runtime.get_or_insert_with(|| model.id.into());
+                }),
+            };
+            if let Err(e) = save {
                 log::error!("event=config_save_failed error=\"{e}\"");
             }
         });

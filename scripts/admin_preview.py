@@ -34,11 +34,11 @@ def snapshot(state):
 
     has = state != "empty"
     models = [
-        model("llama.cpp-b13678", "llama.cpp b13678", "이 Mac에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다", 17_906_539, None, has),
+        model("llama.cpp-b13678", "llama.cpp b13678", "이 컴퓨터에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다", 17_906_539, None, has),
         model("cohere", "Cohere Transcribe 2", "기본", 2_266_061_120, "Stt", has),
-        model("gemma", "Gemma 4 26B-A4B", "글이 이 Mac 밖으로 나가지 않습니다", 14_439_363_584, "Llm", False),
-        model("haiku", "Claude Haiku", "이 Mac의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다", 0, "Llm", True),
-        model("codex", "OpenAI GPT-6 Luna", "이 Mac의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다", 0, "Llm", False),
+        model("gemma", "Gemma 4 26B-A4B", "글이 이 컴퓨터 밖으로 나가지 않습니다", 14_439_363_584, "Llm", False),
+        model("haiku", "Claude Haiku", "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다", 0, "Llm", True),
+        model("codex", "OpenAI GPT-6 Luna", "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다", 0, "Llm", False),
     ]
     off = dict(model=None, ready=False, detail="모델을 고르지 않음")
     stt = dict(model="cohere", ready=True, detail="준비됨") if has else off
@@ -66,6 +66,7 @@ def snapshot(state):
     config = dict(listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
                   stt_model=stt["model"], llm_model=llm["model"])
     return dict(version="0.1.0", build="0123abcd, 2026-12-25", health=health, config=config, listen_error=error, runtime="llama-server" if has else None,
+                active_runtime="llama.cpp-b13678" if has else None,
                 stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
                 download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs, logs=logs if has else [])
 

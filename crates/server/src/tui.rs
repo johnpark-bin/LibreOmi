@@ -236,7 +236,7 @@ impl App {
             (0, KeyCode::Char('a')) => {
                 self.popup = Some(Popup::Input {
                     title: "여는 주소",
-                    hint: "이 Mac만 127.0.0.1:7443, 모든 망 0.0.0.0:7443",
+                    hint: "이 컴퓨터만 127.0.0.1:7443, 모든 망 0.0.0.0:7443",
                     text: s.config.listen.to_string(),
                     submit: |text| {
                         text.parse()
@@ -662,7 +662,7 @@ fn draw_popup(frame: &mut Frame, popup: &Popup, error: &str) {
             };
             let mut lines = vec![
                 "LibreOmi 서버".bold().into(),
-                Line::from("녹음을 이 Mac에서 전사하고 요약합니다").dim(),
+                Line::from("녹음을 이 컴퓨터에서 전사하고 요약합니다").dim(),
                 Line::default(),
                 pair("버전", vec![version.clone().fg(ACCENT)]),
                 pair("빌드", vec![known(build).fg(ACCENT)]),
@@ -852,7 +852,10 @@ fn pair(name: &'static str, value: Vec<Span<'static>>) -> Line<'static> {
 
 fn chosen(s: &Snapshot, model: &ModelRow) -> bool {
     let id = Some(&model.id);
-    s.config.stt_model.as_ref() == id || s.config.llm_model.as_ref() == id
+    match model.role {
+        None => s.active_runtime.as_ref() == id,
+        Some(_) => s.config.stt_model.as_ref() == id || s.config.llm_model.as_ref() == id,
+    }
 }
 
 fn model_action(s: &Snapshot, model: &ModelRow) -> Option<&'static str> {
@@ -860,7 +863,7 @@ fn model_action(s: &Snapshot, model: &ModelRow) -> Option<&'static str> {
     match model {
         m if !m.installed && m.size == 0 => Some("설치 방법"),
         m if !m.installed => (!busy).then_some("받기"),
-        m if m.role.is_none() => None,
+        m if m.role.is_none() => (!chosen(s, m)).then_some("쓰기"),
         m if chosen(s, m) => Some("끄기"),
         _ => Some("쓰기"),
     }
@@ -954,6 +957,7 @@ mod tests {
             },
             listen_error: None,
             runtime: None,
+            active_runtime: None,
             stt: RoleStatus {
                 model: Some("stt".into()),
                 ready: true,
@@ -1169,5 +1173,59 @@ mod tests {
         assert!(!embedded.quit);
         press(&mut embedded, &typed("qy"));
         assert!(embedded.quit);
+    }
+
+    #[test]
+    fn runtimes_show_active_and_can_switch() {
+        let mut app = app(false);
+        let snap = app.snapshot.as_mut().unwrap();
+        snap.download = None;
+        snap.active_runtime = Some("llama.cpp-b13678-cuda-13.5".into());
+        snap.models = vec![
+            ModelRow {
+                id: "llama.cpp-b13678-cuda-13.5".into(),
+                name: "llama.cpp b13678 (CUDA 13.5)".into(),
+                note: "NVIDIA GPU용".into(),
+                size: 683_160_908,
+                role: None,
+                installed: true,
+            },
+            ModelRow {
+                id: "llama.cpp-b13678-vulkan".into(),
+                name: "llama.cpp b13678 (Vulkan)".into(),
+                note: "Vulkan GPU용".into(),
+                size: 29_505_234,
+                role: None,
+                installed: true,
+            },
+            ModelRow {
+                id: "llama.cpp-b13678-cpu".into(),
+                name: "llama.cpp b13678 (CPU)".into(),
+                note: "CPU 전용".into(),
+                size: 24_821_060,
+                role: None,
+                installed: false,
+            },
+        ];
+        press(&mut app, &typed("2"));
+        // 이미 쓰고 있는 런타임은 끄기 없이 상태만 "쓰는 중"으로 보인다.
+        let shown = sized(&app, 80, 24);
+        assert!(shown.contains("llama.cppb13678(CUDA13.5)"));
+        assert!(
+            shown.contains("쓰는중")
+                && !shown.contains("Enter쓰기")
+                && !shown.contains("Enter끄기")
+        );
+        // 다른 설치된 런타임으로 옮기면 Enter 쓰기로 전환할 수 있다.
+        press(&mut app, &[KeyCode::Down]);
+        let shown = sized(&app, 80, 24);
+        assert!(shown.contains("Enter쓰기"));
+        assert_eq!(
+            press(&mut app, &[KeyCode::Enter]),
+            Some(Command::ToggleModel("llama.cpp-b13678-vulkan".into()))
+        );
+        // 설치되지 않은 런타임은 Enter 받기다.
+        press(&mut app, &[KeyCode::Down]);
+        assert!(sized(&app, 80, 24).contains("Enter받기"));
     }
 }

@@ -181,7 +181,7 @@ function show() {
     [["주소", `http://${config.listen}`], ["사용자", config.users.join(", ")], ["폰", `토큰 ${config.tokens.length}개, 마지막 요청 ${ago(seen)}`],
       ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
-  draw("models", [s.models, config.stt_model, config.llm_model, download], () =>
+  draw("models", [s.models, config.stt_model, config.llm_model, s.active_runtime, download], () =>
     [["전사", "Stt"], ["요약", "Llm"], ["실행 프로그램", null]].flatMap(([title, role]) => [
       make("h2", {}, title),
       make("ul", { className: "group" }, ...s.models.filter((m) => m.role === role).map(modelRow)),
@@ -202,8 +202,8 @@ function show() {
 }
 
 function modelRow(m) {
-  const { config, download } = snapshot;
-  const used = m.id === config.stt_model || m.id === config.llm_model;
+  const { config, download, active_runtime } = snapshot;
+  const used = m.role ? (m.id === config.stt_model || m.id === config.llm_model) : (m.id === active_runtime);
   const mine = download?.id === m.id ? download : null;
   const detail = [m.size ? size(m.size) : null, m.note].filter(Boolean).join(" · ");
   if (mine?.active) {
@@ -220,7 +220,9 @@ function modelRow(m) {
   }
   return row(m.name, {
     detail, level: used ? "ok" : "off", text: used ? "쓰는 중" : "쓸 수 있음",
-    action: m.role && button(used ? "끄기" : "쓰기", m.name, act({ toggle_model: m.id }), { className: used ? "" : "main" }),
+    action: m.role
+      ? button(used ? "끄기" : "쓰기", m.name, act({ toggle_model: m.id }), { className: used ? "" : "main" })
+      : (!used ? button("쓰기", m.name, act({ toggle_model: m.id }), { className: "main" }) : null),
   });
 }
 
