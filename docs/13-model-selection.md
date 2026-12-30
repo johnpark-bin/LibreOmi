@@ -369,6 +369,16 @@ Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 
 | LLM 기본 | 14,439,363,584 | `3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d`<br><https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf> |
 | LLM 대안 | 6,975,879,296 | `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b`<br><https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf> |
 | 런타임 (llama.cpp b13678, macOS arm64) | 17,906,539 | `5c14ab308d839fd1ae14aa9a81704d376faac7eb34a2a1b7e2a4e79b928332c0`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-macos-arm64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux x64 CUDA 13.5) | 239,080,738 | `275a0d459a6e61d3241ce6fa173b57aecd1e51ed94c7f949192011d9be1562e1`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz> |
+| 런타임 보조 (cudart b13678, Linux x64 CUDA 13.5) | 444,080,170 | `14c06bd8be8966d059a74d9f9a841de2d20d89b8d8a4f15c37a356818190214d`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux x64 CUDA 12.8) | 255,020,723 | `acfbe9ca73460c745743c13c8198fde579be4a53fcda75280e1f81b747de52a9`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz> |
+| 런타임 보조 (cudart b13678, Linux x64 CUDA 12.8) | 594,379,589 | `9d0f275d7e84fb08d458937f2c365a01836c5335de4173eff15d2312a510f41e`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux x64 Vulkan) | 29,505,234 | `d1caeddb217eef49d30442334af04de4fafbb40440ec94963c6e2779c47d8125`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-x64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux x64 CPU) | 24,821,060 | `8b2d4ac1c4d03bf7b31e847bc091919c155cc63f5ec5f1d0d744651b6c680316`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-x64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux arm64 CUDA 13.5) | 234,121,104 | `caf7d8116ebb8d40a534cacb3dd0e2184901239a57bc1c3dd94a16593eb23197`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz> |
+| 런타임 보조 (cudart b13678, Linux arm64 CUDA 13.5) | 559,873,894 | `2ed2cab18b0ce79dd93223b9e881e3225b3044bf53f8774f63d60f3a34698f15`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux arm64 Vulkan) | 24,939,198 | `5a99a380ac1d01a4f54c650a0667c6e6dfe9d2911f83a029d2a9ce7b0220fbd6`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-arm64.tar.gz> |
+| 런타임 (llama.cpp b13678, Linux arm64 CPU) | 20,252,495 | `f04a32b42b7b561d39693649dc4280f7bf71db24e29fae363d5093ad43d1fedd`<br><https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-arm64.tar.gz> |
 
 ## 8. 측정 절차
 

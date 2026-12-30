@@ -50,7 +50,7 @@ pub fn router(service: Arc<Service>) -> Router {
         .with_state(service)
 }
 
-/// 사용자를 모르면 열지 않는다. 이름을 이 Mac으로 바꿔치기한 웹 페이지(DNS rebinding)는 헤더를 지어낼 수
+/// 사용자를 모르면 열지 않는다. 이름을 이 컴퓨터로 바꿔치기한 웹 페이지(DNS rebinding)는 헤더를 지어낼 수
 /// 있으므로 `tailscale serve`가 그대로 넘기는 Host도 본다.
 fn admitted(config: &Config, headers: &HeaderMap) -> bool {
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
@@ -83,7 +83,7 @@ async fn command(
     headers: HeaderMap,
     Json(command): Json<Command>,
 ) -> Result<Json<Reply>, StatusCode> {
-    // 누가 어디로 들어오는지는 이 Mac에서만 바꾼다. 원격에서 권한을 넓히거나 스스로 막히지 않는다.
+    // 누가 어디로 들어오는지는 이 컴퓨터에서만 바꾼다. 원격에서 권한을 넓히거나 스스로 막히지 않는다.
     let local_only = matches!(
         command,
         Command::Listen(_) | Command::Users(_) | Command::Web(_)

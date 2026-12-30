@@ -84,15 +84,23 @@ pub fn find(id: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|a| a.id == id)
 }
 
-/// launchd의 `PATH`는 짧다. 흔한 설치 자리를 더한다.
+/// launchd/systemd의 `PATH`는 짧다. 흔한 설치 자리를 더한다.
 fn search_path() -> OsString {
     let mut dirs: Vec<PathBuf> = env::var_os("PATH")
         .map(|p| env::split_paths(&p).collect())
         .unwrap_or_default();
-    dirs.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
     if let Some(home) = env::home_dir() {
-        dirs.push(home.join(".local/bin"));
+        dirs.extend([
+            home.join(".local/bin"),
+            home.join(".local/share/mise/shims"),
+            home.join(".npm-global/bin"),
+        ]);
     }
+    dirs.extend([
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+        "/usr/bin".into(),
+    ]);
     env::join_paths(dirs).unwrap_or_default()
 }
 

@@ -8,7 +8,7 @@
 ## 범위
 
 프로토콜 v1, 전사와 LLM 추론 프로세스 관리, 모델 내려받기, 토큰, 관리 화면(TUI). 대상은 Apple Silicon
-Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경로, Whisper 대안 모델은 넣지 않는다.
+Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경로, Whisper 대안 모델은 넣지 않는다.
 
 ## 구성
 
@@ -35,7 +35,9 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
    한 줄이다. 폴더(0700)와 소켓(0600)의 권한이 인증이며 네트워크에는 열지 않는다.
 4. 설정은 `config.json`(0600) 하나다. 임시 파일에 쓴 뒤 바꿔치기한다. 읽을 수 없으면 덮어쓰지 않고
    시작을 거부한다. 설정 변경은 재시작 없이 적용된다.
-5. 기본 주소는 `127.0.0.1:7443`이다. 다른 주소는 화면에서 바꾼다. 열지 못하면 3초마다 다시 시도하고
+5. 기본 폴더는 macOS에서 `~/Library/Application Support/libreomi-server`, Linux에서
+   `$XDG_DATA_HOME/libreomi-server`(절대 경로일 때, 아니면 `~/.local/share/libreomi-server`)다.
+   기본 주소는 `127.0.0.1:7443`이다. 다른 주소는 화면에서 바꾼다. 열지 못하면 3초마다 다시 시도하고
    화면에 이유를 보인다.
 
 ### 토큰
@@ -49,7 +51,7 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 - `users`에 로그인이 있으면 `Tailscale-User-Login` 헤더가 그중 하나여야 한다. 대소문자는 가리지 않는다. 아니면
   토큰을 보기 전에 403(`forbidden_user`)이다. 토큰도 따로 맞아야 한다. 비어 있으면 헤더를 보지 않는다.
 - 헤더는 `tailscale serve`가 붙이고 밖에서 온 같은 이름의 헤더는 지운다. 그래서 주소가 loopback일 때만 믿는다.
-  관리 화면은 사용자와 loopback 밖의 주소를 함께 저장하지 않고, 설정 파일을 고쳐도 403이다. 이 Mac의 다른
+  관리 화면은 사용자와 loopback 밖의 주소를 함께 저장하지 않고, 설정 파일을 고쳐도 403이다. 이 컴퓨터의 다른
   프로그램은 헤더를 지어낼 수 있으므로 토큰을 없애지 않는다.
 - 목록을 바꾸면 열려 있던 실시간 연결은 20초 안에 닫힌다.
 
@@ -71,7 +73,7 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 - 주소, 사용자, `web`은 원격에서 바꿀 수 없다(403). 원격에서 권한을 넓히거나 스스로 막히지 않게 한다.
 - 화면은 실행 파일에 든 HTML과 스크립트 하나씩이다. CSP로 밖의 자원과 끼워 넣기를 막고, 서버가 준 글은
   `textContent`로만 넣는다.
-- 이 Mac의 다른 프로그램은 헤더와 Host를 지어내 관리할 수 있다. 믿지 못하는 사용자와 함께 쓰는 Mac에서는 켜지 않는다.
+- 이 컴퓨터의 다른 프로그램은 헤더와 Host를 지어내 관리할 수 있다. 믿지 못하는 사용자와 함께 쓰는 컴퓨터에서는 켜지 않는다.
 
 ### 파일 전사
 
@@ -100,7 +102,11 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 ### 추론
 
 18. 전사와 LLM에 `llama-server`를 하나씩 자식 프로세스로 띄운다. `127.0.0.1`의 빈 포트에만 묶고 실행할
-    때마다 새 키를 만들어 환경 변수로 넘긴다. 실행 파일은 받아 둔 b13678, Homebrew 순서로 찾는다.
+    때마다 새 키를 만들어 환경 변수로 넘긴다. 실행 파일은 고른 런타임(`config.runtime`), 받아 둔 b13678
+    (카탈로그 순서: Linux에서는 CUDA 13.5, CUDA 12.8, Vulkan, CPU), `PATH`와 시스템 경로(`/opt/homebrew/bin`,
+    `/usr/local/bin`, `/usr/bin`, `~/.local/bin`) 순서로 찾는다. 관리 화면에서 설치된 다른 런타임으로
+    전환할 수 있고, Linux에서는 CUDA 등 동봉 공유 라이브러리를 찾을 수 있게 실행 파일의 폴더를
+    `LD_LIBRARY_PATH` 앞에 붙인다.
 19. 자식이 죽으면 1초에서 30초까지 늘리며 다시 띄운다. 60초 넘게 살아 있었으면 처음부터 센다.
 20. 서버가 어떤 식으로 끝나든(SIGKILL 포함) 자식도 끝난다. 서버가 쥔 파이프가 닫히면 자식을 감싼 셸이
     자식에 SIGTERM을, 5초 뒤 SIGKILL을 보낸다.
@@ -109,7 +115,7 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 
 ### 요약 위임 (ACP)
 
-22. LLM 자리에 로컬 모델 대신 이 Mac의 Claude Code(`claude-haiku`, `claude-sonnet`), Codex(`codex`),
+22. LLM 자리에 로컬 모델 대신 이 컴퓨터의 Claude Code(`claude-haiku`, `claude-sonnet`), Codex(`codex`),
     Antigravity(`antigravity`)를 고를 수 있다. 서버가 Agent Client Protocol v1 클라이언트로서 어댑터
     (`claude-agent-acp`, `codex-acp`)나 `agy acp`를 요청마다 새로 띄우고, 답을 받거나 120초가 지나면 프로세스 묶음을 끝낸다. 한 번에 하나만 돈다. 로컬 LLM은 띄우지
     않는다.
@@ -161,6 +167,13 @@ Mac이다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경
 - 로컬에 있던 1.8B GGUF를 LLM 자리에 두고 화면에서 골라 `/v1/chat/completions`의 답을 받았다.
 - 자식을 `kill -9`하면 그동안 503이고 약 2초 뒤 다시 준비됐다. 서버를 `kill -9`하면 자식도 사라졌고, 다시
   띄우면 대기 중이던 작업이 남아 있었다. 붙어 있던 화면은 끊김을 알리고 스스로 다시 붙었다.
+
+수동 확인 (2026-12-30, Linux x86_64, NVIDIA GeForce RTX 2060 Max-Q, 드라이버 620.85.02 / CUDA 13.5):
+
+- `libreomi-server serve --dir <임시 폴더>`에서 `admin.sock`으로 `llama.cpp-b13678-cuda-13.5`를 내려받아
+  두 아카이브(`llama` + `cudart`)의 해시 검증과 압축 풀기까지 마쳤다.
+- 동봉 라이브러리 폴더를 `LD_LIBRARY_PATH`에 넣어 `llama-server --list-devices`로
+  `CUDA0: NVIDIA GeForce RTX 2060 with Max-Q Design` 인식을 확인했다.
 
 ACP 확인 (2026-12-24, `claude-agent-acp` 0.119.2, `codex-acp` 2.17.0, Claude Code 2.1.354, Codex 0.177.4,
 Antigravity CLI 1.6.3):

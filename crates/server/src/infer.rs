@@ -1,10 +1,11 @@
 //! 추론. 실제 구현은 `llama-server`를 전사와 LLM에 하나씩 자식 프로세스로 둔다.
 
 use std::{
+    env,
     ffi::OsString,
     io::{BufRead, BufReader},
     net::{Ipv4Addr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     thread,
@@ -73,7 +74,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// 이만큼 살아 있었으면 다음 실패의 대기를 처음부터 센다.
 const STABLE: Duration = Duration::from_secs(60);
 
-/// 서버가 SIGKILL로 죽어도 자식이 남지 않게 한다. macOS에는 부모의 죽음을 알려 주는 신호가 없어서,
+/// 서버가 SIGKILL로 죽어도 자식이 남지 않게 한다. macOS·Linux 공통으로
 /// 서버가 쥔 stdin 파이프가 닫히면 셸이 자식을 끝낸다.
 const WRAPPER: &str = r#"exec 3<&0
 "$@" </dev/null 3<&- & child=$!
@@ -152,7 +153,7 @@ impl Llama {
         if !model.installed(&self.store.dir) {
             return Err((Some(id), "모델을 내려받지 않음"));
         }
-        let Some(program) = models::llama_server(&self.store.dir) else {
+        let Some(program) = models::llama_server(&self.store.dir, config.runtime.as_deref()) else {
             return Err((Some(id), "모델 화면에서 llama.cpp를 받으세요"));
         };
         let mut args: Vec<OsString> = Vec::new();
@@ -262,7 +263,8 @@ impl Llama {
             Err(e) => return Some(e.to_string()),
         };
         let key = random_secret();
-        let child = Command::new("/bin/sh")
+        let mut command = Command::new("/bin/sh");
+        command
             .args(["-c", WRAPPER, "llama"])
             .arg(&wanted.program)
             .args(&wanted.args)
@@ -271,8 +273,15 @@ impl Llama {
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = wanted.program.parent() {
+            command.env(
+                "LD_LIBRARY_PATH",
+                prepend_search_path(dir, env::var_os("LD_LIBRARY_PATH")),
+            );
+        }
+        let child = command.spawn();
         let mut child = match child {
             Ok(child) => child,
             Err(e) => return Some(e.to_string()),
@@ -384,6 +393,15 @@ impl Llama {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn prepend_search_path(dir: &Path, existing: Option<OsString>) -> OsString {
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(existing) = existing {
+        dirs.extend(env::split_paths(&existing).filter(|p| !p.as_os_str().is_empty()));
+    }
+    env::join_paths(dirs).unwrap_or_else(|_| dir.as_os_str().to_os_string())
+}
+
 impl Inference for Llama {
     fn status(&self, role: Role) -> RoleStatus {
         self.slot(role).status.clone()
@@ -443,7 +461,7 @@ import http.server, json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 arg = lambda name: sys.argv[sys.argv.index(name) + 1]
 with open(here + "/runs", "a") as f:
-    f.write(json.dumps([os.getpid(), arg("--host"), arg("-m"), os.environ["LLAMA_API_KEY"] in sys.argv]) + "\n")
+    f.write(json.dumps([os.getpid(), arg("--host"), arg("-m"), os.environ["LLAMA_API_KEY"] in sys.argv, os.environ.get("LD_LIBRARY_PATH", "")]) + "\n")
 if os.path.exists(here + "/broken"):
     sys.exit("error: cannot load")
 class H(http.server.BaseHTTPRequestHandler):
@@ -520,6 +538,11 @@ http.server.HTTPServer((arg("--host"), int(arg("--port"))), H).serve_forever()
         assert_eq!(llama.transcribe(&[0; 10], "ko").unwrap(), "20 True");
         let first = runs(&runtime)[0].clone();
         assert_eq!((&first[1], &first[3]), (&"127.0.0.1".into(), &false.into()));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            first[4].as_str().unwrap().split(':').next(),
+            Some(runtime.to_str().unwrap())
+        );
 
         // 죽으면 다시 띄운다. 계속 실패하는 동안에는 이유를 보여 준다.
         fs::write(runtime.join("broken"), "").unwrap();
@@ -542,5 +565,15 @@ http.server.HTTPServer((arg("--host"), int(arg("--port"))), H).serve_forever()
         store.update(|c| c.stt_model = None).unwrap();
         until("종료", || !alive(&last));
         until("상태", || llama.status(Role::Stt).model.is_none());
+    }
+
+    #[test]
+    fn prepend_search_path_puts_runtime_dir_first() {
+        let dir = Path::new("/opt/libreomi/runtime");
+        assert_eq!(prepend_search_path(dir, None), OsString::from(dir));
+        assert_eq!(
+            prepend_search_path(dir, Some(OsString::from("/usr/lib:/usr/local/lib"))),
+            OsString::from("/opt/libreomi/runtime:/usr/lib:/usr/local/lib")
+        );
     }
 }

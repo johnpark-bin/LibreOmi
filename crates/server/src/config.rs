@@ -20,6 +20,7 @@ use crate::{now_ms, write_atomic};
 #[serde(default)]
 pub struct Config {
     pub listen: SocketAddr,
+    pub runtime: Option<String>,
     pub stt_model: Option<String>,
     pub llm_model: Option<String>,
     pub tokens: Vec<Token>,
@@ -41,6 +42,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: (Ipv4Addr::LOCALHOST, 7443).into(),
+            runtime: None,
             stt_model: None,
             llm_model: None,
             tokens: Vec::new(),
@@ -52,7 +54,7 @@ impl Default for Config {
 
 impl Config {
     /// 로그인은 `tailscale serve`가 붙인 헤더로 안다. 다른 기기가 곧바로 닿으면 헤더를 지어낼 수 있으므로
-    /// 이 Mac에만 연 주소에서만 믿는다.
+    /// 이 컴퓨터에만 연 주소에서만 믿는다.
     pub fn admits(&self, login: Option<&str>) -> bool {
         self.users.is_empty()
             || self.listen.ip().is_loopback()

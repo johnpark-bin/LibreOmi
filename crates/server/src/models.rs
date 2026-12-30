@@ -1,6 +1,7 @@
 //! 내려받는 파일 목록과 내려받기. 주소와 해시의 출처는 docs/13-model-selection.md §7.2다.
 
 use std::{
+    env,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -40,19 +41,138 @@ pub struct Model {
     pub files: &'static [RemoteFile<'static>],
 }
 
+#[cfg(target_os = "macos")]
 pub const RUNTIME: &str = "llama.cpp-b13678";
+#[cfg(not(target_os = "macos"))]
+pub const RUNTIME: &str = "llama.cpp-b13678-cuda-13.5";
 
 pub static CATALOG: &[Model] = &[
+    #[cfg(target_os = "macos")]
     Model {
         id: RUNTIME,
         name: "llama.cpp b13678",
-        note: "이 Mac에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다",
+        note: "이 컴퓨터에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다",
         role: None,
         files: &[RemoteFile {
             name: "llama-b13678-bin-macos-arm64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-macos-arm64.tar.gz",
             size: 17_906_539,
             sha256: "5c14ab308d839fd1ae14aa9a81704d376faac7eb34a2a1b7e2a4e79b928332c0",
+        }],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Model {
+        id: "llama.cpp-b13678-cuda-13.5",
+        name: "llama.cpp b13678 (CUDA 13.5)",
+        note: "NVIDIA GPU용 (드라이버 CUDA 13.5 이상). 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[
+            RemoteFile {
+                name: "llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                size: 239_080_738,
+                sha256: "275a0d459a6e61d3241ce6fa173b57aecd1e51ed94c7f949192011d9be1562e1",
+            },
+            RemoteFile {
+                name: "cudart-llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                size: 444_080_170,
+                sha256: "14c06bd8be8966d059a74d9f9a841de2d20d89b8d8a4f15c37a356818190214d",
+            },
+        ],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Model {
+        id: "llama.cpp-b13678-cuda-12.8",
+        name: "llama.cpp b13678 (CUDA 12.8)",
+        note: "NVIDIA GPU용 (드라이버 CUDA 12.8 이상). 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[
+            RemoteFile {
+                name: "llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                size: 255_020_723,
+                sha256: "acfbe9ca73460c745743c13c8198fde579be4a53fcda75280e1f81b747de52a9",
+            },
+            RemoteFile {
+                name: "cudart-llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                size: 594_379_589,
+                sha256: "9d0f275d7e84fb08d458937f2c365a01836c5335de4173eff15d2312a510f41e",
+            },
+        ],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Model {
+        id: "llama.cpp-b13678-vulkan",
+        name: "llama.cpp b13678 (Vulkan)",
+        note: "AMD·Intel·NVIDIA GPU용. 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[RemoteFile {
+            name: "llama-b13678-bin-ubuntu-vulkan-x64.tar.gz",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-x64.tar.gz",
+            size: 29_505_234,
+            sha256: "d1caeddb217eef49d30442334af04de4fafbb40440ec94963c6e2779c47d8125",
+        }],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Model {
+        id: "llama.cpp-b13678-cpu",
+        name: "llama.cpp b13678 (CPU)",
+        note: "GPU 없이 CPU로 돌립니다. 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[RemoteFile {
+            name: "llama-b13678-bin-ubuntu-x64.tar.gz",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-x64.tar.gz",
+            size: 24_821_060,
+            sha256: "8b2d4ac1c4d03bf7b31e847bc091919c155cc63f5ec5f1d0d744651b6c680316",
+        }],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    Model {
+        id: "llama.cpp-b13678-cuda-13.5",
+        name: "llama.cpp b13678 (CUDA 13.5)",
+        note: "NVIDIA GPU용 (드라이버 CUDA 13.5 이상). 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[
+            RemoteFile {
+                name: "llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                size: 234_121_104,
+                sha256: "caf7d8116ebb8d40a534cacb3dd0e2184901239a57bc1c3dd94a16593eb23197",
+            },
+            RemoteFile {
+                name: "cudart-llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/cudart-llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                size: 559_873_894,
+                sha256: "2ed2cab18b0ce79dd93223b9e881e3225b3044bf53f8774f63d60f3a34698f15",
+            },
+        ],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    Model {
+        id: "llama.cpp-b13678-vulkan",
+        name: "llama.cpp b13678 (Vulkan)",
+        note: "GPU용 (Vulkan). 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[RemoteFile {
+            name: "llama-b13678-bin-ubuntu-vulkan-arm64.tar.gz",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-arm64.tar.gz",
+            size: 24_939_198,
+            sha256: "5a99a380ac1d01a4f54c650a0667c6e6dfe9d2911f83a029d2a9ce7b0220fbd6",
+        }],
+    },
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    Model {
+        id: "llama.cpp-b13678-cpu",
+        name: "llama.cpp b13678 (CPU)",
+        note: "GPU 없이 CPU로 돌립니다. 내려받는 모델에 필요합니다",
+        role: None,
+        files: &[RemoteFile {
+            name: "llama-b13678-bin-ubuntu-arm64.tar.gz",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-arm64.tar.gz",
+            size: 20_252_495,
+            sha256: "f04a32b42b7b561d39693649dc4280f7bf71db24e29fae363d5093ad43d1fedd",
         }],
     },
     Model {
@@ -78,7 +198,7 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "gemma-4-26b-a4b-qat-q4",
         name: "Gemma 4 26B-A4B",
-        note: "글이 이 Mac 밖으로 나가지 않습니다",
+        note: "글이 이 컴퓨터 밖으로 나가지 않습니다",
         role: Some(Role::Llm),
         files: &[RemoteFile {
             name: "gemma-4-26B_q4_0-it.gguf",
@@ -90,7 +210,7 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "gemma-4-12b-qat-q4",
         name: "Gemma 4 12B",
-        note: "글이 이 Mac 밖으로 나가지 않습니다. 메모리가 모자랄 때 씁니다",
+        note: "글이 이 컴퓨터 밖으로 나가지 않습니다. 메모리가 모자랄 때 씁니다",
         role: Some(Role::Llm),
         files: &[RemoteFile {
             name: "gemma-4-12b-it-qat-q4_0.gguf",
@@ -102,28 +222,28 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "claude-haiku",
         name: "Claude Haiku",
-        note: "이 Mac의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
+        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "claude-sonnet",
         name: "Claude Sonnet",
-        note: "이 Mac의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
+        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "codex",
         name: "OpenAI GPT-6 Luna",
-        note: "이 Mac의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다",
+        note: "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
     Model {
         id: "antigravity",
         name: "Gemini Helium",
-        note: "이 Mac의 Antigravity에 맡깁니다. 글을 Google로 보냅니다",
+        note: "이 컴퓨터의 Antigravity에 맡깁니다. 글을 Google로 보냅니다",
         role: Some(Role::Llm),
         files: &[],
     },
@@ -133,20 +253,50 @@ pub fn find(id: &str) -> Option<&'static Model> {
     CATALOG.iter().find(|m| m.id == id)
 }
 
-/// 받아 둔 런타임의 실행 파일 자리.
-pub fn runtime_program(dir: &Path) -> PathBuf {
-    dir.join("runtime").join(RUNTIME).join("llama-server")
+/// 특정 런타임 ID의 실행 파일 자리.
+pub fn runtime_program_for(dir: &Path, id: &str) -> PathBuf {
+    dir.join("runtime").join(id).join("llama-server")
 }
 
-/// 받아 둔 런타임이 먼저다. launchd의 `PATH`에는 Homebrew가 없어 위치를 직접 본다.
-pub fn llama_server(dir: &Path) -> Option<PathBuf> {
-    [
-        runtime_program(dir),
-        "/opt/homebrew/bin/llama-server".into(),
-        "/usr/local/bin/llama-server".into(),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
+/// 기본 런타임의 실행 파일 자리.
+pub fn runtime_program(dir: &Path) -> PathBuf {
+    runtime_program_for(dir, RUNTIME)
+}
+
+/// 고른 런타임이 설치돼 있으면 먼저 쓰고, 없으면 카탈로그 순서로 설치된 런타임을 고른다.
+pub fn active_runtime_id(dir: &Path, preferred: Option<&str>) -> Option<&'static str> {
+    if let Some(id) = preferred
+        && let Some(model) = CATALOG.iter().find(|m| m.role.is_none() && m.id == id)
+        && runtime_program_for(dir, model.id).is_file()
+    {
+        return Some(model.id);
+    }
+    CATALOG
+        .iter()
+        .filter(|m| m.role.is_none())
+        .find(|m| runtime_program_for(dir, m.id).is_file())
+        .map(|m| m.id)
+}
+
+/// 받아 둔 런타임이 먼저다. launchd/systemd의 `PATH`는 짧으므로 흔한 설치 자리를 함께 본다.
+pub fn llama_server(dir: &Path, preferred: Option<&str>) -> Option<PathBuf> {
+    if let Some(id) = active_runtime_id(dir, preferred) {
+        return Some(runtime_program_for(dir, id));
+    }
+    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if let Some(home) = env::home_dir() {
+        dirs.push(home.join(".local/bin"));
+    }
+    dirs.extend([
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+        "/usr/bin".into(),
+    ]);
+    dirs.into_iter()
+        .map(|d| d.join("llama-server"))
+        .find(|p| p.is_file())
 }
 
 impl RemoteFile<'_> {
@@ -166,7 +316,7 @@ impl Model {
             return agent.is_installed();
         }
         match self.role {
-            None => runtime_program(dir).is_file(),
+            None => runtime_program_for(dir, self.id).is_file(),
             Some(_) => self.files.iter().all(|f| f.path(dir).is_file()),
         }
     }
@@ -274,7 +424,8 @@ impl Downloads {
             self.set(|p| p.done = before);
         }
         if model.role.is_none() {
-            unpack_runtime(&model.files[0].path(dir), dir)?;
+            let archives: Vec<PathBuf> = model.files.iter().map(|f| f.path(dir)).collect();
+            unpack_runtime(model.id, &archives, dir)?;
         }
         Ok(())
     }
@@ -403,24 +554,40 @@ fn cancelled(cancel: &Cancel) -> io::Result<()> {
     cancel.check().map_err(io::Error::other)
 }
 
-fn unpack_runtime(archive: &Path, dir: &Path) -> io::Result<()> {
-    let target = dir.join("runtime").join(RUNTIME);
+fn tar_program() -> &'static str {
+    if Path::new("/usr/bin/tar").is_file() {
+        "/usr/bin/tar"
+    } else {
+        "tar"
+    }
+}
+
+fn unpack_runtime(id: &str, archives: &[PathBuf], dir: &Path) -> io::Result<()> {
+    let target = dir.join("runtime").join(id);
     fs::create_dir_all(dir.join("runtime"))?;
     let temp = tempfile::tempdir_in(dir.join("runtime"))?;
-    let status = Command::new("/usr/bin/tar")
-        .arg("-xzf")
-        .arg(archive)
-        .args(["--strip-components", "1", "-C"])
-        .arg(temp.path())
-        .status()?;
-    if !status.success() || !temp.path().join("llama-server").is_file() {
+    for archive in archives {
+        let status = Command::new(tar_program())
+            .arg("-xzf")
+            .arg(archive)
+            .args(["--strip-components", "1", "-C"])
+            .arg(temp.path())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other("압축을 풀지 못했습니다"));
+        }
+    }
+    if !temp.path().join("llama-server").is_file() {
         return Err(io::Error::other("압축을 풀지 못했습니다"));
     }
     if target.exists() {
         fs::remove_dir_all(&target)?;
     }
     fs::rename(temp.keep(), &target)?;
-    fs::remove_file(archive)
+    for archive in archives {
+        fs::remove_file(archive)?;
+    }
+    Ok(())
 }
 
 pub fn gb(bytes: u64) -> String {
@@ -567,6 +734,87 @@ mod tests {
                 assert!(file.url.starts_with("https://") && file.url.ends_with(file.name));
                 assert_eq!(file.sha256.len(), 64);
             }
+        }
+    }
+
+    #[test]
+    fn unpack_runtime_merges_multiple_archives_and_prefers_catalog_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let models_dir = dir.path().join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        // 두 아카이브(본체 + CUDA 런타임 라이브러리)가 한 폴더로 합쳐지는지 확인한다.
+        fs::create_dir_all(src.path().join("llama-b13678")).unwrap();
+        fs::write(src.path().join("llama-b13678/llama-server"), "bin").unwrap();
+        fs::create_dir_all(src.path().join("cudart-b13678")).unwrap();
+        fs::write(src.path().join("cudart-b13678/libcudart.so.13"), "so").unwrap();
+
+        let tar = tar_program();
+        let a1 = models_dir.join("llama.tar.gz");
+        let a2 = models_dir.join("cudart.tar.gz");
+        assert!(
+            Command::new(tar)
+                .args(["-czf"])
+                .arg(&a1)
+                .args(["-C"])
+                .arg(src.path())
+                .arg("llama-b13678")
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new(tar)
+                .args(["-czf"])
+                .arg(&a2)
+                .args(["-C"])
+                .arg(src.path())
+                .arg("cudart-b13678")
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let runtimes: Vec<_> = CATALOG.iter().filter(|m| m.role.is_none()).collect();
+        let first = runtimes[0];
+        unpack_runtime(first.id, &[a1.clone(), a2.clone()], dir.path()).unwrap();
+        assert!(!a1.exists() && !a2.exists());
+        assert!(first.installed(dir.path()));
+        assert!(
+            dir.path()
+                .join("runtime")
+                .join(first.id)
+                .join("libcudart.so.13")
+                .is_file()
+        );
+        assert_eq!(
+            llama_server(dir.path(), None),
+            Some(runtime_program_for(dir.path(), first.id))
+        );
+        assert_eq!(active_runtime_id(dir.path(), None), Some(first.id));
+
+        // 다른 런타임이 함께 있어도 기본은 카탈로그 앞쪽이 우선하고, 직접 고르면 그쪽을 쓴다.
+        if let Some(second) = runtimes.get(1) {
+            let other = runtime_program_for(dir.path(), second.id);
+            fs::create_dir_all(other.parent().unwrap()).unwrap();
+            fs::write(&other, "bin").unwrap();
+            assert!(second.installed(dir.path()));
+            assert_eq!(
+                llama_server(dir.path(), None),
+                Some(runtime_program_for(dir.path(), first.id))
+            );
+            assert_eq!(
+                llama_server(dir.path(), Some(second.id)),
+                Some(other.clone())
+            );
+            assert_eq!(
+                active_runtime_id(dir.path(), Some(second.id)),
+                Some(second.id)
+            );
+            fs::remove_dir_all(dir.path().join("runtime").join(first.id)).unwrap();
+            assert!(!first.installed(dir.path()));
+            assert_eq!(llama_server(dir.path(), None), Some(other));
         }
     }
 }
