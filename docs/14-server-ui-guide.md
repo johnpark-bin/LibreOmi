@@ -3,7 +3,7 @@
 서버(`crates/server`)의 두 관리 화면, 곧 터미널의 TUI와 브라우저의 웹 관리 화면의 기준이다. 화면을 바꾸거나
 기능을 더하기 전에 읽고, 새 기준이나 예외가 필요하면 이유와 적용 범위를 여기에 적는다. 휴대폰 앱의 기준은
 [`11-ui-guide.md`](11-ui-guide.md), macOS 데스크톱 TO-BE 기준은 [`18-desktop-ui-guide.md`](18-desktop-ui-guide.md)이고,
-색 역할·1줄 평어 설명·테두리 중첩 없는 톤 계층을 세 표면이 공유한다.
+Android `Theme.kt` 시맨틱 색(`recording` `#C62828`, `primary`, `ok`, `warn`, `error`)·1줄 평어 설명·테두리 중첩 없는 톤 계층·계정 없는 UI·공용 모델 저장소(`WEFT_MODELS_DIR` / `~/.local/share/weft/models`) 원칙을 세 표면이 공유한다.
 
 ## 1. 먼저 지킬 것
 

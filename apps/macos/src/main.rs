@@ -1297,7 +1297,7 @@ impl WeftView {
         if self.downloading_pack.is_some() {
             return;
         }
-        let root = state::app_data_dir().join("models");
+        let root = state::shared_models_dir();
         let eng = self.engine.clone();
         let tx = self.download_tx.clone();
         let policy = self.egress_policy;
@@ -1331,7 +1331,7 @@ impl WeftView {
     }
 
     fn has_any_on_device_stt_model(&self) -> bool {
-        let root = state::app_data_dir().join("models");
+        let root = state::shared_models_dir();
         transcribe::tinyasr_installed(&root)
     }
 
@@ -1566,7 +1566,13 @@ impl WeftView {
                     .p(px(20.))
                     .rounded(px(16.))
                     .border_1()
-                    .border_color(if self.recording { p.danger } else { p.border })
+                    .border_color(if self.paused {
+                        p.warn
+                    } else if self.recording {
+                        p.recording
+                    } else {
+                        p.border
+                    })
                     .bg(p.surface)
                     .child(
                         div()
@@ -1579,24 +1585,45 @@ impl WeftView {
                                     .flex()
                                     .flex_col()
                                     .gap(px(4.))
-                                    .child(div().text_xs().text_color(p.muted).child(
-                                        if self.paused {
-                                            "녹음 일시 중지됨 · 이어서 녹음하려면 재개를 누르세요"
-                                        } else if self.recording {
-                                            "녹음 진행 중 · 중지하면 로컬에 저장됩니다"
-                                        } else {
-                                            "준비됨 · 소스와 마이크를 확인하고 시작하세요"
-                                        },
-                                    ))
+                                    .child(div().text_xs().text_color(if self.paused {
+                                        p.warn
+                                    } else {
+                                        p.muted
+                                    }).child(if self.paused {
+                                        "녹음 일시 중지됨 · 이어서 녹음하려면 재개를 누르세요"
+                                    } else if self.recording {
+                                        "녹음 진행 중 · 중지하면 로컬에 저장됩니다"
+                                    } else {
+                                        "준비됨 · 소스와 마이크를 확인하고 시작하세요"
+                                    }))
                                     .child(
                                         div()
-                                            .text_3xl()
-                                            .text_color(if self.recording {
-                                                p.danger
-                                            } else {
-                                                p.text
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .when(self.recording && !self.paused, |d| {
+                                                d.child(
+                                                    div()
+                                                        .w(px(10.))
+                                                        .h(px(10.))
+                                                        .rounded(px(999.))
+                                                        .bg(p.recording),
+                                                )
                                             })
-                                            .child(format_clock_ms(self.metrics.recorded_ms)),
+                                            .child(
+                                                div()
+                                                    .text_3xl()
+                                                    .text_color(if self.paused {
+                                                        p.warn
+                                                    } else if self.recording {
+                                                        p.recording
+                                                    } else {
+                                                        p.text
+                                                    })
+                                                    .child(format_clock_ms(
+                                                        self.metrics.recorded_ms,
+                                                    )),
+                                            ),
                                     ),
                             )
                             .child(
@@ -1612,9 +1639,17 @@ impl WeftView {
                                             .px(px(20.))
                                             .py(px(12.))
                                             .rounded(px(999.))
-                                            .bg(if self.recording { p.danger } else { p.accent })
+                                            .bg(if self.recording {
+                                                p.recording
+                                            } else {
+                                                p.accent
+                                            })
                                             .text_sm()
-                                            .text_color(gpui::rgb(0xFFFFFF))
+                                            .text_color(if self.recording {
+                                                p.on_recording
+                                            } else {
+                                                p.on_accent
+                                            })
                                             .cursor_pointer()
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
@@ -1624,12 +1659,16 @@ impl WeftView {
                                             )
                                             .child(assets::icon(
                                                 if self.recording {
-                                                    "icons/square.svg"
+                                                    "icons/circle-stop.svg"
                                                 } else {
                                                     "icons/mic.svg"
                                                 },
                                                 16.,
-                                                gpui::rgb(0xFFFFFF),
+                                                if self.recording {
+                                                    p.on_recording
+                                                } else {
+                                                    p.on_accent
+                                                },
                                             ))
                                             .child(if self.recording {
                                                 tr(Key::ActionStop)
@@ -3449,143 +3488,87 @@ impl WeftView {
                     ))
             }
             SettingsTab::Processing => {
-                let mut col = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(assets::icon("icons/shield-check.svg", 14., p.accent))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(p.text)
-                                            .child("전송 정책(보안 모드)"),
-                                    ),
-                            )
-                            .child(div().text_xs().text_color(p.muted).child(
-                                match self.egress_policy {
-                                    EgressPolicy::Standard => {
-                                        "현재: 표준 — 온디바이스·자체 서버·클라우드를 모두 허용합니다."
-                                    }
-                                    EgressPolicy::PrivateOnly => {
-                                        "현재: 사설망·로컬 전용 — 클라우드를 차단하고 로컬 확인된 자체 서버만 허용합니다."
-                                    }
-                                    EgressPolicy::DeviceOnly => {
-                                        "현재: 기기 내 완결 — 모든 원격 서버·클라우드 전송을 차단하고 기기 안에서만 처리합니다."
-                                    }
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(if self.egress_policy == EgressPolicy::Standard {
-                                        p.accent
-                                    } else {
-                                        p.border
-                                    })
-                                    .bg(if self.egress_policy == EgressPolicy::Standard {
-                                        p.accent_soft
-                                    } else {
-                                        p.bg
-                                    })
-                                    .text_xs()
-                                    .text_color(if self.egress_policy == EgressPolicy::Standard {
-                                        p.accent
-                                    } else {
-                                        p.text
-                                    })
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.set_policy(EgressPolicy::Standard, cx);
-                                        }),
-                                    )
-                                    .child(tr(Key::PolicyStandard)),
-                            )
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(
-                                        if self.egress_policy == EgressPolicy::PrivateOnly {
-                                            p.warn
-                                        } else {
-                                            p.border
-                                        },
-                                    )
-                                    .bg(if self.egress_policy == EgressPolicy::PrivateOnly {
-                                        p.accent_soft
-                                    } else {
-                                        p.bg
-                                    })
-                                    .text_xs()
-                                    .text_color(p.warn)
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.set_policy(EgressPolicy::PrivateOnly, cx);
-                                        }),
-                                    )
-                                    .child(tr(Key::PolicyPrivateOnly)),
-                            )
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(
-                                        if self.egress_policy == EgressPolicy::DeviceOnly {
-                                            p.ok
-                                        } else {
-                                            p.border
-                                        },
-                                    )
-                                    .bg(if self.egress_policy == EgressPolicy::DeviceOnly {
-                                        p.accent_soft
-                                    } else {
-                                        p.bg
-                                    })
-                                    .text_xs()
-                                    .text_color(p.ok)
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.set_policy(EgressPolicy::DeviceOnly, cx);
-                                        }),
-                                    )
-                                    .child(tr(Key::PolicyDeviceOnly)),
-                            ),
-                    )
+                // 1) 보안 · 전송 정책
+                let policy_desc = match self.egress_policy {
+                    EgressPolicy::Standard => {
+                        "온디바이스·자체 서버·클라우드를 모두 허용합니다."
+                    }
+                    EgressPolicy::PrivateOnly => {
+                        "클라우드를 차단하고 로컬 확인된 자체 서버만 허용합니다."
+                    }
+                    EgressPolicy::DeviceOnly => {
+                        "모든 원격 서버·클라우드 전송을 차단하고 기기 안에서만 처리합니다."
+                    }
+                };
+                let policy_card = ui::components::inset_group(p).child(
+                    ui::components::setting_row(
+                        "외부 전송 정책",
+                        policy_desc,
+                        {
+                            let mut track = ui::components::segmented_track(p);
+                            for (pol, label) in [
+                                (EgressPolicy::Standard, tr(Key::PolicyStandard)),
+                                (EgressPolicy::PrivateOnly, tr(Key::PolicyPrivateOnly)),
+                                (EgressPolicy::DeviceOnly, tr(Key::PolicyDeviceOnly)),
+                            ] {
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    self.egress_policy == pol,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.set_policy(pol, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ),
+                );
+
+                // 2) 전사 · 요약 경로 (엄격한 좌측 정렬 setting_row 그리드)
+                let pipeline_card = ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        "음성 전사 (STT)",
+                        "말소리를 텍스트로 변환할 기본 경로를 선택합니다.",
+                        {
+                            let mut track = ui::components::segmented_track(p);
+                            for (b, label) in [
+                                (Backend::OnDevice, "온디바이스"),
+                                (Backend::Server, "자체 서버"),
+                                (Backend::Cloud, "클라우드"),
+                            ] {
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    self.stt_backend == b,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.stt = b;
+                                            let _ = engine.save_settings(&s);
+                                            this.stt_backend = b;
+                                            this.status_toast =
+                                                Some(format!("STT 엔진: {label}"));
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
                     .child(ui::components::hairline(p))
                     .child(ui::components::setting_row(
                         "대화 자동 요약",
                         if self.llm_disabled {
                             "꺼짐 — 전사문만 저장하고 요약/LLM 호출을 하지 않습니다."
                         } else {
-                            "켜짐 — 녹음이 끝나면 선택한 LLM 엔진으로 제목·요약을 만듭니다."
+                            "켜짐 — 녹음이 끝나면 아래 LLM 엔진으로 제목·요약을 만듭니다."
                         },
                         ui::components::toggle_switch(
                             !self.llm_disabled,
@@ -3596,430 +3579,357 @@ impl WeftView {
                         ),
                         p,
                     ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().text_xs().text_color(p.muted).child("STT 엔진:"))
-                            .children(
-                                [
-                                    (Backend::OnDevice, "온디바이스"),
-                                    (Backend::Server, "자체 서버"),
-                                    (Backend::Cloud, "클라우드"),
-                                ]
-                                .into_iter()
-                                .map(|(b, label)| {
-                                    let active = self.stt_backend == b;
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(3.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(if active { p.accent } else { p.border })
-                                        .bg(if active { p.accent_soft } else { p.surface })
-                                        .text_xs()
-                                        .text_color(if active { p.accent } else { p.text })
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.stt = b;
-                                                    let _ = engine.save_settings(&s);
-                                                    this.stt_backend = b;
-                                                    this.status_toast =
-                                                        Some(format!("STT 엔진: {label}"));
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(label)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().text_xs().text_color(p.muted).child("LLM 엔진:"))
-                            .children(
-                                [
-                                    (Backend::OnDevice, "온디바이스"),
-                                    (Backend::Server, "자체 서버"),
-                                    (Backend::Cloud, "클라우드"),
-                                    (Backend::Disabled, "사용 안 함"),
-                                ]
-                                .into_iter()
-                                .map(|(b, label)| {
-                                    let active = self.llm_backend == b;
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(3.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(if active { p.accent } else { p.border })
-                                        .bg(if active { p.accent_soft } else { p.surface })
-                                        .text_xs()
-                                        .text_color(if active { p.accent } else { p.text })
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.llm = b;
-                                                    let _ = engine.save_settings(&s);
-                                                    this.llm_backend = b;
-                                                    this.llm_disabled = b == Backend::Disabled;
-                                                    this.status_toast =
-                                                        Some(format!("LLM 엔진: {label}"));
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(label)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().text_xs().text_color(p.muted).child("클라우드 STT:"))
-                            .children(
-                                [
-                                    (CloudStt::Gemini, "Gemini"),
-                                    (CloudStt::Deepgram, "Deepgram"),
-                                ]
-                                .into_iter()
-                                .map(|(cs, label)| {
-                                    let active = self.cloud_stt == cs;
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(3.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(if active { p.accent } else { p.border })
-                                        .text_xs()
-                                        .text_color(if active { p.accent } else { p.text })
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.cloud_stt = cs;
-                                                    let _ = engine.save_settings(&s);
-                                                    this.cloud_stt = cs;
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(label)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().text_xs().text_color(p.muted).child("클라우드 LLM:"))
-                            .children(
-                                [
-                                    (CloudLlm::Gemini, "Gemini"),
-                                    (CloudLlm::OpenAi, "OpenAI"),
-                                    (CloudLlm::Anthropic, "Anthropic"),
-                                    (CloudLlm::Custom, "Custom"),
-                                ]
-                                .into_iter()
-                                .map(|(cl, label)| {
-                                    let active = self.cloud_llm == cl;
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(3.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(if active { p.accent } else { p.border })
-                                        .text_xs()
-                                        .text_color(if active { p.accent } else { p.text })
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.cloud_llm = cl;
-                                                    let _ = engine.save_settings(&s);
-                                                    this.cloud_llm = cl;
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(label)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(self.cloud_api_key_input.clone())
-                            .child(
-                                div().flex().flex_wrap().gap(px(6.)).children(
-                                    [
-                                        (SecretKey::Gemini, "Gemini 키 저장"),
-                                        (SecretKey::Deepgram, "Deepgram 키 저장"),
-                                        (SecretKey::OpenAi, "OpenAI 키 저장"),
-                                        (SecretKey::Anthropic, "Anthropic 키 저장"),
-                                        (SecretKey::CustomLlm, "Custom 키 저장"),
-                                    ]
-                                    .into_iter()
-                                    .map(|(key, label)| {
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(4.))
-                                            .rounded(px(4.))
-                                            .border_1()
-                                            .border_color(p.border)
-                                            .text_xs()
-                                            .text_color(p.text)
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    let secret = this
-                                                        .cloud_api_key_input
-                                                        .read(cx)
-                                                        .value()
-                                                        .trim()
-                                                        .to_owned();
-                                                    match KeychainSecrets::default()
-                                                        .set(key.as_str(), &secret)
-                                                    {
-                                                        Ok(()) => {
-                                                            this.cloud_api_key_input
-                                                                .update(cx, |i, cx| i.clear(cx));
-                                                            this.status_toast = Some(format!(
-                                                                "{} 저장됨 (Keychain)",
-                                                                key.as_str()
-                                                            ));
-                                                        }
-                                                        Err(err) => {
-                                                            this.status_toast = Some(format!(
-                                                                "Keychain 저장 실패: {err}"
-                                                            ));
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child(label)
-                                    }),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(self.custom_llm_url_input.clone())
-                            .child(self.custom_llm_model_input.clone())
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            let url = this
-                                                .custom_llm_url_input
-                                                .read(cx)
-                                                .value()
-                                                .trim()
-                                                .to_owned();
-                                            let model = this
-                                                .custom_llm_model_input
-                                                .read(cx)
-                                                .value()
-                                                .trim()
-                                                .to_owned();
-                                            if let Some(engine) = &this.engine
-                                                && let Ok(mut s) = engine.settings()
-                                            {
-                                                s.custom_llm_url = url.clone();
-                                                s.custom_llm_model = model.clone();
-                                                let _ = engine.save_settings(&s);
-                                                this.custom_llm_url = url;
-                                                this.custom_llm_model = model;
-                                                this.status_toast =
-                                                    Some("Custom LLM 설정을 저장했습니다".into());
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("Custom LLM URL/모델 저장"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .child(format!("등록된 자체 서버: {}대", self.servers.len())),
-                    );
-                for srv in &self.servers {
-                    let sid = srv.id.clone();
-                    col = col.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .p(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.border)
-                            .text_xs()
-                            .text_color(p.text)
-                            .child(format!(
-                                "{} — {}",
-                                if srv.name.is_empty() {
-                                    &srv.id
-                                } else {
-                                    &srv.name
-                                },
-                                srv.url
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .text_color(p.accent)
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener({
-                                                    let sid = sid.clone();
-                                                    move |this, _, _, cx| {
-                                                        if let Some(engine) = &this.engine {
-                                                            match engine.test_server_profile(&sid) {
-                                                                Ok(info) => {
-                                                                    this.status_toast =
-                                                                        Some(format!(
-                                                                            "{} 연결 OK ({})",
-                                                                            sid, info.version
-                                                                        ));
-                                                                }
-                                                                Err(err) => {
-                                                                    this.status_toast =
-                                                                        Some(format!(
-                                                                            "{sid} 시험 실패: {err}"
-                                                                        ));
-                                                                }
-                                                            }
-                                                            cx.notify();
-                                                        }
-                                                    }
-                                                }),
-                                            )
-                                            .child("연결 시험"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_color(p.danger)
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    let _ = KeychainSecrets::default()
-                                                        .set(&format!("server_token:{sid}"), "");
-                                                    if let Some(engine) = &this.engine
-                                                        && let Ok(mut s) = engine.settings()
-                                                    {
-                                                        s.servers.retain(|x| x.id != sid);
-                                                        let _ = engine.save_settings(&s);
-                                                    }
-                                                    this.refresh_data(cx);
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("삭제"),
-                                    ),
-                            ),
-                    );
-                }
-                col.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(self.server_url_input.clone())
-                        .child(self.server_token_input.clone())
-                        .child(
-                            div()
-                                .px(px(10.))
-                                .py(px(6.))
-                                .rounded(px(6.))
-                                .bg(p.accent)
-                                .text_xs()
-                                .text_color(gpui::rgb(0xFFFFFF))
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        let url = this
-                                            .server_url_input
-                                            .read(cx)
-                                            .value()
-                                            .trim()
-                                            .to_owned();
-                                        let tok = this
-                                            .server_token_input
-                                            .read(cx)
-                                            .value()
-                                            .trim()
-                                            .to_owned();
-                                        if url.is_empty() {
-                                            return;
-                                        }
-                                        let id = format!("srv-{}", &new_id()[..8]);
-                                        if !tok.is_empty() {
-                                            let _ = KeychainSecrets::default()
-                                                .set(&format!("server_token:{id}"), &tok);
-                                        }
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "요약 생성 (LLM)",
+                        "제목·요약·메모리·태스크 추출에 사용할 기본 엔진입니다.",
+                        {
+                            let mut track = ui::components::segmented_track(p);
+                            for (b, label) in [
+                                (Backend::OnDevice, "온디바이스"),
+                                (Backend::Server, "자체 서버"),
+                                (Backend::Cloud, "클라우드"),
+                                (Backend::Disabled, "사용 안 함"),
+                            ] {
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    self.llm_backend == b,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
                                         if let Some(engine) = &this.engine
                                             && let Ok(mut s) = engine.settings()
                                         {
-                                            s.servers.push(ServerProfile {
-                                                id,
-                                                name: String::new(),
-                                                url,
-                                                enabled: true,
-                                            });
+                                            s.llm = b;
                                             let _ = engine.save_settings(&s);
+                                            this.llm_backend = b;
+                                            this.llm_disabled = b == Backend::Disabled;
+                                            this.status_toast =
+                                                Some(format!("LLM 엔진: {label}"));
+                                            cx.notify();
                                         }
-                                        this.server_url_input.update(cx, |i, cx| i.clear(cx));
-                                        this.server_token_input.update(cx, |i, cx| i.clear(cx));
-                                        this.refresh_data(cx);
-                                        this.status_toast =
-                                            Some("서버를 추가했습니다(토큰 Keychain 저장)".into());
-                                        cx.notify();
                                     }),
-                                )
-                                .child("서버 추가"),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ));
+
+                // 3) 자체 서버
+                let mut server_card = ui::components::inset_group(p);
+                for (i, srv) in self.servers.iter().enumerate() {
+                    let sid = srv.id.clone();
+                    let sid_del = srv.id.clone();
+                    if i > 0 {
+                        server_card = server_card.child(ui::components::hairline(p));
+                    }
+                    server_card = server_card.child(ui::components::setting_row(
+                        if srv.name.is_empty() {
+                            srv.id.clone()
+                        } else {
+                            srv.name.clone()
+                        },
+                        srv.url.clone(),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::components::soft_button(
+                                "연결 시험",
+                                None,
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = &this.engine {
+                                        match engine.test_server_profile(&sid) {
+                                            Ok(info) => {
+                                                this.status_toast = Some(format!(
+                                                    "{sid} 연결 OK ({})",
+                                                    info.version
+                                                ));
+                                            }
+                                            Err(err) => {
+                                                this.status_toast =
+                                                    Some(format!("{sid} 시험 실패: {err}"));
+                                            }
+                                        }
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .child(ui::components::soft_button(
+                                "삭제",
+                                Some("icons/trash.svg"),
+                                true,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let _ = KeychainSecrets::default()
+                                        .set(&format!("server_token:{sid_del}"), "");
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.servers.retain(|x| x.id != sid_del);
+                                        let _ = engine.save_settings(&s);
+                                    }
+                                    this.refresh_data(cx);
+                                    cx.notify();
+                                }),
+                            )),
+                        p,
+                    ));
+                }
+                if !self.servers.is_empty() {
+                    server_card = server_card.child(ui::components::hairline(p));
+                }
+                server_card = server_card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .p(px(18.))
+                        .child(self.server_url_input.clone())
+                        .child(self.server_token_input.clone())
+                        .child(
+                            div().flex().justify_end().child(ui::components::primary_button(
+                                "서버 추가",
+                                Some("icons/plus.svg"),
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let url = this
+                                        .server_url_input
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_owned();
+                                    let tok = this
+                                        .server_token_input
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_owned();
+                                    if url.is_empty() {
+                                        return;
+                                    }
+                                    let id = format!("srv-{}", &new_id()[..8]);
+                                    if !tok.is_empty() {
+                                        let _ = KeychainSecrets::default()
+                                            .set(&format!("server_token:{id}"), &tok);
+                                    }
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.servers.push(ServerProfile {
+                                            id,
+                                            name: String::new(),
+                                            url,
+                                            enabled: true,
+                                        });
+                                        let _ = engine.save_settings(&s);
+                                    }
+                                    this.server_url_input.update(cx, |i, cx| i.clear(cx));
+                                    this.server_token_input.update(cx, |i, cx| i.clear(cx));
+                                    this.refresh_data(cx);
+                                    this.status_toast =
+                                        Some("서버를 추가했습니다 (토큰 Keychain 저장)".into());
+                                    cx.notify();
+                                }),
+                            )),
                         ),
-                )
+                );
+
+                // 4) 클라우드 업체 · API 키
+                let cloud_card = ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        "클라우드 전사 제공자",
+                        "클라우드 STT 경로에서 호출할 외부 업체입니다.",
+                        {
+                            let mut track = ui::components::segmented_track(p);
+                            for (cs, label) in [
+                                (CloudStt::Gemini, "Gemini"),
+                                (CloudStt::Deepgram, "Deepgram"),
+                            ] {
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    self.cloud_stt == cs,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.cloud_stt = cs;
+                                            let _ = engine.save_settings(&s);
+                                            this.cloud_stt = cs;
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "클라우드 요약 제공자",
+                        "클라우드 LLM 경로에서 호출할 외부 업체입니다.",
+                        {
+                            let mut track = ui::components::segmented_track(p);
+                            for (cl, label) in [
+                                (CloudLlm::Gemini, "Gemini"),
+                                (CloudLlm::OpenAi, "OpenAI"),
+                                (CloudLlm::Anthropic, "Anthropic"),
+                                (CloudLlm::Custom, "Custom"),
+                            ] {
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    self.cloud_llm == cl,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.cloud_llm = cl;
+                                            let _ = engine.save_settings(&s);
+                                            this.cloud_llm = cl;
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .p(px(18.))
+                            .child(div().text_xs().text_color(p.muted).child(
+                                "API 키 입력 (macOS Keychain에 암호화 저장되며 다시 표시하지 않습니다)",
+                            ))
+                            .child(self.cloud_api_key_input.clone())
+                            .child(div().flex().flex_wrap().gap(px(6.)).children(
+                                [
+                                    (SecretKey::Gemini, "Gemini 저장"),
+                                    (SecretKey::Deepgram, "Deepgram 저장"),
+                                    (SecretKey::OpenAi, "OpenAI 저장"),
+                                    (SecretKey::Anthropic, "Anthropic 저장"),
+                                    (SecretKey::CustomLlm, "Custom 저장"),
+                                ]
+                                .into_iter()
+                                .map(|(key, label)| {
+                                    ui::components::soft_button(
+                                        label,
+                                        None,
+                                        false,
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            let secret = this
+                                                .cloud_api_key_input
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .to_owned();
+                                            match KeychainSecrets::default()
+                                                .set(key.as_str(), &secret)
+                                            {
+                                                Ok(()) => {
+                                                    this.cloud_api_key_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.status_toast = Some(format!(
+                                                        "{} 저장됨 (Keychain)",
+                                                        key.as_str()
+                                                    ));
+                                                }
+                                                Err(err) => {
+                                                    this.status_toast = Some(format!(
+                                                        "Keychain 저장 실패: {err}"
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                }),
+                            )),
+                    )
+                    .child(ui::components::hairline(p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .p(px(18.))
+                            .child(div().text_xs().text_color(p.muted).child(
+                                "Custom OpenAI 호환 엔드포인트 (로컬 llama-server / 사내 LLM 등)",
+                            ))
+                            .child(self.custom_llm_url_input.clone())
+                            .child(self.custom_llm_model_input.clone())
+                            .child(
+                                div().flex().justify_end().child(ui::components::soft_button(
+                                    "URL · 모델 저장",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let url = this
+                                            .custom_llm_url_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        let model = this
+                                            .custom_llm_model_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.custom_llm_url = url.clone();
+                                            s.custom_llm_model = model.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.custom_llm_url = url;
+                                            this.custom_llm_model = model;
+                                            this.status_toast =
+                                                Some("Custom LLM 설정을 저장했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                            ),
+                    );
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(ui::components::section_label("보안 · 전송 정책", p))
+                    .child(policy_card)
+                    .child(ui::components::section_label("전사 · 요약 경로", p))
+                    .child(pipeline_card)
+                    .child(ui::components::section_label(
+                        format!("자체 서버 ({}대 등록됨)", self.servers.len()),
+                        p,
+                    ))
+                    .child(server_card)
+                    .child(ui::components::section_label("클라우드 업체 · API 키", p))
+                    .child(cloud_card)
             }
             SettingsTab::Audio => {
                 let ids = omi_gatt_ids();
@@ -4252,8 +4162,8 @@ impl WeftView {
                 )))
             }
             SettingsTab::Models => {
-                let data_dir = state::app_data_dir();
-                let models_root = data_dir.join("models");
+                let models_root = state::shared_models_dir();
+                let cohere_ready = state::cohere_v2_installed(&models_root);
                 let query = self.model_search_input.read(cx).value().trim().to_owned();
                 let installed_lang_count = TINYASR_LANGUAGE_PACKS
                     .iter()
@@ -4438,9 +4348,65 @@ impl WeftView {
                         ));
                     }
                 }
-                col.child(lang_card).child(div().text_xs().text_color(p.subtle).child(
-                    "참고: Nemotron 3.5는 Android 전용(sherpa-onnx)이며, Cohere Transcribe 2 Nano는 정식 릴리스 대기 중(OP-52)입니다. macOS 고정확도 2차 엔진(whisper.cpp Metal 등)은 DQ-1 실측 후 추가 예정입니다.",
-                ))
+                let extra_models = ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        "Cohere Transcribe 2 (2B, Q8 GGUF)",
+                        if cohere_ready {
+                            "공용 모델 저장소에서 감지됨 · 현재 자체 서버(weft-server)에서 가동 중이며 macOS 직접 실행은 DQ-1 평가 후 연결됩니다."
+                        } else {
+                            "미설치 · 자체 서버(weft-server)용 고정확도 모델입니다. macOS 직접 실행은 DQ-1 평가 후 연결됩니다."
+                        },
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(if cohere_ready { p.ok } else { p.subtle })
+                            .child(if cohere_ready {
+                                "공용 저장소 감지됨"
+                            } else {
+                                "DQ-1 예정"
+                            }),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "Cohere Transcribe 2 Nano (INT8)",
+                        "Android는 sherpa-onnx 정식 릴리스(>v2.0.4, OP-52) 대기 중이며, macOS 로컬 ONNX 직접 실행도 DQ-1 평가 후 연결됩니다.",
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.subtle)
+                            .child("OP-52 / DQ-1 대기"),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "Nemotron 3.5 Streaming (0.6B)",
+                        "Android 전용(sherpa-onnx) 비권장 구버전으로 유지합니다(OQ-8). macOS는 TinyASR 및 Cohere 계열을 사용합니다.",
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.subtle)
+                            .child("Android 전용"),
+                        p,
+                    ));
+                col.child(lang_card)
+                    .child(ui::components::section_label(
+                        "고정확도 오프라인 모델 (추가 엔진 로드맵)",
+                        p,
+                    ))
+                    .child(extra_models)
+                    .child(div().text_xs().text_color(p.subtle).child(
+                        "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다.",
+                    ))
             }
             SettingsTab::Calendar => {
                 let auth_label = match self.calendar_auth {
@@ -5379,10 +5345,28 @@ impl WeftView {
                             .child(div().text_xs().text_color(p.muted).child(tab_desc)),
                     )
                     .child(
-                        ui::components::inset_group(p)
-                            .p(px(18.))
-                            .gap(px(10.))
-                            .child(content),
+                        if matches!(
+                            self.settings_tab,
+                            SettingsTab::Processing
+                                | SettingsTab::Audio
+                                | SettingsTab::Models
+                                | SettingsTab::Calendar
+                        ) {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(14.))
+                                .child(content)
+                                .into_any_element()
+                        } else {
+                            ui::components::inset_group(p)
+                                .p(px(18.))
+                                .gap(px(10.))
+                                .child(content)
+                                .into_any_element()
+                        },
                     )
                     .child(ui::components::soft_button(
                         tr(Key::NavAbout),
@@ -5533,12 +5517,12 @@ impl Render for WeftView {
                                 .child(assets::icon(
                                     nav_icon(page),
                                     16.,
-                                    if active { p.accent } else { p.muted },
+                                    if active { p.on_accent_soft } else { p.muted },
                                 ))
                                 .child(
                                     div()
                                         .text_sm()
-                                        .text_color(if active { p.accent } else { p.text })
+                                        .text_color(if active { p.on_accent_soft } else { p.text })
                                         .child(tr(key)),
                                 ),
                         )
@@ -5568,7 +5552,7 @@ impl Render for WeftView {
                         .child(assets::icon(
                             nav_icon(page),
                             17.,
-                            if active { p.accent } else { p.muted },
+                            if active { p.on_accent_soft } else { p.muted },
                         ))
                         .into_any_element()
                 }
@@ -5582,109 +5566,8 @@ impl Render for WeftView {
             nav_container = nav_container.child(render_nav_row(page, key, shortcut, cx));
         }
 
-        let policy_color = match self.egress_policy {
-            EgressPolicy::Standard => p.accent,
-            EgressPolicy::PrivateOnly => p.warn,
-            EgressPolicy::DeviceOnly => p.ok,
-        };
-        let status_dot_color = if self.recording {
-            p.danger
-        } else if self.paused {
-            p.warn
-        } else {
-            policy_color
-        };
-
-        let footer = if expanded {
-            div()
-                .flex()
-                .flex_col()
-                .child(ui::components::hairline(p))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(12.))
-                        .py(px(10.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(9.))
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .w(px(28.))
-                                        .h(px(28.))
-                                        .rounded(px(999.))
-                                        .bg(p.accent_soft)
-                                        .flex_shrink_0()
-                                        .child(
-                                            div()
-                                                .w(px(8.))
-                                                .h(px(8.))
-                                                .rounded(px(999.))
-                                                .bg(status_dot_color),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.text)
-                                                .child(self.policy_label()),
-                                        )
-                                        .child(div().text_xs().text_color(p.subtle).child(
-                                            if self.paused {
-                                                tr(Key::StatusPaused)
-                                            } else if self.recording {
-                                                tr(Key::StatusRecording)
-                                            } else {
-                                                tr(Key::StatusIdle)
-                                            },
-                                        )),
-                                ),
-                        )
-                        .child(div().text_xs().text_color(p.subtle).child("⌃Z")),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(ui::components::hairline(p))
-                .child(
-                    div().py(px(12.)).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(30.))
-                            .h(px(30.))
-                            .rounded(px(999.))
-                            .bg(p.accent_soft)
-                            .child(
-                                div()
-                                    .w(px(8.))
-                                    .h(px(8.))
-                                    .rounded(px(999.))
-                                    .bg(status_dot_color),
-                            ),
-                    ),
-                )
-                .into_any_element()
-        };
-
-        sidebar = sidebar.child(nav_container).child(footer);
+        // Weft는 계정이 없으므로 하단 사용자/프로필 영역을 두지 않는다.
+        sidebar = sidebar.child(nav_container);
 
         let header = div()
             .flex()
@@ -5714,7 +5597,7 @@ impl Render for WeftView {
                             .bg(p.accent_soft)
                             .text_xs()
                             .text_color(match self.egress_policy {
-                                EgressPolicy::Standard => p.accent,
+                                EgressPolicy::Standard => p.on_accent_soft,
                                 EgressPolicy::PrivateOnly => p.warn,
                                 EgressPolicy::DeviceOnly => p.ok,
                             })
@@ -5725,9 +5608,19 @@ impl Render for WeftView {
                             .px(px(10.))
                             .py(px(4.))
                             .rounded(px(999.))
-                            .bg(p.bg)
+                            .bg(if self.recording && !self.paused {
+                                p.recording
+                            } else {
+                                p.elevated
+                            })
                             .text_xs()
-                            .text_color(if self.recording { p.danger } else { p.muted })
+                            .text_color(if self.paused {
+                                p.warn
+                            } else if self.recording {
+                                p.on_recording
+                            } else {
+                                p.muted
+                            })
                             .child(if self.paused {
                                 tr(Key::StatusPaused)
                             } else if self.recording {

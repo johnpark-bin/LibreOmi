@@ -142,7 +142,12 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 
 - 문구는 `res/values/strings.xml`과 `res/values-ko/strings.xml`에 함께 넣는다. 여러 화면에 쓰는 것은 `common_*`이고,
   같은 동작은 같은 단어로 부른다. 새 실패 종류는 `Texts.kt`의 `problem()`에 문구를 붙인다.
-- **교차 플랫폼 TO-BE 정렬(2027-01-01)**: macOS([`18-desktop-ui-guide.md`](18-desktop-ui-guide.md))와 같은 4개 설정 그룹(`처리 · AI`, `오디오 · 기기`, `편집 · 자동화`, `데이터 · 앱`) 정신을 유지하고, 모든 섹션·토글에는 **"무엇이 바뀌고 어떻게 동작하는지"** 1줄 평어 설명을 함께 둔다. `DeviceOnly` 모드에서도 공개 모델 파일(SHA-256 검증) 내려받기는 허용한다.
+- **교차 플랫폼 TO-BE 정렬(2027-01-01)**:
+  - **색상 기준선**: Android `Theme.kt`의 시맨틱 색(`recording` `#C62828` / `onRecording` `#FFFFFF`, `primary` Light `#5341CD`·Dark `#C6BFFF`, `ok`, `warn`, `error`)을 macOS([`18-desktop-ui-guide.md`](18-desktop-ui-guide.md))·Server([`14-server-ui-guide.md`](14-server-ui-guide.md))와 공유한다. `recording`은 듣기 중지·녹음 표시에만, `error`는 실패·삭제에만 쓴다.
+  - **설정 정렬**: macOS와 같은 4개 그룹(`처리 · AI`, `오디오 · 기기`, `편집 · 자동화`, `데이터 · 앱`)과 `처리 구성` 4개 섹션(`보안 · 전송 정책`, `전사 · 요약 경로`, `자체 서버`, `클라우드 업체 · API 키`)을 유지하고 모든 행은 엄격한 좌측 정렬 + 1줄 평어 설명을 쓴다.
+  - **계정 없음**: Weft는 계정이 없으므로 어떤 플랫폼 사이드바에도 사용자 아바타/계정 전환 UI를 두지 않는다.
+  - **모델 저장소 차이(불가피)**: macOS/Linux(`Weft.app`·`weft-server`)는 공용 경로(`WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`)를 쓰고, Android는 OS 샌드박스(Scoped Storage) 때문에 앱 전용 `filesDir/models`를 유지한다.
+  - `DeviceOnly` 모드에서도 공개 모델 파일(SHA-256 검증) 내려받기는 허용한다.
 - 버튼은 할 일을 동사로 적는다(`듣기 시작`). 문제는 무슨 일인지, 자료는 안전한지, 무엇을 하면 되는지 순서로 적는다.
 - 글 설정과 키는 저장 버튼을 눌러야 반영한다. 키와 토큰은 저장한 뒤 다시 보여 주지 않고, 입력 중인 값도
   화면 상태 저장(`rememberSaveable`)에 넣지 않는다.

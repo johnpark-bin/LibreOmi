@@ -1,8 +1,8 @@
-//! `weft-core::Engine` 래퍼 및 앱 데이터 폴더 관리.
+//! `weft-core::Engine` 래퍼, 머신 공용 모델 디렉터리 및 앱 데이터 폴더 관리.
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -29,6 +29,57 @@ pub fn app_data_dir() -> PathBuf {
     } else {
         std::env::temp_dir().join("weft-macos")
     }
+}
+
+/// 머신 전체 공용 모델 저장 디렉터리:
+/// `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`.
+/// macOS `Weft.app`과 `weft-server` 등 로컬 도구가 중복 다운로드 없이 모델을 공유한다.
+pub fn shared_models_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os("WEFT_MODELS_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(override_dir);
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(xdg).join("weft").join("models");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".local/share/weft/models");
+    }
+    app_data_dir().join("models")
+}
+
+/// 기존 앱 전용 모델(`Weft/models/*`)을 공용 경로로 심볼릭 링크/이동 없이 안전하게 이어받는다(Unix 심볼릭 링크).
+fn link_legacy_models_into_shared(shared_dir: &Path) {
+    let _ = fs::create_dir_all(shared_dir);
+    let legacy_dirs = [
+        app_data_dir().join("models"),
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("Library/Application Support/weft-server/models"))
+            .unwrap_or_default(),
+    ];
+    for legacy in legacy_dirs {
+        if legacy.as_os_str().is_empty() || !legacy.is_dir() || legacy == shared_dir {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&legacy) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let src = entry.path();
+            let dst = shared_dir.join(entry.file_name());
+            if !dst.exists() {
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(&src, &dst);
+            }
+        }
+    }
+}
+
+/// 공용 모델 폴더 또는 `weft-server/models`에 Cohere Transcribe 2 GGUF가 있는지 확인한다.
+pub fn cohere_v2_installed(shared_dir: &Path) -> bool {
+    shared_dir.join("cohere-transcribe-2.0-Q8_0.gguf").is_file()
+        || shared_dir
+            .join("cohere-transcribe-2.0-q8/cohere-transcribe-2.0-Q8_0.gguf")
+            .is_file()
 }
 
 struct MacOnDevice;
@@ -79,12 +130,11 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
         }),
     };
     let engine = Engine::open(&dir, platform)?;
-    let models_dir = dir.join("models");
-    let _ = fs::create_dir_all(&models_dir);
+    let models_dir = shared_models_dir();
+    link_legacy_models_into_shared(&models_dir);
     engine.set_tinyasr_dir(Some(models_dir));
 
     // macOS 기본 온디바이스 STT가 비어 있으면 코어 내장 TinyASR로 자동 연결한다.
-    // (빈 문자열이면 MacOnDevice::stt로 빠져 StartFailed(NotConfigured)로 녹음이 무효화된다.)
     if let Ok(mut s) = engine.settings()
         && s.on_device_stt_model.trim().is_empty()
     {
@@ -93,4 +143,15 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     }
 
     Ok((engine, feed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_models_dir_resolves_to_weft_models() {
+        let dir = shared_models_dir();
+        assert!(dir.ends_with("models"));
+    }
 }
