@@ -62,6 +62,7 @@ import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.ImportMode
+import uniffi.libreomi.QueueInfo
 import uniffi.libreomi.QueueProgress
 import uniffi.libreomi.SdPending
 import uniffi.libreomi.SecretKey
@@ -894,5 +895,127 @@ class ScreensTest {
         compose.onNodeWithText("Double press").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Holding the button turns Omi off, so it cannot be remapped.")
             .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun queueInfoSummaryFormatsBothLanguagesAndOverload() {
+        val en = app.withLanguage("en").resources
+        val ko = app.withLanguage("ko").resources
+        val normal = QueueInfo(queued = 0u, running = 1u, pendingAudioMs = 0uL, overloaded = false)
+        assertEquals("Queue: waiting 0, running 1", queueInfoSummary(en, normal))
+        assertEquals("대기열: 대기 0건, 실행 중 1건", queueInfoSummary(ko, normal))
+
+        val overloaded = QueueInfo(queued = 3u, running = 1u, pendingAudioMs = 125_000uL, overloaded = true)
+        assertEquals("Queue overloaded: waiting 3, running 1 (audio 2m 5s)", queueInfoSummary(en, overloaded))
+        assertEquals("대기열 과부하: 대기 3건, 실행 중 1건 (오디오 2분 5초)", queueInfoSummary(ko, overloaded))
+    }
+
+    @Test
+    fun multiServerProfilesAddReorderToggleTestAndDelete() {
+        val before = data.settings.value
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/info") { ex ->
+            val body = """{"name":"mac-mini","version":"0.2.0","protocol":1,"stt":{"model":"whisper","ready":true},"llm":{"model":"qwen","ready":false},"queue":{"queued":2,"running":1,"pending_audio_ms":65000,"overloaded":true}}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val macUrl = "http://127.0.0.1:${server.address.port}"
+        try {
+            runBlocking {
+                data.updateSettings {
+                    copy(stt = Backend.SERVER, llm = Backend.ON_DEVICE, servers = emptyList(), serverUrl = "")
+                }
+            }
+            open()
+            tab("Settings")
+            waitFor(hasText("On-device models"))
+            compose.onAllNodesWithText("Processing").onLast().performClick()
+            waitFor(hasText("Add server"))
+
+            compose.onNodeWithText("Add server").performScrollTo().performClick()
+            waitFor(hasText("Add own server"))
+            compose.onNode(hasSetTextAction() and hasText("Server name (optional)")).performTextInput("Mac mini")
+            compose.onNode(hasSetTextAction() and hasText("Server address")).performTextInput(macUrl)
+            compose.onNode(hasText("Add server") and hasAnyAncestor(isDialog())).performClick()
+            waitFor(hasText("1. Mac mini"))
+
+            // 단일 서버는 바로 펼쳐져 있어 토큰 입력과 연결 시험이 가능하다.
+            compose.onNode(hasSetTextAction() and hasText("Server token")).performScrollTo().performTextInput("tok-mac")
+            compose.onNodeWithText("Save").performScrollTo().performClick()
+            waitFor(hasText("Saved. It is not shown again", substring = true))
+            compose.onNodeWithText("Test connection").performScrollTo().performClick()
+            waitFor(hasText("Connected to mac-mini (0.2.0)"))
+            waitFor(hasText("Queue overloaded: waiting 2, running 1 (audio 1m 5s)", substring = true))
+
+            // 2순위 Linux 서버를 추가한 뒤 위로 올려 순서를 바꾼다.
+            compose.onNodeWithText("Add server").performScrollTo().performClick()
+            waitFor(hasText("Add own server"))
+            compose.onNode(hasSetTextAction() and hasText("Server name (optional)")).performTextInput("Linux")
+            compose.onNode(hasSetTextAction() and hasText("Server address")).performTextInput("https://linux.example:7443")
+            compose.onNode(hasText("Add server") and hasAnyAncestor(isDialog())).performClick()
+            waitFor(hasText("2. Linux"))
+
+            compose.onAllNodesWithContentDescription("Move up").onLast().performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.servers.map { it.name } == listOf("Linux", "Mac mini") }
+            assertEquals("https://linux.example:7443", data.settings.value.serverUrl)
+
+            // 1순위로 올라간 Linux를 끄면 1순위 활성 서버가 Mac mini로 미러링된다.
+            compose.onAllNodesWithText("Use this server").onFirst().performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.serverUrl == macUrl }
+
+            // Linux 서버 삭제 확인 대화상자.
+            compose.onAllNodesWithContentDescription("Delete").onFirst().performScrollTo().performClick()
+            waitFor(hasText("Delete Linux?"))
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.servers.map { it.name } == listOf("Mac mini") }
+        } finally {
+            server.stop(0)
+            val ids = data.settings.value.servers.map { it.id }
+            runBlocking {
+                ids.forEach { data.io { setServerToken(it, "") } }
+                data.updateSettings { before }
+            }
+        }
+    }
+
+    @Test
+    fun fallbackSelectionShowsCloudWarningAndOpensCloudSection() {
+        val before = data.settings.value
+        runBlocking {
+            data.updateSettings {
+                copy(
+                    stt = Backend.ON_DEVICE,
+                    llm = Backend.ON_DEVICE,
+                    sttFallbacks = emptyList(),
+                    llmFallbacks = emptyList(),
+                )
+            }
+        }
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("On-device models"))
+            compose.onAllNodesWithText("Processing").onLast().performClick()
+            waitFor(hasText("Fallback paths"))
+            compose.onNodeWithText("Cloud transcription").assertDoesNotExist()
+
+            compose.onAllNodesWithText("Add path").onFirst().performScrollTo().performClick()
+            waitFor(hasText("Add fallback path"))
+            // 추가 대화상자에 외부 전송·비용 안내가 함께 보인다.
+            compose.onNode(hasText("costs may apply", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            compose.onNode(hasText("Cloud") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.sttFallbacks == listOf(Backend.CLOUD) }
+
+            waitFor(hasText("1. Cloud"))
+            compose.onNodeWithText("Cloud transcription").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("costs may apply", substring = true).performScrollTo().assertIsDisplayed()
+
+            compose.onAllNodesWithContentDescription("Remove").onFirst().performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.sttFallbacks.isEmpty() }
+            compose.onNodeWithText("Cloud transcription").assertDoesNotExist()
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
     }
 }

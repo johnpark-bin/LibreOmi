@@ -551,13 +551,19 @@ fun TextAction(@StringRes label: Int, danger: Boolean = false, enabled: Boolean 
 /** 아이콘만 있는 버튼. 설명은 TalkBack이 읽고, 길게 누르면 보인다. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IconAction(@DrawableRes icon: Int, @StringRes label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+fun IconAction(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    enabled: Boolean = true,
+    iconModifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val name = stringResource(label)
     TooltipBox(
         TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = { PlainTooltip { Text(name) } },
         state = rememberTooltipState(),
-    ) { IconButton(onClick, enabled = enabled) { AppIcon(icon, name) } }
+    ) { IconButton(onClick, enabled = enabled) { AppIcon(icon, name, iconModifier) } }
 }
 
 /** 왼쪽 취소, 오른쪽 실행. 되돌릴 수 없는 일이면 실행을 빨갛게 보인다. */
