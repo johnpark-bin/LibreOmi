@@ -8,6 +8,7 @@ mod state;
 mod theme;
 mod transcribe;
 mod ui;
+mod vad_chunker;
 
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
@@ -996,13 +997,29 @@ impl WeftView {
                     )))
                 }
                 SettingsTab::Models => {
-                    let dir = tinyasr_models_dir(&state::app_data_dir());
-                    div().flex().flex_col().gap(px(6.)).child(
-                        div()
-                            .text_sm()
-                            .text_color(p.text)
-                            .child(format!("TinyASR 모델 폴더: {}", dir.display())),
-                    )
+                    let data_dir = state::app_data_dir();
+                    let dir = tinyasr_models_dir(&data_dir);
+                    let installed = transcribe::tinyasr_installed(&data_dir);
+                    let can_dl = transcribe::can_download_tinyasr(self.egress_policy, false);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(p.text)
+                                .child(format!("TinyASR 모델 폴더: {}", dir.display())),
+                        )
+                        .child(div().text_xs().text_color(p.muted).child(format!(
+                            "설치 상태: {} · 다운로드 허용: {}",
+                            if installed { "설치됨" } else { "미설치" },
+                            if can_dl {
+                                "허용"
+                            } else {
+                                "차단됨(기기 내 완결 모드)"
+                            }
+                        )))
                 }
                 SettingsTab::Calendar => div().flex().flex_col().gap(px(6.)).child(
                     div().text_sm().text_color(p.text).child(format!(

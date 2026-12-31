@@ -638,3 +638,14 @@ Android `sherpa-onnx` AAR 버전 금지(`AGENTS.md` §2)와 분리해 `apps/maco
 
 - **실측 미완료(남은 쟁점 `DQ-2`)**: 현재 개발 환경에 비커밋 한국어 다화자 회의 평가 음성셋이 없어 DER·`×RT`·메모리 실측은 미수행 상태다. 1차 구현은 채널 분리(`MicAndSystem`: 마이크 = 나, 시스템 = 상대방) + 공용 화자 이름/병합 모델(`DT-51`)로 먼저 완결하고, 평가셋 확보 후 실측 수치를 이 표에 채운다.
 - macOS 고정확도 오프라인 STT 후보(`whisper-rs` `0.16.0`, `Unlicense`, whisper.cpp Metal 바인딩)도 `DT-24` 실측 후보로 기록한다.
+
+### 12.1 macOS 고정확도 오프라인 STT 후보 (`DT-24`, `DQ-1`)
+
+| 후보 | 크레이트/런타임 | 라이선스 | 특징 및 상태 |
+|------|-----------------|----------|--------------|
+| `Telegram TinyASR` | `weft-core` 내장 (순수 Rust) | `Apache-2.0` | **1차 기본 실시간 엔진**(즉시 자막, RAM ~120MB) |
+| `whisper.cpp` (Metal) | `whisper-rs` `0.16.0` | `Unlicense` | `whisper-large-v3-turbo` Q5/Q8 후보 (`DQ-1` 실측 대기) |
+| `Cohere Transcribe 2 Nano` | ONNX / GGUF | `Apache-2.0` | 한국어·영어 우수 (`DQ-1` 실측 대기) |
+| 로컬 `llama-server` | 자체 서버 공유 GGUF 캐시 | `MIT` | 별도 런타임 중복 설치 없음 |
+
+- **VAD 발화 청크 연동**: `apps/macos/src/vad_chunker.rs`에 침묵 `650 ms`·상한 `25 s`·경계 겹침 `500 ms` 분할기와 단위 테스트를 구현해 오프라인 STT 엔진 확정 시 바로 연결할 수 있게 준비했다.

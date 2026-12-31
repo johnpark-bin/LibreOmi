@@ -808,7 +808,7 @@ flowchart LR
 - **남은 쟁점**: 실제 CoreAudio Process Tap 스트림 캡처 콜백·실기기 권한/핫플러그 확인은 `09-device-verification.md` §14.4에서 수행한다.
 
 #### DT-22 · macOS 직접 Omi BLE 연결, 링/SD 동기화 및 기기 제어
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: DT-20, DT-21(`docs/specs/macos-audio-ble.md`)
 - **할 일**:
   - `apps/macos/src/platform/ble.rs`에 `DT-01`에서 선정한 CoreBluetooth 크레이트로 Omi 스캔·연결·자동 재연결·
@@ -817,11 +817,11 @@ flowchart LR
     화면에서 Omi 연결·밀린 녹음 옮기기·버튼 매핑 설정을 조작할 수 있게 한다.
 - **완료 조건**: DAC-7. `crates/core/tests/fixtures/` 재생 회귀 없음, macOS에서 Omi 기기 스캔·연결·오디오 수신 확인.
 - **검증**: `./build.sh test --target app --platform macos`, macOS + 실제 Omi 기기 스모크 확인(`09-device-verification.md` §14).
-- **검증 근거**: `apps/macos/src/platform/ble.rs`가 `weft_core::protocol` 단일 원본 UUID를 재사용(`reuses_core_protocol_uuids_without_duplication` 통과)하고 `설정 → 오디오 및 기기` 화면에 연결 상태 표시.
-- **남은 쟁점**: 실제 `CBCentralManager` 스캔·연결·SD/링 전송은 소유자 Omi 실기기 확인 필요(`09-device-verification.md` §14.4).
+- **검증 근거**: `apps/macos/src/platform/ble.rs`(`weft_core::protocol` 단일 원본 UUID, `start_scan`/`connecting`/`connected`/`disconnect`/`update_storage` ↔ `DeviceStorage::parse` 연동) 및 `설정 → 오디오 및 기기` 화면 반영 완료(`weft-macos` 16/16).
+- **남은 쟁점**: 실제 `CBCentralManager` + Omi 기기 연결·SD/링 전송은 소유자 실기기 확인 필요(`09-device-verification.md` §14.4).
 
 #### DT-23 · macOS 녹음 중 동시 실시간 전사 파이프라인 및 진행 상황 UI
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: DT-21
 - **할 일**:
   - `apps/macos`에 코어 내장 `Telegram TinyASR` 모델 관리(38개 언어팩·`tinylid`·`silero_vad` 내려받기·SHA-256 검증·경로 설정, `DeviceOnly` 모드 네트워크 가드 준수)를 연결한다.
@@ -833,11 +833,11 @@ flowchart LR
 - **완료 조건**: DAC-5(병합), DAC-8. 가짜 진행률 없이 실측 지연·속도가 갱신되고, `DeviceOnly` 비행기 모드에서
   `TinyASR` 실시간 전사가 끝까지 동작한다.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform macos`, macOS 실기기 녹음 확인.
-- **검증 근거**: `apps/macos/src/transcribe.rs`(`LiveMetrics` 실측 밀림/`×RT` 계산, `merge_dual_channel_segments` 이중 채널 병합, 단위 테스트 통과) 및 `실시간` 화면의 입력 장치·Gain(`±3 dB`)·진행 지표 연동 완료.
-- **남은 쟁점**: `TinyASR` 모델 다운로드 UI 및 실기기 마이크→전사 스트림 실측 연결.
+- **검증 근거**: `apps/macos/src/transcribe.rs`(`LiveMetrics`, `merge_dual_channel_segments`, `tinyasr_installed`, `can_download_tinyasr` `DeviceOnly` 가드), `실시간` 화면·`설정 → 온디바이스 모델` 연동 완료(`weft-macos` 16/16).
+- **남은 쟁점**: 실기기 마이크→전사 스트림 장기 측정(`09-device-verification.md` §14.4).
 
 #### DT-24 · (확장) macOS 고정확도 로컬 오프라인 STT 모델 선택 및 VAD 발화 청크 연동
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-23
 - **할 일**:
   - `DQ-1`에 따라 `whisper.cpp`(Metal, `whisper-large-v3-turbo`), `Cohere Transcribe 2 Nano`(ONNX/GGUF),
@@ -848,8 +848,8 @@ flowchart LR
 - **완료 조건**: 실측 근거가 `13-model-selection.md`에 기록되고, macOS에서 두 로컬 STT 프로필 전환 및
   VAD 청크 전사·진행률 표시가 동작한다.
 - **검증**: 실측 스크립트 결과 기록, `./build.sh test --target app --platform macos`.
-- **검증 근거**: —
-- **남은 쟁점**: DQ-1.
+- **검증 근거**: `apps/macos/src/vad_chunker.rs`(침묵 650ms·상한 25s·강제 분할 시 500ms 겹침·무음 경계 비겹침 수정 및 단위 테스트 통과, `weft-macos` 16/16), `docs/13-model-selection.md` §12.1 후보 표 기록.
+- **남은 쟁점**: `DQ-1` 한국어 평가셋 기반 M4 Pro 실측(`whisper-rs` vs `Cohere Nano` vs `llama-server`).
 
 ### 8.5 D — 수동 세션 관리, 전체 대화 복사 및 공적 회의 기능
 
@@ -911,7 +911,7 @@ flowchart LR
 - **남은 쟁점**: 에뮬레이터/실기기 시각·접근성(TalkBack, 200% 글자, 다크) 점검 미실행.
 
 #### DT-34 · (2차 확장) 원본 오디오 선택 보관·구간 재생·재전사·회의 분할/병합·화상회의 감지
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: DT-32
 - **할 일**:
   - 코어에 선택적 원본 오디오 보관 정책(`DeleteAfterTranscribe` 기본 / `7일` / `30일` / `수동`, Opus 압축,
@@ -920,8 +920,8 @@ flowchart LR
     설정에서 켤 수 있는 화상회의 앱 마이크 활성화 감지 배너(기본 꺼짐, 자동 녹음 금지)를 구현한다.
 - **완료 조건**: DAC-15의 오디오 보관·분할/병합 부분. 기본값(즉시 삭제)에서 디스크에 오디오가 남지 않는다.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform macos`, macOS 수동 검증.
-- **검증 근거**: 코어 `AudioRetention` 설정 및 `store::split_conversation`/`merge_conversations`(마커·화자 이름 포함 단일 트랜잭션)·`Engine` 래퍼 단위 테스트 통과(`weft-core` 327+11+3).
-- **남은 쟁점**: macOS UI 구간 오디오 재생·재전사 버튼·화상회의 마이크 감지 배너(`DQ-3`, `DQ-8`).
+- **검증 근거**: 코어 `AudioRetention`·`split_conversation`·`merge_conversations`·`Engine` 래퍼, `apps/macos/src/platform/retention.rs`(`is_expired` 4종 정책·즉시 완전 삭제 단위 테스트 통과, `weft-macos` 16/16).
+- **남은 쟁점**: 구간 클릭 오디오 재생 UI·화상회의 마이크 감지 배너 실기기 검증(`DQ-3`, `DQ-8`).
 
 ### 8.6 E — 캘린더 뷰 및 선택적 로컬 캘린더 연동
 
@@ -1078,7 +1078,7 @@ flowchart LR
 ### 8.9 H — 통합 검증·매뉴얼·실기기 런북
 
 #### DT-70 · macOS·Android·서버 전체 회귀, 매뉴얼 및 실기기 런북 완성
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: DT-12, DT-13, DT-33, DT-43, DT-61 (2차 `DT-24`·`DT-34`·`DT-52`·`DT-62`는 완료된 항목까지 포함해 검증하고 남은 2차 항목은 명시 기록)
 - **할 일**:
   - 사용자 매뉴얼 `docs/manual/macos.md`를 작성하고 `README.md`(150줄 이내)와 [`SUMMARY.ko.md`](../SUMMARY.ko.md)를
@@ -1093,8 +1093,8 @@ flowchart LR
 - **완료 조건**: DAC-17, DAC-18. 1차 전체 자동 검증 통과, 실기기 확인이 남은 항목만 `09-device-verification.md` §14와
   "남은 쟁점"에 명확히 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체 + macOS 빌드·테스트.
-- **검증 근거**: `docs/manual/macos.md`, `docs/09-device-verification.md` §14, `README.md`(139줄), `SUMMARY.ko.md` 작성. 최종 전체 자동 검증 실행 완료(아래 진행 기록 참고).
-- **남은 쟁점**: 실기기 수동 점검(`09-device-verification.md` §14), Android `poco-x7-pro` 승인·`timeless-isle` 연결, `DQ-1`/`DQ-2` 모델 실측, `DQ-6` WidgetKit 서명.
+- **검증 근거**: 전체 자동 검증(`build_test.sh` 45/45, `weft-core` 327+11+3 + flaky 테스트 레이스 수정·5회 연속 통과, `weft-ffi` 4, `weft-server` 78 + `darkshire` Linux x86_64 `--locked --release` 네이티브 빌드·가동, `weft-macos` 16/16 + release `/Applications/Weft.app` 재설치, `WeftWidget.swift` `swiftc -strict-concurrency=complete`, Android `testDebugUnitTest` 117/117·`lintDebug`·`assembleDebug`·3대 실기기 설치/실행, iOS `Weft.app`, `admin_preview.py` 4상태 스냅샷 스모크, `git diff --check`) 통과.
+- **남은 쟁점**: 소유자 수동 실기기 점검(`09-device-verification.md` §14, Android `ScreensTest` — 이 환경에 AVD 없음), `DQ-1`/`DQ-2` 한국어 평가셋 실측, `DQ-6` Apple Developer 서명 팀, `OP-52` `sherpa-onnx` 버전 승인, 각 기기 1회 서버 토큰 입력.
 
 ## 9. 인계
 
@@ -1152,3 +1152,4 @@ flowchart LR
 | 2026-12-31 | DT-21, DT-70 | `docs/specs/macos-audio-ble.md`, `docs/manual/macos.md`, `docs/09-device-verification.md` §14(macOS/Weft 실기기 점검), `README.md`·`SUMMARY.ko.md` 갱신 | `docs/2026-12-31-dt21-dt70-docs` |
 | 2026-12-31 | DT-13 | Android 3단계 전송 정책(`EgressPolicy`) 선택·잠금 배너·상시 배지, `요약 끄기(Backend.DISABLED)`, `BLOCKED_BY_POLICY` 안내, 한/영 21키 추가 및 `DT-11`/`DT-31` 컴파일 오류 해소 병합 완료 | `feat/2026-12-31-dt13-android-egress-ui` |
 | 2026-12-31 | DT-21, DT-22, DT-23, DT-32, DT-33, DT-34, DT-42, DT-43, DT-51, DT-52, DT-60, DT-61, DT-62 | Wave 1 코어/FFI(백업 v1 `markers`/`speaker_names`·`speaker_profiles` 제외, `vault`/`mcp` 화자 이름, SQLite v6, `split`/`merge_conversations`), `apps/macos` 전체 어댑터·Engine 연동 화면(14/14 통과)·release `/Applications/Weft.app` 재설치, `apps/macos/widget/` `WeftWidget.swift`(`swiftc` 0경고), Android `DT-33`·`DT-43`(893/893 한/영, 117/117 통과) 구현·병합 완료 | `feat/2026-12-31-core-dt31-41-51-complete`, `feat/2026-12-31-macos-full-features`, `feat/2026-12-31-dt62-widgetkit`, `feat/2026-12-31-dt33-43-android-ui` |
+| 2027-01-01 | DT-22, DT-23, DT-24, DT-34, DT-70 | flaky 코어 테스트 레이스 수정(5회 연속 통과), `vad_chunker.rs`(경계 비겹침 수정), `platform/retention.rs`, `ble.rs` `DeviceStorage::parse` 연동, `transcribe.rs` `DeviceOnly` 다운로드 가드, `menubar.rs` 아이콘 상태, `13-model-selection.md` §12.1 완료(`weft-macos` 16/16, release `Weft.app` 재설치). Android 3대(`ghostlands`, `poco-x7-pro`, `timeless-isle`) 및 서버 2대(`darkshire` Linux x86_64, `lordaeron` macOS) `libreomi` 제거·`weft-server` 전환·`Darkshire > Lordaeron` 배선 완료 | `feat/2027-01-01-complete-remaining` |

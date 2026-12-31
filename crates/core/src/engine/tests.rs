@@ -818,7 +818,12 @@ fn a_long_offline_recording_is_split_at_silences() {
         for _ in 0..3 {
             rig.engine.mic_pcm(&[0; 6 * 32_000]);
         }
-        rig.wait("spilled", |r| r.recording_files() == 1);
+        rig.wait("spilled", |r| {
+            r.recording_files() == 1
+                && r.engine
+                    .with_store(|s| s.recordings())
+                    .is_ok_and(|rows| !rows.is_empty())
+        });
         rig
     };
 

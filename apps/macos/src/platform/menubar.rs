@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! 메뉴 막대·위젯 상태 스냅샷 변환(전사 원문·제목·요약 무노출 계약 검증).
 
 use serde::Serialize;
@@ -18,6 +19,36 @@ pub struct WidgetSnapshot {
     pub egress_policy: &'static str,
     pub input_source: &'static str,
     pub queue: QueueCounts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenubarIconState {
+    Idle,
+    Recording,
+    Paused,
+}
+
+pub fn menubar_icon_state(recording: bool, paused: bool) -> MenubarIconState {
+    if paused {
+        MenubarIconState::Paused
+    } else if recording {
+        MenubarIconState::Recording
+    } else {
+        MenubarIconState::Idle
+    }
+}
+
+pub fn menubar_title(recording: bool, paused: bool, elapsed_seconds: u64) -> String {
+    if !recording {
+        return String::new();
+    }
+    let m = elapsed_seconds / 60;
+    let s = elapsed_seconds % 60;
+    if paused {
+        format!("⏸ {m:02}:{s:02}")
+    } else {
+        format!("● {m:02}:{s:02}")
+    }
 }
 
 impl WidgetSnapshot {
