@@ -26,12 +26,9 @@ App Group `group.org.weft.app` 컨테이너의 `widget_state.json`에서 비민�
 
 ## 빌드 및 서명 안내 (DQ-6)
 
-- **로컬 Ad-hoc 빌드(기본):** Apple Developer 서명 팀이 없는 환경에서는 메뉴 막대 위젯만 포함된 `Weft.app`을 그대로 사용한다.
-- **WidgetKit `.appex` 번들링:** 바탕화면·알림 센터에 위젯을 등록하려면 소유자의 로컬 Apple Developer 서명 팀과 App Group(`group.org.weft.app`) 권한이 필요하다.
-  1. 메인 앱(`org.weft.app`)과 위젯 확장(`org.weft.app.widget`) 모두에 동일한 서명 팀과 App Group `group.org.weft.app` entitlement를 적용한다.
-  2. Xcode 타깃(또는 후속 `build.sh --platform macos` 통합 단계)에서 `WeftWidget.swift`, `Info.plist`, `WeftWidget.entitlements`로 `WeftWidget.appex`를 빌드한다.
-  3. 산출물을 `Weft.app/Contents/PlugIns/WeftWidget.appex`에 복사하고 확장 → 메인 앱 순서로 서명한다.
-  4. `Weft.app`을 한 번 실행해 macOS `pluginkit`/WidgetKit에 확장을 등록한 뒤 알림 센터·바탕화면 위젯 목록에서 추가한다.
+- **로컬 개발 서명 빌드(기본):** `./build.sh build --platform macos --mode release`가 `swiftc`로 `WeftWidget.appex`를 컴파일해 `Weft.app/Contents/PlugIns/WeftWidget.appex`에 자동 번들링한다. 이때 `WeftWidget.local.entitlements`(최소 권한: `~/Library/Application Support/Weft/widget_state.json` 단일 파일 읽기 전용, `weft.db` 접근 불가)로 확장 → 메인 앱 순으로 서명한다.
+- **유료 팀/App Group 서명 빌드:** `WEFT_SIGNING_TEAM` 및 `WEFT_SIGNING_IDENTITY`를 설정하면 `WeftWidget.entitlements`(App Group `group.org.weft.app`)로 서명한다.
+- **등록 확인:** `Weft.app`을 `/Applications/Weft.app`에 설치·실행한 뒤 `pluginkit -m -v -i org.weft.app.widget`으로 등록 상태를 확인한다.
 - **버전 동기화:** `Info.plist`의 `CFBundleShortVersionString`/`CFBundleVersion`은 `apps/macos/Info.plist.in`과 맞춘다.
 
 ## 타입 체크(로컬)
