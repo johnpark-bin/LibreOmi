@@ -47,5 +47,8 @@ Rust·GPUI 기반 macOS 앱(`apps/macos`, `Weft.app`)의 빌드, 실행, 보안 
 - **기존 `LibreOmi` 데이터 이행**: `weft.db`가 없는 폴더에 `libreomi.db`가 있으면 첫 실행 시 자동 이행한다.
 - **앱 표시 언어**: `설정 → 일반 · 오디오 보관`에서 `시스템 기본 (OS)` / `English` / `한국어`를 바꾸면 메뉴 막대·본문·입력 안내·위젯 스냅샷(`app_language`)이 즉시 전환된다.
 - **비정상 종료 복구**: 녹음 중 앱이 종료되면 `.recovery_session.meta`와 `.recovery_session.pcm`으로 재시작 시 동일 대화에 원음을 자동 연결하거나 `실시간` 화면 상단 복구 배너에 표시한다.
+- **타임스탬프 및 입력 소스 구분**: `실시간`·`기록` 화면은 OS 로컬 타임존 기준 시작 날짜·시각(`YYYY-MM-DD HH:mm:ss`)과 발언별 절대/상대 시각(`HH:mm:ss (+MM:SS)`, 1시간 이상 `+H:MM:SS`)을 함께 표시한다. `실시간` 상단 입력 소스 트랙은 `Mac 오디오`(마이크·시스템 소리·혼합)와 `외부 기기`(`Omi BLE`)를 수직 구분선으로 나눠 표시한다.
+- **상태 영속화 및 장치 회귀**: 선택한 입력 마이크(`selected_mic_uid`/`selected_mic_name`), 캡처 모드, 입력 게인, 사이드바 펼침, 확대/축소 배율, Omi 진단 펼침 상태는 앱 재기동 후에도 유지된다(시작 화면은 `실시간` 고정). 저장된 장치가 목록에서 사라지면 시스템 기본 입력 장치로 안전하게 회귀하고 토스트로 알린다.
+- **고정확도 오프라인 모델(공용 저장소)**: `설정 → 온디바이스 모델` 상단에서 `Cohere Transcribe 2 (2B, Q8)`, `Whisper large-v3-turbo (Q8)`, `Gemma 4 12B/26B-A4B (QAT Q4)`를 SHA-256 검증·이어받기·취소·삭제와 함께 공용 경로(`~/.local/share/weft/models`, `WEFT_MODELS_DIR`로 변경 가능)에 내려받을 수 있으며, 로컬 `llama-server`·`weft-server` 감지 상태도 함께 안내한다(`llama-server`는 앱에 번들하지 않는다).
 - **데스크톱 위젯(`WeftWidget.appex`)**: 로컬 Ad-hoc 서명 빌드는 `pluginkit`에 등록되지만 macOS 27 `chronod`가 캐시에서 제외(`isApple? false`)한다. 메뉴 막대 위젯을 바로 사용하거나, `WEFT_SIGNING_TEAM`·`WEFT_SIGNING_IDENTITY`로 서명해 빌드한다.
 - **글로벌 단축키·화상회의 감지 배너**: `설정 → 일반 · 오디오 보관`에서 기본 꺼짐 선호 상태를 저장할 수 있으며, 전역 리스너와 CoreAudio 마이크 점유 모니터는 후속 런타임에서 연결한다.

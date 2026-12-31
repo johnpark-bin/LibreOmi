@@ -250,19 +250,19 @@ flowchart TD
 
 #### UX-04 — Android `ModelsScreen` 로컬 LLM(`Gemma 4 E2B/E4B`) 상단 노출 및 필터 추가
 - **선행**: 없음 (`UX-01`–`UX-03`과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - [`ModelsScreen.kt`](../apps/android/app/src/main/kotlin/org/libreomi/app/ui/ModelsScreen.kt) 상단에 **`전체 | 전사 (STT) | 요약 (LLM)`** 세그먼트 필터(`SingleChoiceSegmentedButtonRow`)와 현재 설치/권장 요약 한 줄을 추가해 `Gemma 4 E2B`·`Gemma 4 E4B`가 스크롤 맨 아래에 묻히지 않고 탭 1회로 바로 보이게 한다.
   - `전체` 뷰에서도 **권장 요약 모델(`Gemma 4 E2B`) 바로가기 카드 또는 섹션 헤더**를 상단 가까이 배치하고, `ModelCard`에 권장 배지·메모리(GPU/CPU)·용도 설명(오프라인 요약/질문)을 명확히 표시한다.
   - `ProcessingScreen.kt:472`의 온디바이스 LLM 선택 경로에서 `gemma-4-e2b`/`e4b` 다운로드 미완료 시 `ModelsScreen` LLM 필터로 바로 이동하는 동선을 연결한다.
   - `values/strings.xml` 및 `values-ko/strings.xml` 동시 추가, `ScreenLogicTest` 필터·상태 테스트 추가.
 - **완료 조건**: `UXAC-5` 충족, `./build.sh test --target app --platform android` 0경고·통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `feat/2027-01-01-ux04-android-models` (`461eb7d`, `--no-ff` 병합). `ModelsScreen` 상단 `SingleChoiceSegmentedButtonRow`(`전체 | 전사 | 요약`), `FeaturedLlmCard`, `Routes.models(ModelFilter.LLM)` 연결 및 `ProcessingScreen` 미설치 바로가기/스낵바, `ModelInfo` GPU/CPU 메모리 힌트, 한/영 문자열 24줄씩 추가. `mise exec -- ./build.sh test --target app --platform android` 통과(123건, 실패 0, 경고 0, lint 오류 0).
+- **남은 쟁점**: 에뮬레이터/실기기 렌더링 및 `ScreensTest` 확인은 `UX-07` 이후 수행.
 
 #### UX-05 — macOS → Android UI/UX 편의성 이식 및 가이드 정합
 - **선행**: `UX-04` (동일 `apps/android/` 순차 권장)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - [`docs/11-ui-guide.md`](11-ui-guide.md) §8 개정 내용에 따라:
     1. `SettingsScreen.kt`: 현재 `기기`/`처리`/`데이터`/`알림`/`일반`/`정보`/`개발자` 구성을 macOS와 동일한 4개 그룹(`처리 · AI`, `오디오 · 기기`, `편집 · 자동화`, `데이터 · 앱` + `개발자` 접힘/하단 분리)과 1줄 평어 설명으로 정렬한다(`Omi 기기` 등 모바일 필수 항목 보존).
@@ -271,16 +271,16 @@ flowchart TD
     4. `AboutScreen.kt`: macOS와 동일하게 빌드 메타데이터 `전체 복사` 편의 확인·보완.
   - `values/strings.xml`·`values-ko/strings.xml` 동시 추가 및 `ScreenLogicTest`/`ThemeTest` 통과.
 - **완료 조건**: `UXAC-6` 충족, Android `lintDebug` 오류 0건·컴파일 경고 0건·dev APK 빌드 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `feat/2027-01-01-ux05-android-ux-parity` (`076a247`, `--no-ff` 병합). `TimeFormats.kt`(OS 로컬 TZ 주입 가능 `java.time`), `SettingsScreen` 4그룹 + 접힘형 `개발자`, `LiveScreen` 소스 구분·시작 시각·`전체 복사`, `HistoryScreen`/`ConversationScreen` `UXD-10` 포맷, `AboutScreen` `전체 복사` 문구 정렬, `ScreenLogicTest` 테스트 및 `ScreensTest` 정규식 갱신. `./build.sh test --target app --platform android` 통과(125건, 실패 0, 경고 0, lint 오류 0, 기존 warning 32건), dev APK 빌드 통과(84M).
+- **남은 쟁점**: Android `LiveScreen` 백그라운드 재진입 시 코어 `SessionSnapshot.started_at_ms` 미노출 한계는 `docs/11-ui-guide.md`에 기록됨. 에뮬레이터 `ScreensTest`와 화면 렌더링은 `UX-07` 이후 수행.
 
 #### UX-06 — 문서·가이드·매뉴얼 정합성 대조
 - **선행**: `UX-01`–`UX-05`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `docs/11-ui-guide.md`, `docs/13-model-selection.md`, `docs/18-desktop-ui-guide.md`, `docs/specs/*`, `docs/manual/{macos,build}.md`, `README.md`(≤150줄 유지), `SUMMARY.ko.md`가 Phase 0 결과와 일치하는지 확인·보정한다.
 - **완료 조건**: 문서·코드 불일치 0건, 내부 링크 깨짐 0건, `README.md` 150줄 이하 유지.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `docs/11-ui-guide.md`(4그룹/개발자 접힘/LLM 필터/외부 파일 가져오기 플랫폼 차이/`LiveScreen` 시작 시각 한계), `docs/18-desktop-ui-guide.md`(모델 관리 섹션 순서·런타임 감지), `docs/manual/macos.md`(타임스탬프·영속화·고정확도 오프라인 모델 안내) 갱신. `README.md` 141줄 확인(≤150).
+- **남은 쟁점**: 없음.
 
 ### Phase 1–3 — 재귀적 검수·개선 루프 (최소 3사이클)
 
@@ -340,3 +340,6 @@ flowchart TD
 | 2027-01-01 | UX-01 | 코어 `transcript_format` 로컬 TZ·날짜/시각/상대/범위 포맷 헬퍼 + 단위 테스트 추가, macOS `9 * 60` 하드코딩 7곳 제거 및 `Live`/`History` `UXD-10` 타임스탬프 적용(`icons/history.svg` 사용). `weft-core` `transcript_format` 3/3, `weft-macos` clippy 0경고·31/31 통과 | `feat/2027-01-01-ux01-macos-timestamps` |
 | 2027-01-01 | UX-02 | `apps/macos/src/prefs.rs` 신설로 `selected_mic_uid`/`name`·`capture_mode`·`gain_db`·`sidebar_open`·`zoom_level`·`show_omi_diagnostics` 영속화/회귀 복원 구현, `Live` 트랙 `Mac 오디오` \| 구분선 \| `외부 기기` 분리. `weft-macos` clippy 0경고·33/33 통과 | `feat/2027-01-01-ux02-macos-persistence-source-split` |
 | 2027-01-01 | UX-03 | `apps/macos/src/platform/offline_models.rs` 신설(Cohere 2B/Whisper turbo/Gemma 4 12B·26B-A4B 정본 URL·SHA-256, 이어받기·취소·삭제·런타임 감지), `Settings > 온디바이스 모델` 상단 배치. `weft-macos` clippy 0경고·36/36 통과 | `feat/2027-01-01-ux03-macos-high-accuracy-models` |
+| 2027-01-01 | UX-04 | Android `ModelsScreen` 상단 `전체 \| 전사 \| 요약` 필터, `FeaturedLlmCard`, `ProcessingScreen` LLM 필터 직행, 한/영 문자열·단위 테스트 추가. `./build.sh test --target app --platform android` 123/123, 경고 0, lint 오류 0 | `feat/2027-01-01-ux04-android-models` (`461eb7d`) |
+| 2027-01-01 | UX-05 | Android `TimeFormats.kt`, `SettingsScreen` 4그룹 + 접힘형 `개발자`, `LiveScreen` 소스 구분·시작 시각·`전체 복사`, `History`/`Conversation` `UXD-10` 타임스탬프, `About` `전체 복사` 정렬. Android 테스트 125/125, 경고 0, lint 오류 0, dev APK 84M | `feat/2027-01-01-ux05-android-ux-parity` (`076a247`) |
+| 2027-01-01 | UX-06 | `docs/11`, `docs/18`, `docs/manual/macos.md`, `docs/20` Phase 0 결과 대조·갱신 (`README.md` 141줄) | `docs/2027-01-01-ux06-docs-sync` |
