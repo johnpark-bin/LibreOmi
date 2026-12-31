@@ -31,7 +31,7 @@
 | 실제 Tailscale로 MCP 연결 | FX-33 | `09` §12.9 |
 | 전체 동등성 점검, 그다음 앱 id에서 `.next`를 뗄지 결정 | RW-40 | 위가 끝난 뒤. 떼면 기록을 JSON으로 옮겨야 합니다 |
 | 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(`TinyASR` 1차) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 (`OP-52` `Cohere Nano`는 `sherpa-onnx` 승인 대기, 실기기 확인은 `09` §13) |
-| Weft 리브랜딩·확장 아키텍처, macOS(GPUI) 앱, 3단계 전송 차단·요약 끄기, 회의 세션·복사, 캘린더 뷰, 다화자 분리, 시스템 메뉴·정보 페이지, 메뉴 막대·WidgetKit 위젯 | DT-01–DT-70 | [`17`](docs/17-macos-desktop-plan.md) §8 (계획 확정, 구현 대기) |
+| Weft 리브랜딩·확장 아키텍처, macOS(GPUI) 앱, 3단계 전송 차단·요약 끄기, 회의 세션·복사, 캘린더 뷰, 다화자 분리, 시스템 메뉴·정보 페이지, 메뉴 막대·WidgetKit 위젯 | DT-01–DT-70 | [`17`](docs/17-macos-desktop-plan.md) §8 (스펙·리브랜딩·코어·서버·macOS 골격 구현 완료, 플랫폼 세부 연동·실기기 확인 진행 중) |
 
 ## 3. 소유자가 정하거나 알려 줄 것
 
