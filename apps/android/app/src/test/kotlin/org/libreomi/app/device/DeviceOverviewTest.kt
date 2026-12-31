@@ -1,5 +1,6 @@
 package org.libreomi.app.device
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -11,6 +12,7 @@ import org.junit.Test
 import uniffi.weft.DeviceStatus
 import uniffi.weft.DeviceStorage
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DeviceOverviewTest {
     private val states = MutableStateFlow(DeviceState(id = "a"))
     private val storages = MutableStateFlow<DeviceStorage?>(null)

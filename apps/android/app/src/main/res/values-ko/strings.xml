@@ -710,7 +710,7 @@
     <string name="settings_notifications">알림</string>
     <string name="settings_notifications_blocked">알림이 꺼져 있습니다</string>
     <string name="settings_battery">Omi 배터리</string>
-    <string name="settings_battery_hint">50%와 20%에서 알립니다</string>
+    <string name="settings_battery_hint" formatted="false">50%와 20%에서 알립니다</string>
     <string name="settings_reminders">태스크 리마인더</string>
     <string name="settings_reminders_hint">태스크 기한에 알립니다</string>
     <string name="settings_exact">정확한 리마인더</string>

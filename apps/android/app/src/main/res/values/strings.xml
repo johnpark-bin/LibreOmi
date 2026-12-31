@@ -710,7 +710,7 @@
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_blocked">Notifications are off</string>
     <string name="settings_battery">Omi battery</string>
-    <string name="settings_battery_hint">Alerts at 50% and 20%</string>
+    <string name="settings_battery_hint" formatted="false">Alerts at 50% and 20%</string>
     <string name="settings_reminders">Task reminders</string>
     <string name="settings_reminders_hint">Alerts when a task is due</string>
     <string name="settings_exact">Exact reminders</string>
