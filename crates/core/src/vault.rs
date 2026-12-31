@@ -64,6 +64,57 @@ pub fn write_note(
     tz: &TimeZone,
     language: NoteLanguage,
 ) -> Result<NoteOutcome, VaultError> {
+    write_note_inner(store, folder, conversation_id, tz, language, false)
+}
+
+/// 사용자가 명시적으로 "앱 내용으로 덮어쓰기"를 선택했을 때만 외부 수정 보호를 건너뛴다.
+pub fn write_note_force(
+    store: &Mutex<Store>,
+    folder: &dyn VaultFolder,
+    conversation_id: &str,
+    tz: &TimeZone,
+    language: NoteLanguage,
+) -> Result<NoteOutcome, VaultError> {
+    write_note_inner(store, folder, conversation_id, tz, language, true)
+}
+
+fn same_ignoring_legacy_brand(existing: &[u8], expected: &[u8]) -> bool {
+    if existing == expected {
+        return true;
+    }
+    let Ok(existing_text) = std::str::from_utf8(existing) else {
+        return false;
+    };
+    let Ok(expected_text) = std::str::from_utf8(expected) else {
+        return false;
+    };
+    let normalize = |s: &str| {
+        s.replace("\n  - libreomi\n", "\n  - weft\n")
+            .replace("\n  - libreomi/daily\n", "\n  - weft/daily\n")
+            .replace("%% libreomi:begin %%", "%% weft:begin %%")
+            .replace("%% libreomi:end %%", "%% weft:end %%")
+    };
+    let norm_existing = normalize(existing_text);
+    let norm_expected = normalize(expected_text);
+    if norm_existing == norm_expected {
+        return true;
+    }
+    // 구 LibreOmi 버전이 작성한 끝줄 태그(`- libreomi`)도 허용한다.
+    norm_existing.trim_end().ends_with("\n  - libreomi")
+        && format!(
+            "{}\n  - weft",
+            norm_existing.trim_end().trim_end_matches("\n  - libreomi")
+        ) == norm_expected.trim_end()
+}
+
+fn write_note_inner(
+    store: &Mutex<Store>,
+    folder: &dyn VaultFolder,
+    conversation_id: &str,
+    tz: &TimeZone,
+    language: NoteLanguage,
+    force: bool,
+) -> Result<NoteOutcome, VaultError> {
     // 대화가 지워졌어도 쓰다 만 파일은 되돌린다.
     let epoch = store.lock().unwrap().get::<u64>(EPOCH_KEY)?;
     let hash = |bytes: &[u8]| Some(fingerprint(bytes));
@@ -106,8 +157,9 @@ pub fn write_note(
         None => None,
     };
     if let (Some(r), Some(bytes)) = (&record, &old)
+        && !force
         && fingerprint(bytes) != r.hash
-        && *bytes != note
+        && !same_ignoring_legacy_brand(bytes, &note)
     {
         return Ok(NoteOutcome::ExternallyModified);
     }
@@ -130,8 +182,26 @@ pub fn write_note(
         None if record.is_some() && old.is_none() && !recreate => {
             return Ok(NoteOutcome::DeletedByUser);
         }
-        Some(bytes) if *bytes != note && !known => return Ok(NoteOutcome::ExternallyModified),
+        Some(bytes) if !force && !known && !same_ignoring_legacy_brand(bytes, &note) => {
+            return Ok(NoteOutcome::ExternallyModified);
+        }
         _ => {}
+    }
+
+    // 기존 LibreOmi 태그만 다른 동일 내용은 파일을 다시 쓰지 않고 그대로 채택한다.
+    if let Some(bytes) = &current
+        && !force
+        && *bytes != note
+        && same_ignoring_legacy_brand(bytes, &note)
+    {
+        let adopted = VaultNote {
+            conversation_id: conversation_id.into(),
+            path,
+            hash: fingerprint(bytes),
+            recreate,
+        };
+        commit(store, epoch, |s| s.finish_vault_write(&adopted))?;
+        return Ok(NoteOutcome::Unchanged);
     }
 
     let changed = current.as_ref() != Some(&note);
@@ -1209,5 +1279,38 @@ mod tests {
         s.lock().unwrap().delete_conversation("a").unwrap();
         write(&s, &dir, "a");
         assert!(dir.text(&path("회의")).ends_with("안녕하세요\n"));
+    }
+
+    #[test]
+    fn legacy_libreomi_tag_note_is_adopted_without_warning_or_rewrite() {
+        let c = conversation("leg", "Legacy");
+        let (s, dir) = (store(&[c.clone()]), Dir::new());
+        let note_path = path("Legacy");
+        // 실제 설정(daily_notes 포함)으로 생성된 노트를 구 LibreOmi 태그로 바꾼 뒤 DB 기록을 비워
+        // org.libreomi.app.next → org.weft.app.next 이관 상황을 재현한다.
+        assert_eq!(write(&s, &dir, "leg"), NoteOutcome::Written);
+        let rendered = dir.text(&note_path);
+        assert!(rendered.contains("\n  - weft\n"));
+        let legacy = rendered.replace("\n  - weft\n", "\n  - libreomi\n");
+        dir.write(&note_path, legacy.as_bytes()).unwrap();
+        s.lock().unwrap().clear_vault_notes().unwrap();
+
+        // 빈 vault_notes 상태에서 첫 동기화: 경고 없이 그대로 채택하고 파일을 다시 쓰지 않는다.
+        assert_eq!(write(&s, &dir, "leg"), NoteOutcome::Unchanged);
+        assert_eq!(dir.text(&note_path), legacy);
+        assert!(s.lock().unwrap().vault_note("leg").unwrap().is_some());
+
+        // 사용자가 실제로 내용을 고친 파일은 여전히 보호된다.
+        let edited = format!("{legacy}\n사용자 메모\n");
+        dir.write(&note_path, edited.as_bytes()).unwrap();
+        assert_eq!(write(&s, &dir, "leg"), NoteOutcome::ExternallyModified);
+        assert_eq!(dir.text(&note_path), edited);
+
+        // 명시적 강제 덮어쓰기는 새 내용으로 갱신된다.
+        assert_eq!(
+            write_note_force(&s, &dir, "leg", &seoul(), NoteLanguage::Korean).unwrap(),
+            NoteOutcome::Written
+        );
+        assert_eq!(dir.text(&note_path), rendered);
     }
 }

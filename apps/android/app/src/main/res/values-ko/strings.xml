@@ -584,6 +584,11 @@
     <string name="notes_ok">모든 노트를 썼습니다.</string>
     <string name="notes_writing">쓰는 중인 노트 %1$d개</string>
     <string name="notes_failed">쓰지 못한 노트 %1$d개</string>
+    <string name="notes_conflict_skip_all">경고 일괄 건너뛰기</string>
+    <string name="notes_conflict_skipped">파일을 건드리지 않고 노트 충돌 경고를 정리했습니다</string>
+    <string name="notes_conflict_overwrite_all">앱 내용으로 덮어쓰기</string>
+    <string name="notes_conflict_overwrite_body">충돌한 대화 노트 %1$d개를 현재 앱 내용으로 덮어쓸까요? 파일에서 직접 고친 내용은 사라집니다.</string>
+    <string name="notes_conflict_overwriting">충돌 노트 덮어쓰기 작업을 대기열에 넣었습니다</string>
     <string name="notes_layout">정리 방식</string>
     <string name="notes_daily">날짜 노트</string>
     <string name="notes_daily_hint">하루의 대화, 할 일, 메모리를 노트 하나에 모아 링크합니다.</string>

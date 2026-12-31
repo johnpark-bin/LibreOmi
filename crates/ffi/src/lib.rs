@@ -564,6 +564,16 @@ impl Core {
         Ok(self.engine.export_notes()?)
     }
 
+    /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리한다.
+    pub fn resolve_vault_conflicts_skip(&self) -> Result<u32, CoreError> {
+        Ok(self.engine.resolve_vault_conflicts_skip()?)
+    }
+
+    /// 외부 수정으로 멈춘 대화 노트 작업을 앱 내용으로 덮어쓰도록 다시 대기열에 넣는다.
+    pub fn resolve_vault_conflicts_overwrite(&self) -> Result<u32, CoreError> {
+        Ok(self.engine.resolve_vault_conflicts_overwrite()?)
+    }
+
     // --- MCP ---
 
     /// 폰의 Tailscale 주소에 읽기 전용 MCP 서버를 연다. 주소는 VPN 인터페이스에서 고른 IP다. 이미 그
