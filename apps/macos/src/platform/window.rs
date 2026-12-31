@@ -6,6 +6,8 @@ use std::{path::PathBuf, process::Command};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWindowSharingType};
 
+use crate::i18n::{self, Lang};
+
 pub fn macos_version() -> String {
     Command::new("sw_vers")
         .arg("-productVersion")
@@ -54,9 +56,16 @@ fn run_osascript(script: &str) -> Option<String> {
 }
 
 /// 네이티브 macOS 오디오/영상 파일 선택 창(`Cmd+O`).
-pub fn choose_audio_file() -> Option<PathBuf> {
-    let script = r#"POSIX path of (choose file with prompt "가져올 오디오/영상 파일을 선택하세요" of type {"wav","m4a","mp3","mp4","mov","aac","flac","caf"})"#;
-    run_osascript(script).map(PathBuf::from)
+pub fn choose_audio_file(lang: Lang) -> Option<PathBuf> {
+    let prompt = i18n::tr(
+        lang,
+        "가져올 오디오/영상 파일을 선택하세요",
+        "Select an audio or video file to import",
+    );
+    let script = format!(
+        r#"POSIX path of (choose file with prompt "{prompt}" of type {{"wav","m4a","mp3","mp4","mov","aac","flac","caf"}})"#
+    );
+    run_osascript(&script).map(PathBuf::from)
 }
 
 /// 네이티브 macOS 폴더 선택 창(Obsidian Markdown Vault 등).
@@ -67,16 +76,23 @@ pub fn choose_folder(prompt: &str) -> Option<PathBuf> {
 }
 
 /// JSON 백업 파일 열기 창.
-pub fn choose_open_json() -> Option<PathBuf> {
-    let script = r#"POSIX path of (choose file with prompt "가져올 Weft 백업(JSON) 파일을 선택하세요" of type {"json"})"#;
-    run_osascript(script).map(PathBuf::from)
+pub fn choose_open_json(lang: Lang) -> Option<PathBuf> {
+    let prompt = i18n::tr(
+        lang,
+        "가져올 Weft 백업(JSON) 파일을 선택하세요",
+        "Select a Weft backup (JSON) file to import",
+    );
+    let script =
+        format!(r#"POSIX path of (choose file with prompt "{prompt}" of type {{"json"}})"#);
+    run_osascript(&script).map(PathBuf::from)
 }
 
 /// JSON 백업 파일 저장 창.
-pub fn choose_save_json(default_name: &str) -> Option<PathBuf> {
+pub fn choose_save_json(default_name: &str, lang: Lang) -> Option<PathBuf> {
     let escaped = default_name.replace('"', "\\\"");
+    let prompt = i18n::tr(lang, "Weft 백업(JSON) 저장 위치", "Save Weft backup (JSON)");
     let script = format!(
-        r#"POSIX path of (choose file name with prompt "Weft 백업(JSON) 저장 위치" default name "{escaped}")"#
+        r#"POSIX path of (choose file name with prompt "{prompt}" default name "{escaped}")"#
     );
     run_osascript(&script).map(PathBuf::from)
 }

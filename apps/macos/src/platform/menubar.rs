@@ -18,6 +18,8 @@ use objc2_foundation::NSString;
 use serde::Serialize;
 use weft_core::settings::EgressPolicy;
 
+use crate::i18n::{self, Lang};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct QueueCounts {
     pub active: u32,
@@ -145,11 +147,14 @@ pub struct StatusBarItem {
     _target: Retained<WeftMenuTarget>,
     toggle_item: Retained<NSMenuItem>,
     pause_item: Retained<NSMenuItem>,
+    open_item: Retained<NSMenuItem>,
+    queue_item: Retained<NSMenuItem>,
+    quit_item: Retained<NSMenuItem>,
     queue: Arc<Mutex<VecDeque<MenuCommand>>>,
 }
 
 impl StatusBarItem {
-    pub fn install() -> Option<Self> {
+    pub fn install(lang: Lang) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let queue = Arc::new(Mutex::new(VecDeque::new()));
         let target = WeftMenuTarget::alloc(mtm).set_ivars(MenuTargetIvars {
@@ -186,11 +191,17 @@ impl StatusBarItem {
             mi
         };
 
-        let toggle_item = make_item("녹음 시작", sel!(toggleRecording:));
-        let pause_item = make_item("일시정지", sel!(pauseResume:));
-        let open_item = make_item("Weft 열기", sel!(openMain:));
-        let queue_item = make_item("대기열 보기", sel!(openQueue:));
-        let quit_item = make_item("Weft 종료", sel!(quitApp:));
+        let toggle_item = make_item(
+            i18n::tr(lang, "녹음 시작", "Start Recording"),
+            sel!(toggleRecording:),
+        );
+        let pause_item = make_item(i18n::tr(lang, "일시정지", "Pause"), sel!(pauseResume:));
+        let open_item = make_item(i18n::tr(lang, "Weft 열기", "Open Weft"), sel!(openMain:));
+        let queue_item = make_item(
+            i18n::tr(lang, "대기열 보기", "Show Queue"),
+            sel!(openQueue:),
+        );
+        let quit_item = make_item(i18n::tr(lang, "Weft 종료", "Quit Weft"), sel!(quitApp:));
 
         menu.addItem(&toggle_item);
         menu.addItem(&pause_item);
@@ -206,11 +217,14 @@ impl StatusBarItem {
             _target: target,
             toggle_item,
             pause_item,
+            open_item,
+            queue_item,
+            quit_item,
             queue,
         })
     }
 
-    pub fn update(&self, recording: bool, paused: bool, elapsed_seconds: u64) {
+    pub fn update(&self, lang: Lang, recording: bool, paused: bool, elapsed_seconds: u64) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -219,15 +233,30 @@ impl StatusBarItem {
             btn.setTitle(&NSString::from_str(&label));
         }
         self.toggle_item.setTitle(&NSString::from_str(if recording {
-            "녹음 중지"
+            i18n::tr(lang, "녹음 중지", "Stop Recording")
         } else {
-            "녹음 시작"
+            i18n::tr(lang, "녹음 시작", "Start Recording")
         }));
         self.pause_item.setTitle(&NSString::from_str(if paused {
-            "재개"
+            i18n::tr(lang, "재개", "Resume")
         } else {
-            "일시정지"
+            i18n::tr(lang, "일시정지", "Pause")
         }));
+        self.open_item.setTitle(&NSString::from_str(i18n::tr(
+            lang,
+            "Weft 열기",
+            "Open Weft",
+        )));
+        self.queue_item.setTitle(&NSString::from_str(i18n::tr(
+            lang,
+            "대기열 보기",
+            "Show Queue",
+        )));
+        self.quit_item.setTitle(&NSString::from_str(i18n::tr(
+            lang,
+            "Weft 종료",
+            "Quit Weft",
+        )));
     }
 
     pub fn drain_commands(&self) -> Vec<MenuCommand> {

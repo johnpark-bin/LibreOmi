@@ -8,7 +8,9 @@ pub const TINYASR_HELPER_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-vad",
         label: "음성 구간 감지 — Silero VAD (1.8 MiB, 필수)",
+        label_en: "Voice Activity Detection — Silero VAD (1.8 MiB, required)",
         description: "말소리 구간만 골라 무음 전사를 건너뜁니다. TinyASR 사용 시 필수입니다.",
+        description_en: "Detects speech segments to skip silent audio. Required for TinyASR.",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
         sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
         gz_file: "silero_vad.onnx.gz",
@@ -20,7 +22,9 @@ pub const TINYASR_HELPER_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-lid",
         label: "언어 자동 감지 — TinyLID (3.7 MiB, 보조)",
+        label_en: "Automatic Language Detection — TinyLID (3.7 MiB, optional)",
         description: "언어팩을 2개 이상 설치하고 자동 감지를 켤 때 어떤 언어인지 판별합니다.",
+        description_en: "Identifies the spoken language when 2+ packs are installed and auto-detect is enabled.",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
         sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
         gz_file: "tinylid.bin.gz",
@@ -36,7 +40,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ko",
         label: "한국어 (ko) · 36.0 MiB",
+        label_en: "Korean (ko) · 36.0 MiB",
         description: "추천 주요 언어 전사 모델",
+        description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ko.tzf.gz",
         sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
         gz_file: "ko.tzf.gz",
@@ -48,7 +54,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-en",
         label: "English · Русский · Українська (en-ru-uk) · 31.9 MiB",
+        label_en: "English · Русский · Українська (en-ru-uk) · 31.9 MiB",
         description: "추천 주요 언어 전사 모델",
+        description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz",
         sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
         gz_file: "en-ru-uk.tzf.gz",
@@ -60,7 +68,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ja",
         label: "日本語 (ja) · 37.0 MiB",
+        label_en: "日本語 (ja) · 37.0 MiB",
         description: "추천 주요 언어 전사 모델",
+        description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ja.tzf.gz",
         sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
         gz_file: "ja.tzf.gz",
@@ -72,7 +82,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-zh",
         label: "中文 (zh) · 35.5 MiB",
+        label_en: "中文 (zh) · 35.5 MiB",
         description: "추천 주요 언어 전사 모델",
+        description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/zh.tzf.gz",
         sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
         gz_file: "zh.tzf.gz",
@@ -84,7 +96,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-am",
         label: "አማርኛ (am) · 35.0 MiB",
+        label_en: "አማርኛ (am) · 35.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/am.tzf.gz",
         sha256: "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827",
         gz_file: "am.tzf.gz",
@@ -96,7 +110,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ar",
         label: "العربية (ar) · 29.8 MiB",
+        label_en: "العربية (ar) · 29.8 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ar.tzf.gz",
         sha256: "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
         gz_file: "ar.tzf.gz",
@@ -108,7 +124,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-be",
         label: "Беларуская (be) · 35.1 MiB",
+        label_en: "Беларуская (be) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/be.tzf.gz",
         sha256: "550c75a2e67f7d9a8f9a294a30d174ea3d4e6823035ce7905581f034c406f744",
         gz_file: "be.tzf.gz",
@@ -120,7 +138,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-bg-sr-hr-bs-sl-mk",
         label: "Български · Српски · Hrvatski · Bosanski · Slovenščina · Македонски (bg-sr-hr-bs-sl-mk) · 35.1 MiB",
+        label_en: "Български · Српски · Hrvatski · Bosanski · Slovenščina · Македонски (bg-sr-hr-bs-sl-mk) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/bg-sr-hr-bs-sl-mk.tzf.gz",
         sha256: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
         gz_file: "bg-sr-hr-bs-sl-mk.tzf.gz",
@@ -132,7 +152,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-bn",
         label: "বাংলা (bn) · 34.2 MiB",
+        label_en: "বাংলা (bn) · 34.2 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/bn.tzf.gz",
         sha256: "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
         gz_file: "bn.tzf.gz",
@@ -144,7 +166,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-el",
         label: "Ελληνικά (el) · 34.2 MiB",
+        label_en: "Ελληνικά (el) · 34.2 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/el.tzf.gz",
         sha256: "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
         gz_file: "el.tzf.gz",
@@ -156,7 +180,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-en-es-it-pt",
         label: "Español · Italiano · Português · English (en-es-it-pt) · 30.7 MiB",
+        label_en: "Español · Italiano · Português · English (en-es-it-pt) · 30.7 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
         sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
         gz_file: "en-es-it-pt.tzf.gz",
@@ -168,7 +194,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-en-fa",
         label: "English · فارسی (en-fa) · 28.7 MiB",
+        label_en: "English · فارسی (en-fa) · 28.7 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-fa.tzf.gz",
         sha256: "026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411",
         gz_file: "en-fa.tzf.gz",
@@ -180,7 +208,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-en-km",
         label: "English · ខ្មែរ (en-km) · 28.7 MiB",
+        label_en: "English · ខ្មែរ (en-km) · 28.7 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-km.tzf.gz",
         sha256: "3c967ecf85208ef859f8610084df306b844f01a82f072aeda1413f960774d590",
         gz_file: "en-km.tzf.gz",
@@ -192,7 +222,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-fa",
         label: "فارسی (fa) · 34.2 MiB",
+        label_en: "فارسی (fa) · 34.2 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/fa.tzf.gz",
         sha256: "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f",
         gz_file: "fa.tzf.gz",
@@ -204,7 +236,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-fr-de",
         label: "Français · Deutsch (fr-de) · 30.8 MiB",
+        label_en: "Français · Deutsch (fr-de) · 30.8 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/fr-de.tzf.gz",
         sha256: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
         gz_file: "fr-de.tzf.gz",
@@ -216,7 +250,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-gu-bn-pa-si-or-as",
         label: "ગુજરાતી · বাংলা · ਪੰਜਾਬੀ · සිංහල · ଓଡ଼ିଆ · অসমীয়া (gu-bn-pa-si-or-as) · 36.5 MiB",
+        label_en: "ગુજરાતી · বাংলা · ਪੰਜਾਬੀ · සිංහල · ଓଡ଼ିଆ · অসমীয়া (gu-bn-pa-si-or-as) · 36.5 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/gu-bn-pa-si-or-as.tzf.gz",
         sha256: "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
         gz_file: "gu-bn-pa-si-or-as.tzf.gz",
@@ -228,7 +264,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-he",
         label: "עברית (he) · 36.0 MiB",
+        label_en: "עברית (he) · 36.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/he.tzf.gz",
         sha256: "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
         gz_file: "he.tzf.gz",
@@ -240,7 +278,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-hi-mr-ur",
         label: "हिन्दी · मराठी · اردو (hi-mr-ur) · 30.4 MiB",
+        label_en: "हिन्दी · मराठी · اردو (hi-mr-ur) · 30.4 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/hi-mr-ur.tzf.gz",
         sha256: "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
         gz_file: "hi-mr-ur.tzf.gz",
@@ -252,7 +292,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-hu-fi-et",
         label: "Magyar · Suomi · Eesti (hu-fi-et) · 36.0 MiB",
+        label_en: "Magyar · Suomi · Eesti (hu-fi-et) · 36.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/hu-fi-et.tzf.gz",
         sha256: "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
         gz_file: "hu-fi-et.tzf.gz",
@@ -264,7 +306,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-id-ms",
         label: "Bahasa Indonesia · Bahasa Melayu (id-ms) · 29.9 MiB",
+        label_en: "Bahasa Indonesia · Bahasa Melayu (id-ms) · 29.9 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/id-ms.tzf.gz",
         sha256: "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
         gz_file: "id-ms.tzf.gz",
@@ -276,7 +320,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ka-hy",
         label: "ქართული · Հայերեն (ka-hy) · 35.1 MiB",
+        label_en: "ქართული · Հայերեն (ka-hy) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ka-hy.tzf.gz",
         sha256: "28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b",
         gz_file: "ka-hy.tzf.gz",
@@ -288,7 +334,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-kk-ky",
         label: "Қазақша · Кыргызча (kk-ky) · 36.0 MiB",
+        label_en: "Қазақша · Кыргызча (kk-ky) · 36.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/kk-ky.tzf.gz",
         sha256: "9af0bc3bb49824d7c5e02a9f81118b19d5d8984af75479a8ab18e8e0ccc7bd12",
         gz_file: "kk-ky.tzf.gz",
@@ -300,7 +348,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ku",
         label: "Kurdî (ku) · 35.1 MiB",
+        label_en: "Kurdî (ku) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ku.tzf.gz",
         sha256: "142e1985f19571e75761fecd7d40d27d67f6c21090e4245cdebbb28205b08ae8",
         gz_file: "ku.tzf.gz",
@@ -312,7 +362,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-lt-lv",
         label: "Lietuvių · Latviešu (lt-lv) · 35.1 MiB",
+        label_en: "Lietuvių · Latviešu (lt-lv) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/lt-lv.tzf.gz",
         sha256: "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
         gz_file: "lt-lv.tzf.gz",
@@ -324,7 +376,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-mn",
         label: "Монгол (mn) · 35.0 MiB",
+        label_en: "Монгол (mn) · 35.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/mn.tzf.gz",
         sha256: "4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295",
         gz_file: "mn.tzf.gz",
@@ -336,7 +390,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-my",
         label: "မြန်မာ (my) · 34.2 MiB",
+        label_en: "မြန်မာ (my) · 34.2 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/my.tzf.gz",
         sha256: "d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce",
         gz_file: "my.tzf.gz",
@@ -348,7 +404,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-nl-sv-no-da-is-af",
         label: "Nederlands · Svenska · Norsk (no/nb/nn) · Dansk · Íslenska · Afrikaans (nl-sv-no-da-is-af) · 36.5 MiB",
+        label_en: "Nederlands · Svenska · Norsk (no/nb/nn) · Dansk · Íslenska · Afrikaans (nl-sv-no-da-is-af) · 36.5 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/nl-sv-no-da-is-af.tzf.gz",
         sha256: "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
         gz_file: "nl-sv-no-da-is-af.tzf.gz",
@@ -360,7 +418,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-pl-cs-sk",
         label: "Polski · Čeština · Slovenčina (pl-cs-sk) · 30.3 MiB",
+        label_en: "Polski · Čeština · Slovenčina (pl-cs-sk) · 30.3 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/pl-cs-sk.tzf.gz",
         sha256: "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
         gz_file: "pl-cs-sk.tzf.gz",
@@ -372,7 +432,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ro-sq",
         label: "Română · Shqip (ro-sq) · 35.1 MiB",
+        label_en: "Română · Shqip (ro-sq) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ro-sq.tzf.gz",
         sha256: "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
         gz_file: "ro-sq.tzf.gz",
@@ -384,7 +446,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ta-te-kn-ml",
         label: "தமிழ் · తెలుగు · ಕನ್ನಡ · മലയാളം (ta-te-kn-ml) · 37.0 MiB",
+        label_en: "தமிழ் · తెలుగు · ಕನ್ನಡ · മലയാളം (ta-te-kn-ml) · 37.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ta-te-kn-ml.tzf.gz",
         sha256: "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
         gz_file: "ta-te-kn-ml.tzf.gz",
@@ -396,7 +460,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-tg",
         label: "Тоҷикӣ (tg) · 35.0 MiB",
+        label_en: "Тоҷикӣ (tg) · 35.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tg.tzf.gz",
         sha256: "362f72d70df36b7c7dfeb78b440165d2c3035468dcb39eed0997aa371ebe2f69",
         gz_file: "tg.tzf.gz",
@@ -408,7 +474,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-th-lo",
         label: "ไทย · ລາວ (th-lo) · 35.1 MiB",
+        label_en: "ไทย · ລາວ (th-lo) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/th-lo.tzf.gz",
         sha256: "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8",
         gz_file: "th-lo.tzf.gz",
@@ -420,7 +488,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-tk",
         label: "Türkmençe (tk) · 35.1 MiB",
+        label_en: "Türkmençe (tk) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tk.tzf.gz",
         sha256: "17c8a03f92f6a80f3d20536fea81b685b8fe801f7b2226c767cf0f27fb27c967",
         gz_file: "tk.tzf.gz",
@@ -432,7 +502,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-tr-az",
         label: "Türkçe · Azərbaycanca (tr-az) · 29.9 MiB",
+        label_en: "Türkçe · Azərbaycanca (tr-az) · 29.9 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tr-az.tzf.gz",
         sha256: "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
         gz_file: "tr-az.tzf.gz",
@@ -444,7 +516,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-tt-ba",
         label: "Татарча · Башҡортса (tt-ba) · 36.0 MiB",
+        label_en: "Татарча · Башҡортса (tt-ba) · 36.0 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tt-ba.tzf.gz",
         sha256: "3417ec872ce7cd9fff0935534a01d788d05b66d5c3e1b6c84f2b46d020442052",
         gz_file: "tt-ba.tzf.gz",
@@ -456,7 +530,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-uz",
         label: "Oʻzbekcha (uz) · 32.6 MiB",
+        label_en: "Oʻzbekcha (uz) · 32.6 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/uz.tzf.gz",
         sha256: "28593eb4d94907077162a508c3953913e25ee1ae7e1c49888812e86e4a955546",
         gz_file: "uz.tzf.gz",
@@ -468,7 +544,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-vi",
         label: "Tiếng Việt (vi) · 35.1 MiB",
+        label_en: "Tiếng Việt (vi) · 35.1 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/vi.tzf.gz",
         sha256: "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe",
         gz_file: "vi.tzf.gz",
@@ -480,7 +558,9 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-yue",
         label: "粵語 (yue) · 37.9 MiB",
+        label_en: "粵語 (yue) · 37.9 MiB",
         description: "언어 전사 모델",
+        description_en: "Language transcription model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/yue.tzf.gz",
         sha256: "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e",
         gz_file: "yue.tzf.gz",

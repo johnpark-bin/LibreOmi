@@ -13,7 +13,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use weft_core::settings::EgressPolicy;
 
-use crate::transcribe::can_download_tinyasr;
+use crate::{i18n::Lang, transcribe::can_download_tinyasr};
 
 pub use super::tinyasr_catalog::{TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS};
 
@@ -21,7 +21,9 @@ pub use super::tinyasr_catalog::{TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS};
 pub struct ModelPackSpec {
     pub id: &'static str,
     pub label: &'static str,
+    pub label_en: &'static str,
     pub description: &'static str,
+    pub description_en: &'static str,
     pub url: &'static str,
     pub sha256: &'static str,
     pub gz_file: &'static str,
@@ -32,6 +34,20 @@ pub struct ModelPackSpec {
 }
 
 impl ModelPackSpec {
+    pub fn localized_label(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Ko => self.label,
+            Lang::En => self.label_en,
+        }
+    }
+
+    pub fn localized_description(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Ko => self.description,
+            Lang::En => self.description_en,
+        }
+    }
+
     pub fn matches_query(&self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -39,6 +55,7 @@ impl ModelPackSpec {
         }
         self.id.to_lowercase().contains(&q)
             || self.label.to_lowercase().contains(&q)
+            || self.label_en.to_lowercase().contains(&q)
             || self.key.to_lowercase().contains(&q)
             || self.search_keywords.to_lowercase().contains(&q)
     }
@@ -143,7 +160,9 @@ mod tests {
         let spec = ModelPackSpec {
             id: "test",
             label: "test",
+            label_en: "test",
             description: "test",
+            description_en: "test",
             url: "http://127.0.0.1:1/never-called",
             sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             gz_file: "empty.bin.gz",
@@ -166,6 +185,27 @@ mod tests {
                 pack.url
             );
             assert_eq!(pack.sha256.len(), 64);
+            assert!(!pack.label.trim().is_empty());
+            assert!(!pack.label_en.trim().is_empty());
+            assert!(!pack.description.trim().is_empty());
+            assert!(!pack.description_en.trim().is_empty());
+            let has_hangul = |s: &str| {
+                s.chars().any(|c| {
+                    ('\u{ac00}'..='\u{d7a3}').contains(&c) || ('\u{3130}'..='\u{318f}').contains(&c)
+                })
+            };
+            assert!(
+                !has_hangul(pack.label_en),
+                "hangul in label_en for {}: {}",
+                pack.id,
+                pack.label_en
+            );
+            assert!(
+                !has_hangul(pack.description_en),
+                "hangul in description_en for {}: {}",
+                pack.id,
+                pack.description_en
+            );
         }
 
         let ko = TINYASR_LANGUAGE_PACKS
