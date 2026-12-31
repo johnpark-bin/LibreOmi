@@ -299,9 +299,42 @@ pub fn llama_server(dir: &Path, preferred: Option<&str>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// 머신 전체 공용 모델 저장 디렉터리: `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`.
+pub fn shared_models_dir() -> Option<PathBuf> {
+    if let Some(override_dir) = env::var_os("WEFT_MODELS_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(override_dir));
+    }
+    if let Some(xdg) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(xdg);
+        if p.is_absolute() {
+            return Some(p.join("weft").join("models"));
+        }
+    }
+    env::home_dir().map(|h| h.join(".local/share/weft/models"))
+}
+
 impl RemoteFile<'_> {
     pub fn path(&self, dir: &Path) -> PathBuf {
         dir.join("models").join(self.name)
+    }
+
+    /// 서버 전용 `models/`를 먼저 확인하고, 없으면 머신 공용 모델 디렉터리를 참조한다.
+    pub fn resolve_path(&self, dir: &Path) -> PathBuf {
+        self.resolve_path_with_shared(dir, shared_models_dir().as_deref())
+    }
+
+    pub(crate) fn resolve_path_with_shared(&self, dir: &Path, shared: Option<&Path>) -> PathBuf {
+        let local = self.path(dir);
+        if local.is_file() {
+            return local;
+        }
+        if let Some(shared_dir) = shared {
+            let shared_file = shared_dir.join(self.name);
+            if shared_file.is_file() {
+                return shared_file;
+            }
+        }
+        local
     }
 }
 
@@ -317,7 +350,7 @@ impl Model {
         }
         match self.role {
             None => runtime_program_for(dir, self.id).is_file(),
-            Some(_) => self.files.iter().all(|f| f.path(dir).is_file()),
+            Some(_) => self.files.iter().all(|f| f.resolve_path(dir).is_file()),
         }
     }
 }
@@ -407,7 +440,7 @@ impl Downloads {
         fs::create_dir_all(dir.join("models"))?;
         let mut before = 0;
         for file in model.files {
-            if !file.path(dir).is_file() {
+            if !file.resolve_path(dir).is_file() {
                 fetch(file, dir, RESERVE, cancel, |done| {
                     self.set(|p| {
                         p.done = before + done;
@@ -816,5 +849,30 @@ mod tests {
             assert!(!first.installed(dir.path()));
             assert_eq!(llama_server(dir.path(), None), Some(other));
         }
+    }
+
+    #[test]
+    fn resolve_path_uses_shared_models_dir_when_local_missing() {
+        let local_dir = tempfile::tempdir().unwrap();
+        let shared_dir = tempfile::tempdir().unwrap();
+        let file = RemoteFile {
+            name: "shared-demo.gguf",
+            url: "",
+            size: 1,
+            sha256: "",
+        };
+        let target = shared_dir.path().join(file.name);
+        fs::write(&target, b"g").unwrap();
+        assert_eq!(
+            file.resolve_path_with_shared(local_dir.path(), Some(shared_dir.path())),
+            target
+        );
+        let local_file = file.path(local_dir.path());
+        fs::create_dir_all(local_file.parent().unwrap()).unwrap();
+        fs::write(&local_file, b"l").unwrap();
+        assert_eq!(
+            file.resolve_path_with_shared(local_dir.path(), Some(shared_dir.path())),
+            local_file
+        );
     }
 }

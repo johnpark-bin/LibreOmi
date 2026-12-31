@@ -587,6 +587,11 @@ impl Core {
             .map(|p| p.display().to_string()))
     }
 
+    /// 대화에 연결된 보존 원음 파일을 즉시 삭제하고 메타 키를 정리한다.
+    pub fn delete_retained_audio(&self, id: String) -> Result<bool, CoreError> {
+        Ok(self.engine.delete_retained_audio(&id)?)
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리한다.
     pub fn resolve_vault_conflicts_skip(&self) -> Result<u32, CoreError> {
         Ok(self.engine.resolve_vault_conflicts_skip()?)

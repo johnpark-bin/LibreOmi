@@ -423,14 +423,58 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct CalendarContextEvent {
+    title: String,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+const CALENDAR_CONTEXT_KEY: &str = "calendar_context_events";
+const CALENDAR_OVERLAP_PAD_MS: i64 = 10 * 60_000;
+
+fn overlapping_calendar_titles(store: &Store, conv: &crate::model::Conversation) -> Vec<String> {
+    let Ok(Some(events)) = store.get::<Vec<CalendarContextEvent>>(CALENDAR_CONTEXT_KEY) else {
+        return Vec::new();
+    };
+    let start_ms = conv.created_at.saturating_sub(CALENDAR_OVERLAP_PAD_MS);
+    let end_ms = conv
+        .segments
+        .iter()
+        .filter_map(|s| s.end_at)
+        .max()
+        .unwrap_or(conv.created_at)
+        .saturating_add(CALENDAR_OVERLAP_PAD_MS);
+    let mut out = Vec::new();
+    for ev in events {
+        let title = ev.title.trim();
+        if title.is_empty() {
+            continue;
+        }
+        if ev.start_ms <= end_ms
+            && ev.end_ms >= start_ms
+            && !out.iter().any(|t: &String| t == title)
+        {
+            out.push(title.to_owned());
+            if out.len() >= 10 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
-    let (conversation, settings, topics) = {
+    let (conversation, settings, topics, calendar_titles) = {
         let store = shared.store();
-        (
-            store.conversation(&job.target).map_err(|e| storage(&e))?,
-            Settings::load(&store).map_err(|e| storage(&e))?,
-            store.used_topics(KNOWN_TOPICS).map_err(|e| storage(&e))?,
-        )
+        let conversation = store.conversation(&job.target).map_err(|e| storage(&e))?;
+        let settings = Settings::load(&store).map_err(|e| storage(&e))?;
+        let topics = store.used_topics(KNOWN_TOPICS).map_err(|e| storage(&e))?;
+        let calendar_titles = match (&conversation, settings.use_calendar_context_for_summary) {
+            (Some(conv), true) => overlapping_calendar_titles(&store, conv),
+            _ => Vec::new(),
+        };
+        (conversation, settings, topics, calendar_titles)
     };
     let Some(conversation) = conversation else {
         return Ok(Outcome::Finish);
@@ -473,12 +517,20 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
             }
             Err(e) => return Err(e),
         };
-        let (usage, result) = insights::summarize(
+        let cal_slice: &[String] = if backend == Backend::OnDevice
+            || settings.egress_policy != crate::settings::EgressPolicy::DeviceOnly
+        {
+            &calendar_titles
+        } else {
+            &[]
+        };
+        let (usage, result) = insights::summarize_with_context(
             llm.as_ref(),
             &conversation.segments,
             &topics,
             &settings.terms,
             &settings.replacements,
+            cal_slice,
             conversation.created_at,
             &TimeZone::system(),
             &shared.shutdown,

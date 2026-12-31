@@ -582,6 +582,16 @@
     <string name="audio_retention_hint">일정 기간 보관하면 오인식 시 재전사할 수 있습니다. 고정(Pin)한 대화의 오디오는 자동 삭제에서 제외됩니다.</string>
     <string name="conversation_pin_toggle">오디오 보호 고정(Pin) 전환</string>
     <string name="conversation_pin_updated">대화 고정(Pin) 보호 상태를 변경했습니다</string>
+    <string name="conversation_audio_play">오디오 재생</string>
+    <string name="conversation_audio_stop">재생 중지</string>
+    <string name="conversation_audio_delete">원음 삭제</string>
+    <string name="conversation_audio_deleted">원본 오디오를 삭제했습니다</string>
+    <string name="conversation_audio_missing">원본 오디오 없음 — 녹음 당시 ‘즉시 삭제’ 정책이 적용되었거나 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다.</string>
+    <string name="conversation_audio_play_failed">오디오를 재생할 수 없습니다</string>
+    <string name="conversation_audio_playing">전체 재생 중 · %1$s</string>
+    <string name="conversation_audio_playing_from">구간 재생 중 · %1$s</string>
+    <string name="conversation_audio_label">원본 오디오 · %1$s</string>
+    <string name="conversation_audio_seek">▶ %1$s</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown 노트</string>

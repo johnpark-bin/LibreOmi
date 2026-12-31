@@ -159,7 +159,7 @@ impl Llama {
         };
         let mut args: Vec<OsString> = Vec::new();
         for (flag, file) in ["-m", "--mmproj"].iter().zip(model.files) {
-            args.extend([(*flag).into(), file.path(&self.store.dir).into()]);
+            args.extend([(*flag).into(), file.resolve_path(&self.store.dir).into()]);
         }
         // 요청을 하나씩 처리하고 프롬프트 캐시를 끈다. 기본값은 메모리를 8 GiB까지 더 쓴다.
         args.extend(

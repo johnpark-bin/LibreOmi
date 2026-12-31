@@ -174,7 +174,9 @@ fn settings_tab_description(tab: SettingsTab) -> &'static str {
         SettingsTab::Vault => {
             "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더와 경로 규칙을 Android와 동등하게 관리합니다."
         }
-        SettingsTab::Mcp => "로컬/Tailscale 경계 안에서만 동작하는 읽기 전용 MCP 연결 안내입니다.",
+        SettingsTab::Mcp => {
+            "로컬(127.0.0.1:7444)에서만 동작하는 읽기 전용 MCP 서버를 켜고 끄거나 토큰을 발급·폐기합니다."
+        }
         SettingsTab::Backup => {
             "대화·메모리·태스크·설정을 JSON 백업 파일로 내보내거나 합쳐 가져옵니다."
         }
@@ -305,6 +307,9 @@ struct LiveAudioStats {
 struct WeftView {
     engine: Option<Arc<Engine>>,
     engine_feed: Option<Arc<Mutex<state::EngineEventFeed>>>,
+    mcp: weft_core::mcp::Mcp,
+    mcp_last_token: Option<String>,
+    allow_loopback_mcp: bool,
     live_partial: String,
     live_segments: Vec<weft_core::model::Segment>,
     status_item: Option<StatusBarItem>,
@@ -578,9 +583,20 @@ impl WeftView {
         });
         let (cal_year, cal_month, cal_selected_day) = civil_from_unix_ms(now, 9 * 60);
 
+        let allow_loopback_mcp = engine
+            .as_ref()
+            .and_then(|e| e.settings().ok())
+            .is_some_and(|s| s.allow_loopback_mcp_in_device_only);
+        let mcp = weft_core::mcp::Mcp::new(
+            state::app_data_dir().join(weft_core::store::FILE_NAME),
+            Arc::new(KeychainSecrets::default()),
+        );
         let mut view = Self {
             engine,
             engine_feed,
+            mcp,
+            mcp_last_token: None,
+            allow_loopback_mcp,
             live_partial: String::new(),
             live_segments: Vec::new(),
             status_item,
@@ -866,12 +882,14 @@ impl WeftView {
             self.vault_folder = s.vault_folder;
             self.daily_notes = s.daily_notes;
             self.visible_calendar_ids = s.visible_calendar_ids;
+            self.allow_loopback_mcp = s.allow_loopback_mcp_in_device_only;
         }
         if let Ok(stats) = self.live_audio_stats.lock() {
             self.metrics.recorded_ms = stats.recorded_ms;
         }
         self.resolve_pending_audio_saves();
         self.refresh_selected_audio();
+        self.sync_calendar_context_to_store();
     }
 
     fn bind_retained_audio(
@@ -916,6 +934,35 @@ impl WeftView {
             }
         }
         self.pending_audio_saves = remaining;
+    }
+
+    fn sync_calendar_context_to_store(&self) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        #[derive(serde::Serialize)]
+        struct CalCtx<'a> {
+            title: &'a str,
+            start_ms: i64,
+            end_ms: i64,
+        }
+        let payload: Vec<CalCtx<'_>> = if self.use_calendar_context {
+            self.local_events
+                .iter()
+                .filter(|ev| {
+                    self.visible_calendar_ids.contains(&ev.calendar_id)
+                        && !ev.title.trim().is_empty()
+                })
+                .map(|ev| CalCtx {
+                    title: ev.title.trim(),
+                    start_ms: ev.start_at,
+                    end_ms: ev.end_at,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let _ = engine.with_store(|s| s.put("calendar_context_events", &payload));
     }
 
     fn refresh_selected_audio(&mut self) {
@@ -2798,20 +2845,10 @@ impl WeftView {
                                             this.audio_player.stop();
                                             this.playing_conversation_id = None;
                                             this.playing_segment = None;
-                                            let _ = crate::platform::retention::delete_audio_immediately(&path_del);
                                             if let Some(engine) = &this.engine {
-                                                let cid_clean = cid_del.clone();
-                                                let _ = engine.with_store(|s| {
-                                                    let _ = s.put::<Option<String>>(
-                                                        &format!("retained_audio:{cid_clean}"),
-                                                        &None,
-                                                    );
-                                                    let _ = s.put::<Option<String>>(
-                                                        &format!("retained_audio_anchors:{cid_clean}"),
-                                                        &None,
-                                                    );
-                                                    Ok(())
-                                                });
+                                                let _ = engine.delete_retained_audio(&cid_del);
+                                            } else {
+                                                let _ = crate::platform::retention::delete_audio_immediately(&path_del);
                                             }
                                             this.refresh_selected_audio();
                                             this.status_toast =
@@ -4997,6 +5034,7 @@ impl WeftView {
                                     let next = s.use_calendar_context_for_summary;
                                     let _ = engine.save_settings(&s);
                                     this.use_calendar_context = next;
+                                    this.sync_calendar_context_to_store();
                                     this.status_toast = Some(if next {
                                         "요약 캘린더 맥락 참고 켜짐".into()
                                     } else {
@@ -5200,43 +5238,134 @@ impl WeftView {
                 col
             }
             SettingsTab::Queue => {
-                let mut col = div().flex().flex_col().gap(px(6.)).child(
-                    div().text_sm().text_color(p.text).child(format!(
-                        "대기 작업: {}건 (보류 {}건)",
-                        self.jobs.len(),
-                        self.jobs.iter().filter(|j| j.held).count()
-                    )),
-                );
-                for job in self.jobs.iter().take(20) {
-                    let jid = job.id.clone();
-                    col = col.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_xs()
-                            .text_color(if job.held { p.warn } else { p.text })
-                            .child(format!(
-                                "{} ({})",
-                                job.kind,
-                                if job.held { "보류" } else { "대기" }
+                let qp = self
+                    .engine
+                    .as_ref()
+                    .and_then(|e| e.queue_progress().ok())
+                    .unwrap_or_default();
+                let pct = qp
+                    .progress
+                    .map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u32);
+                let eta_text = qp
+                    .eta_ms
+                    .filter(|&ms| ms > 0)
+                    .map(|ms| format!("예상 남은 시간 {}", format_clock_ms(ms as u64)))
+                    .unwrap_or_else(|| {
+                        if qp.active > 0 || qp.queued > 0 {
+                            "남은 시간 계산 중".into()
+                        } else {
+                            "모두 완료됨".into()
+                        }
+                    });
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(
+                        ui::components::inset_group(p)
+                            .child(ui::components::setting_row(
+                                match pct {
+                                    Some(pc) => format!("처리 진행률 {pc}%"),
+                                    None => format!(
+                                        "대기 {}건 · 진행 {}건 · 보류 {}건",
+                                        qp.queued, qp.active, qp.held
+                                    ),
+                                },
+                                format!(
+                                    "전사 {} · 요약 {} · 노트 {} · {eta_text}",
+                                    qp.transcribe.active + qp.transcribe.queued + qp.transcribe.held,
+                                    qp.summarize.active + qp.summarize.queued + qp.summarize.held,
+                                    qp.note.active + qp.note.queued + qp.note.held
+                                ),
+                                ui::components::soft_button(
+                                    "전체 재시도",
+                                    Some("icons/refresh-cw.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.retry_jobs();
+                                            this.refresh_data(cx);
+                                            this.status_toast =
+                                                Some("보류·대기 작업을 다시 시작했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                                p,
                             ))
-                            .child(
-                                div()
-                                    .text_color(p.accent)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            let _ = &jid;
-                                            if let Some(engine) = &this.engine {
-                                                let _ = engine.retry_jobs();
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("재시도"),
-                            ),
+                            .when_some(qp.progress, |card, v| {
+                                card.child(
+                                    div()
+                                        .w_full()
+                                        .h(px(6.))
+                                        .rounded(px(999.))
+                                        .bg(p.elevated)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(v.clamp(0.02, 1.0)))
+                                                .rounded(px(999.))
+                                                .bg(p.accent),
+                                        ),
+                                )
+                            }),
                     );
+                if self.jobs.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/circle-check.svg",
+                            "대기 중인 작업이 없습니다",
+                            "전사·요약·Markdown 노트 작성이 모두 완료됐습니다.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    let mut list_card = ui::components::inset_group(p);
+                    for (idx, job) in self.jobs.iter().take(30).enumerate() {
+                        if idx > 0 {
+                            list_card = list_card.child(ui::components::hairline(p));
+                        }
+                        let kind_label = match job.kind.as_str() {
+                            "transcribe" => "녹음 전사",
+                            "summarize" => "대화 요약",
+                            "note" => "Markdown 노트",
+                            other => other,
+                        };
+                        let state_label = if job.held {
+                            "보류됨"
+                        } else {
+                            "대기 중"
+                        };
+                        let desc = match &job.last_error {
+                            Some(err) if !err.trim().is_empty() => {
+                                format!("{state_label} · {err} (시도 {}회)", job.attempts)
+                            }
+                            _ => format!("{state_label} · 시도 {}회", job.attempts),
+                        };
+                        list_card = list_card.child(ui::components::setting_row(
+                            format!("{kind_label} · {}", job.target.chars().take(12).collect::<String>()),
+                            desc,
+                            ui::components::soft_button(
+                                "재시도",
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(engine) = &this.engine {
+                                        let _ = engine.retry_jobs();
+                                        this.refresh_data(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                            p,
+                        ));
+                    }
+                    col = col.child(list_card);
                 }
                 col
             }
@@ -5553,50 +5682,91 @@ impl WeftView {
                 }
                 col
             }
-            SettingsTab::Backup => div()
-                .flex()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .bg(p.accent)
-                        .text_xs()
-                        .text_color(p.on_accent)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.export_backup_via_dialog(cx)),
-                        )
-                        .child("JSON 백업 내보내기…"),
-                )
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(p.border)
-                        .text_xs()
-                        .text_color(p.text)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.import_backup_via_dialog(cx)),
-                        )
-                        .child("JSON 백업 가져오기…"),
-                ),
+            SettingsTab::Backup => ui::components::inset_group(p)
+                .child(ui::components::setting_row(
+                    "JSON 백업 내보내기",
+                    "대화·마커·메모리·태스크·채팅·설정을 JSON v1 파일로 저장합니다. API 키·서버 토큰·화자 음성 임베딩·원음 파일은 제외됩니다.",
+                    ui::components::primary_button(
+                        "내보내기…",
+                        Some("icons/download.svg"),
+                        p,
+                        cx.listener(|this, _, _, cx| this.export_backup_via_dialog(cx)),
+                    ),
+                    p,
+                ))
+                .child(ui::components::hairline(p))
+                .child(ui::components::setting_row(
+                    "JSON 백업 가져오기 (병합)",
+                    "기존 기록을 지우지 않고 백업 파일의 항목을 추가하거나 최신 내용으로 병합합니다.",
+                    ui::components::soft_button(
+                        "가져오기…",
+                        Some("icons/folder-open.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| this.import_backup_via_dialog(cx)),
+                    ),
+                    p,
+                )),
             SettingsTab::Stats => {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_sm().text_color(p.text).child(format!(
-                        "대화 {}건 · 메모리 {}건 · 태스크 {}건 · 채팅 {}건",
-                        self.conversations.len(),
-                        self.memories.len(),
-                        self.tasks.len(),
-                        self.chat_messages.len()
-                    )))
+                let total_ms: i64 = self.conversations.iter().map(|c| c.duration_ms.max(0)).sum();
+                let audio_count = std::fs::read_dir(state::app_data_dir().join("recordings"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| {
+                        let name = e.file_name();
+                        let s = name.to_string_lossy();
+                        !s.starts_with('.')
+                            && (s.ends_with(".wav")
+                                || s.ends_with(".opus")
+                                || s.ends_with(".m4a"))
+                    })
+                    .count();
+                ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        "대화 기록",
+                        "로컬 SQLite에 저장된 대화 건수와 누적 길이",
+                        div().text_sm().text_color(p.text).child(format!(
+                            "{}건 · {}",
+                            self.conversations.len(),
+                            format_clock_ms(total_ms as u64)
+                        )),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "보관 중인 원본 오디오",
+                        "기록 상세에서 재생·구간 시크 가능한 파일 수",
+                        div()
+                            .text_sm()
+                            .text_color(p.text)
+                            .child(format!("{audio_count}개")),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "메모리 · 태스크 · 채팅",
+                        "요약에서 추출하거나 직접 추가한 항목",
+                        div().text_sm().text_color(p.text).child(format!(
+                            "메모리 {} · 태스크 {} · 질문 {}",
+                            self.memories.len(),
+                            self.tasks.len(),
+                            self.chat_messages.len()
+                        )),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "화자 이름 사전 · 용어 규칙",
+                        "기기 내 저장된 화자 이름과 전사 교정 규칙",
+                        div().text_sm().text_color(p.text).child(format!(
+                            "화자 {} · 용어 {} · 치환 {}",
+                            self.speaker_profiles.len(),
+                            self.terms.len(),
+                            self.replacements.len()
+                        )),
+                        p,
+                    ))
             }
             SettingsTab::Speakers => {
                 let mut col = div()
@@ -5763,10 +5933,221 @@ impl WeftView {
                 }
                 col
             }
-            SettingsTab::Mcp => div()
-                .text_sm()
-                .text_color(p.muted)
-                .child("읽기 전용 MCP 서버는 로컬/Tailscale 경계 안에서만 동작합니다."),
+            SettingsTab::Mcp => {
+                let status = self.mcp.status().ok();
+                let running_url = status.as_ref().and_then(|s| s.url());
+                let is_running = running_url.is_some();
+                let has_token = status.as_ref().is_some_and(|s| s.has_token);
+                let blocked_by_policy =
+                    self.egress_policy == EgressPolicy::DeviceOnly && !self.allow_loopback_mcp;
+
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(
+                        ui::components::inset_group(p)
+                            .child(ui::components::setting_row(
+                                "읽기 전용 로컬 MCP 서버",
+                                if let Some(url) = &running_url {
+                                    format!("실행 중 · {url}")
+                                } else if blocked_by_policy {
+                                    "기기 내 완결(DeviceOnly) 모드에서 차단됨. 아래 허용 스위치를 켜야 열 수 있습니다."
+                                        .to_owned()
+                                } else {
+                                    format!(
+                                        "꺼짐 · 켜면 loopback(127.0.0.1:{})에만 읽기 전용 MCP를 엽니다.",
+                                        weft_core::mcp::PORT
+                                    )
+                                },
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when_some(running_url.clone(), |d, url| {
+                                        d.child(ui::components::soft_button(
+                                            "주소 복사",
+                                            Some("icons/copy.svg"),
+                                            false,
+                                            p,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    url.clone(),
+                                                ));
+                                                this.status_toast =
+                                                    Some("MCP 서버 주소를 복사했습니다".into());
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    })
+                                    .child(if is_running {
+                                        ui::components::soft_button(
+                                            "중지",
+                                            Some("icons/square.svg"),
+                                            true,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.mcp.stop();
+                                                this.status_toast =
+                                                    Some("로컬 MCP 서버를 중지했습니다".into());
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        ui::components::primary_button(
+                                            "시작",
+                                            Some("icons/play.svg"),
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                if this.egress_policy == EgressPolicy::DeviceOnly
+                                                    && !this.allow_loopback_mcp
+                                                {
+                                                    this.status_toast = Some(
+                                                        "DeviceOnly 모드에서는 먼저 로컬 loopback MCP 허용을 켜세요"
+                                                            .into(),
+                                                    );
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                let addr = std::net::SocketAddr::from((
+                                                    [127, 0, 0, 1],
+                                                    weft_core::mcp::PORT,
+                                                ));
+                                                match this.mcp.start(addr) {
+                                                    Ok(bound) => {
+                                                        this.status_toast = Some(format!(
+                                                            "로컬 MCP 서버 시작됨: http://{bound}/mcp"
+                                                        ));
+                                                    }
+                                                    Err(err) => {
+                                                        this.status_toast =
+                                                            Some(format!("MCP 시작 실패: {err}"));
+                                                    }
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .into_any_element()
+                                    }),
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                "접속 토큰 (Bearer)",
+                                if has_token {
+                                    "발급됨 (해시만 Keychain에 저장됨)"
+                                } else {
+                                    "미발급 — 클라이언트가 연결하려면 토큰이 필요합니다."
+                                },
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(ui::components::soft_button(
+                                        if has_token { "재발급" } else { "토큰 발급" },
+                                        Some("icons/plus.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            match this.mcp.issue_token() {
+                                                Ok(tok) => {
+                                                    this.mcp_last_token = Some(tok);
+                                                    this.status_toast = Some(
+                                                        "새 MCP 토큰을 발급했습니다. 지금 복사해 두세요."
+                                                            .into(),
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    this.status_toast =
+                                                        Some(format!("토큰 발급 실패: {err:?}"));
+                                                }
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .when(has_token, |d| {
+                                        d.child(ui::components::soft_button(
+                                            "폐기",
+                                            Some("icons/trash.svg"),
+                                            true,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                let _ = this.mcp.revoke_token();
+                                                this.mcp_last_token = None;
+                                                this.status_toast =
+                                                    Some("MCP 토큰을 폐기했습니다".into());
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    }),
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                "DeviceOnly에서 로컬 loopback MCP 허용",
+                                "외부 인터넷으로 나가지 않는 127.0.0.1 MCP 수신만 예외적으로 허용합니다.",
+                                ui::components::toggle_switch(
+                                    self.allow_loopback_mcp,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let next = !this.allow_loopback_mcp;
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.allow_loopback_mcp_in_device_only = next;
+                                            let _ = engine.save_settings(&s);
+                                        }
+                                        this.allow_loopback_mcp = next;
+                                        if !next && this.egress_policy == EgressPolicy::DeviceOnly {
+                                            this.mcp.stop();
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
+                                p,
+                            )),
+                    );
+                if let Some(tok) = self.mcp_last_token.clone() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::setting_row(
+                            "발급된 토큰 (한 번만 표시)",
+                            "화면을 떠나거나 지우면 다시 볼 수 없습니다. 지금 복사해 클라이언트에 넣으세요.",
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(ui::components::primary_button(
+                                    "토큰 복사",
+                                    Some("icons/copy.svg"),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            tok.clone(),
+                                        ));
+                                        this.status_toast =
+                                            Some("MCP 토큰을 복사했습니다".into());
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "닫기",
+                                    Some("icons/x.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.mcp_last_token = None;
+                                        cx.notify();
+                                    }),
+                                )),
+                            p,
+                        ),
+                    ));
+                }
+                col
+            }
         };
 
         div()
@@ -5800,6 +6181,10 @@ impl WeftView {
                                 | SettingsTab::Audio
                                 | SettingsTab::Models
                                 | SettingsTab::Calendar
+                                | SettingsTab::Queue
+                                | SettingsTab::Backup
+                                | SettingsTab::Stats
+                                | SettingsTab::Mcp
                         ) {
                             div()
                                 .flex()

@@ -1,6 +1,9 @@
 package org.libreomi.app.ui
 
 import android.content.ClipData
+import android.media.MediaPlayer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +66,7 @@ private data class ConversationDetail(
     val jobs: List<Job>,
     val suggestions: List<CorrectionSuggestion>,
     val markers: List<Marker>,
+    val audioPath: String?,
 )
 
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
@@ -76,7 +80,8 @@ fun ConversationScreen(id: String) {
             val conv = conversation(id)
             val suggestions = if (conv != null) correctionSuggestions(id) else emptyList()
             val markers = if (conv != null) markersFor(id) else emptyList()
-            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions, markers)
+            val audioPath = if (conv != null) retainedAudioPath(id) else null
+            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions, markers, audioPath)
         }
     }
     val detail = model.valueOrNull()
@@ -150,6 +155,7 @@ fun ConversationScreen(id: String) {
                         loaded.jobs,
                         loaded.suggestions,
                         loaded.markers,
+                        loaded.audioPath,
                         onOpenSpeakers = { dialog = "speakers" },
                         onOpenAddMarker = { dialog = "marker_add" },
                     )
@@ -197,6 +203,7 @@ private fun Details(
     jobs: List<Job>,
     suggestions: List<CorrectionSuggestion>,
     markers: List<Marker>,
+    audioPath: String?,
     onOpenSpeakers: () -> Unit,
     onOpenAddMarker: () -> Unit,
 ) {
@@ -205,6 +212,48 @@ private fun Details(
     val resources = LocalResources.current
     val clock = Clock(resources)
     val durationMs = conversationDurationMs(conversation)
+    var player by remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(audioPath) { mutableStateOf(false) }
+    var playingSegmentIndex by remember(audioPath) { mutableIntStateOf(-1) }
+    DisposableEffect(audioPath) {
+        onDispose {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+            player = null
+            isPlaying = false
+            playingSegmentIndex = -1
+        }
+    }
+    fun stopAudio() {
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        player = null
+        isPlaying = false
+        playingSegmentIndex = -1
+    }
+    fun playFromMs(offsetMs: Long, segmentIdx: Int) {
+        val path = audioPath ?: return
+        stopAudio()
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(path)
+                setOnCompletionListener {
+                    isPlaying = false
+                    playingSegmentIndex = -1
+                }
+                prepare()
+                if (offsetMs > 50L && duration > 0) {
+                    seekTo(offsetMs.coerceAtMost(duration.toLong()).toInt())
+                }
+                start()
+            }
+            player = mp
+            isPlaying = true
+            playingSegmentIndex = segmentIdx
+        }.onFailure {
+            ui.act.show(R.string.conversation_audio_play_failed)
+        }
+    }
     var remembering by rememberSaveable { mutableStateOf<String?>(null) }
     var addingRuleFrom by rememberSaveable { mutableStateOf<String?>(null) }
     var showRawIndices by rememberSaveable(conversation.id) { mutableStateOf(IntArray(0)) }
@@ -245,6 +294,63 @@ private fun Details(
                 val stt = conversation.sttBackend?.let { stringResource(R.string.conversation_stt, stringResource(it.label())) }
                 val llm = conversation.llmBackend?.let { stringResource(R.string.conversation_llm, stringResource(it.label())) }
                 Hint(listOfNotNull(stt, llm).joinToString(" · "))
+            }
+        }
+        item("audio_bar") {
+            if (audioPath != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
+                        .padding(horizontal = Space.m, vertical = Space.s),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconAction(
+                        if (isPlaying) R.drawable.ic_circle_stop else R.drawable.ic_audio_lines,
+                        if (isPlaying) R.string.conversation_audio_stop else R.string.conversation_audio_play,
+                    ) {
+                        if (isPlaying) stopAudio() else playFromMs(0L, -1)
+                    }
+                    val statusText = when {
+                        isPlaying && playingSegmentIndex >= 0 -> {
+                            val segAt = timeline.filterIsInstance<ConversationTimelineItem.SegmentItem>()
+                                .firstOrNull { it.index == playingSegmentIndex }?.atMs ?: conversation.createdAt
+                            stringResource(R.string.conversation_audio_playing_from, resources.duration((segAt - conversation.createdAt).coerceAtLeast(0L)))
+                        }
+                        isPlaying -> stringResource(R.string.conversation_audio_playing, resources.duration(durationMs))
+                        else -> stringResource(R.string.conversation_audio_label, resources.duration(durationMs))
+                    }
+                    Text(
+                        statusText,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextAction(R.string.conversation_audio_delete) {
+                        stopAudio()
+                        ui.act.run(R.string.conversation_audio_deleted) {
+                            ui.data.io { deleteRetainedAudio(conversation.id) }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
+                        .padding(horizontal = Space.m, vertical = Space.s),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIcon(R.drawable.ic_info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.conversation_audio_missing),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         items(jobs.size) { JobNotice(jobs[it]) }
@@ -326,6 +432,21 @@ private fun Details(
                                     horizontalArrangement = Arrangement.spacedBy(Space.xs),
                                     itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (audioPath != null) {
+                                        val seekMs = ((item.atMs ?: conversation.createdAt) - conversation.createdAt).coerceAtLeast(0L)
+                                        val seekLabel = resources.duration(seekMs)
+                                        FilterChip(
+                                            selected = isPlaying && playingSegmentIndex == index,
+                                            onClick = {
+                                                if (isPlaying && playingSegmentIndex == index) {
+                                                    stopAudio()
+                                                } else {
+                                                    playFromMs(seekMs, index)
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.conversation_audio_seek, seekLabel)) },
+                                        )
+                                    }
                                     if (rawText != null) {
                                         TextAction(
                                             if (showRaw) R.string.conversation_show_corrected else R.string.conversation_show_raw,
