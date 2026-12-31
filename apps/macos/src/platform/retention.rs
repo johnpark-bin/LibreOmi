@@ -12,6 +12,7 @@ pub fn is_expired(policy: AudioRetention, created_at_ms: i64, now_ms: i64) -> bo
     let age_ms = now_ms.saturating_sub(created_at_ms);
     match policy {
         AudioRetention::DeleteAfterTranscribe => true,
+        AudioRetention::Keep1Day => age_ms >= DAY_MS,
         AudioRetention::Keep7Days => age_ms >= 7 * DAY_MS,
         AudioRetention::Keep30Days => age_ms >= 30 * DAY_MS,
         AudioRetention::KeepUntilDeleted => false,
@@ -101,6 +102,12 @@ mod tests {
             base,
             base
         ));
+        assert!(!is_expired(
+            AudioRetention::Keep1Day,
+            base,
+            base + DAY_MS - 1
+        ));
+        assert!(is_expired(AudioRetention::Keep1Day, base, base + DAY_MS));
         assert!(!is_expired(
             AudioRetention::Keep7Days,
             base,

@@ -575,6 +575,7 @@
     <string name="models_tinyasr_fixed_lang_hint">자동 감지가 자주 틀리면 특정 언어를 고정하세요. 언어 고정을 쓰면 LID 오류 없이 더 정확하게 전사합니다.</string>
     <string name="audio_retention_title">원본 오디오 보관 기간</string>
     <string name="audio_retention_delete">전사 완료 후 즉시 삭제</string>
+    <string name="audio_retention_1d">1일 보관</string>
     <string name="audio_retention_7d">7일 보관 (재전사 여유·권장)</string>
     <string name="audio_retention_30d">30일 보관</string>
     <string name="audio_retention_keep">직접 삭제할 때까지 보관</string>

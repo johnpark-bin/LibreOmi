@@ -52,6 +52,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSApplication",
+    "NSColor",
+    "NSColorSpace",
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
@@ -72,6 +74,7 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = [
 objc2-event-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
+    "objc2-app-kit",
     "EKCalendar",
     "EKCalendarItem",
     "EKEvent",
