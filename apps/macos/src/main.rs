@@ -69,8 +69,10 @@ use crate::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
         retention::{
-            AudioTimelineSync, find_retained_audio, sweep_expired_recordings, wav_duration_seconds,
-            write_pcm_file_as_wav,
+            AudioTimelineSync, RECOVERY_PCM_FILE, RecoveryMeta, RecoveryOutcome,
+            find_retained_audio, recover_interrupted_session, remove_recovery_files,
+            sweep_expired_recordings, wav_duration_seconds, write_pcm_file_as_wav,
+            write_recovery_meta,
         },
         system_audio::{
             CaptureMode, DualChannelMixer, ProcessTapCaptureHandle, process_tap_supported,
@@ -243,22 +245,36 @@ fn retention_label(ret: weft_core::settings::AudioRetention) -> &'static str {
     }
 }
 
-fn recover_interrupted_recording(recordings_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let raw = recordings_dir.join(".recovery_session.pcm");
-    if !raw.is_file() {
-        return None;
-    }
-    let pcm_bytes = std::fs::read(&raw).ok()?;
-    let _ = std::fs::remove_file(&raw);
-    if pcm_bytes.len() < 3_200 {
-        return None;
-    }
-    let ts = now_ms();
-    let out = recordings_dir.join(format!("recovered-{ts}.wav"));
-    let mut wav = weft_core::audio::wav_header(pcm_bytes.len() as u32).to_vec();
-    wav.extend_from_slice(&pcm_bytes);
-    std::fs::write(&out, wav).ok()?;
-    Some(out)
+fn find_matching_recovered_conversation(
+    engine: Option<&Engine>,
+    meta_cid: Option<&str>,
+    started_at_ms: i64,
+) -> Option<String> {
+    let engine = engine?;
+    engine
+        .with_store(|s| {
+            if let Some(cid) = meta_cid.filter(|c| !c.is_empty())
+                && s.conversation(cid)?.is_some()
+            {
+                return Ok(Some(cid.to_owned()));
+            }
+            if started_at_ms > 0 {
+                let convs = s.conversations("", 50, 0)?;
+                for conv in convs {
+                    let within = conv.created_at >= started_at_ms.saturating_sub(5_000)
+                        && conv.created_at <= started_at_ms.saturating_add(3_600_000);
+                    if within
+                        && s.get::<String>(&format!("retained_audio:{}", conv.id))?
+                            .is_none()
+                    {
+                        return Ok(Some(conv.id));
+                    }
+                }
+            }
+            Ok(None)
+        })
+        .ok()
+        .flatten()
 }
 
 fn source_id(mode: CaptureMode) -> &'static str {
@@ -493,12 +509,38 @@ impl WeftView {
         let now = now_ms();
         let recordings_dir = state::app_data_dir().join("recordings");
         let _ = std::fs::create_dir_all(&recordings_dir);
-        let recovered_wav_path = recover_interrupted_recording(&recordings_dir);
-        let pinned_ids = engine
+        let recovery_outcome = recover_interrupted_session(&recordings_dir, now, |cid, started| {
+            find_matching_recovered_conversation(engine.as_deref(), cid, started)
+        });
+        let mut sweep_protect_ids = engine
             .as_ref()
             .and_then(|e| e.pinned_conversation_ids().ok())
             .unwrap_or_default();
-        let swept = sweep_expired_recordings(&recordings_dir, audio_retention, now, &pinned_ids);
+        let mut recovered_wav_path = None;
+        let mut recovered_linked_toast = None;
+        match recovery_outcome {
+            RecoveryOutcome::Linked {
+                conversation_id,
+                wav_path,
+            } => {
+                if let Some(file_name) = wav_path.file_name().and_then(|n| n.to_str())
+                    && let Some(e) = &engine
+                {
+                    let _ = e.with_store(|s| {
+                        s.put(&format!("retained_audio:{conversation_id}"), &file_name)
+                    });
+                }
+                sweep_protect_ids.push(conversation_id);
+                recovered_linked_toast =
+                    Some("비정상 종료된 녹음의 원본 오디오를 대화에 자동 연결했습니다".to_owned());
+            }
+            RecoveryOutcome::Unlinked { wav_path } => {
+                recovered_wav_path = Some(wav_path);
+            }
+            RecoveryOutcome::None => {}
+        }
+        let swept =
+            sweep_expired_recordings(&recordings_dir, audio_retention, now, &sweep_protect_ids);
         if swept > 0 {
             log::info!("event=audio_retention_sweep removed={swept}");
         }
@@ -669,8 +711,9 @@ impl WeftView {
             local_calendars,
             local_events,
             calendar_auth,
-            status_toast: (swept > 0)
-                .then(|| format!("만료된 로컬 오디오 {swept}건을 자동 삭제했습니다")),
+            status_toast: recovered_linked_toast.or_else(|| {
+                (swept > 0).then(|| format!("만료된 로컬 오디오 {swept}건을 자동 삭제했습니다"))
+            }),
             search_input,
             marker_input,
             speaker_input,
@@ -772,6 +815,13 @@ impl WeftView {
                 let snap = engine.snapshot();
                 if self.active_recording_conv_id.is_none() && !snap.conversation_id.is_empty() {
                     self.active_recording_conv_id = Some(snap.conversation_id.clone());
+                    let _ = write_recovery_meta(
+                        &state::app_data_dir().join("recordings"),
+                        &RecoveryMeta {
+                            conversation_id: Some(snap.conversation_id.clone()),
+                            started_at_ms: self.active_recording_started_at_ms,
+                        },
+                    );
                 }
                 if snap.partial != self.live_partial
                     || snap.segments.len() != self.live_segments.len()
@@ -1022,7 +1072,7 @@ impl WeftView {
             }
             // 보관 정책이 즉시 삭제가 아니거나 고정(Pin)된 대화면 방금 녹음한 PCM을 WAV로 보존한다.
             let rec_dir = state::app_data_dir().join("recordings");
-            let raw_tmp = rec_dir.join(".recovery_session.pcm");
+            let raw_tmp = rec_dir.join(RECOVERY_PCM_FILE);
             let is_pinned = known_conv_id
                 .as_deref()
                 .and_then(|id| {
@@ -1035,28 +1085,26 @@ impl WeftView {
                 != weft_core::settings::AudioRetention::DeleteAfterTranscribe
                 || is_pinned;
             let mut saved_audio = false;
-            if raw_tmp.is_file() {
-                if keep_audio {
-                    if let Some(cid) = &known_conv_id {
-                        let wav_path = rec_dir.join(format!("{cid}.wav"));
-                        if write_pcm_file_as_wav(&raw_tmp, &wav_path).is_some() {
-                            self.bind_retained_audio(cid, &wav_path, sync_snapshot.as_ref());
-                            saved_audio = true;
-                        }
-                    } else {
-                        let pending_wav = rec_dir.join(format!(".pending-{origin_ms}.wav"));
-                        if write_pcm_file_as_wav(&raw_tmp, &pending_wav).is_some() {
-                            self.pending_audio_saves.push(PendingAudioSave {
-                                origin_ms,
-                                wav_path: pending_wav,
-                                sync: sync_snapshot.unwrap_or_default(),
-                            });
-                            saved_audio = true;
-                        }
+            if raw_tmp.is_file() && keep_audio {
+                if let Some(cid) = &known_conv_id {
+                    let wav_path = rec_dir.join(format!("{cid}.wav"));
+                    if write_pcm_file_as_wav(&raw_tmp, &wav_path).is_some() {
+                        self.bind_retained_audio(cid, &wav_path, sync_snapshot.as_ref());
+                        saved_audio = true;
+                    }
+                } else {
+                    let pending_wav = rec_dir.join(format!(".pending-{origin_ms}.wav"));
+                    if write_pcm_file_as_wav(&raw_tmp, &pending_wav).is_some() {
+                        self.pending_audio_saves.push(PendingAudioSave {
+                            origin_ms,
+                            wav_path: pending_wav,
+                            sync: sync_snapshot.unwrap_or_default(),
+                        });
+                        saved_audio = true;
                     }
                 }
-                let _ = std::fs::remove_file(&raw_tmp);
             }
+            remove_recovery_files(&rec_dir);
             self.refresh_data(cx);
             self.recording = false;
             self.paused = false;
@@ -1074,7 +1122,7 @@ impl WeftView {
             // 비정상 종료/오류 시 유실 방지를 위해 보관 정책과 무관하게 항상 복구용 PCM에 기록한다.
             let rec_dir = state::app_data_dir().join("recordings");
             let _ = std::fs::create_dir_all(&rec_dir);
-            if let Ok(file) = std::fs::File::create(rec_dir.join(".recovery_session.pcm"))
+            if let Ok(file) = std::fs::File::create(rec_dir.join(RECOVERY_PCM_FILE))
                 && let Ok(mut guard) = pcm_slot.lock()
             {
                 *guard = Some(SessionPcmRecorder {
@@ -1095,6 +1143,13 @@ impl WeftView {
                     self.active_recording_conv_id = Some(cid);
                 }
             }
+            let _ = write_recovery_meta(
+                &rec_dir,
+                &RecoveryMeta {
+                    conversation_id: self.active_recording_conv_id.clone(),
+                    started_at_ms: self.active_recording_started_at_ms,
+                },
+            );
             if let Ok(mut st) = self.live_audio_stats.lock() {
                 *st = LiveAudioStats::default();
             }
@@ -1135,6 +1190,12 @@ impl WeftView {
                             if let Some(engine) = &self.engine {
                                 engine.stop();
                             }
+                            if let Ok(mut guard) = self.session_pcm_file.lock() {
+                                *guard = None;
+                            }
+                            remove_recovery_files(&rec_dir);
+                            self.active_recording_conv_id = None;
+                            self.active_recording_started_at_ms = 0;
                             self.status_toast = Some(format!("녹음 시작 실패: {err}"));
                         }
                     }
@@ -1167,6 +1228,12 @@ impl WeftView {
                             if let Some(engine) = &self.engine {
                                 engine.stop();
                             }
+                            if let Ok(mut guard) = self.session_pcm_file.lock() {
+                                *guard = None;
+                            }
+                            remove_recovery_files(&rec_dir);
+                            self.active_recording_conv_id = None;
+                            self.active_recording_started_at_ms = 0;
                             self.status_toast = Some(format!("시스템 오디오 시작 실패: {err}"));
                         }
                     }
@@ -1266,6 +1333,12 @@ impl WeftView {
                             if let Some(engine) = &self.engine {
                                 engine.stop();
                             }
+                            if let Ok(mut guard) = self.session_pcm_file.lock() {
+                                *guard = None;
+                            }
+                            remove_recovery_files(&rec_dir);
+                            self.active_recording_conv_id = None;
+                            self.active_recording_started_at_ms = 0;
                             self.status_toast =
                                 Some(format!("녹음 시작 실패: 마이크({mic_err}) / 탭({tap_err})"));
                         }
@@ -1725,13 +1798,44 @@ impl WeftView {
                                         match audio_import::decode_to_16k_mono_pcm(&rec_path) {
                                             Ok(pcm) => {
                                                 if let Some(engine) = &this.engine {
+                                                    let origin_ms = now_ms();
                                                     let _ = engine.start(Source::PhoneMic, None);
+                                                    let cid = engine.snapshot().conversation_id;
                                                     for chunk in pcm.chunks(3_200) {
                                                         engine.mic_pcm(
                                                             &weft_core::audio::pcm_to_bytes(chunk),
                                                         );
                                                     }
                                                     engine.stop();
+                                                    if this.audio_retention
+                                                        != weft_core::settings::AudioRetention::DeleteAfterTranscribe
+                                                    {
+                                                        if !cid.is_empty() {
+                                                            this.bind_retained_audio(
+                                                                &cid, &rec_path, None,
+                                                            );
+                                                        } else {
+                                                            let rec_dir = state::app_data_dir()
+                                                                .join("recordings");
+                                                            let pending_wav = rec_dir.join(
+                                                                format!(".pending-{origin_ms}.wav"),
+                                                            );
+                                                            if std::fs::rename(
+                                                                &rec_path,
+                                                                &pending_wav,
+                                                            )
+                                                            .is_ok()
+                                                            {
+                                                                this.pending_audio_saves.push(
+                                                                    PendingAudioSave {
+                                                                        origin_ms,
+                                                                        wav_path: pending_wav,
+                                                                        sync: AudioTimelineSync::default(),
+                                                                    },
+                                                                );
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                                 let _ = std::fs::remove_file(&rec_path);
                                                 this.recovered_wav_path = None;

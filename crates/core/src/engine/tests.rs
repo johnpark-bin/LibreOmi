@@ -1094,10 +1094,12 @@ fn recover_preserves_retained_audio_and_recovery_dotfiles() {
     fs::create_dir(&recordings).unwrap();
     let retained_wav = recordings.join("conv-123.wav");
     let recovery_pcm = recordings.join(".recovery_session.pcm");
+    let recovery_meta = recordings.join(".recovery_session.meta");
     let pending_wav = recordings.join(".pending-123.wav");
     let orphan_part = recordings.join("stale.part");
     fs::write(&retained_wav, b"wav").unwrap();
     fs::write(&recovery_pcm, b"pcm").unwrap();
+    fs::write(&recovery_meta, b"{}").unwrap();
     fs::write(&pending_wav, b"wav").unwrap();
     fs::write(&orphan_part, b"part").unwrap();
 
@@ -1105,6 +1107,7 @@ fn recover_preserves_retained_audio_and_recovery_dotfiles() {
     recover(&mut store, &recordings).unwrap();
     assert!(retained_wav.exists(), "retained WAV must survive restart");
     assert!(recovery_pcm.exists(), "crash recovery PCM must survive");
+    assert!(recovery_meta.exists(), "crash recovery meta must survive");
     assert!(pending_wav.exists(), "pending WAV must survive restart");
     assert!(!orphan_part.exists(), "orphan .part should be cleaned");
 }

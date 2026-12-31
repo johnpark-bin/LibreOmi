@@ -12,6 +12,91 @@ use weft_core::{audio::SAMPLE_RATE, settings::AudioRetention};
 
 const DAY_MS: i64 = 86_400_000;
 const ANCHOR_DRIFT_MS: i64 = 250;
+const MIN_RECOVERY_PCM_BYTES: u64 = 3_200;
+
+pub const RECOVERY_PCM_FILE: &str = ".recovery_session.pcm";
+pub const RECOVERY_META_FILE: &str = ".recovery_session.meta";
+
+/// 비정상 종료 후 재시작 시 `.recovery_session.pcm`을 복구된 대화와 다시 연결하기 위한 메타데이터.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecoveryMeta {
+    pub conversation_id: Option<String>,
+    pub started_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryOutcome {
+    None,
+    Linked {
+        conversation_id: String,
+        wav_path: std::path::PathBuf,
+    },
+    Unlinked {
+        wav_path: std::path::PathBuf,
+    },
+}
+
+pub fn write_recovery_meta(dir: &Path, meta: &RecoveryMeta) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("recovery meta dir: {e}"))?;
+    let payload = serde_json::to_vec(meta).map_err(|e| format!("recovery meta serialize: {e}"))?;
+    let tmp = dir.join(".recovery_session.meta.tmp");
+    let dst = dir.join(RECOVERY_META_FILE);
+    fs::write(&tmp, payload).map_err(|e| format!("recovery meta write: {e}"))?;
+    fs::rename(&tmp, &dst).map_err(|e| format!("recovery meta rename: {e}"))?;
+    Ok(())
+}
+
+pub fn read_recovery_meta(dir: &Path) -> Option<RecoveryMeta> {
+    let bytes = fs::read(dir.join(RECOVERY_META_FILE)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub fn remove_recovery_files(dir: &Path) {
+    let _ = fs::remove_file(dir.join(RECOVERY_PCM_FILE));
+    let _ = fs::remove_file(dir.join(RECOVERY_META_FILE));
+    let _ = fs::remove_file(dir.join(".recovery_session.meta.tmp"));
+}
+
+/// 비정상 종료로 남은 `.recovery_session.pcm`을 `.recovery_session.meta`와 대조해
+/// 복구된 기존 대화의 `<conv_id>.wav`로 자동 연결하거나, 연결 대상이 없으면 `recovered-*.wav`로 보존한다.
+pub fn recover_interrupted_session(
+    recordings_dir: &Path,
+    now_ms: i64,
+    find_matching_conv: impl FnOnce(Option<&str>, i64) -> Option<String>,
+) -> RecoveryOutcome {
+    let raw = recordings_dir.join(RECOVERY_PCM_FILE);
+    let meta = read_recovery_meta(recordings_dir).unwrap_or_default();
+    if !raw.is_file() {
+        let _ = fs::remove_file(recordings_dir.join(RECOVERY_META_FILE));
+        let _ = fs::remove_file(recordings_dir.join(".recovery_session.meta.tmp"));
+        return RecoveryOutcome::None;
+    }
+    let pcm_len = fs::metadata(&raw).map(|m| m.len()).unwrap_or(0);
+    if pcm_len < MIN_RECOVERY_PCM_BYTES {
+        remove_recovery_files(recordings_dir);
+        return RecoveryOutcome::None;
+    }
+    if let Some(cid) = find_matching_conv(meta.conversation_id.as_deref(), meta.started_at_ms)
+        && find_retained_audio(recordings_dir, &cid).is_none()
+    {
+        let out = recordings_dir.join(format!("{cid}.wav"));
+        if write_pcm_file_as_wav(&raw, &out).is_some() {
+            remove_recovery_files(recordings_dir);
+            return RecoveryOutcome::Linked {
+                conversation_id: cid,
+                wav_path: out,
+            };
+        }
+    }
+    let out = recordings_dir.join(format!("recovered-{now_ms}.wav"));
+    if write_pcm_file_as_wav(&raw, &out).is_some() {
+        remove_recovery_files(recordings_dir);
+        RecoveryOutcome::Unlinked { wav_path: out }
+    } else {
+        remove_recovery_files(recordings_dir);
+        RecoveryOutcome::None
+    }
+}
 
 /// 녹음 오디오 프레임(`stream_ms`)과 벽시계(`wall_ms`) 사이의 동기화 앵커.
 /// 녹음 시작 직후 무음·일시중지·클럭 드리프트가 있어도 발화 시점으로 정확히 시크한다.
@@ -300,7 +385,88 @@ mod tests {
         assert!(!old_audio.exists());
         assert!(pinned_audio.exists());
         assert!(note.exists());
-        let _ = fs::remove_file(&dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovery_session_links_existing_conversation_or_falls_back_to_unlinked() {
+        let dir = std::env::temp_dir().join(format!("weft-ret-recover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. 메타데이터의 conversation_id가 복구된 대화와 일치하면 <id>.wav로 자동 연결된다.
+        let raw = dir.join(RECOVERY_PCM_FILE);
+        fs::write(&raw, vec![1u8; 6_400]).unwrap();
+        let meta = RecoveryMeta {
+            conversation_id: Some("conv-crash-1".into()),
+            started_at_ms: 1_700_000_000_000,
+        };
+        write_recovery_meta(&dir, &meta).unwrap();
+        assert_eq!(read_recovery_meta(&dir), Some(meta));
+        let outcome = recover_interrupted_session(&dir, 1_700_000_010_000, |cid, started| {
+            assert_eq!(cid, Some("conv-crash-1"));
+            assert_eq!(started, 1_700_000_000_000);
+            Some("conv-crash-1".into())
+        });
+        let expected_wav = dir.join("conv-crash-1.wav");
+        assert_eq!(
+            outcome,
+            RecoveryOutcome::Linked {
+                conversation_id: "conv-crash-1".into(),
+                wav_path: expected_wav.clone()
+            }
+        );
+        assert!(expected_wav.is_file());
+        assert!(!dir.join(RECOVERY_PCM_FILE).exists());
+        assert!(!dir.join(RECOVERY_META_FILE).exists());
+
+        // 2. 이미 원음이 있는 대화면 덮어쓰지 않고 unlinked 파일로 보존한다.
+        fs::write(&raw, vec![2u8; 6_400]).unwrap();
+        write_recovery_meta(
+            &dir,
+            &RecoveryMeta {
+                conversation_id: Some("conv-crash-1".into()),
+                started_at_ms: 1_700_000_020_000,
+            },
+        )
+        .unwrap();
+        let outcome2 =
+            recover_interrupted_session(&dir, 1_700_000_030_000, |cid, _| cid.map(str::to_owned));
+        assert_eq!(
+            outcome2,
+            RecoveryOutcome::Unlinked {
+                wav_path: dir.join("recovered-1700000030000.wav")
+            }
+        );
+        assert!(dir.join("recovered-1700000030000.wav").is_file());
+
+        // 3. 일치하는 대화가 없고 PCM이 너무 짧으면 조용히 정리한다.
+        fs::write(&raw, vec![0u8; 100]).unwrap();
+        write_recovery_meta(
+            &dir,
+            &RecoveryMeta {
+                conversation_id: None,
+                started_at_ms: 1_700_000_040_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            recover_interrupted_session(&dir, 1_700_000_050_000, |_, _| None),
+            RecoveryOutcome::None
+        );
+        assert!(!dir.join(RECOVERY_PCM_FILE).exists());
+        assert!(!dir.join(RECOVERY_META_FILE).exists());
+
+        // 4. 일치하는 대화가 없는 유효 PCM은 unlinked 배너용 WAV로 저장된다.
+        fs::write(&raw, vec![3u8; 6_400]).unwrap();
+        assert_eq!(
+            recover_interrupted_session(&dir, 1_700_000_060_000, |_, _| None),
+            RecoveryOutcome::Unlinked {
+                wav_path: dir.join("recovered-1700000060000.wav")
+            }
+        );
+        assert!(dir.join("recovered-1700000060000.wav").is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
