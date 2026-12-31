@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -253,6 +254,10 @@ class ModelStore(
 
     /** 목록에 있는 항목만, 목록이 정한 이름으로 꺼낸다. 압축 파일이 주는 경로에는 쓰지 않는다. */
     private suspend fun unpack(archive: File, file: RemoteFile, out: File) {
+        if (file.url.endsWith(".gz", ignoreCase = true) && !file.url.endsWith(".tar.gz", ignoreCase = true)) {
+            unpackGzip(archive, file, out)
+            return
+        }
         val left = file.unpack.toMutableMap()
         try {
             TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered(), true)).use { tar ->
@@ -275,6 +280,24 @@ class ModelStore(
             throw Failure(ModelFailure.CORRUPT)
         }
         if (left.isNotEmpty()) throw Failure(ModelFailure.CORRUPT)
+    }
+
+    /** 단일 `.gz` 압축 해제. 대상 이름은 단일 파일명이어야 하며 풀린 크기가 정확히 일치해야 한다. */
+    private suspend fun unpackGzip(archive: File, file: RemoteFile, out: File) {
+        if (file.unpack.size != 1) throw Failure(ModelFailure.CORRUPT)
+        val (name, bytes) = file.unpack.entries.single()
+        if (name.isEmpty() || name.startsWith('/') || '/' in name || '\\' in name || name == ".." || name == ".") {
+            throw Failure(ModelFailure.CORRUPT)
+        }
+        val target = out.resolve(name)
+        try {
+            GZIPInputStream(archive.inputStream().buffered()).use { gz ->
+                copy(gz, target, append = false, limit = bytes)
+            }
+        } catch (_: IOException) {
+            throw Failure(ModelFailure.CORRUPT)
+        }
+        if (target.length() != bytes) throw Failure(ModelFailure.CORRUPT)
     }
 
     private suspend fun sha256(file: File): String {

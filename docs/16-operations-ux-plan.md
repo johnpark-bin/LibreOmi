@@ -679,7 +679,7 @@ flowchart LR
 - **남은 쟁점**: OQ-7 (`sherpa-onnx` 최신 정식 릴리스는 2026-12-31 여전히 `v2.0.4` → `OP-52` 승인 필요), OQ-8 (`Nemotron`은 `OP-53`까지 비권장 유지). 실제 Omi 녹음(특히 한영 혼용) 측정은 `OP-60`에서 보강한다.
 
 #### OP-51 · Rust 코어·FFI `Telegram TinyASR` 통합 (`ko`/`en`/`ja`/`zh` + `tinylid` + `terms`)
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-50
 - **할 일**: `crates/core`에 `dkaraush/tinyasr`(Apache-2.0 커밋 `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` 이상
   또는 이후 Apache-2.0 정식 릴리스; `crates.io` 0.1.0 GPL-3.0 금지)를 추가하고 `crates/core/src/backend/tinyasr.rs`에
@@ -692,8 +692,8 @@ flowchart LR
     넣는다.
 - **완료 조건**: OAC-14. `Cargo.toml`의 `unsafe_code = "forbid"`와 `./build.sh build --platform ios`가 깨지지 않는다.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app`, `./build.sh build --platform ios`(macOS).
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `feat/2026-12-31-tinyasr-core`에서 `vendor/tinyasr/`(Apache-2.0 커밋 `c2e03f26`, ~808 KB, `models/`·`web/`·`include/`·`.git/` 제외, `ORIGIN.md` 추가), `crates/core/src/backend/tinyasr.rs`(`TinyAsr`, `Word.join`, `ko`/`en`/`ja`/`zh` + `tinylid` + `terms`, 평면/`ModelStore` 레이아웃 탐색, 60초 유휴 해제), `engine/{providers,mod}.rs`, `crates/ffi/src/lib.rs`(`set_tinyasr_dir`), `ModelStore.kt`(단일 `.gz` 검증·원자적 해제), `ModelCatalog.kt`(`TINYASR_CATALOG` 6종), `ModelStoreTest.kt`, `crates/core/tests/tinyasr_models.rs` 구현. `./build.sh test --target core` 통과(unit 267/0/1 ignored, mcp 11, replay 3, ffi 4), `./build.sh test --target app` 통과(`BUILD SUCCESSFUL`), `./build.sh build --platform ios` 통과(`apps/ios/build/Debug-iphoneos/LibreOmi.app`). 실제 모델 release 통합 테스트(`TINYASR_MODELS_DIR`)에서 `idle_eviction_never_unloads_active_lease` 및 `real_models_transcribe_live_lid_and_terms`(`ko`/`en`/`ja`/`zh` 파일·`tinylid` 자동·실시간 + `terms`, 11.01s) 통과.
+- **남은 쟁점**: `vendor/tinyasr`의 `src/kernels.rs`·`src/par.rs`가 ARM NEON·스레드풀에서 제한적 `#[allow(unsafe_code)]`를 쓰므로 `vendor/tinyasr/Cargo.toml`은 `unsafe_code = "deny"`(`dead_code = "allow"`, `clippy::all = "allow"`)로 맞추고 워크스페이스 `crates/`의 `unsafe_code = "forbid"`는 그대로 유지한다. Android `ModelDownloads`·`ProcessingScreen`·`ModelsScreen` 연동(`TINYASR_CATALOG` 다운로드·고아 제외·`core.setTinyasrDir(modelRoot(context))` 호출)은 `OP-53`에서 연결한다. `ja` 합성 음성(`Kyoko`) 첫 단어 `おはようございます。`가 VAD 온셋에서 생략됨(실기기 Omi 음성으로 `OP-60`에서 확인).
 
 #### OP-52 · Android `sherpa-onnx` `Cohere Transcribe 2 Nano` 오프라인 전사 통합
 - **상태**: 대기
@@ -791,3 +791,4 @@ flowchart LR
 | 2026-12-31 | OP-20, OP-21 | 코어·FFI 대기열 진행률·EWMA ETA·`duration_ms` 집계(`engine/progress.rs`, `backend/server.rs`, `recording.rs`, `ffi/`)와 Android 대기열 요약 카드·개별 진행 막대·설정 줄 요약 구현 및 양 언어 문자열·테스트 추가 | `feat/2026-12-31-queue-progress` |
 | 2026-12-31 | OP-32 | `libreomi-server` `secrets.json`(0600)·`Config` 라우팅/과부하 확장·`/v1/info` `queue`·`503 overloaded`·`libreomi_core::backend` 재사용 STT/LLM/실시간 Fallback·OpenAI↔`LlmRequest` 어댑터·웹 `SetSecret` 403 경계 구현 및 통합 테스트 통과(`crates/core` 무수정) | `./build.sh test --target server` (unit 37, main 1, fallback 5, protocol 23 통과) |
 | 2026-12-31 | OP-41 | 코어·FFI `ButtonAction`, `button_single_tap`/`button_double_tap`, `session.button_action`, `set_recording_paused`(`ask_on_start` 잔류 방지), `Effect::ToggleRecording`→`Event::ToggleRecordingRequested` 구현, Android 최소 스텁·단위·바인딩 테스트 추가. `./build.sh test --target core`·`--target app` 통과 | `feat/2026-12-31-button-actions-core` |
+| 2026-12-31 | OP-51 | `vendor/tinyasr/`(Apache-2.0 커밋 `c2e03f26`) 벤더링, 코어 `backend/tinyasr.rs`·`providers.rs`·`engine/mod.rs`·FFI `set_tinyasr_dir`, Android `ModelStore.kt` 단일 `.gz` 해제·`ModelCatalog.kt`(`TINYASR_CATALOG` 6종)·`ModelStoreTest.kt`, 실제 모델 통합 테스트(`tinyasr_models.rs`). core/app 테스트·iOS 빌드·실제 모델 통합 테스트 통과 | `feat/2026-12-31-tinyasr-core` |

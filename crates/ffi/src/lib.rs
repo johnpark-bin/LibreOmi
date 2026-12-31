@@ -448,6 +448,15 @@ impl Core {
         Ok(self.engine.retry_jobs()?)
     }
 
+    /// 코어 내장 TinyASR 모델이 들어 있는 폴더. `None`이거나 빈 문자열이면 해제한다.
+    pub fn set_tinyasr_dir(&self, path: Option<String>) {
+        let path = path
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from);
+        self.engine.set_tinyasr_dir(path);
+    }
+
     pub fn network_available(&self) -> Result<(), CoreError> {
         Ok(self.engine.network_available()?)
     }

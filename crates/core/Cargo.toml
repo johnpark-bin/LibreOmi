@@ -20,6 +20,7 @@ httparse = "1.10"
 rustix = { version = "1", features = ["event"] }
 sha2 = "0.11"
 subtle = "2.6"
+tinyasr = { path = "../../vendor/tinyasr" }
 ureq = { version = "3.6", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 
