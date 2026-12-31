@@ -55,7 +55,7 @@ def snapshot(state):
         stt = dict(model="cohere", ready=False, detail="8초 뒤 다시 시작: exit status: 1")
         levels[0] = "warn"
         error = "Address already in use (os error 48)"
-        health = dict(level="error", text=f"주소를 열지 못했습니다: {error}")
+        health = dict(level="error", text=f"주소를 열지 못했습니다: {error}. 다른 포트를 쓰거나 이미 실행 중인 서버를 종료하세요.")
         jobs = [job(1, "queued"), job(5, "failed", error="bad_recording")]
         download = dict(id="gemma", done=GB, total=14_439_363_584, active=False, detail="실패: 디스크 공간 부족 (필요 14.4 GB, 여유 3.1 GB)")
     logs = [f"12-24 22:{i % 60:02}:07 INFO event=job_finished id={i:08x} result=ok run_ms={900 + i}" for i in range(60)]
