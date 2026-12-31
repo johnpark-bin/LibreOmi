@@ -1284,9 +1284,9 @@ class ScreensTest {
 
             // 요약 재실행으로 실제 코어에 교정 제안 2건을 생성한다.
             compose.onNodeWithContentDescription("More options").performClick()
-            tap("Reprocess")
-            waitFor(hasText("Reprocess") and hasAnyAncestor(isDialog()))
-            compose.onAllNodes(hasText("Reprocess") and hasAnyAncestor(isDialog())).onLast().performClick()
+            tap("Summarize again")
+            waitFor(hasText("Summarize again") and hasAnyAncestor(isDialog()))
+            compose.onAllNodes(hasText("Summarize again") and hasAnyAncestor(isDialog())).onLast().performClick()
 
             waitFor(hasText("Suggested corrections"))
             compose.onNodeWithText("도서관 → Library").assertIsDisplayed()
@@ -1311,7 +1311,7 @@ class ScreensTest {
             compose.onNodeWithText("Show original").performScrollTo().performClick()
             waitFor(hasText("이번 주말에 도서관 앞에서 만날까요?"))
             compose.onNodeWithText("Showing original text").assertIsDisplayed()
-            compose.onNodeWithText("Show corrected").performClick()
+            compose.onNodeWithText("Show corrected").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             waitFor(hasText("이번 주말에 Library 앞에서 만날까요?"))
 
             // 발화 행에서 교정 사전 추가 (rawText가 미리 채워짐)
