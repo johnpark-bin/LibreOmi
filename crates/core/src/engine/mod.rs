@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     backend::{
         AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttEvent, SttOptions,
-        server::ServerInfo,
+        server::ServerInfo, tinyasr::TinyAsr,
     },
     backup::{self, BackupError, ImportMode, ImportReport},
     device::DeviceStatus,
@@ -162,6 +162,7 @@ pub(crate) struct Shared {
     /// 대기열이 바뀔 때마다 오른다. 작업 스레드가 놓친 신호 없이 잠든다.
     wake: (Mutex<u64>, Condvar),
     shutdown: Cancel,
+    tinyasr: TinyAsr,
 }
 
 pub struct Engine {
@@ -228,6 +229,7 @@ impl Engine {
             durations: Mutex::new(DurationCache::default()),
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
+            tinyasr: TinyAsr::default(),
         });
         let (tx, rx) = mpsc::channel();
         let mut threads = Vec::new();
@@ -548,6 +550,11 @@ impl Engine {
         Ok(())
     }
 
+    /// 코어 내장 TinyASR 모델 폴더를 설정한다. `None`이면 해제한다.
+    pub fn set_tinyasr_dir(&self, path: Option<PathBuf>) {
+        self.shared.tinyasr.set_dir(path);
+    }
+
     /// 멈춘 작업을 다시 시작한다. 키를 바꾸거나 모델을 받은 뒤에도 부른다.
     pub fn retry_jobs(&self) -> store::Result<()> {
         self.shared.store().release_jobs(now_ms())?;
@@ -659,6 +666,7 @@ impl Engine {
     /// 하던 일을 멈추고 스레드가 끝나기를 기다린다. 남은 작업은 다음 실행이 잇는다.
     pub fn shutdown(&self) {
         self.shared.shutdown.cancel();
+        self.shared.tinyasr.shutdown();
         self.send(Msg::Shutdown);
         self.shared.wake();
         for thread in lock(&self.threads).drain(..) {

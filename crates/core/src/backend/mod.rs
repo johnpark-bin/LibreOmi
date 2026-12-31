@@ -7,6 +7,7 @@ pub mod http;
 mod live;
 pub mod openai;
 pub mod server;
+pub mod tinyasr;
 
 use std::sync::{
     Arc,

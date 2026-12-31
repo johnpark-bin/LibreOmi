@@ -4,7 +4,7 @@ use super::Shared;
 use crate::{
     backend::{
         BackendError, BackendResult, LlmBackend, SttBackend, anthropic::Anthropic,
-        deepgram::Deepgram, gemini::Gemini, openai::OpenAi, server::Server,
+        deepgram::Deepgram, gemini::Gemini, openai::OpenAi, server::Server, tinyasr,
     },
     model::Backend,
     settings::{CloudLlm, CloudStt, SecretKey, Settings},
@@ -28,6 +28,12 @@ pub(super) fn server(shared: &Shared, settings: &Settings) -> BackendResult<Serv
 pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn SttBackend>> {
     let model = &settings.cloud_stt_model;
     Ok(match (settings.stt, settings.cloud_stt) {
+        (Backend::OnDevice, _) if tinyasr::is_tinyasr_model(&settings.on_device_stt_model) => {
+            if shared.tinyasr.dir().is_none() {
+                return Err(BackendError::NotConfigured("stt model"));
+            }
+            Box::new(shared.tinyasr.clone())
+        }
         (Backend::OnDevice, _) => shared
             .platform
             .on_device
@@ -104,5 +110,119 @@ pub(super) fn llm_model(settings: &Settings) -> String {
         CloudLlm::OpenAi => OpenAi::official("", model).model().into(),
         CloudLlm::Anthropic => Anthropic::new("", model).model().into(),
         CloudLlm::Custom => settings.custom_llm_model.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        sync::{
+            Arc, Condvar, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use super::*;
+    use crate::{
+        backend::{Cancel, LlmBackend, SttBackend, tinyasr::TinyAsr},
+        engine::{Platform, Shared, progress, snapshot},
+        platform::{PlatformError, SecretStore, VaultFolder},
+        recording::DurationCache,
+        session::Session,
+        store::Store,
+    };
+
+    struct EmptySecrets;
+    impl SecretStore for EmptySecrets {
+        fn get(&self, _key: &str) -> Result<Option<String>, PlatformError> {
+            Ok(None)
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+
+    struct EmptyVault;
+    impl VaultFolder for EmptyVault {
+        fn read(&self, _path: &str) -> Result<Option<Vec<u8>>, PlatformError> {
+            Ok(None)
+        }
+        fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn delete(&self, _path: &str) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+
+    struct CountingOnDevice(Arc<AtomicUsize>);
+    impl crate::platform::OnDevice for CountingOnDevice {
+        fn stt(&self, _model: &str) -> BackendResult<Box<dyn SttBackend>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Err(BackendError::NotConfigured("platform stt"))
+        }
+        fn llm(&self, _model: &str) -> BackendResult<Box<dyn LlmBackend>> {
+            Err(BackendError::NotConfigured("platform llm"))
+        }
+    }
+
+    fn shared(
+        dir: &std::path::Path,
+        calls: Arc<AtomicUsize>,
+        tinyasr_dir: Option<PathBuf>,
+    ) -> Shared {
+        let store = Store::open(&dir.join("test.db")).unwrap();
+        let session = Session::default();
+        Shared {
+            store: Mutex::new(store),
+            platform: Platform {
+                secrets: Box::new(EmptySecrets),
+                vault: Box::new(EmptyVault),
+                on_device: Box::new(CountingOnDevice(calls)),
+                listener: Box::new(|_| {}),
+            },
+            recordings: dir.to_path_buf(),
+            snapshot: Mutex::new(snapshot(&session, "", 0)),
+            progress: progress::Tracker::default(),
+            durations: Mutex::new(DurationCache::default()),
+            wake: (Mutex::new(0), Condvar::new()),
+            shutdown: Cancel::default(),
+            tinyasr: TinyAsr::new(tinyasr_dir),
+        }
+    }
+
+    #[test]
+    fn tinyasr_model_id_routes_to_core_and_others_to_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut settings = Settings {
+            stt: Backend::OnDevice,
+            on_device_stt_model: tinyasr::MODEL_ID.into(),
+            ..Settings::default()
+        };
+
+        // 폴더 미설정: 플랫폼 OnDevice를 부르지 않고 NotConfigured를 반환한다.
+        let s = shared(dir.path(), calls.clone(), None);
+        assert_eq!(
+            stt(&s, &settings).err(),
+            Some(BackendError::NotConfigured("stt model"))
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // 폴더 설정: 플랫폼 OnDevice를 부르지 않고 코어 TinyAsr를 반환한다.
+        let s = shared(dir.path(), calls.clone(), Some(dir.path().to_path_buf()));
+        assert!(stt(&s, &settings).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // 빈 모델 ID와 기존 Nemotron은 기존 플랫폼 OnDevice 경로를 유지한다.
+        for other in ["", "nemotron-3.5-streaming-560ms"] {
+            settings.on_device_stt_model = other.into();
+            assert_eq!(
+                stt(&s, &settings).err(),
+                Some(BackendError::NotConfigured("platform stt"))
+            );
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }
