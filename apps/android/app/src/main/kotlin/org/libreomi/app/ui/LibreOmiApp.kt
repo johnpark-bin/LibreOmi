@@ -79,6 +79,7 @@ object Routes {
     const val BUTTON_SETTINGS = "button-settings"
     const val SD_CARD = "sd"
     const val PROCESSING = "processing"
+    const val REPLACEMENTS = "replacements"
     const val MODELS = "models"
     const val NOTES = "notes"
     const val MCP = "mcp"
@@ -185,6 +186,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.BUTTON_SETTINGS) { ButtonSettingsScreen() }
                 composable(Routes.SD_CARD) { SdCardScreen() }
                 composable(Routes.PROCESSING) { ProcessingScreen() }
+                composable(Routes.REPLACEMENTS) { ReplacementsScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }
                 composable(Routes.NOTES) { NotesScreen() }
                 composable(Routes.MCP) { McpScreen() }

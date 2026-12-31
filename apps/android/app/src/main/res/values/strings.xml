@@ -863,4 +863,39 @@
     <string name="widget_disconnected">Omi not connected</string>
     <string name="widget_last_seen">Omi last seen %1$s</string>
     <string name="widget_no_device">No Omi set up</string>
+
+    <!-- 전사 교정 사전 -->
+    <string name="replacements_title">Correction dictionary</string>
+    <string name="replacements_count_empty">No rules yet</string>
+    <string name="replacements_count">Rules: %1$d</string>
+    <string name="replacements_count_limit">Rules: %1$d / %2$d</string>
+    <string name="replacements_guide">Applied across every transcription backend while keeping the original text. Longer phrases match first in a single pass. TinyASR biasing automatically merges the misheard words.</string>
+    <string name="replacements_empty">No correction rules</string>
+    <string name="replacements_empty_hint">Add misheard names or terms to automatically fix them in new and existing transcripts.</string>
+    <string name="replacements_add">Add rule</string>
+    <string name="replacements_edit">Edit rule</string>
+    <string name="replacements_add_from_segment">Add to dictionary</string>
+    <string name="replacements_from">Misheard text</string>
+    <string name="replacements_to">Replace with</string>
+    <string name="replacements_to_hint">Leave blank to remove matched text.</string>
+    <string name="replacements_to_deleted">(removed)</string>
+    <string name="replacements_ignore_case">Ignore case</string>
+    <string name="replacements_badge_ignore_case">Ignore case</string>
+    <string name="replacements_badge_match_case">Case-sensitive</string>
+    <string name="replacements_pair">%1$s → %2$s</string>
+    <string name="replacements_delete_title">Delete this rule?</string>
+    <string name="replacements_error_empty">Enter the misheard text.</string>
+    <string name="replacements_error_duplicate">A rule for this text already exists.</string>
+    <string name="replacements_error_limit">You can store up to 500 rules.</string>
+    <string name="replacements_saved_updated">Rule saved. Updated segments: %1$d</string>
+    <string name="replacements_saved_none">Rule saved. No segments changed.</string>
+    <string name="conversation_show_raw">Show original</string>
+    <string name="conversation_show_corrected">Show corrected</string>
+    <string name="conversation_showing_raw">Showing original text</string>
+    <string name="corrections_title">Suggested corrections</string>
+    <string name="corrections_hint">From the summary. Suggestions are never added automatically.</string>
+    <string name="corrections_accept">Add</string>
+    <string name="corrections_dismiss">Dismiss</string>
+    <string name="corrections_accepted_updated">Added to dictionary. Updated segments: %1$d</string>
+    <string name="corrections_accepted_none">Added to dictionary. No segments changed.</string>
 </resources>

@@ -2,8 +2,10 @@ package org.libreomi.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -20,16 +22,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import uniffi.libreomi.Conversation
+import uniffi.libreomi.CorrectionSuggestion
 import uniffi.libreomi.Job
 import uniffi.libreomi.Source
 import uniffi.libreomi.Topic
+
+private data class ConversationDetail(
+    val conversation: Conversation?,
+    val jobs: List<Job>,
+    val suggestions: List<CorrectionSuggestion>,
+)
 
 /** 상세. 요약이 끝나거나 전사가 합쳐지면 열어 둔 채로 바뀐다. */
 @Composable
@@ -39,10 +50,12 @@ fun ConversationScreen(id: String) {
         ui.data.watch(Topic.CONVERSATIONS, Topic.JOBS) {
             // 작업을 먼저 읽는다. 거꾸로 하면 그사이 끝난 요약이 없는 것처럼 보일 수 있다.
             val jobs = jobs()
-            conversation(id) to jobs.filter { it.target == id }
+            val conv = conversation(id)
+            val suggestions = if (conv != null) correctionSuggestions(id) else emptyList()
+            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions)
         }
     }
-    val conversation = model.valueOrNull()?.first
+    val conversation = model.valueOrNull()?.conversation
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf(false) }
 
@@ -72,15 +85,15 @@ fun ConversationScreen(id: String) {
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            LoadContent(model) { (value, jobs) ->
-                if (value == null) {
+            LoadContent(model) { detail ->
+                if (detail.conversation == null) {
                     Placeholder(
                         R.drawable.ic_search_x,
                         stringResource(R.string.conversation_missing),
                         stringResource(R.string.conversation_missing_hint),
                     )
                 } else {
-                    Details(value, jobs)
+                    Details(detail.conversation, detail.jobs, detail.suggestions)
                 }
             }
         }
@@ -109,11 +122,20 @@ fun ConversationScreen(id: String) {
 }
 
 @Composable
-private fun Details(conversation: Conversation, jobs: List<Job>) {
+private fun Details(
+    conversation: Conversation,
+    jobs: List<Job>,
+    suggestions: List<CorrectionSuggestion>,
+) {
+    val ui = LocalUi.current
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val clock = Clock(resources)
     val durationMs = conversationDurationMs(conversation)
     var remembering by rememberSaveable { mutableStateOf<String?>(null) }
+    var addingRuleFrom by rememberSaveable { mutableStateOf<String?>(null) }
+    var showRawIndices by rememberSaveable(conversation.id) { mutableStateOf(IntArray(0)) }
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Space.l),
@@ -151,21 +173,123 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
                 SelectionContainer { Text(conversation.summary) }
             }
         }
+        if (suggestions.isNotEmpty()) {
+            item("corrections") { CorrectionSuggestionsCard(conversation.id, suggestions) }
+        }
         item { Heading(R.string.conversation_transcript) }
         if (conversation.segments.isEmpty()) item { Hint(stringResource(R.string.conversation_no_transcript)) }
         items(conversation.segments.size) { index ->
             val segment = conversation.segments[index]
             val timestamp = segmentTimestampMs(conversation.createdAt, segment)?.let(clock::timeWithSeconds)
+            val rawText = segment.rawText
+            val showRaw = rawText != null && index in showRawIndices
             SelectionContainer {
-                SegmentRow(segment, timestamp = timestamp) {
-                    IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) { remembering = segment.text }
-                }
+                SegmentRow(
+                    segment,
+                    timestamp = timestamp,
+                    displayText = if (showRaw) rawText else segment.text,
+                    below = {
+                        if (showRaw) {
+                            Hint(
+                                stringResource(R.string.conversation_showing_raw),
+                                Modifier.padding(top = Space.hair),
+                            )
+                        }
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (rawText != null) {
+                                TextAction(
+                                    if (showRaw) R.string.conversation_show_corrected else R.string.conversation_show_raw,
+                                ) {
+                                    showRawIndices = if (showRaw) {
+                                        showRawIndices.filterNot { it == index }.toIntArray()
+                                    } else {
+                                        showRawIndices + index
+                                    }
+                                }
+                            }
+                            IconAction(R.drawable.ic_pencil, R.string.replacements_add_from_segment) {
+                                addingRuleFrom = rawText ?: segment.text
+                            }
+                            IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) {
+                                remembering = segment.text
+                            }
+                        }
+                    },
+                )
             }
         }
     }
     remembering?.let { text ->
         MemoryDialog(R.string.conversation_remember, text, { remembering = null }) { content ->
             saveMemory(null, content, conversation.id)
+        }
+    }
+    addingRuleFrom?.let { initial ->
+        ReplacementRuleDialog(
+            title = R.string.replacements_add,
+            rules = settings.replacements,
+            initialFrom = initial,
+            onDismiss = { addingRuleFrom = null },
+            onSave = { from, to, ignoreCase ->
+                ui.act.run {
+                    ui.data.updateSettings { copy(replacements = addReplacementRule(replacements, from, to, ignoreCase)) }
+                    val updated = ui.data.io { applyReplacementsToConversation(conversation.id) }
+                    ui.act.show(
+                        if (updated > 0u) {
+                            text(R.string.replacements_saved_updated, updated.toInt())
+                        } else {
+                            text(R.string.replacements_saved_none)
+                        },
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CorrectionSuggestionsCard(
+    conversationId: String,
+    suggestions: List<CorrectionSuggestion>,
+) {
+    val ui = LocalUi.current
+    AppCard(Modifier.padding(top = Space.s)) {
+        Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
+            Text(stringResource(R.string.corrections_title), style = MaterialTheme.typography.titleMedium)
+            Hint(stringResource(R.string.corrections_hint))
+            for (suggestion in suggestions) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.replacements_pair, suggestion.from, suggestion.to))
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextAction(R.string.corrections_dismiss) {
+                            ui.act.run { ui.data.io { dismissCorrectionSuggestion(conversationId, suggestion.from) } }
+                        }
+                        TextAction(R.string.corrections_accept) {
+                            ui.act.run {
+                                val updated = ui.data.io {
+                                    acceptCorrectionSuggestion(conversationId, suggestion.from, suggestion.to)
+                                }
+                                ui.data.refreshSettings()
+                                ui.act.show(
+                                    if (updated > 0u) {
+                                        text(R.string.corrections_accepted_updated, updated.toInt())
+                                    } else {
+                                        text(R.string.corrections_accepted_none)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
