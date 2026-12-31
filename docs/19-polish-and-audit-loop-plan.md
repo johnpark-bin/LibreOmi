@@ -303,15 +303,15 @@ flowchart TD
 
 #### PL-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) 구현·검증·병합
 - **선행**: `PL-07`
-- **상태**: `진행`
+- **상태**: `완료`
 - **절차**: Cycle 1 병합 산출물로 새 입력본 수집 → 새 독립 검수 에이전트 호출 → §9.2 기록 → 가이드 선교정 → 구현·전체 검증 → `--no-ff` 병합.
 - **완료 조건**: Cycle 2 도출 항목 전건 구현·검증 완료, §9.2·§9.3 갱신, 임시 파일 삭제.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: Top 3 + 추가 3건 + 즉시 수정 9건 전건 구현·병합(`982ba4a`, `84da941`, `de86a86`). `weft-macos` 31/31(신규 `queue_eta_summary` 및 Mocha `thumb` AA 대비 테스트 포함, `clippy -D warnings` 0경고), `weft-server` 83/83(`clippy -D warnings` 0경고, `broken_360_dark_200` `spanW=312px`·`logs-view` `mod=0`·`#i-route` 확인). `/tmp/weft-audit-c2` 삭제 완료.
+- **남은 쟁점**: Cycle 3(`PL-09`)에서 전체 수정본 재렌더 검증(설정 하단 스크롤 영역·`Markdown 노트` 선택 상태·`Calendar`·`대기열`·Server `360·200%`·`routing`·`logs-view` 재투입) 및 최종 잔여 어색함 도출.
 
 #### PL-09 — Cycle 3: Cycle 2 산출물 재투입 검수 → Top 3(+추가/사소) 구현·검증·병합
 - **선행**: `PL-08`
-- **상태**: `대기`
+- **상태**: `진행`
 - **절차**: Cycle 2 병합 산출물로 새 입력본 수집 → 새 독립 검수 에이전트 호출 → §9.2 기록 → 가이드 선교정 → 구현·전체 검증 → `--no-ff` 병합. (3회차 후에도 심각 결함 잔존 시 `Cycle 4` 추가 수행)
 - **완료 조건**: Cycle 3 도출 항목 전건 구현·검증 완료, 치명 결함 0건, §9.2·§9.3 갱신, 임시 파일 삭제.
 - **검증 근거**: _(작업 시 기록)_
@@ -344,7 +344,7 @@ flowchart TD
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
 | Cycle 1 (`PL-07`) | macOS 25종(Mocha/Latte/EN 합성 DB) + Server Web 8종(`360`/`1280` Light/Dark/200%) + 코어/Android 소스 | **Top 3**: (1) Server Web `360px·200%` 고정 하단 `nav` 본문 가림(`admin.html`) (2) Core/Android 비스필 실시간 녹음(`Link::Ready` 정상 종료) 원음 WAV 미보관(`engine/mod.rs`·`audio.rs`) (3) macOS Latte `subtle` 대비 미달(`#6C6F85` 4.06~4.37:1)·`Live`/`History` 3중 테두리 중첩·이중 주 강조 버튼. **추가 반영**: (a) `History` 표시 시각 vs 클램핑 시크 시각 분리 (b) English `Live` 배너 한국어 모델 고정 해소 (c) 전역 헤더 `마이크` 고정 → 화면명/조건부 표시 (d) `Settings > 일반` 세그먼트 트랙 너비/행 정렬 통일 (e) 플로팅 토스트(120% 줌 밀림 해소) | `about.rs` 마지막 행 하단 테두리 돌출, `docs/18` `자동화 · 연결`→`편집 · 자동화`, `Live` 레벨 바 `680.`px 하드코딩→비례 폭, `accent_soft`→`on_accent_soft` 짝 토큰, `ShowShortcuts`/`ShowPrivacy` 탭 직결, `Cmd+O/F`→`⌘O/F`, `History` 빈 우측 패널 외곽 테두리 제거, `WidgetKit` 행 평어 문구, `admin_preview.py` `broken` 다음 행동 안내 | `docs/2027-01-01-c1-guides`, `bab5153`(macOS 30/30), `4b50a81`(Server 6뷰 가림 0건), `0132c13`(Core 337/337, 부수 `null` JSON 버그 수정 포함) |
-| Cycle 2 (`PL-08`) | macOS 36종(전체 12탭·`Calendar`·`About`·English 8종, `c4b7f39`) + Server Web 11종(`800px`·`empty`·6뷰·`360·200%`) + TUI 14/14 요약 | **Top 3**: (1) macOS `대기열` `보류 1건`인데 `모두 완료됨` 모순 및 내부 ID(`conv-no-audi`) 잘림 노출 (2) Server Web `360px·200%` `#health`/`.banner` 가로 협착 + `#routing` `⚠ 로컬 전용 지원` 오독 배지 (3) macOS `Settings` 나머지 탭 잔여 가이드 위반(이중 `inset_group` 래핑·다중 `primary`·`치환 규칙 적용` 입력란 오인·Omi UUID 상시 노출·`설치`/`다운로드` 혼용·`DQ-2`/`Android` 내부 용어). **추가 반영**: (a) `Calendar` `파란 배지`→`보라 배지` + `on_accent_soft` + 줄바꿈 (b) `Settings` 하단 중복 `Weft 정보` 버튼 제거 (c) Server STT `local (로컬 llama-server)`→`local (로컬 전사 모델)` + `<select>` 여백 | `about.rs` `info` 아이콘, `MCP` `기기 내 완결(DeviceOnly)`, `Calendar` 권한 점 위치, `Models` 저장 위치 분리, `History` 원음 없음 만료 사유 추가, Mocha 활성 `segmented_item` thumb 리프트(`#45475A`), Server `경로` 아이콘 분리·`logs-view` 상단 클립·`합니다` 어미 통일 | _(구현·검증 진행 중)_ |
+| Cycle 2 (`PL-08`) | macOS 36종(전체 12탭·`Calendar`·`About`·English 8종, `c4b7f39`) + Server Web 11종(`800px`·`empty`·6뷰·`360·200%`) + TUI 14/14 요약 | **Top 3**: (1) macOS `대기열` `보류 1건`인데 `모두 완료됨` 모순 및 내부 ID(`conv-no-audi`) 잘림 노출 (2) Server Web `360px·200%` `#health`/`.banner` 가로 협착 + `#routing` `⚠ 로컬 전용 지원` 오독 배지 (3) macOS `Settings` 나머지 탭 잔여 가이드 위반(이중 `inset_group` 래핑·다중 `primary`·`치환 규칙 적용` 입력란 오인·Omi UUID 상시 노출·`설치`/`다운로드` 혼용·`DQ-2`/`Android` 내부 용어). **추가 반영**: (a) `Calendar` `파란 배지`→`보라 배지` + `on_accent_soft` + 줄바꿈 (b) `Settings` 하단 중복 `Weft 정보` 버튼 제거 (c) Server STT `local (로컬 llama-server)`→`local (로컬 전사 모델)` + `<select>` 여백 | `about.rs` `info` 아이콘, `MCP` `기기 내 완결(DeviceOnly)`, `Calendar` 권한 점 위치, `Models` 저장 위치 분리, `History` 원음 없음 만료 사유 추가, Mocha 활성 `segmented_item` thumb 리프트(`#45475A`), Server `경로` 아이콘 분리·`logs-view` 상단 클립·`합니다` 어미 통일 | `982ba4a`(가이드), `84da941`(macOS 31/31), `de86a86`(Server 83/83·`360·200%` `spanW=312px`·`logs-view` `mod=0`·`#i-route`) |
 | Cycle 3 (`PL-09`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
 
 ### 9.3 진행 기록
@@ -360,3 +360,4 @@ flowchart TD
 | 2027-01-01 | PL-03 | `DQ-4`/`DQ-8` 토글·`WeftWidget` `chronod` 제약 안내 배선, `WidgetSnapshot.app_language` 연동, `state.rs` `XDG_DATA_HOME` 절대경로 검사, Latte/Mocha 실스크린샷·릴리스 번들 서명 검증. `weft-macos` 29/29, `swiftc`·`codesign` 통과 | `feat/2027-01-01-pl03-macos-settings-widget` |
 | 2027-01-01 | PL-06 | `docs/11`·`14`·`18`·`08`·`specs/widget.md`·`apps/macos/widget/README.md`·`manual/macos.md`를 Phase 0 구현·실측(`chronod`, `보관 설정`, `.rec`→`.wav`, `NO_COLOR`, `app_language`, `DQ-4/8`)과 동기화. `README.md` 140줄, 링크 검증 통과 | `docs/2027-01-01-pl06-docs-sync` |
 | 2027-01-01 | PL-07 (Cycle 1) | 독립 검수 Top 3 + 추가 5건 + 즉시 수정 9건 전건 반영(Server `position: static`, Core `.live-*.wav` O(1) 스트리밍+`null` JSON 버그 수정, macOS Latte `#55586E` AA·단일 주 강조·No Border Soup·표시/시크 시각 분리·플로팅 토스트). `weft-core` 337/337, `weft-macos` 30/30, `weft-server` 23/23+6뷰 가림 0건 | `docs/2027-01-01-c1-guides`, `fix/2027-01-01-c1-{macos-polish,server,core-live-wav}` |
+| 2027-01-01 | PL-08 (Cycle 2) | 독립 검수 Top 3 + 추가 3건 + 즉시 수정 9건 전건 반영(macOS 대기열 `보류` 모순/제목·중복 래핑/버튼·Omi 진단 접힘·`설치` 통일·`보라 배지`·Mocha `thumb` 리프트·`about` 아이콘, Server `360·200%` `#health`/`.banner` 폭·`#routing-egress` 배지 분리·STT 라벨·`.select-wrap`·`#i-route`·`logs-view` 정수 행 높이·`합니다` 통일). `weft-macos` 31/31, `weft-server` 83/83 | `docs/2027-01-01-c2-guides`, `fix/2027-01-01-c2-{macos-polish,server}` |
