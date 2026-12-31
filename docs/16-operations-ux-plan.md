@@ -1,7 +1,8 @@
 # 16 — 기록·대기열·처리 탄력성·버튼 설정 계획과 작업 현황
 
 대화 기록의 시분초 타임라인, 처리 대기열의 진행률·예상 남은 시간(ETA) 표시, 다중 자체 서버 우선순위와
-앱·서버 처리 Fallback 구성, Omi 버튼 이벤트별 동작 매핑 설정을 구현하는 작업의 계획이자 진행 장부다.
+앱·서버 처리 Fallback 구성, Omi 버튼 이벤트별 동작 매핑 설정, 온디바이스 전사 모델 이원화(`Telegram TinyASR` +
+`Cohere Transcribe 2 Nano`)를 구현하는 작업의 계획이자 진행 장부다.
 이 문서만 읽고 별도 세션이 작업을 이어 갈 수 있어야 하므로, 작업을 진행하면 같은 브랜치에서 §8의 상태·검증
 근거와 §9.3의 진행 기록을 갱신한다.
 
@@ -28,6 +29,10 @@
 4. **Omi 버튼 이벤트별 동작 매핑 설정.** Omi의 1회·2회 누르기에 고정된 동작(질문하기·대화 저장)을
    설정으로 풀어, 사용자가 각 제스처에 `없음`, `녹음 시작/중단(일시 중지 토글)`, `대화 저장(요약)`,
    `질문하기`를 자유롭게 선택할 수 있게 한다.
+5. **온디바이스 전사 이원화(`Telegram TinyASR` + `Cohere Transcribe 2 Nano`).** 휴대폰 자체 전사를
+   초경량·상시 실시간 프로필(`Telegram TinyASR`, `ko`/`en`/`ja`/`zh` + `tinylid` + 용어 바이어싱, 순수 Rust 코어)과
+   고정확도·한영 혼용 프로필(`Cohere Transcribe 2 Nano int8`, 오프라인 발화 단위, `sherpa-onnx`) 두 가지로
+   모두 도입하고, 사전 실측 결과를 근거로 사용자가 상황에 맞게 둘 중 하나를 선택해 운영할 수 있게 한다.
 
 ## 2. 확정, 가정, 미결
 
@@ -44,6 +49,9 @@
 | OD-7 | Omi 버튼 사용자 설정의 대상 이벤트는 **1회 누르기(`SingleTap`)와 2회 누르기(`DoubleTap`)**다. 길게 누르기(`LongPressStart`/`LongPressEnd`)는 펌웨어의 기기 전원 종료와 충돌할 위험이 있어 제외한다 |
 | OD-8 | Omi 버튼에 연결할 수 있는 동작은 **`없음`**, **`녹음 시작/중단(일시 중지 토글)`**, **`대화 저장(요약)`**, **`질문하기`** 네 가지다. 기본값은 기존 동작(1회=질문하기, 2회=대화 저장)을 유지한다 |
 | OD-9 | 버튼에 `녹음 시작/중단(일시 중지 토글)`이 매핑된 경우, 일시 중지 중 그 버튼을 누르면 일시 중지를 풀고 녹음을 시작하며 녹음 중에 누르면 일시 중지 상태로 전환한다. `질문하기` 등 다른 동작은 기존 일시 중지 보호 규칙([`15`](15-feature-expansion-plan.md) FD-2)을 유지한다 |
+| OD-10 | 휴대폰 온디바이스 전사는 **`Telegram TinyASR`**(초경량·실시간 스트리밍+2-pass, 한·영·일·중 중심)과 **`Cohere Transcribe 2 Nano`**(고정확도·14언어·한영 혼용, 오프라인 발화 단위) **두 방식을 모두 도입**해 사용자가 설정에서 둘 중 하나를 선택해 운영할 수 있게 한다 |
+| OD-11 | `Telegram TinyASR`는 순수 Rust 라이브러리(`dkaraush/tinyasr`, Apache-2.0)를 `crates/core`에 직접 통합하고, 한국어·영어·일본어·중국어 팩 + `tinylid` 언어 감지 + 이름·용어 목록(`terms`) context biasing을 지원한다 |
+| OD-12 | 두 온디바이스 모델 도입 전·중에는 동일한 한국어·소음·한영 혼용·영어·무음 음성으로 사전 실측을 수행해 [`13-model-selection.md`](13-model-selection.md)에 근거를 남기고, 기존 `Nemotron`의 유지·교체와 기본 추천 모델을 실측으로 확정한다 |
 
 ### 2.2 가정 (틀리면 소유자가 고친다)
 
@@ -61,6 +69,10 @@
 | OA-10 | `libreomi-server`의 클라우드 API 키는 서버 데이터 폴더의 `0600` 전용 파일(`secrets.json` 등)에 저장하고, `admin.rs`의 `Snapshot`·로그·HTTP 오류에는 키 원문이 아니라 설정 여부(`bool`)만 남긴다. 키 입력·삭제는 민감한 접속 설정과 같이 **TUI에서만** 허용하고 웹 관리 화면에는 상태 표시와 우선순위·Fallback 전환만 둔다 | [`specs/server.md`](specs/server.md)의 "원격에서 권한·보안 경계를 넓히지 않는다" 원칙과 로그 비밀 금지 원칙 |
 | OA-11 | `libreomi-server`의 클라우드 전사·LLM 호출은 `crates/core/src/backend/`의 클라이언트를 재사용한다. 서버가 클라우드로 전송하도록 설정되면 관리 화면과 앱의 고지 문안([`08-dev-workflow.md`](08-dev-workflow.md) §8, `PrivacyScreen.kt`)에 그 사실을 알린다 | `crates/server`는 이미 `libreomi-core`에 의존한다. 중복 HTTP 클라이언트를 두지 않고 실패 분류와 보안 규칙을 공유한다 |
 | OA-12 | Omi 버튼 매핑 설정은 `Settings`에 저장되므로 Omi가 연결돼 있지 않아도 바꿀 수 있게 `SettingsScreen`(기기 섹션)과 `DeviceScreen` 양쪽에서 진입할 수 있게 한다 | `DeviceScreen`은 연결이 끊겨 있고 마지막 값도 없으면 설정 항목을 열지 못한다(`DeviceScreen.kt`) |
+| OA-13 | `Telegram TinyASR`는 `crates.io` 0.1.0(GPL-3.0)을 쓰지 않고, Apache-2.0으로 전환된 2026-12-29 이후 git 커밋(`c2e03f26442ab2e4b9e14c3919a85eede2f86d84`) 또는 이후 Apache-2.0 정식 `crates.io` 릴리스를 고정해 사용한다 | LibreOmi는 MIT 라이선스이며 `crates.io` 0.1.0은 전환 전 GPL-3.0 배포본이다([`13-model-selection.md`](13-model-selection.md) §2.1·§7.1) |
+| OA-14 | `Telegram TinyASR`의 1차 지원 언어팩은 한국어(`ko.tzf.gz`), 영어(`en-ru-uk.tzf.gz`), 일본어(`ja.tzf.gz`), 중국어(`zh.tzf.gz`) 4종과 `tinylid.bin.gz` + `silero_vad.onnx.gz`로 시작한다. 사용자는 필요한 언어팩만 선택해 받을 수 있으며, `speech_language`가 지정되면 해당 팩을 바로 쓰고 자동 감지(`""`)면 설치된 팩 후보 안에서 `tinylid`로 고른다 | 4종을 전부 받아도 ~145 MiB이며, 단일 언어 세션(`one_lang`) 제약 하에서 사용자가 주로 쓰는 4개 언어에 집중하는 것이 실용적이다 |
+| OA-15 | `Cohere Transcribe 2 Nano`는 `sherpa-onnx` v2.0.4 이후 정식 릴리스(또는 [`AGENTS.md`](../AGENTS.md) §2에 따라 전용 이슈/소유자 승인을 받은 고정 커밋 AAR)로 갱신해 `SherpaSpeech.kt`의 `OfflineRecognizer` 경로로 붙인다. `litert-community/cohere-transcribe-2.0-nano`는 영어 고정이라 쓰지 않는다 | 2026-12-31 확인 기준 `sherpa-onnx` 최신 정식 릴리스는 v2.0.4이고 Nano 지원(`#4481`·`#4493`·`#4535`)은 그 뒤 커밋에 있다([`13-model-selection.md`](13-model-selection.md) §1) |
+| OA-16 | `TinyASR`가 `crates/core` 안에서 동작하면 Android 앱은 모델 파일의 내려받기·SHA-256 검증·압축 해제·경로 전달만 담당하고, 실제 추론은 `crates/core`가 실행해 Android·iOS(빌드 호환)·향후 데스크톱이 같은 코드를 공유한다 | [`03-architecture.md`](03-architecture.md) §1의 코어 공유 원칙과 `dkaraush/tinyasr`의 무의존 순수 Rust 구조 |
 
 ### 2.3 미결
 
@@ -74,6 +86,8 @@
 | OQ-4 | 대량 처리 대기열의 진행률·ETA를 Android 알림으로도 띄울지 | 앱 화면(`QueueScreen` 상단 요약 카드 + `SettingsScreen` 대기열 줄)에만 표시하고 상시 알림은 두지 않는다 | OP-21 |
 | OQ-5 | Omi 버튼 `녹음 시작/중단(토글)`의 햅틱·알림 구분 | 시작=`Haptic::Medium`(50 ms), 중단(일시 중지)=`Haptic::Long`(500 ms) + 기존 일시 중지 알림으로 손끝과 알림 양쪽에서 구분 | OP-40, OP-42 |
 | OQ-6 | `libreomi-server` 클라우드 LLM에 `Custom`(직접 입력 OpenAI 호환 주소)도 포함할지 | OpenAI·Gemini·Anthropic 3사를 기본 지원하고, `libreomi-core`의 `OpenAi::custom`과 같은 구조로 Custom도 선택 가능하게 `OP-30`에서 확정 | OP-30, OP-32, OP-34 |
+| OQ-7 | `OP-52` 시점에도 `sherpa-onnx` 정식 릴리스(>v2.0.4)가 나오지 않았을 때 직접 빌드한 고정 커밋 AAR을 넣을지, 정식 릴리스를 기다릴지 | 전용 이슈를 열어 소유자 확인을 받은 뒤 진행([`AGENTS.md`](../AGENTS.md) §2). 그전에도 `OP-51`(`TinyASR`)은 독립적으로 완료 가능 | OP-52 |
+| OQ-8 | `TinyASR`와 `Cohere Transcribe 2 Nano`가 모두 들어온 뒤 기존 `Nemotron 3.5`를 카탈로그에 남길지 제거할지 | `OP-50` 실측 결과를 보고 결정. 기본값은 기존 설치 사용자의 하위 호환을 위해 `OP-53`까지는 선택지로 남기되 비권장으로 내린다 | OP-50, OP-53 |
 
 ### 2.4 다른 문서와 어긋나는 곳의 정리
 
@@ -85,14 +99,17 @@
 | [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md) FD-2·FAC-2와 [`03-architecture.md`](03-architecture.md) §2는 "끈 뒤에는 기기 재연결, 버튼, 재부팅으로 녹음이 시작되지 않는다"고 한다 | OD-9로 좁힌다. `질문하기` 등 비토글 버튼은 일시 중지 중 시작하지 않지만, 사용자가 `녹음 시작/중단(일시 중지 토글)`을 명시 매핑한 버튼은 일시 중지를 해제하고 녹음을 시작한다 | 이 계획에서 15에 표시, 구현 시 `OP-40`·`OP-42`에서 `03-architecture.md`·`09-device-verification.md` 개정 |
 | [`specs/markdown-vault.md`](specs/markdown-vault.md) "날짜 노트" 5와 "토막 대화" 4는 시간순 표기를 `HH:mm–HH:mm`으로 정한다 | OD-1·OA-4로 `HH:mm:ss–HH:mm:ss`(토막·이어진 주제는 `HH:mm:ss`)로 확장한다. 기존 `vault/daily.rs` 단위 테스트의 시각 기대값은 요청된 동작 변경으로 근거를 남기고 갱신한다([`08-dev-workflow.md`](08-dev-workflow.md) §3.1) | `OP-10` |
 | [`05-omi-ble-protocol.md`](05-omi-ble-protocol.md) "Button events" 표는 1=질문, 2=저장으로 고정 기재한다 | OD-7·OD-8에 따라 1·2는 기본 매핑이며 설정으로 바꿀 수 있음을 표에 반영하고 상세 계약은 `docs/specs/button-actions.md`로 연결한다 | `OP-40` |
+| [`specs/processing-backends.md`](specs/processing-backends.md) 상단은 "온디바이스 추론은 플랫폼이 구현", 계약 12는 "온디바이스 전사 용어 목록 없음"으로 적는다 | OD-10·OD-11·OA-16으로 확장한다. `TinyASR`는 순수 Rust 크레이트로 `crates/core`가 직접 실행하며 `ContextGraph` context biasing으로 `terms`를 지원한다. `sherpa-onnx`(`Cohere Nano`, `Nemotron`)와 `LiteRT-LM`은 기존처럼 플랫폼 `OnDevice`로 실행한다 | 이 계획에서 스펙에 예고 표시, 구현 시 `OP-50`·`OP-51`에서 스펙 본문 개정 |
+| [`AGENTS.md`](../AGENTS.md) §2는 "`sherpa-onnx`의 버전은 전용 이슈 없이 바꾸지 않는다"고 정한다 | 그대로 유지한다. `OP-52`(`Cohere Transcribe 2 Nano`) 착수 전 전용 이슈 등록 또는 소유자 승인을 거쳐 버전을 올린다. `OP-51`(`TinyASR`)은 `sherpa-onnx`를 건드리지 않는다 | `OP-52` |
 
 ## 3. 범위와 제외
 
 **범위.** 앱 대화 기록 목록·상세(헤더와 전사 조각)와 Markdown 날짜 노트의 시분초 타임라인, 코어·FFI·앱의
 처리 대기열 진행률·ETA·Progress UI, 앱의 다중 자체 서버 프로파일·우선순위와 대기열·질문 Fallback,
 자체 서버 프로토콜 v1 과부하 신호 확장, `libreomi-server`의 로컬↔클라우드 전사·로컬/ACP↔클라우드 LLM
-Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정과 코어·앱 반영, 이에 따른 스펙·UI 가이드·
-고지 문안·매뉴얼·다국어·실기기 검증 절차 갱신.
+Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정과 코어·앱 반영, 온디바이스 전사
+이원화(`Telegram TinyASR` 순수 Rust 통합 + `Cohere Transcribe 2 Nano` `sherpa-onnx` 통합·사전 실측·모델 선택 UI),
+이에 따른 스펙·UI 가이드·고지 문안·매뉴얼·다국어·실기기 검증 절차 갱신.
 
 **제외.**
 
@@ -103,6 +120,8 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
 | 다중 서버 간 능동 로드 밸런싱(라운드로빈·가중 분산) 및 헬스 체크 백그라운드 폴링 | 요구는 우선순위 기반 Fallback이다. 상시 폴링은 폰 배터리와 네트워크를 소모한다 | 여러 서버에 동시 분산 처리가 필요할 때 |
 | Omi 길게 누르기(`LongPress`)·3회 누르기 매핑 | OD-7. 길게 누르기는 펌웨어 전원 종료와 충돌 위험이 있고, 3회 누르기는 펌웨어 이벤트가 없다 | 펌웨어 동작을 실기기에서 안전하게 확인한 뒤 |
 | Omi 버튼의 새 비즈니스 기능(예: 북마크, 태그 달기, 기기 음소거) | OD-8. 기존 검증된 기능 조합에 집중한다 | 펌웨어 3.0.23+ 음소거(UF-04)나 북마크 기능이 생길 때 |
+| `Telegram TinyASR`의 75개 전체 언어팩 일괄 등록 | OA-14. 한국어·영어·일본어·중국어 4종을 우선 지원하고 검증한다 | 추가 언어팩 수요가 생길 때 |
+| `Cohere Transcribe 2 Nano`의 LiteRT(.litertlm) 경로 | OA-15. 현재 공개 변환본은 영어 고정이라 한국어를 지원하지 않는다 | 다국어 LiteRT 변환·세션 언어 지원이 공식화될 때 |
 | `libreomi-server` TUI·웹의 다국어(영어) 지원 | [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md) FA-11 유지 | 소유자가 서버 영어를 요청할 때 |
 | iOS 앱 UI 구현 및 `v*` 태그·릴리스·Play 게시 | [`AGENTS.md`](../AGENTS.md) §1–§2. iOS는 코어·FFI 변경 후 빌드 가능 상태만 유지한다 | 소유자가 요청할 때 |
 
@@ -130,6 +149,13 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
   서버 TUI·웹 양쪽 동시 반영과 기호·키 기준은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 따른다.
 - **실기기 안전.** 소유자의 실기기와 Omi에서 기기 녹음 삭제, 앱 데이터 삭제, `DemoActivity --ez seed true`,
   `ScreensTest`를 실행하지 않는다([`11-ui-guide.md`](11-ui-guide.md) §9). 에뮬레이터는 `-no-audio`로 켠다.
+- **온디바이스 모델 라이선스·의존성 제약.**
+  - `dkaraush/tinyasr`는 반드시 Apache-2.0 전환 이후 커밋(`c2e03f26442ab2e4b9e14c3919a85eede2f86d84` 이상)
+    또는 이후 Apache-2.0 정식 `crates.io` 릴리스만 사용한다(`crates.io` 0.1.0 GPL-3.0 금지). 워크스페이스
+    `unsafe_code = "forbid"`와 충돌하지 않음을 확인하고, 모델 파일은 [`13-model-selection.md`](13-model-selection.md) §7.1의
+    커밋 고정 URL과 SHA-256으로 검증한다.
+  - `sherpa-onnx` 버전 변경(`OP-52`)은 [`AGENTS.md`](../AGENTS.md) §2에 따라 전용 이슈 또는 소유자 승인
+    없이 진행하지 않는다.
 
 ## 5. 기능별 설계
 
@@ -293,6 +319,56 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
   - `1회 누르기`와 `2회 누르기` 각각에 `ChoiceLine`으로 4가지 동작을 고르게 하고, 기본값 복원 동작과
     "길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없음" 안내 문구를 함께 보인다.
 
+### 5.5 온디바이스 전사 이원화 — `Telegram TinyASR` + `Cohere Transcribe 2 Nano` (`OP-50`–`OP-53`)
+
+- **사전 실측과 스펙 확정 (`OP-50`)**:
+  - [`13-model-selection.md`](13-model-selection.md) §8의 평가 음성 묶음(`ko-quiet`, `ko-noisy`, `ko-en` 한영 혼용,
+    `en`, `silence`, 선택적으로 `ja`·`zh`)으로 `Telegram TinyASR`(Rust CLI/테스트, `terms` 바이어싱 포함/제외
+    비교)와 `Cohere Transcribe 2 Nano`(GGUF 또는 ONNX)를 비교 측정해 §9에 기록한다.
+  - 특히 확인해야 할 핵심 질문: (1) `TinyASR`가 Omi 소음 환경과 한영 혼용 문장에서 실용 수준인지, `terms`
+    바이어싱이 영어 기술 용어를 얼마나 살려 주는지, (2) `Cohere Nano`의 폰 메모리·속도(RTF)·발화 지연이
+    [`13-model-selection.md`](13-model-selection.md) §8.6 합격선에 드는지.
+  - 실측 결과를 바탕으로 [`specs/processing-backends.md`](specs/processing-backends.md)에 온디바이스 전사
+    이원화 계약(코어 내장 `TinyASR` vs 플랫폼 `sherpa-onnx`, 모델별 기능 차이, 메모리·다운로드 기준)을
+    반영한다.
+- **`Telegram TinyASR` 순수 Rust 코어 통합 (`OP-51`)**:
+  - `crates/core`에 `dkaraush/tinyasr`(Apache-2.0 커밋 고정)를 의존성으로 추가하고, 새 온디바이스 백엔드
+    모듈(예: `crates/core/src/backend/tinyasr.rs`)에서 `SttBackend`(실시간 `open_live` + 파일 `transcribe`)를
+    구현한다.
+  - **모델 저장과 전달**: Android 앱의 `ModelCatalog.kt`·`ModelStore.kt`가 `TelegramMessenger/TinyASR`의
+    `.gz` 파일(`ko.tzf.gz`, `en-ru-uk.tzf.gz`, `ja.tzf.gz`, `zh.tzf.gz`, `tinylid.bin.gz`, `silero_vad.onnx.gz`)을
+    SHA-256 검증 후 압축 해제해 앱 내부 모델 폴더에 저장하고, `Core` 초기화 또는 `OnDevice` 경로 조회로
+    코어에 폴더 경로를 넘긴다(기존 `ModelStore`는 `.tar.bz2`와 단일 파일만 다루므로 단일 `.gz` 해제와 크기·해시
+    검증을 추가한다).
+  - **언어 선택과 `tinylid`**:
+    - `Settings.speech_language`가 `"ko"`, `"en"`, `"ja"`, `"zh"` 등으로 지정돼 있으면 해당 언어팩으로
+      `tinyasr::Session` / `Transcription`을 바로 연다(해당 팩이 설치돼 있지 않으면 `NotConfigured("stt model")`).
+    - 자동 감지(`""`)면 설치된 언어팩 목록을 후보로 `tinyasr::lid::Model`에 넘겨 발화 초반 음성에서 언어를
+      고른 뒤 해당 팩으로 전사한다(설치된 언어팩이 1개뿐이면 `tinylid` 없이 바로 그 팩을 쓴다).
+  - **실시간·파일·용어 바이어싱**:
+    - 실시간은 `tinyasr::Session`(스트리밍 부분 자막 `Partial` + 침묵/발화 종료 시 2-pass 확정 `Segment` +
+      단어 시각)을 사용하고, 파일 전사는 `tinyasr::Transcription`(전체 문맥 2-pass, 상수 RAM)을 사용한다.
+    - `Settings.terms`가 비어 있지 않으면 `ContextGraph`에 넣어 context biasing을 켠다.
+    - 모델은 유휴 시간(예: 1분) 뒤 메모리에서 내려 기존 온디바이스 수명 규칙([`specs/processing-backends.md`](specs/processing-backends.md)
+      온디바이스 5)과 맞춘다.
+- **`Cohere Transcribe 2 Nano` `sherpa-onnx` 통합 (`OP-52`)**:
+  - [`AGENTS.md`](../AGENTS.md) §2에 따라 전용 이슈/소유자 승인을 받은 뒤 `apps/android/app/build.gradle.kts`의
+    `fetchSherpa`를 `sherpa-onnx` 정식 릴리스(>v2.0.4) 또는 검증된 고정 커밋 AAR(SHA-256 고정)로 갱신한다.
+  - `apps/android/.../inference/SherpaSpeech.kt`와 `LocalInference.kt`에 `OfflineRecognizer` 경로를 추가해
+    `cohere-encoder.int8.onnx`·`cohere-decoder.int8.onnx`·`tokens.txt` + `silero_vad.onnx`로 발화 단위 전사를
+    실행한다(`SpeechStream`이 VAD로 발화를 자르고 발화 종료 시 오프라인 디코딩해 `Segment` 방출).
+  - 모델 카드의 제약(4초 미만 짧은 발화에서 `language=auto` 오류 +2.29%p)을 고려해, `speech_language`가 지정되면
+    명시 언어를 전달하고 자동 감지 시 짧은 발화 병합·완화 규칙을 적용한다.
+  - `ModelCatalog.kt`에 `cohere-transcribe-2.0-nano-int8`(516 MB, `memoryBytes` 실측 반영)을 등록한다.
+- **온디바이스 모델 선택·언어팩 관리 UI (`OP-53`)**:
+  - `ProcessingScreen.kt`의 `OnDeviceSection`과 `ModelsScreen.kt`에서 사용자가 온디바이스 전사 모델로
+    `Telegram TinyASR (초경량·실시간)`과 `Cohere Transcribe 2 Nano (고정확도·한영 혼용)` 중 하나(필요 시 기존
+    `Nemotron` 포함)를 선택·전환할 수 있게 한다.
+  - 각 모델 카드에 용량·메모리·특징(실시간 자막 지원 여부, 한영 혼용 적합성, 용어 목록 지원)을 두 언어로
+    표기하고, `TinyASR`를 골랐을 때는 `ko`/`en`/`ja`/`zh` 언어팩을 개별 내려받기·삭제할 수 있게 한다.
+  - `ProcessingScreen.kt`의 말하는 언어(`speech_language`) 선택지에 `ja`(일본어)·`zh`(중국어)를 추가하거나
+    모델별 지원 언어와 맞춘다. Apache-2.0 모델·런타임 고지를 앱 라이선스 화면/문서에 반영한다.
+
 ## 6. 영향받는 코드
 
 2026-12-31 기준이다. `K`는 `apps/android/app/src/main/kotlin/org/libreomi/app/`다.
@@ -313,8 +389,11 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
 | `crates/core/src/session.rs`, `engine/mod.rs` | `SingleTap`=질문, `DoubleTap`=저장 하드코딩 | `ButtonAction` 기반 해석, `Effect::ToggleRecording` 방출 | OP-41 |
 | `K/session/Recorder.kt`, `K/platform/Notifications.kt` | `StartRequested` 처리(일시 중지 시 차단) | `ToggleRecordingRequested` 처리(일시 중지 토글, 햅틱·알림 구분) | OP-42 |
 | `K/ui/DeviceScreen.kt`, `SettingsScreen.kt`, 버튼 설정 UI | 마이크 게인·LED·기기 정보 | 1회·2회 버튼 동작 매핑 설정 UI(미연결 시에도 접근 가능) | OP-42 |
-| `apps/android/app/src/main/res/values*/strings.xml`, `K/ui/Texts.kt` | 영어·한국어 문자열, 실패 문구 | 새 UI 문자열(양 언어), `overloaded`·Fallback 관련 문구 | OP-11, OP-21, OP-33, OP-42, OP-50 |
-| `docs/specs/{markdown-vault,processing-backends,server-protocol,server}.md`, 새 `docs/specs/button-actions.md`, `docs/{03,05,08,09,11,14}-*.md`, `docs/manual/server.md`, `README.md` | 기존 스펙·가이드·매뉴얼 | 작업별 동작 계약·UI 기준·고지·매뉴얼·실기기 절차 갱신 | 각 작업, OP-50 |
+| `Cargo.toml`, `crates/core/Cargo.toml`, `crates/core/src/backend/`(새 `tinyasr.rs`), `engine/providers.rs` | 온디바이스 전사를 플랫폼 `OnDevice`에만 위임 | `dkaraush/tinyasr`(Apache-2.0 커밋) 순수 Rust 통합, `ko`/`en`/`ja`/`zh` + `tinylid` + `terms` 바이어싱 | OP-51 |
+| `apps/android/app/build.gradle.kts`, `K/inference/{ModelCatalog,ModelStore,LocalInference,SherpaSpeech,SpeechStream}.kt` | `sherpa-onnx` v2.0.4, `OnlineRecognizer`(Nemotron) 전용, `.tar.bz2` 압축 해제 | `.gz` 모델 해제·TinyASR 팩 관리·경로 전달(`OP-51`), `sherpa-onnx` 갱신·`OfflineRecognizer`(Cohere Nano)(`OP-52`) | OP-51, OP-52 |
+| `K/ui/{ModelsScreen,ProcessingScreen,Processing}.kt`, `assets/licenses/` | 단일 온디바이스 STT 선택, `ko`/`en` 언어 선택 | TinyASR/Cohere Nano 이원화 선택·언어팩 관리 UI, `ja`/`zh` 언어 선택, Apache-2.0 라이선스 고지 | OP-53 |
+| `apps/android/app/src/main/res/values*/strings.xml`, `K/ui/Texts.kt` | 영어·한국어 문자열, 실패 문구 | 새 UI 문자열(양 언어), `overloaded`·Fallback·온디바이스 모델 관련 문구 | OP-11, OP-21, OP-33, OP-42, OP-53, OP-60 |
+| `docs/specs/{markdown-vault,processing-backends,server-protocol,server}.md`, 새 `docs/specs/button-actions.md`, `docs/{03,05,08,09,11,13,14}-*.md`, `docs/manual/server.md`, `README.md` | 기존 스펙·가이드·매뉴얼 | 작업별 동작 계약·모델 실측·UI 기준·고지·매뉴얼·실기기 절차 갱신 | 각 작업, OP-60 |
 
 ## 7. 수용 기준과 회귀 검증
 
@@ -334,6 +413,10 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
 | OAC-10 | `녹음 시작/중단(일시 중지 토글)`에 매핑된 버튼을 누르면 녹음 중에는 일시 중지(종료)되고, 일시 중지 중에는 일시 중지가 풀리며 녹음이 시작된다(햅틱·알림 구분). `없음`은 아무 반응이 없고, `질문하기`는 일시 중지 중 녹음을 시작하지 않는다. 길게 누르기는 무시한다 | `session.rs` 단위 테스트, `RecorderTest`, 실기기 확인 |
 | OAC-11 | 새 UI 문구가 영어·한국어 양쪽에 빠짐없이 들어가고, 개인정보 고지 화면과 [`08-dev-workflow.md`](08-dev-workflow.md) §8이 서버 클라우드 전송 및 앱 Fallback을 반영한다 | `./build.sh test`(Android 린트 포함), `ScreensTest` |
 | OAC-12 | 새 기능을 기본값으로 둔 상태(서버 1대, Fallback 없음, 버튼 기본 매핑)에서 기존 녹음·전사·요약·노트·위젯·MCP·SD 전송 동작이 바뀌지 않는다 | §7.2 전체 회귀 검증 |
+| OAC-13 | `Telegram TinyASR`와 `Cohere Transcribe 2 Nano`의 동일 평가 음성 실측 결과(CER/WER, 한영 혼용, 무음 환각, RTF, 메모리)가 [`13-model-selection.md`](13-model-selection.md) §9에 기록돼 있다 | `OP-50` 측정 기록 |
+| OAC-14 | `Telegram TinyASR`가 `crates/core`에서 순수 Rust로 동작해 `ko`/`en`/`ja`/`zh` 실시간 스트리밍+2-pass 및 파일 전사, `tinylid` 자동 언어 선택, `Settings.terms` context biasing이 단위·통합 테스트로 확인되고, iOS 셸 빌드도 깨지지 않는다 | `./build.sh test --target core`, `CoreBindingTest`, `./build.sh build --platform ios` |
+| OAC-15 | `Cohere Transcribe 2 Nano int8`이 갱신된 `sherpa-onnx`의 `OfflineRecognizer` 경로로 발화 단위 전사를 수행하고, 모델 파일 손상·메모리 부족 시 앱이 죽지 않고 오류를 분류한다 | `ModelStoreTest`, `SpeechStreamTest`, `NativeInferenceTest` / `InferenceDeviceTest` |
+| OAC-16 | 사용자가 `ModelsScreen`·`ProcessingScreen`에서 `Telegram TinyASR`(언어팩 개별 관리 포함)과 `Cohere Transcribe 2 Nano`를 내려받고 전환해 비행기 모드(키·네트워크 없음)에서 온디바이스 전사를 끝까지 실행할 수 있다 | `ScreensTest`, 실기기(Galaxy Z Fold7) 비행기 모드 확인 |
 
 ### 7.2 회귀 검증 방법
 
@@ -356,9 +439,10 @@ Fallback 및 TUI·웹 관리 화면, Omi 1회·2회 버튼 동작 매핑 설정�
     (영어·한국어, 글자 200%, 라이트·다크, 세로·가로), 서버 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md) §7
     (TUI 60×16·80×24·120×40, 웹 360·800·1280px).
 - **실기기 검증**: Omi 실제 버튼(1회·2회·길게 누르기 전원 동작), 햅틱 구분, 일시 중지 토글, 실제 Mac mini +
-  Linux 서버 2대 간 과부하·장애 전환, 대량 SD 동기화 직후 대기열 진행률·ETA 관측은 자동 테스트로 대신할 수
-  없다. `OP-50`에서 [`09-device-verification.md`](09-device-verification.md)에 새 절(§13)을 추가하고
-  수행한 기기·펌웨어·커밋·관측값을 남긴다.
+  Linux 서버 2대 간 과부하·장애 전환, 대량 SD 동기화 직후 대기열 진행률·ETA 관측, 비행기 모드에서
+  `Telegram TinyASR`(한/영/일/중 + `tinylid` + `terms`)와 `Cohere Transcribe 2 Nano`의 온디바이스 전사·전환·RAM/발열은
+  자동 테스트로 대신할 수 없다. `OP-60`에서 [`09-device-verification.md`](09-device-verification.md)에 새 절(§13)을
+  추가하고 수행한 기기·펌웨어·커밋·관측값을 남긴다.
 
 ## 8. 작업 목록
 
@@ -376,15 +460,18 @@ flowchart LR
   OP32 --> OP34[OP-34 서버 TUI·웹 관리 화면]
   OP31 & OP32 & OP33 & OP34 --> OP35[OP-35 앱·서버 통합 검증·매뉴얼]
   OP40[OP-40 버튼 매핑 스펙] --> OP41[OP-41 코어·FFI 버튼 매핑] --> OP42[OP-42 앱 Recorder·버튼 설정 UI]
-  OP11 & OP21 & OP35 & OP42 --> OP50[OP-50 다국어·가이드·실기기 런북·통합 회귀]
+  OP50[OP-50 온디바이스 실측·스펙] --> OP51[OP-51 코어 TinyASR 통합]
+  OP50 --> OK1{{sherpa-onnx 버전 승인}} --> OP52[OP-52 앱 Cohere Nano 통합]
+  OP51 & OP52 --> OP53[OP-53 온디바이스 모델 선택 UI]
+  OP11 & OP21 & OP35 & OP42 & OP53 --> OP60[OP-60 다국어·가이드·실기기 런북·통합 회귀]
 ```
 
 - **독립 갈래**: A(타임라인 `OP-10`–`OP-11`), B(대기열 `OP-20`–`OP-21`), C(처리 탄력성 `OP-30`–`OP-35`),
-  D(Omi 버튼 `OP-40`–`OP-42`)는 서로 독립이라 병렬로 진행할 수 있다.
+  D(Omi 버튼 `OP-40`–`OP-42`), E(온디바이스 전사 이원화 `OP-50`–`OP-53`)는 서로 독립이라 병렬로 진행할 수 있다.
 - **충돌 주의 지점**: `OP-20`과 `OP-31`은 둘 다 `crates/core/src/engine/jobs.rs`와 `crates/core/src/backend/server.rs`,
-  `crates/ffi/src/types.rs`를 건드린다. 병렬로 진행하면 worktree를 나누되, `OP-20`을 먼저 병합하거나
-  인터페이스 경계(진행률 콜백 시그니처)를 맞춘 뒤 rebase한다. `OP-31`과 `OP-41`도 `settings.rs`와
-  `crates/ffi/src/types.rs`를 함께 고친다.
+  `crates/ffi/src/types.rs`를 건드린다. `OP-31`·`OP-41`·`OP-51`은 `crates/core/src/settings.rs`와
+  `crates/core/src/engine/providers.rs`, `OP-33`·`OP-53`은 `ProcessingScreen.kt`를 함께 고친다. 병렬로 진행할
+  때는 worktree를 나누고 인터페이스 경계를 맞춘 뒤 순차 rebase·병합한다.
 
 ### 8.2 A — 대화 기록 타임라인 시분초
 
@@ -532,7 +619,7 @@ flowchart LR
 - **완료 조건**: OAC-6·OAC-8의 종단 간 통합 검증 통과, 매뉴얼과 코드 일치.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target server`, `README.md` 줄 수 확인.
 - **검증 근거**: —
-- **남은 쟁점**: 실제 Mac mini + Linux 서버 2대 환경 확인은 `OP-50`의 실기기 절차로 남긴다.
+- **남은 쟁점**: 실제 Mac mini + Linux 서버 2대 환경 확인은 `OP-60`의 실기기 절차로 남긴다.
 
 ### 8.5 D — Omi 버튼 이벤트별 동작 매핑 설정
 
@@ -573,26 +660,86 @@ flowchart LR
 - **완료 조건**: OAC-9, OAC-10의 자동·에뮬레이터 검증 부분.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `RecorderTest`·`ScreensTest`.
 - **검증 근거**: —
-- **남은 쟁점**: 실제 Omi 기기의 1회·2회·길게 누르기 동작과 햅틱 체감은 `OP-50` 실기기 절차로 확인한다.
+- **남은 쟁점**: 실제 Omi 기기의 1회·2회·길게 누르기 동작과 햅틱 체감은 `OP-60` 실기기 절차로 확인한다.
 
-### 8.6 E — 통합 검증·다국어·문서·실기기 런북
+### 8.6 E — 온디바이스 전사 이원화 (`Telegram TinyASR` + `Cohere Transcribe 2 Nano`)
 
-#### OP-50 · 다국어 전수 점검, 가이드·실기기 런북 갱신 및 전체 회귀
+#### OP-50 · 온디바이스 전사 사전 실측 및 스펙 확정
 - **상태**: 대기
-- **선행**: OP-11, OP-21, OP-35, OP-42
+- **선행**: 없음
+- **할 일**: [`13-model-selection.md`](13-model-selection.md) §8의 평가 절차로 `Telegram TinyASR`(`ko`/`en`/`ja`/`zh` +
+  `tinylid`, `terms` 바이어싱 포함/제외)와 `Cohere Transcribe 2 Nano`(GGUF 또는 ONNX)의 한국어·소음·한영 혼용·
+  영어·무음 정확도와 속도·메모리를 비교 측정해 [`13-model-selection.md`](13-model-selection.md) §9에 기록한다.
+  [`specs/processing-backends.md`](specs/processing-backends.md)에 코어 내장 `TinyASR`와 플랫폼 `sherpa-onnx`
+  `Cohere Nano`의 온디바이스 전사 이원화 계약(언어팩, `tinylid`, `terms` 바이어싱, 짧은 발화 완화, 메모리·유휴
+  해제 기준)을 반영하고, `Nemotron` 유지·교체 방침(OQ-8)을 확정한다.
+- **완료 조건**: OAC-13. 스펙만으로 `OP-51`과 `OP-52`를 병렬 구현할 수 있다.
+- **검증**: 측정 스크립트(`score.py`) 실행 기록, 문서 검토 및 링크 확인(평가 음성·정답은 커밋 금지).
+- **검증 근거**: —
+- **남은 쟁점**: OQ-7, OQ-8. 실제 Omi 녹음 음성이 없으면 공개 한국어 대화·소음 샘플로 1차 측정하고 실기기 음성은 `OP-60`에서 보강한다.
+
+#### OP-51 · Rust 코어·FFI `Telegram TinyASR` 통합 (`ko`/`en`/`ja`/`zh` + `tinylid` + `terms`)
+- **상태**: 대기
+- **선행**: OP-50
+- **할 일**: `crates/core`에 `dkaraush/tinyasr`(Apache-2.0 커밋 `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` 이상
+  또는 이후 Apache-2.0 정식 릴리스; `crates.io` 0.1.0 GPL-3.0 금지)를 추가하고 `crates/core/src/backend/tinyasr.rs`에
+  실시간(`Session`: 스트리밍+2-pass)·파일(`Transcription`) `SttBackend`를 구현한다.
+  - `ko`/`en`/`ja`/`zh` 언어팩 + `tinylid` 자동 언어 선택(설치된 팩 후보 기준) + `Settings.terms` `ContextGraph`
+    context biasing을 연결하고, 유휴 시간 뒤 메모리에서 내린다.
+  - `apps/android/.../inference/ModelCatalog.kt`·`ModelStore.kt`에 `.gz` 압축 해제·SHA-256 검증(`13-model-selection.md` §7.1)
+    과 `TinyASR` 언어팩 4종 + `tinylid` + `silero_vad` 항목을 추가하고, 모델 폴더 경로를 코어에 전달한다.
+  - 단위·통합 테스트(언어 지정/자동 감지, `terms` 바이어싱, 미설치 언어팩 `NotConfigured`, 유휴 해제, iOS 셸 빌드)를
+    넣는다.
+- **완료 조건**: OAC-14. `Cargo.toml`의 `unsafe_code = "forbid"`와 `./build.sh build --platform ios`가 깨지지 않는다.
+- **검증**: `./build.sh test --target core`, `./build.sh test --target app`, `./build.sh build --platform ios`(macOS).
+- **검증 근거**: —
+- **남은 쟁점**: —
+
+#### OP-52 · Android `sherpa-onnx` `Cohere Transcribe 2 Nano` 오프라인 전사 통합
+- **상태**: 대기
+- **선행**: OP-50, **전용 이슈/소유자 승인(`sherpa-onnx` 버전 변경, [`AGENTS.md`](../AGENTS.md) §2)**
+- **할 일**: `sherpa-onnx`의 v2.0.4 이후 정식 릴리스(또는 승인된 고정 커밋 AAR)로 `apps/android/app/build.gradle.kts`의
+  `fetchSherpa`와 [`13-model-selection.md`](13-model-selection.md) §7.1의 SHA-256을 갱신한다.
+  `SherpaSpeech.kt`·`LocalInference.kt`에 `OfflineRecognizer`(Cohere Transcribe 2 Nano) 경로를 추가해 VAD 발화
+  단위 전사를 구현하고, 4초 미만 짧은 발화의 자동 언어 감지 오류 완화 규칙을 반영한다. `ModelCatalog.kt`에
+  `cohere-transcribe-2.0-nano-int8`을 등록하고 `ModelStoreTest`, `SpeechStreamTest`, `NativeInferenceTest`로 검증한다.
+- **완료 조건**: OAC-15. 기존 `Nemotron` 경로(유지 시)와 `LiteRT-LM` LLM 경로가 회귀하지 않는다.
+- **검증**: `./build.sh test --target app`, `./build.sh build`, 호스트 `NativeInferenceTest`(가능 시 실기기 `InferenceDeviceTest`).
+- **검증 근거**: —
+- **남은 쟁점**: OQ-7 (`sherpa-onnx` 정식 릴리스 출시 시점에 따라 차단될 수 있으며, 그 동안 `OP-51`과 다른 갈래는 독립 진행한다).
+
+#### OP-53 · Android 온디바이스 전사 모델 선택·언어팩 관리 UI 및 고지 갱신
+- **상태**: 대기
+- **선행**: OP-51, OP-52 (단 `OP-52`가 정식 릴리스 대기로 `차단`이면 `OP-51`만으로 1차 구현 후 `OP-52` 완료 시 항목 추가)
+- **할 일**: `ModelsScreen.kt`·`ProcessingScreen.kt`·`Processing.kt`를 확장해 사용자가 `Telegram TinyASR`(초경량·실시간·
+  한/영/일/중 언어팩 개별 내려받기·용어 바이어싱)과 `Cohere Transcribe 2 Nano`(고정확도·14언어·한영 혼용·발화 단위)
+  중 하나를 비교·내려받기·전환할 수 있게 한다. `speech_language` 선택지에 `ja`·`zh`를 지원 모델에 맞춰 추가하고,
+  Apache-2.0 라이선스 고지와 [`specs/processing-backends.md`](specs/processing-backends.md) 계약 12·`README.md`를
+  갱신한다. 영어·한국어 문자열을 함께 넣고 `ScreenLogicTest`·`ScreensTest`를 추가한다.
+- **완료 조건**: OAC-16의 자동·에뮬레이터 검증 부분, [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
+- **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
+- **검증 근거**: —
+- **남은 쟁점**: OQ-8.
+
+### 8.7 F — 통합 검증·다국어·문서·실기기 런북
+
+#### OP-60 · 다국어 전수 점검, 가이드·실기기 런북 갱신 및 전체 회귀
+- **상태**: 대기
+- **선행**: OP-11, OP-21, OP-35, OP-42, OP-53
 - **할 일**:
   - 모든 새 화면·알림·오류 문구가 영어(`values/strings.xml`)와 한국어(`values-ko/strings.xml`)에
     일치하게 들어가 있는지 점검한다.
   - [`11-ui-guide.md`](11-ui-guide.md) §8 화면 표, [`09-device-verification.md`](09-device-verification.md)에
     새 실기기 확인 절(§13: 시분초 타임라인 대조, 대량 대기열 진행률·ETA, Mac mini + Linux 서버 2대 전환 및
-    서버 클라우드 Fallback, Omi 버튼 녹음 토글·일시 중지 해제·길게 누르기 미간섭)을 추가한다.
+    서버 클라우드 Fallback, Omi 버튼 녹음 토글·일시 중지 해제·길게 누르기 미간섭, 비행기 모드에서
+    `Telegram TinyASR` vs `Cohere Transcribe 2 Nano` 전환·한영 혼용·RAM/발열)을 추가한다.
   - 전체 검증 명령(`./scripts/build_test.sh`, `./build.sh test`, `./build.sh build`, `./build.sh build --platform ios`)을
-    실행해 OAC-11·OAC-12를 확인하고, [`SUMMARY.ko.md`](../SUMMARY.ko.md)를 최신화한다.
-- **완료 조건**: OAC-1–OAC-12의 자동 검증 전부 통과, 실기기 확인이 남은 항목만 명확히 `09-device-verification.md` §13과
+    실행해 OAC-11·OAC-12·OAC-16을 확인하고, [`SUMMARY.ko.md`](../SUMMARY.ko.md)를 최신화한다.
+- **완료 조건**: OAC-1–OAC-16의 자동 검증 전부 통과, 실기기 확인이 남은 항목만 명확히 `09-device-verification.md` §13과
   "남은 쟁점"에 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체.
 - **검증 근거**: —
-- **남은 쟁점**: 실기기 조작(Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키)은 소유자와 함께 수행한다.
+- **남은 쟁점**: 실기기 조작(Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키, 폰 온디바이스 모델 실측)은 소유자와 함께 수행한다.
 
 ## 9. 인계
 
@@ -611,7 +758,8 @@ flowchart LR
 | OP-20–OP-21 | [`specs/storage.md`](specs/storage.md), [`specs/server-protocol.md`](specs/server-protocol.md), [`11-ui-guide.md`](11-ui-guide.md) §8–§9 |
 | OP-30–OP-35 | [`specs/processing-backends.md`](specs/processing-backends.md), [`specs/server-protocol.md`](specs/server-protocol.md), [`specs/server.md`](specs/server.md), [`14-server-ui-guide.md`](14-server-ui-guide.md), [`11-ui-guide.md`](11-ui-guide.md), [`manual/server.md`](manual/server.md), [`08-dev-workflow.md`](08-dev-workflow.md) §8 |
 | OP-40–OP-42 | [`05-omi-ble-protocol.md`](05-omi-ble-protocol.md), [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md) §2.1(FD-2)·§5.2, [`11-ui-guide.md`](11-ui-guide.md), [`09-device-verification.md`](09-device-verification.md) §4·§12 |
-| OP-50 | [`11-ui-guide.md`](11-ui-guide.md) §8–§9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, [`09-device-verification.md`](09-device-verification.md) |
+| OP-50–OP-53 | [`13-model-selection.md`](13-model-selection.md) §1–§2·§7–§9, [`specs/processing-backends.md`](specs/processing-backends.md), [`03-architecture.md`](03-architecture.md) §1–§2, [`11-ui-guide.md`](11-ui-guide.md) §8–§9 |
+| OP-60 | [`11-ui-guide.md`](11-ui-guide.md) §8–§9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, [`09-device-verification.md`](09-device-verification.md) |
 
 ### 9.2 작업하면서, 끝낼 때
 
@@ -634,3 +782,4 @@ flowchart LR
 | 날짜 | 작업 | 한 일 | 근거 |
 |------|------|-------|------|
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(OD-1–OD-9) 반영, 기존 계획·지침 충돌 정리. 구현 없음 | 이 문서를 추가한 커밋 |
+| 2026-12-31 | — | 온디바이스 전사 이원화(`Telegram TinyASR` + `Cohere Transcribe 2 Nano`, OD-10–OD-12, OP-50–OP-53) 및 `13-model-selection.md` 평가 반영. 최종 통합 작업을 `OP-60`으로 조정 | 이 갱신을 추가한 커밋 |

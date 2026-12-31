@@ -86,7 +86,7 @@ mise trust && mise install
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 지금의 결정, 남은 일, 소유자가 할 일 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
-| [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정 계획과 작업 상태(OP-nn) |
+| [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정·온디바이스 전사 이원화 계획과 작업 상태(OP-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|
