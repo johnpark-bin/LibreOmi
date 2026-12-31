@@ -124,14 +124,6 @@ fn link_legacy_models_into_shared(shared_dir: &Path) {
     }
 }
 
-/// 공용 모델 폴더 또는 `weft-server/models`에 Cohere Transcribe 2 GGUF가 있는지 확인한다.
-pub fn cohere_v2_installed(shared_dir: &Path) -> bool {
-    shared_dir.join("cohere-transcribe-2.0-Q8_0.gguf").is_file()
-        || shared_dir
-            .join("cohere-transcribe-2.0-q8/cohere-transcribe-2.0-Q8_0.gguf")
-            .is_file()
-}
-
 struct MacOnDevice;
 impl OnDevice for MacOnDevice {
     fn stt(&self, model: &str) -> BackendResult<Box<dyn SttBackend>> {

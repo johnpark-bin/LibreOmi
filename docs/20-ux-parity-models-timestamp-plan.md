@@ -237,7 +237,7 @@ flowchart TD
 
 #### UX-03 — macOS 고정확도 오프라인 STT/LLM 모델 설치 제안 및 공용 저장소 연동
 - **선행**: `UX-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - [`docs/13-model-selection.md`](13-model-selection.md) §3 및 `crates/server/src/models.rs`의 검증된 URL·크기·SHA-256 정본을 대조해 macOS `Settings > 온디바이스 모델` 상단/전용 섹션에 **고정확도 오프라인 권장 모델 카드**를 구성한다:
     - STT: `Cohere Transcribe 2 (2B, Q8 GGUF, 2.27 GB)` (권장), `Whisper large-v3-turbo Q8 (0.87 GB)` (대안)
@@ -245,8 +245,8 @@ flowchart TD
   - SHA-256이 검증된 공개 URL 항목은 공용 저장소(`~/.local/share/weft/models`, `DeviceOnly` 모드 허용 정책 유지)로 원클릭 다운로드·설치·재설치·삭제를 지원하고, 이미 `weft-server`가 내려받은 모델은 즉시 `설치됨 (공용 저장소)`로 인식한다. URL/SHA-256 미확보 항목은 추측 URL을 넣지 않고 `docs/13` 기준 미연동 사유를 정직하게 적는다.
   - `UXQ-1` 기본안에 따라 `llama-server` 바이너리 번들링은 제외하되, 로컬 `weft-server` 또는 `llama-server` 설치 여부 감지 안내를 제공한다.
 - **완료 조건**: `UXAC-4` 충족, URL/SHA-256/디렉터리 감지 단위 테스트 및 `i18n` 회귀 테스트 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `apps/macos/src/platform/offline_models.rs` 신설(`docs/13` §7.2 정본 URL·크기·SHA-256 5파일 일치 대조, `.part` 이어받기·취소·삭제·`DeviceOnly` 가드·로컬 `llama-server`/`weft-server` 감지), `SettingsTab::Models` 상단 고정확도 권장 카드 및 런타임 감지 행 연결, 미사용 `cohere_v2_installed` 제거 및 사용자 문구 내 내부 계획 코드(`DQ-1`/`OP-52`/`OQ-8`) 제거. `cargo clippy -p weft-macos --all-targets -- -D warnings` (0경고), `cargo test -p weft-macos` (36/36, i18n 회귀 포함).
+- **남은 쟁점**: 실앱 `Settings > 온디바이스 모델` 스크린샷은 `UX-07` Cycle 1에서 확인.
 
 #### UX-04 — Android `ModelsScreen` 로컬 LLM(`Gemma 4 E2B/E4B`) 상단 노출 및 필터 추가
 - **선행**: 없음 (`UX-01`–`UX-03`과 병렬 가능)
@@ -339,3 +339,4 @@ flowchart TD
 | 2027-01-01 | 결정 확정 | `UXQ-1`–`UXQ-4` 소유자 답변 반영(`UXD-9`–`UXD-12`로 승격; 서버 코드 변경 시에만 로컬·`darkshire` 재배포, `push`는 별도 요청 시) | `docs/2027-01-01-ux-confirm-decisions` |
 | 2027-01-01 | UX-01 | 코어 `transcript_format` 로컬 TZ·날짜/시각/상대/범위 포맷 헬퍼 + 단위 테스트 추가, macOS `9 * 60` 하드코딩 7곳 제거 및 `Live`/`History` `UXD-10` 타임스탬프 적용(`icons/history.svg` 사용). `weft-core` `transcript_format` 3/3, `weft-macos` clippy 0경고·31/31 통과 | `feat/2027-01-01-ux01-macos-timestamps` |
 | 2027-01-01 | UX-02 | `apps/macos/src/prefs.rs` 신설로 `selected_mic_uid`/`name`·`capture_mode`·`gain_db`·`sidebar_open`·`zoom_level`·`show_omi_diagnostics` 영속화/회귀 복원 구현, `Live` 트랙 `Mac 오디오` \| 구분선 \| `외부 기기` 분리. `weft-macos` clippy 0경고·33/33 통과 | `feat/2027-01-01-ux02-macos-persistence-source-split` |
+| 2027-01-01 | UX-03 | `apps/macos/src/platform/offline_models.rs` 신설(Cohere 2B/Whisper turbo/Gemma 4 12B·26B-A4B 정본 URL·SHA-256, 이어받기·취소·삭제·런타임 감지), `Settings > 온디바이스 모델` 상단 배치. `weft-macos` clippy 0경고·36/36 통과 | `feat/2027-01-01-ux03-macos-high-accuracy-models` |

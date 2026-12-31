@@ -73,6 +73,11 @@ use crate::{
         model_download::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
+        offline_models::{
+            HIGH_ACCURACY_OFFLINE_MODELS, LocalRuntimeStatus, OfflineModelSpec,
+            delete_offline_model, detect_local_runtimes, download_offline_model_verified,
+            format_gb, offline_model_installed, offline_model_partial,
+        },
         retention::{
             AudioTimelineSync, RECOVERY_PCM_FILE, RecoveryMeta, RecoveryOutcome,
             find_retained_audio, recover_interrupted_session, remove_recovery_files,
@@ -423,6 +428,8 @@ struct WeftView {
     download_tx: mpsc::Sender<(String, Result<(), String>)>,
     download_rx: mpsc::Receiver<(String, Result<(), String>)>,
     downloading_pack: Option<String>,
+    download_cancel: Arc<AtomicBool>,
+    local_runtimes: LocalRuntimeStatus,
     mic_stop_flag: Arc<AtomicBool>,
     live_audio_stats: Arc<Mutex<LiveAudioStats>>,
     page: Page,
@@ -652,6 +659,7 @@ impl WeftView {
         menus::install_menus(cx, lang);
         let status_item = StatusBarItem::install(lang);
         let (download_tx, download_rx) = mpsc::channel();
+        let local_runtimes = detect_local_runtimes();
 
         let search_input = cx.new(|cx| {
             TextInput::new(
@@ -918,6 +926,8 @@ impl WeftView {
             download_tx,
             download_rx,
             downloading_pack: None,
+            download_cancel: Arc::new(AtomicBool::new(false)),
+            local_runtimes,
             mic_stop_flag: Arc::new(AtomicBool::new(false)),
             live_audio_stats: Arc::new(Mutex::new(LiveAudioStats::default())),
             page: Page::Live,
@@ -2226,6 +2236,77 @@ impl WeftView {
             }
             let _ = tx.send((pack_id, res));
         });
+        cx.notify();
+    }
+
+    fn start_offline_model_download(
+        &mut self,
+        spec: &'static OfflineModelSpec,
+        cx: &mut Context<Self>,
+    ) {
+        let lang = self.lang;
+        if self.downloading_pack.is_some() {
+            return;
+        }
+        let root = state::shared_models_dir();
+        let tx = self.download_tx.clone();
+        let policy = self.egress_policy;
+        let pack_id = spec.id.to_owned();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.download_cancel = cancel.clone();
+        self.downloading_pack = Some(pack_id.clone());
+        let size_text = format_gb(spec.total_bytes());
+        self.status_toast = Some(if policy == EgressPolicy::DeviceOnly {
+            match lang {
+                Lang::Ko => format!(
+                    "{} ({size_text}) 다운로드 시작 (음성 전송 없이 공개 모델만 SHA-256 검증)…",
+                    spec.localized_label(lang)
+                ),
+                Lang::En => format!(
+                    "Downloading {} ({size_text}, public model only, SHA-256 verified, no audio sent)…",
+                    spec.localized_label(lang)
+                ),
+            }
+        } else {
+            match lang {
+                Lang::Ko => format!(
+                    "{} ({size_text}) 다운로드 시작 (이어받기 · SHA-256 검증)…",
+                    spec.localized_label(lang)
+                ),
+                Lang::En => format!(
+                    "Downloading {} ({size_text}, resumable, SHA-256 verified)…",
+                    spec.localized_label(lang)
+                ),
+            }
+        });
+        std::thread::spawn(move || {
+            let res = download_offline_model_verified(spec, &root, policy, true, &cancel);
+            let _ = tx.send((pack_id, res));
+        });
+        cx.notify();
+    }
+
+    fn delete_offline_model_pack(
+        &mut self,
+        spec: &'static OfflineModelSpec,
+        cx: &mut Context<Self>,
+    ) {
+        let lang = self.lang;
+        let root = state::shared_models_dir();
+        match delete_offline_model(&root, spec) {
+            Ok(_) => {
+                self.status_toast = Some(match lang {
+                    Lang::Ko => format!("공용 저장소에서 {} 삭제됨", spec.localized_label(lang)),
+                    Lang::En => format!("Removed {} from shared store", spec.localized_label(lang)),
+                });
+            }
+            Err(err) => {
+                self.status_toast = Some(match lang {
+                    Lang::Ko => format!("모델 삭제 실패: {err}"),
+                    Lang::En => format!("Failed to delete model: {err}"),
+                });
+            }
+        }
         cx.notify();
     }
 
@@ -5845,7 +5926,6 @@ impl WeftView {
             }
             SettingsTab::Models => {
                 let models_root = state::shared_models_dir();
-                let cohere_ready = state::cohere_v2_installed(&models_root);
                 let query = self.model_search_input.read(cx).value().trim().to_owned();
                 let installed_lang_count = TINYASR_LANGUAGE_PACKS
                     .iter()
@@ -5951,7 +6031,178 @@ impl WeftView {
                         ),
                     )
                     .child(ui::components::section_label(
-                        i18n::tr(lang, "필수 · 보조 기능성 모델 (언어팩 아님)", "Required · Helper Models (Not Language Packs)"),
+                        i18n::tr(
+                            lang,
+                            "고정확도 오프라인 권장 모델 (공용 저장소 · STT / LLM)",
+                            "Recommended High-Accuracy Offline Models (Shared Store · STT / LLM)",
+                        ),
+                        p,
+                    ));
+
+                let mut offline_card = ui::components::inset_group(p);
+                for (i, spec) in HIGH_ACCURACY_OFFLINE_MODELS.iter().enumerate() {
+                    let installed = offline_model_installed(&models_root, spec);
+                    let partial = offline_model_partial(&models_root, spec);
+                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+                    let size_text = format_gb(spec.total_bytes());
+                    if i > 0 {
+                        offline_card = offline_card.child(ui::components::hairline(p));
+                    }
+                    let title = format!(
+                        "{} · {} · {size_text}",
+                        spec.localized_label(lang),
+                        spec.localized_badge(lang),
+                    );
+                    let desc = if is_downloading {
+                        i18n::tr(
+                            lang,
+                            "공용 저장소로 이어받기 및 SHA-256 검증 중…",
+                            "Downloading with resume & SHA-256 verification into shared store…",
+                        )
+                    } else if installed {
+                        i18n::tr(
+                            lang,
+                            "설치됨 (공용 저장소) · weft-server / llama-server에서 바로 공유해 쓸 수 있습니다.",
+                            "Installed (shared store) · Ready to share with weft-server / llama-server.",
+                        )
+                    } else if partial {
+                        i18n::tr(
+                            lang,
+                            "일부 파일만 설치됨 · 설치를 눌러 나머지 파일을 검증 후 받으세요.",
+                            "Partially installed · Click Install to fetch and verify remaining files.",
+                        )
+                    } else {
+                        spec.localized_description(lang)
+                    };
+                    let control = if is_downloading {
+                        ui::components::soft_button(
+                            i18n::tr(lang, "취소", "Cancel"),
+                            Some("icons/x.svg"),
+                            true,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.download_cancel.store(true, Ordering::Relaxed);
+                                this.status_toast = Some(
+                                    i18n::tr(
+                                        this.lang,
+                                        "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
+                                        "Cancellation requested (partial progress is kept for resume)",
+                                    )
+                                    .into(),
+                                );
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element()
+                    } else if installed {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(999.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.ok)
+                                    .child(i18n::tr(lang, "설치됨", "Installed")),
+                            )
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "삭제", "Delete"),
+                                Some("icons/trash.svg"),
+                                true,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.delete_offline_model_pack(spec, cx);
+                                }),
+                            ))
+                            .into_any_element()
+                    } else {
+                        ui::components::soft_button(
+                            if partial {
+                                i18n::tr(lang, "이어받기", "Resume")
+                            } else {
+                                i18n::tr(lang, "설치", "Install")
+                            },
+                            Some("icons/download.svg"),
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_offline_model_download(spec, cx);
+                            }),
+                        )
+                        .into_any_element()
+                    };
+                    offline_card = offline_card.child(ui::components::setting_row(
+                        title,
+                        desc,
+                        control,
+                        p,
+                    ));
+                }
+                let llama_status = self
+                    .local_runtimes
+                    .llama_server
+                    .as_ref()
+                    .map(|path| path.display().to_string());
+                let server_status = self
+                    .local_runtimes
+                    .weft_server
+                    .as_ref()
+                    .map(|path| path.display().to_string());
+                let runtime_desc = match (&llama_status, &server_status) {
+                    (Some(ll), Some(ws)) => match lang {
+                        Lang::Ko => format!("llama-server 감지됨 ({ll}) · weft-server 감지됨 ({ws})"),
+                        Lang::En => format!("llama-server detected ({ll}) · weft-server detected ({ws})"),
+                    },
+                    (Some(ll), None) => match lang {
+                        Lang::Ko => format!("llama-server 감지됨 ({ll}) · weft-server 미감지"),
+                        Lang::En => format!("llama-server detected ({ll}) · weft-server not detected"),
+                    },
+                    (None, Some(ws)) => match lang {
+                        Lang::Ko => format!("llama-server 미감지 · weft-server 감지됨 ({ws})"),
+                        Lang::En => format!("llama-server not detected · weft-server detected ({ws})"),
+                    },
+                    (None, None) => i18n::tr(
+                        lang,
+                        "llama-server · weft-server 미감지 (Homebrew 또는 weft-server 설치 후 공용 모델을 자동 공유합니다)",
+                        "llama-server & weft-server not detected (install either to share downloaded models)",
+                    )
+                    .into(),
+                };
+                offline_card = offline_card.child(ui::components::hairline(p)).child(
+                    ui::components::setting_row(
+                        i18n::tr(lang, "로컬 추론 런타임 감지", "Local Inference Runtime Detection"),
+                        runtime_desc,
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(if llama_status.is_some() || server_status.is_some() {
+                                p.ok
+                            } else {
+                                p.subtle
+                            })
+                            .child(if llama_status.is_some() || server_status.is_some() {
+                                i18n::tr(lang, "감지됨", "Detected")
+                            } else {
+                                i18n::tr(lang, "미감지", "Not Detected")
+                            }),
+                        p,
+                    ),
+                );
+                col = col
+                    .child(offline_card)
+                    .child(ui::components::section_label(
+                        i18n::tr(
+                            lang,
+                            "필수 · 보조 기능성 모델 (언어팩 아님)",
+                            "Required · Helper Models (Not Language Packs)",
+                        ),
                         p,
                     ));
 
@@ -6070,30 +6321,8 @@ impl WeftView {
                 }
                 let extra_models = ui::components::inset_group(p)
                     .child(ui::components::setting_row(
-                        "Cohere Transcribe 2 (2B, Q8 GGUF)",
-                        if cohere_ready {
-                            i18n::tr(lang, "공용 모델 저장소에서 감지됨 · 현재 자체 서버(weft-server)에서 사용하며 앱 내 직접 실행은 추후 지원 예정입니다.", "Detected in shared model store · Currently used by weft-server; direct in-app execution is planned.")
-                        } else {
-                            i18n::tr(lang, "미설치 · 자체 서버(weft-server)용 고정확도 모델입니다. 앱 내 직접 실행은 추후 지원 예정입니다.", "Not installed · High-accuracy model for weft-server. Direct in-app execution is planned.")
-                        },
-                        div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(999.))
-                            .bg(p.elevated)
-                            .text_xs()
-                            .text_color(if cohere_ready { p.ok } else { p.subtle })
-                            .child(if cohere_ready {
-                                i18n::tr(lang, "공용 저장소 감지됨", "Detected in Shared Store")
-                            } else {
-                                i18n::tr(lang, "DQ-1 예정", "Planned (DQ-1)")
-                            }),
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
                         "Cohere Transcribe 2 Nano (INT8)",
-                        i18n::tr(lang, "Android는 sherpa-onnx 정식 릴리스(>v2.0.4, OP-52) 대기 중이며, macOS 로컬 ONNX 직접 실행도 DQ-1 평가 후 연결됩니다.", "Android awaits stable sherpa-onnx (>v2.0.4, OP-52); direct macOS local ONNX execution follows DQ-1 evaluation."),
+                        i18n::tr(lang, "공식 배포 런타임 업데이트 대기 중이며, macOS 앱 내 직접 실행은 추후 지원 예정입니다.", "Awaiting upstream runtime release; direct macOS in-app execution is planned."),
                         div()
                             .px(px(10.))
                             .py(px(4.))
@@ -6101,13 +6330,13 @@ impl WeftView {
                             .bg(p.elevated)
                             .text_xs()
                             .text_color(p.subtle)
-                            .child(i18n::tr(lang, "OP-52 / DQ-1 대기", "Awaiting OP-52 / DQ-1")),
+                            .child(i18n::tr(lang, "준비 중", "Planned")),
                         p,
                     ))
                     .child(ui::components::hairline(p))
                     .child(ui::components::setting_row(
                         "Nemotron 3.5 Streaming (0.6B)",
-                        i18n::tr(lang, "Android 전용(sherpa-onnx) 비권장 구버전으로 유지합니다(OQ-8). macOS는 TinyASR 및 Cohere 계열을 사용합니다.", "Kept as deprecated Android-only (sherpa-onnx) model (OQ-8). macOS uses TinyASR and Cohere models."),
+                        i18n::tr(lang, "모바일 전용 구버전 호환 모델입니다. macOS는 TinyASR 및 위 고정확도 모델을 사용합니다.", "Legacy mobile-only compatibility model. macOS uses TinyASR and the high-accuracy models above."),
                         div()
                             .px(px(10.))
                             .py(px(4.))
@@ -6115,17 +6344,17 @@ impl WeftView {
                             .bg(p.elevated)
                             .text_xs()
                             .text_color(p.subtle)
-                            .child(i18n::tr(lang, "Android 전용", "Android Only")),
+                            .child(i18n::tr(lang, "모바일 전용", "Mobile Only")),
                         p,
                     ));
                 col.child(lang_card)
                     .child(ui::components::section_label(
-                        i18n::tr(lang, "고정확도 오프라인 모델 (추가 엔진 로드맵)", "High-Accuracy Offline Models (Roadmap)"),
+                        i18n::tr(lang, "기타 모델 안내", "Other Model Notes"),
                         p,
                     ))
                     .child(extra_models)
                     .child(div().text_xs().text_color(p.subtle).child(
-                        i18n::tr(lang, "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다.", "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server."),
+                        i18n::tr(lang, "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다. llama-server는 앱에 번들하지 않으며 로컬 설치본을 감지해 연동 안내만 제공합니다.", "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server. llama-server is not bundled; Weft detects local installs for guidance only."),
                     ))
             }
             SettingsTab::Calendar => {
