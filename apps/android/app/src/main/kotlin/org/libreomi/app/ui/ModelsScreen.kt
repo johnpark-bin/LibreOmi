@@ -542,8 +542,15 @@ private fun FeaturedLlmCard(
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint(stringResource(R.string.models_installing))
                 }
-                is ModelState.Failed -> Hint(stringResource(state.reason.text()), color = MaterialTheme.colorScheme.error)
-                ModelState.Missing -> Unit
+                is ModelState.Failed -> {
+                    if (selected) {
+                        Hint(stringResource(R.string.models_selected_for_llm_missing), color = MaterialTheme.colorScheme.warn)
+                    }
+                    Hint(stringResource(state.reason.text()), color = MaterialTheme.colorScheme.error)
+                }
+                ModelState.Missing -> if (selected) {
+                    Hint(stringResource(R.string.models_selected_for_llm_missing), color = MaterialTheme.colorScheme.warn)
+                }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.s),

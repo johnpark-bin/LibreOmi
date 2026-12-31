@@ -110,7 +110,7 @@ pub const HIGH_ACCURACY_OFFLINE_MODELS: &[OfflineModelSpec] = &[
         label_en: "Whisper large-v3-turbo (Q8)",
         badge: "STT · 대안",
         badge_en: "STT · Alternative",
-        description: "whisper.cpp 호환 경량 고정확도 대안 모델입니다.",
+        description: "whisper.cpp 호환 경량 고정확도 대안 모델.",
         description_en: "Compact high-accuracy alternative compatible with whisper.cpp.",
         recommended: false,
         files: &[OfflineFileSpec {
