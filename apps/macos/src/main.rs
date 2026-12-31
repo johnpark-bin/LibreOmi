@@ -32,8 +32,8 @@ use weft_core::{
     diarization::SpeakerProfile,
     engine::Engine,
     model::{
-        Backend, ChatMessage, Conversation, ConversationSummary, DayBucket, Marker, MarkerKind,
-        Memory, Source, Task, new_id,
+        Backend, ChatMessage, Conversation, ConversationSummary, Marker, MarkerKind, Memory,
+        Source, Task, new_id,
     },
     platform::SecretStore,
     replacements::ReplacementRule,
@@ -465,7 +465,6 @@ struct WeftView {
     selected_conversation: Option<Conversation>,
     selected_markers: Vec<Marker>,
     editing_segment: Option<(String, usize)>,
-    day_buckets: Vec<DayBucket>,
     cal_conversations: Vec<ConversationSummary>,
     memories: Vec<Memory>,
     tasks: Vec<Task>,
@@ -979,7 +978,6 @@ impl WeftView {
             selected_conversation: None,
             selected_markers: Vec::new(),
             editing_segment: None,
-            day_buckets: Vec::new(),
             cal_conversations: Vec::new(),
             memories: Vec::new(),
             tasks: Vec::new(),
@@ -1217,12 +1215,9 @@ impl WeftView {
     }
 
     fn refresh_calendar_data(&mut self) {
-        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
+        let (grid_start, grid_end, _mid_tz) = self.calendar_grid_range_ms();
         if let Some(engine) = &self.engine {
             let _ = engine.with_store(|s| {
-                if let Ok(buckets) = s.daily_conversation_stats(grid_start, grid_end, mid_tz) {
-                    self.day_buckets = buckets;
-                }
                 if let Ok(convs) = s.conversations_in_range(grid_start, grid_end) {
                     self.cal_conversations = convs;
                 }
@@ -1250,7 +1245,7 @@ impl WeftView {
         let Some(engine) = &self.engine else {
             return;
         };
-        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
+        let (grid_start, grid_end, _mid_tz) = self.calendar_grid_range_ms();
         let _ = engine.with_store(|s| {
             if let Ok(list) = s.conversations(&query, 100, 0) {
                 self.conversations = list;
@@ -1269,9 +1264,6 @@ impl WeftView {
             }
             if let Ok(profiles) = s.speaker_profiles() {
                 self.speaker_profiles = profiles;
-            }
-            if let Ok(buckets) = s.daily_conversation_stats(grid_start, grid_end, mid_tz) {
-                self.day_buckets = buckets;
             }
             if let Ok(convs) = s.conversations_in_range(grid_start, grid_end) {
                 self.cal_conversations = convs;
@@ -4766,14 +4758,18 @@ impl WeftView {
                     .justify_between()
                     .flex_1()
                     .h(px(68.))
-                    .p(px(8.))
+                    .p(px(6.))
                     .rounded(px(10.))
                     .bg(cell_bg)
-                    .cursor_pointer()
-                    .when(is_today, |d| d.border_2().border_color(p.warn))
-                    .when(!is_today && is_selected, |d| {
-                        d.border_2().border_color(p.accent)
+                    .border_2()
+                    .border_color(if is_today {
+                        p.today_ring
+                    } else if is_selected {
+                        p.accent
+                    } else {
+                        gpui::rgba(0x00000000)
                     })
+                    .cursor_pointer()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -4803,7 +4799,7 @@ impl WeftView {
                                         .bg(if cell.in_month || is_selected {
                                             p.accent
                                         } else {
-                                            p.elevated
+                                            p.cal_badge_muted
                                         })
                                         .text_xs()
                                         .text_color(if cell.in_month || is_selected {
@@ -4823,7 +4819,7 @@ impl WeftView {
                                         .bg(if cell.in_month || is_selected {
                                             p.ok
                                         } else {
-                                            p.elevated
+                                            p.cal_badge_muted
                                         })
                                         .text_xs()
                                         .text_color(if cell.in_month || is_selected {
@@ -4906,12 +4902,23 @@ impl WeftView {
                 let ev_time = if ev.all_day {
                     i18n::tr(lang, "종일", "All day").to_owned()
                 } else {
+                    let end_ms = ev.end_at.max(ev.start_at);
+                    let dur_ms = end_ms.saturating_sub(ev.start_at);
+                    let (sy, sm, sd) =
+                        civil_from_unix_ms(ev.start_at, local_tz_offset_minutes(ev.start_at));
+                    let (ey, em, ed) = civil_from_unix_ms(end_ms, local_tz_offset_minutes(end_ms));
                     let s = format_time_hms(ev.start_at, local_tz_offset_minutes(ev.start_at));
-                    let e = format_time_hms(
-                        ev.end_at.max(ev.start_at),
-                        local_tz_offset_minutes(ev.end_at.max(ev.start_at)),
-                    );
-                    format!("{}–{}", &s[..5], &e[..5])
+                    let e = format_time_hms(end_ms, local_tz_offset_minutes(end_ms));
+                    let span_text = if (sy, sm, sd) == (ey, em, ed) {
+                        format!("{}–{}", &s[..5], &e[..5])
+                    } else {
+                        format!("{sm}/{sd} {}–{em}/{ed} {}", &s[..5], &e[..5])
+                    };
+                    if dur_ms > 0 {
+                        format!("{span_text} · {}", format_duration_ms(dur_ms))
+                    } else {
+                        span_text
+                    }
                 };
                 agenda = agenda.child(
                     div()
@@ -4950,14 +4957,17 @@ impl WeftView {
                     c.title
                 };
                 let end_ms = c.created_at.saturating_add(c.duration_ms.max(0));
+                let (sy, sm, sd) =
+                    civil_from_unix_ms(c.created_at, local_tz_offset_minutes(c.created_at));
+                let (ey, em, ed) = civil_from_unix_ms(end_ms, local_tz_offset_minutes(end_ms));
                 let start_hm = format_time_hms(c.created_at, local_tz_offset_minutes(c.created_at));
                 let end_hm = format_time_hms(end_ms, local_tz_offset_minutes(end_ms));
-                let meta = format!(
-                    "{}–{} · {}",
-                    &start_hm[..5],
-                    &end_hm[..5],
-                    format_duration_ms(c.duration_ms),
-                );
+                let span_text = if (sy, sm, sd) == (ey, em, ed) {
+                    format!("{}–{}", &start_hm[..5], &end_hm[..5])
+                } else {
+                    format!("{sm}/{sd} {}–{em}/{ed} {}", &start_hm[..5], &end_hm[..5])
+                };
+                let meta = format!("{span_text} · {}", format_duration_ms(c.duration_ms));
                 agenda = agenda.child(
                     div()
                         .flex()
@@ -5019,6 +5029,17 @@ impl WeftView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "캘린더 필터", "Filter"),
+                                Some("icons/sliders-horizontal.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.page = Page::Settings;
+                                    this.settings_tab = SettingsTab::Calendar;
+                                    cx.notify();
+                                }),
+                            ))
                             .child(ui::components::soft_button(
                                 i18n::tr(lang, "새로고침", "Refresh"),
                                 Some("icons/refresh-cw.svg"),
@@ -5121,7 +5142,13 @@ impl WeftView {
                             .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(month_grid)
+                            .child(
+                                div()
+                                    .p(px(10.))
+                                    .rounded(px(14.))
+                                    .bg(p.sidebar)
+                                    .child(month_grid),
+                            )
                             .child(
                                 div()
                                     .flex()

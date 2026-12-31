@@ -50,10 +50,11 @@
   - **현재 달**과 **이전·다음 달(인접 월)** 셀은 **일괄 `alpha`/`opacity` 없이** 불투명 WCAG AA(4.5:1) 토큰으로 명확히 구분한다:
     - 현재 달: 밝은/전경 카드 표면(`calendarInMonth` / `surface`), 기본 숫자(`onSurface` / `text`), 강조 배지(`primary` / `accent`, 일정 `ok`).
     - 인접 월: 한 단계 물러난 후경 표면(`calendarOutOfMonth` / `bg`, 라이트 `#EFF1F5`/다크 `#1E1E2E`), 흐리지만 AA 이상인 불투명 숫자(`onSurfaceVariant` / `subtle`), 다음 달 1일은 `M/1` 표기, 저채도 불투명 배지(`calendarBadgeMuted` / `elevated`+`muted`).
-  - `오늘(Today)`은 `선택(Selected)`과 독립된 `2dp/2px warn` 링으로 표시해 오늘을 선택해도 표식이 사라지지 않게 한다.
+  - `오늘(Today)`은 `선택(Selected)`과 독립된 `2dp/2px todayRing` 앰버 링(라이트 `#B46B00`/다크 `#F9E2AF`, 비텍스트 ≥3:1)으로 표시해 오늘을 선택해도 표식이 사라지지 않게 한다.
   - 주말 색상에 실패/삭제 전용 `error`/`danger` 색을 쓰지 않는다.
   - `이전 달`/`다음 달` 이동 시 현재 선택 일(day)을 유지하고, 대상 월 말일을 넘기면 말일로 클램핑한다. 인접 월 날짜를 누르면 해당 날짜가 속한 달로 전환되며 그 날짜를 선택한다.
-  - 아젠다 녹음·일정 카드에는 시작–종료 시각(또는 종일)과 `MM:SS`/`H:MM:SS` 길이를 함께 표시한다. 배지에는 `·` 같은 접두 기호 없이 건수 숫자만 표시한다.
+  - 아젠다 녹음·일정 카드에는 `HH:mm–HH:mm`(자정 넘김 시 `M/d HH:mm–M/d HH:mm`, 종일 일정은 `종일`)과 `MM:SS`/`H:MM:SS` 길이를 함께 표시한다. 배지에는 `·` 같은 접두 기호 없이 건수 숫자만 표시하고, 범례에는 표시 중인 캘린더 수를 함께 적는다. Android 주간 보기는 헤더에 주 전체 날짜 범위를 표시한다.
+  - Android `font_scale = 2.0` 등 고배율에서도 요일 헤더·배지 숫자에 `CappedText`(1.3× 상한)와 주간 행 동일 높이(`IntrinsicSize.Min`+`fillMaxHeight()`)를 유지한다.
 
 ### 3. 공통 데이터 모델 (플랫폼 어댑터)
 
