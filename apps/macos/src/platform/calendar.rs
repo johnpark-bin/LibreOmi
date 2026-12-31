@@ -334,7 +334,7 @@ pub fn conv_overlaps_day(
     }
 }
 
-/// 로컬 일정(종일 UTC 날짜·시간 지정 다일 포함)이 현지 날짜와 겹치는지 판정한다.
+/// 로컬 일정(종일 EventKit 현지 자정·23:59:59 및 배타 자정, 시간 지정 다일 포함)이 현지 날짜와 겹치는지 판정한다.
 pub fn event_overlaps_day(
     ev: &CalendarEvent,
     year: i32,
@@ -344,12 +344,18 @@ pub fn event_overlaps_day(
 ) -> bool {
     if ev.all_day {
         let target_days = days_from_civil(year, month, day);
-        let start_days = ev.start_at.div_euclid(86_400_000);
-        let raw_end_days = ev.end_at.div_euclid(86_400_000);
-        let end_days = if raw_end_days > start_days {
+        let (sy, sm, sd) = civil_from_unix_ms(ev.start_at, tz_offset_min);
+        let start_days = days_from_civil(sy, sm, sd);
+        let safe_end = ev.end_at.max(ev.start_at);
+        let (ey, em, ed) = civil_from_unix_ms(safe_end, tz_offset_min);
+        let raw_end_days = days_from_civil(ey, em, ed);
+        let offset_ms = i64::from(tz_offset_min) * 60_000;
+        let is_exclusive_midnight =
+            raw_end_days > start_days && (safe_end + offset_ms).rem_euclid(86_400_000) == 0;
+        let end_days = if is_exclusive_midnight {
             raw_end_days
         } else {
-            start_days + 1
+            raw_end_days + 1
         };
         return target_days >= start_days && target_days < end_days;
     }
@@ -472,8 +478,8 @@ mod tests {
 
         let utc_dec31 = days_from_civil(2026, 12, 31) * 86_400_000;
         let utc_jan01 = days_from_civil(2027, 1, 1) * 86_400_000;
-        let all_day = CalendarEvent {
-            id: "ad".into(),
+        let all_day_utc = CalendarEvent {
+            id: "ad-utc".into(),
             calendar_id: "work".into(),
             title: "연말 휴무".into(),
             start_at: utc_dec31,
@@ -481,8 +487,52 @@ mod tests {
             all_day: true,
             attendee_names: vec![],
         };
-        assert!(event_overlaps_day(&all_day, 2026, 12, 31, 9 * 60));
-        assert!(!event_overlaps_day(&all_day, 2027, 1, 1, 9 * 60));
+        assert!(event_overlaps_day(&all_day_utc, 2026, 12, 31, 0));
+        assert!(!event_overlaps_day(&all_day_utc, 2027, 1, 1, 0));
+
+        // macOS EventKit KST(UTC+9) 1일 종일 일정: 2027-01-01 00:00+09 ~ 23:59:59+09
+        let (kst_jan1_start, kst_jan1_end) = cell_day_range_ms(2027, 1, 1, 9 * 60);
+        let all_day_kst_1d = CalendarEvent {
+            id: "ad-kst-1d".into(),
+            calendar_id: "work".into(),
+            title: "신정".into(),
+            start_at: kst_jan1_start,
+            end_at: kst_jan1_end - 1_000,
+            all_day: true,
+            attendee_names: vec![],
+        };
+        assert!(!event_overlaps_day(&all_day_kst_1d, 2026, 12, 31, 9 * 60));
+        assert!(event_overlaps_day(&all_day_kst_1d, 2027, 1, 1, 9 * 60));
+        assert!(!event_overlaps_day(&all_day_kst_1d, 2027, 1, 2, 9 * 60));
+
+        // macOS EventKit KST 2일 종일 일정: 2027-01-01 00:00+09 ~ 2027-01-02 23:59:59+09
+        let (_, kst_jan2_end) = cell_day_range_ms(2027, 1, 2, 9 * 60);
+        let all_day_kst_2d = CalendarEvent {
+            id: "ad-kst-2d".into(),
+            calendar_id: "work".into(),
+            title: "연휴".into(),
+            start_at: kst_jan1_start,
+            end_at: kst_jan2_end - 1_000,
+            all_day: true,
+            attendee_names: vec![],
+        };
+        assert!(!event_overlaps_day(&all_day_kst_2d, 2026, 12, 31, 9 * 60));
+        assert!(event_overlaps_day(&all_day_kst_2d, 2027, 1, 1, 9 * 60));
+        assert!(event_overlaps_day(&all_day_kst_2d, 2027, 1, 2, 9 * 60));
+        assert!(!event_overlaps_day(&all_day_kst_2d, 2027, 1, 3, 9 * 60));
+
+        // 배타 현지 자정 종료(2027-01-01 00:00+09 ~ 2027-01-02 00:00+09)
+        let all_day_kst_excl = CalendarEvent {
+            id: "ad-kst-excl".into(),
+            calendar_id: "work".into(),
+            title: "신정 배타".into(),
+            start_at: kst_jan1_start,
+            end_at: kst_jan1_end,
+            all_day: true,
+            attendee_names: vec![],
+        };
+        assert!(event_overlaps_day(&all_day_kst_excl, 2027, 1, 1, 9 * 60));
+        assert!(!event_overlaps_day(&all_day_kst_excl, 2027, 1, 2, 9 * 60));
     }
 
     #[test]

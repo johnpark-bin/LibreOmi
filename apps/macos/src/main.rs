@@ -479,6 +479,7 @@ struct WeftView {
     visible_calendar_ids: Vec<String>,
     local_calendars: Vec<LocalCalendar>,
     local_events: Vec<CalendarEvent>,
+    cal_events: Vec<CalendarEvent>,
     calendar_auth: CalendarAuthState,
     status_toast: Option<String>,
     toast_last_text: Option<String>,
@@ -992,6 +993,7 @@ impl WeftView {
             visible_calendar_ids,
             local_calendars,
             local_events,
+            cal_events: Vec::new(),
             calendar_auth,
             status_toast: recovered_linked_toast.or(mic_fallback_toast).or_else(|| {
                 (swept > 0).then(|| match lang {
@@ -1208,9 +1210,20 @@ impl WeftView {
         let cells = month_grid_42_cells(self.cal_year, self.cal_month);
         let first = cells[0];
         let last = cells[41];
-        let mid_tz = local_tz_offset_minutes(now_ms());
-        let (start_ms, _) = cell_day_range_ms(first.year, first.month, first.day, mid_tz);
-        let (_, end_ms) = cell_day_range_ms(last.year, last.month, last.day, mid_tz);
+        let mid = cells[21];
+        let approx_mid_ms =
+            crate::platform::calendar::days_from_civil(mid.year, mid.month, mid.day) * 86_400_000;
+        let mid_tz = local_tz_offset_minutes(approx_mid_ms);
+        let first_tz = local_tz_offset_minutes(
+            crate::platform::calendar::days_from_civil(first.year, first.month, first.day)
+                * 86_400_000,
+        );
+        let last_tz = local_tz_offset_minutes(
+            crate::platform::calendar::days_from_civil(last.year, last.month, last.day)
+                * 86_400_000,
+        );
+        let (start_ms, _) = cell_day_range_ms(first.year, first.month, first.day, first_tz);
+        let (_, end_ms) = cell_day_range_ms(last.year, last.month, last.day, last_tz);
         (start_ms, end_ms, mid_tz)
     }
 
@@ -1224,7 +1237,7 @@ impl WeftView {
                 Ok(())
             });
         }
-        self.local_events = query_events_safe(self.calendar_auth, grid_start, grid_end);
+        self.cal_events = query_events_safe(self.calendar_auth, grid_start, grid_end);
     }
 
     fn shift_calendar_month(&mut self, delta: i32, cx: &mut Context<Self>) {
@@ -4633,6 +4646,7 @@ impl WeftView {
                                 p,
                                 cx.listener(|this, _, _, cx| {
                                     this.page = Page::Calendar;
+                                    this.refresh_calendar_data();
                                     cx.notify();
                                 }),
                             )),
@@ -4687,9 +4701,9 @@ impl WeftView {
         let (today_y, today_m, today_d) =
             civil_from_unix_ms(today_ms, local_tz_offset_minutes(today_ms));
 
-        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
+        let (grid_start, grid_end, _mid_tz) = self.calendar_grid_range_ms();
         let all_events = filter_events(
-            &self.local_events,
+            &self.cal_events,
             &self.visible_calendar_ids,
             grid_start,
             grid_end,
@@ -4722,8 +4736,13 @@ impl WeftView {
         for week in cells.chunks(7) {
             let mut row = div().flex().gap(px(6.));
             for cell in week.iter().copied() {
+                let cell_tz = local_tz_offset_minutes(
+                    crate::platform::calendar::days_from_civil(cell.year, cell.month, cell.day)
+                        * 86_400_000
+                        + 12 * 3_600_000,
+                );
                 let (cell_start, cell_end) =
-                    cell_day_range_ms(cell.year, cell.month, cell.day, mid_tz);
+                    cell_day_range_ms(cell.year, cell.month, cell.day, cell_tz);
                 let rec_count = self
                     .cal_conversations
                     .iter()
@@ -4733,7 +4752,7 @@ impl WeftView {
                     .count();
                 let ev_count = all_events
                     .iter()
-                    .filter(|ev| event_overlaps_day(ev, cell.year, cell.month, cell.day, mid_tz))
+                    .filter(|ev| event_overlaps_day(ev, cell.year, cell.month, cell.day, cell_tz))
                     .count();
                 let is_selected = cell.in_month && cell.day == selected_day;
                 let is_today = (cell.year, cell.month, cell.day) == (today_y, today_m, today_d);
@@ -4757,7 +4776,7 @@ impl WeftView {
                     .flex_col()
                     .justify_between()
                     .flex_1()
-                    .h(px(68.))
+                    .min_h(px(68.))
                     .p(px(6.))
                     .rounded(px(10.))
                     .bg(cell_bg)
@@ -4836,7 +4855,11 @@ impl WeftView {
             month_grid = month_grid.child(row);
         }
 
-        let (sel_start, sel_end) = cell_day_range_ms(year, month, selected_day, mid_tz);
+        let sel_tz = local_tz_offset_minutes(
+            crate::platform::calendar::days_from_civil(year, month, selected_day) * 86_400_000
+                + 12 * 3_600_000,
+        );
+        let (sel_start, sel_end) = cell_day_range_ms(year, month, selected_day, sel_tz);
         let day_convs: Vec<_> = self
             .cal_conversations
             .iter()
@@ -4845,7 +4868,7 @@ impl WeftView {
             .collect();
         let day_events: Vec<_> = all_events
             .iter()
-            .filter(|ev| event_overlaps_day(ev, year, month, selected_day, mid_tz))
+            .filter(|ev| event_overlaps_day(ev, year, month, selected_day, sel_tz))
             .cloned()
             .collect();
 
@@ -4944,7 +4967,14 @@ impl WeftView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(1.))
-                                .child(div().text_xs().text_color(p.text).child(ev.title))
+                                .child(div().text_xs().text_color(p.text).child(
+                                    if ev.title.trim().is_empty() {
+                                        i18n::tr(lang, "제목 없는 일정", "Untitled event")
+                                            .to_owned()
+                                    } else {
+                                        ev.title
+                                    },
+                                ))
                                 .child(div().text_xs().text_color(p.subtle).child(ev_time)),
                         ),
                 );
@@ -5154,12 +5184,12 @@ impl WeftView {
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
-                                    .gap(px(12.))
+                                    .gap(px(6.))
                                     .text_xs()
                                     .text_color(p.muted)
                                     .child(i18n::tr(
                                         lang,
-                                        "보라 배지: 녹음 건수 · 초록 배지: 로컬 일정 · 노란 테두리: 오늘",
+                                        "보라 배지: 녹음 건수 · 초록 배지: 로컬 일정 · 앰버 테두리: 오늘",
                                         "Purple badge: recordings · Green badge: local events · Amber ring: today",
                                     ))
                                     .child(match lang {
@@ -8990,6 +9020,7 @@ impl Render for WeftView {
             }))
             .on_action(cx.listener(|this, _: &ViewCalendar, _, cx| {
                 this.page = Page::Calendar;
+                this.refresh_calendar_data();
                 this.refresh_data(cx);
                 cx.notify();
             }))
