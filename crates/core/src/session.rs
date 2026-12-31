@@ -6,6 +6,7 @@ use std::mem;
 use crate::{
     model::{Segment, Source, new_id},
     protocol::ButtonEvent,
+    settings::ButtonAction,
 };
 
 pub const SILENCE_MS: i64 = 120_000;
@@ -72,6 +73,8 @@ pub enum Effect {
     Notice(Notice),
     /// 녹음을 시작해 달라고 플랫폼에 부탁한다.
     RequestStart,
+    /// 녹음 시작/중단(일시 중지 토글)을 플랫폼에 부탁한다.
+    ToggleRecording,
     /// 상태나 조각이 바뀌었다.
     Changed,
 }
@@ -92,6 +95,7 @@ pub struct Session {
     asked_at: Option<i64>,
     stop_at: Option<i64>,
     ask_on_start: Option<i64>,
+    recording_paused: bool,
     out: Vec<Effect>,
 }
 
@@ -110,6 +114,7 @@ impl Default for Session {
             asked_at: None,
             stop_at: None,
             ask_on_start: None,
+            recording_paused: false,
             out: Vec::new(),
         }
     }
@@ -197,6 +202,13 @@ impl Session {
         }
     }
 
+    pub fn set_recording_paused(&mut self, paused: bool) {
+        self.recording_paused = paused;
+        if paused {
+            self.ask_on_start = None;
+        }
+    }
+
     pub fn stop(&mut self, now: i64) {
         self.ask_on_start = None;
         match self.state {
@@ -205,9 +217,7 @@ impl Session {
             State::Starting => self.end(),
             _ => {
                 self.silence_at = None;
-                self.ask_until = None;
-                self.asked_at = None;
-                self.question.clear();
+                self.clear_question();
                 if self.link == Link::Ready {
                     self.stop_at = Some(now + STOP_WAIT_MS);
                     self.out.push(Effect::FinishTranscriber);
@@ -297,8 +307,24 @@ impl Session {
     }
 
     pub fn button(&mut self, event: ButtonEvent, now: i64) {
-        match (event, self.state) {
-            (ButtonEvent::DoubleTap, State::Listening | State::Asking | State::Answering) => {
+        let action = match event {
+            ButtonEvent::SingleTap => ButtonAction::Ask,
+            ButtonEvent::DoubleTap => ButtonAction::SaveConversation,
+            ButtonEvent::LongPressStart
+            | ButtonEvent::SingleTapRelease
+            | ButtonEvent::LongPressEnd
+            | ButtonEvent::Unknown => return,
+        };
+        self.button_action(action, now);
+    }
+
+    pub fn button_action(&mut self, action: ButtonAction, now: i64) {
+        match (action, self.state) {
+            (ButtonAction::None, _) => {}
+            (
+                ButtonAction::SaveConversation,
+                State::Listening | State::Asking | State::Answering,
+            ) => {
                 self.out.push(Effect::Haptic(Haptic::Long));
                 let notice = if self.save_now() {
                     Notice::Saving
@@ -307,20 +333,29 @@ impl Session {
                 };
                 self.out.push(Effect::Notice(notice));
             }
-            (ButtonEvent::DoubleTap, State::Idle) => {
+            (ButtonAction::SaveConversation, State::Idle) => {
                 self.out.push(Effect::Haptic(Haptic::Long));
                 self.out.push(Effect::Notice(Notice::NothingToSave));
             }
-            (ButtonEvent::SingleTap, State::Idle) => {
-                self.ask_on_start = Some(now);
+            (ButtonAction::Ask, State::Idle) => {
+                self.ask_on_start = (!self.recording_paused).then_some(now);
                 self.out.push(Effect::RequestStart);
             }
-            (ButtonEvent::SingleTap, State::Starting) => self.ask_on_start = Some(now),
-            (ButtonEvent::SingleTap, State::Listening) => self.begin_question(),
-            (ButtonEvent::SingleTap, State::Asking) if self.asked_at.is_none() => {
+            (ButtonAction::Ask, State::Starting) => {
+                if !self.recording_paused {
+                    self.ask_on_start = Some(now);
+                }
+            }
+            (ButtonAction::Ask, State::Listening) => self.begin_question(),
+            (ButtonAction::Ask, State::Asking) if self.asked_at.is_none() => {
                 self.out.push(Effect::Haptic(Haptic::Short));
                 self.ask_until = Some(now + ASK_TAIL_MS);
                 self.asked_at = Some(now);
+            }
+            (ButtonAction::ToggleRecording, State::Stopping) => {}
+            (ButtonAction::ToggleRecording, _) => {
+                self.clear_question();
+                self.out.push(Effect::ToggleRecording);
             }
             _ => {}
         }
@@ -382,16 +417,20 @@ impl Session {
         self.silence_at = None;
     }
 
+    fn clear_question(&mut self) {
+        self.ask_on_start = None;
+        self.ask_until = None;
+        self.asked_at = None;
+        self.question.clear();
+    }
+
     fn end(&mut self) {
         self.out
             .push(Effect::CloseTranscriber(self.conversation_id.clone()));
         self.finish_conversation();
         self.new_conversation();
-        self.question.clear();
-        self.ask_until = None;
-        self.asked_at = None;
+        self.clear_question();
         self.stop_at = None;
-        self.ask_on_start = None;
         self.enter(State::Idle);
     }
 
@@ -662,11 +701,215 @@ mod tests {
         for event in [
             ButtonEvent::LongPressStart,
             ButtonEvent::SingleTapRelease,
+            ButtonEvent::LongPressEnd,
             ButtonEvent::Unknown,
         ] {
             s.button(event, 0);
             assert!(s.take_effects().is_empty());
         }
+    }
+
+    #[test]
+    fn button_actions_cover_every_state_and_action() {
+        let make = |state: State, paused: bool| {
+            let mut s = Session::default();
+            match state {
+                State::Idle => {}
+                State::Starting => {
+                    s.start(Source::Omi);
+                }
+                State::Listening => {
+                    s.start(Source::Omi);
+                    s.opened(0);
+                    s.set_link(Link::Ready);
+                }
+                State::Asking => {
+                    s.start(Source::Omi);
+                    s.opened(0);
+                    s.set_link(Link::Ready);
+                    s.button_action(ButtonAction::Ask, 0);
+                }
+                State::Answering => {
+                    s.start(Source::Omi);
+                    s.opened(0);
+                    s.set_link(Link::Ready);
+                    s.button_action(ButtonAction::Ask, 0);
+                    s.segment(segment("질문", 0), 0);
+                    s.button_action(ButtonAction::Ask, 100);
+                    s.tick(100 + ASK_TAIL_MS);
+                }
+                State::Stopping => {
+                    s.start(Source::Omi);
+                    s.opened(0);
+                    s.set_link(Link::Ready);
+                    s.stop(0);
+                }
+            }
+            s.set_recording_paused(paused);
+            s.take_effects();
+            assert_eq!(s.state(), state);
+            s
+        };
+
+        for state in [
+            State::Idle,
+            State::Starting,
+            State::Listening,
+            State::Asking,
+            State::Answering,
+            State::Stopping,
+        ] {
+            for paused in [false, true] {
+                // None: 아무 반응 없음.
+                let mut s = make(state, paused);
+                s.button_action(ButtonAction::None, 500);
+                assert!(s.take_effects().is_empty(), "{state:?} paused={paused}");
+
+                // ToggleRecording: Stopping 외에는 효과 방출(중복 햅틱 없음).
+                let mut s = make(state, paused);
+                s.button_action(ButtonAction::ToggleRecording, 500);
+                let expected = if state == State::Stopping {
+                    vec![]
+                } else {
+                    vec![Effect::ToggleRecording]
+                };
+                assert_eq!(s.take_effects(), expected, "{state:?} paused={paused}");
+
+                // SaveConversation: Starting/Stopping은 무시, 나머지는 Haptic::Long + Notice.
+                let mut s = make(state, paused);
+                s.button_action(ButtonAction::SaveConversation, 500);
+                let effects = s.take_effects();
+                match state {
+                    State::Starting | State::Stopping => {
+                        assert!(effects.is_empty(), "{state:?} paused={paused}");
+                    }
+                    State::Idle => {
+                        assert_eq!(
+                            effects,
+                            [
+                                Effect::Haptic(Haptic::Long),
+                                Effect::Notice(Notice::NothingToSave),
+                            ],
+                            "{state:?} paused={paused}"
+                        );
+                    }
+                    State::Listening | State::Asking | State::Answering => {
+                        assert!(effects.contains(&Effect::Haptic(Haptic::Long)));
+                        assert!(
+                            effects.iter().any(|e| matches!(e, Effect::Notice(_))),
+                            "{state:?} paused={paused}: {effects:?}"
+                        );
+                        assert_eq!(s.state(), state, "저장해도 상태는 유지");
+                    }
+                }
+
+                // Ask: 상태와 일시 중지 여부에 따른 전이.
+                let mut s = make(state, paused);
+                s.button_action(ButtonAction::Ask, 500);
+                let effects = s.take_effects();
+                match state {
+                    State::Idle => {
+                        assert_eq!(effects, [Effect::RequestStart], "paused={paused}");
+                        s.start(Source::Omi);
+                        s.opened(600);
+                        assert_eq!(
+                            s.state(),
+                            if paused {
+                                State::Listening
+                            } else {
+                                State::Asking
+                            },
+                            "paused={paused}"
+                        );
+                    }
+                    State::Starting => {
+                        assert!(effects.is_empty());
+                        s.opened(600);
+                        assert_eq!(
+                            s.state(),
+                            if paused {
+                                State::Listening
+                            } else {
+                                State::Asking
+                            },
+                            "paused={paused}"
+                        );
+                    }
+                    State::Listening => {
+                        assert_eq!(s.state(), State::Asking);
+                        assert_eq!(effects, [Effect::Haptic(Haptic::Medium), Effect::Changed]);
+                    }
+                    State::Asking => {
+                        assert_eq!(effects, [Effect::Haptic(Haptic::Short)]);
+                        assert_eq!(s.deadline(), Some(500 + ASK_TAIL_MS));
+                    }
+                    State::Answering | State::Stopping => {
+                        assert!(effects.is_empty(), "{state:?} paused={paused}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn toggle_recording_while_asking_clears_pending_question() {
+        let mut s = listening();
+        s.button_action(ButtonAction::Ask, 0);
+        s.segment(segment("오늘 일정", 0), 100);
+        s.button_action(ButtonAction::Ask, 200);
+        assert_eq!(s.deadline(), Some(200 + ASK_TAIL_MS));
+        s.take_effects();
+
+        s.button_action(ButtonAction::ToggleRecording, 300);
+        assert_eq!(s.take_effects(), [Effect::ToggleRecording]);
+        assert_eq!(
+            s.deadline(),
+            Some(100 + SILENCE_MS),
+            "질문 종료 타이머가 비워지고 침묵 타이머만 남아야 한다"
+        );
+
+        s.tick(200 + ASK_WAIT_MS);
+        let after_tick = s.take_effects();
+        assert!(!after_tick.iter().any(|e| matches!(e, Effect::Ask(_))));
+        assert!(
+            !after_tick
+                .iter()
+                .any(|e| matches!(e, Effect::Notice(Notice::QuestionUnheard)))
+        );
+
+        s.stop(400);
+        s.transcriber_closed();
+        assert_eq!(s.state(), State::Idle);
+        let end_effects = s.take_effects();
+        assert_eq!(saved(&end_effects), [["오늘 일정"]]);
+        assert!(!end_effects.iter().any(|e| matches!(e, Effect::Ask(_))));
+    }
+
+    #[test]
+    fn toggle_recording_from_starting_clears_ask_on_start() {
+        let mut s = Session::default();
+        s.button_action(ButtonAction::Ask, 0);
+        s.start(Source::Omi);
+        s.take_effects();
+
+        s.button_action(ButtonAction::ToggleRecording, 100);
+        assert_eq!(s.take_effects(), [Effect::ToggleRecording]);
+        s.opened(200);
+        assert_eq!(s.state(), State::Listening, "질문 대기가 남지 않아야 한다");
+    }
+
+    #[test]
+    fn paused_ask_clears_prior_ask_on_start() {
+        let mut s = Session::default();
+        s.button_action(ButtonAction::Ask, 0);
+        assert_eq!(s.take_effects(), [Effect::RequestStart]);
+        s.set_recording_paused(true);
+        s.button_action(ButtonAction::Ask, 100);
+        assert_eq!(s.take_effects(), [Effect::RequestStart]);
+
+        s.start(Source::Omi);
+        s.opened(200);
+        assert_eq!(s.state(), State::Listening);
     }
 
     #[test]

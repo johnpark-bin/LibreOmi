@@ -70,6 +70,8 @@ pub enum Event {
     },
     /// 쉬는 중에 버튼을 눌렀다. 서비스를 띄우고 `start`를 부른다.
     StartRequested,
+    /// 녹음 시작/중단(일시 중지 토글)이 요청됐다.
+    ToggleRecordingRequested,
     StartFailed {
         failure: Failure,
     },
@@ -114,6 +116,7 @@ impl From<engine::Event> for Event {
             E::Haptic(level) => Self::Haptic { level },
             E::Notice(notice) => Self::Notice { notice },
             E::StartRequested => Self::StartRequested,
+            E::ToggleRecordingRequested => Self::ToggleRecordingRequested,
             E::StartFailed(e) => Self::StartFailed { failure: e.into() },
             E::TranscriberFailed(e) => Self::TranscriberFailed { failure: e.into() },
             E::Thinking(question) => Self::Thinking { question },

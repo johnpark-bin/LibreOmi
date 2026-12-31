@@ -12,6 +12,7 @@ import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
 import uniffi.libreomi.Conversation
@@ -32,7 +33,8 @@ class ScreenLogicTest {
         stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "", terms = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
-        vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false, mcpEnabled = false, appLanguage = "",
+        vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,
+        buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION, mcpEnabled = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,
         captureBleSession = false, rationaleShown = false, batteryPromptShown = false, llmPrices = emptyMap(),
     )

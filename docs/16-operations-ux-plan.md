@@ -637,7 +637,7 @@ flowchart LR
 - **남은 쟁점**: OQ-5(기본값 `Medium`/`Long` 진동으로 진행, 실기기 체감 확인 필요). `OP-41`에서 `paused = true` 중 `Ask` 탭의 `ask_on_start` 잔류 처리 방식 확정 필요.
 
 #### OP-41 · 코어·FFI Omi 버튼 매핑과 `ToggleRecording` 이벤트
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-40
 - **할 일**: `crates/core/src/settings.rs`에 `ButtonAction`과 `button_single_tap`·`button_double_tap`(기본값
   `Ask`, `SaveConversation`)을 추가한다. `crates/core/src/session.rs`가 `ButtonEvent` 대신 `ButtonAction`을
@@ -646,8 +646,8 @@ flowchart LR
   서로 바꾼 매핑, 둘 다 `None`, 길게 누르기 무시, 구 설정 기본값 로드)의 단위 테스트를 추가한다.
 - **완료 조건**: OAC-9의 코어 부분, OAC-10의 코어 부분.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app`(바인딩 테스트), `./build.sh build --platform ios`(macOS).
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `settings.rs`(`ButtonAction`, `button_single_tap`·`button_double_tap` 기본 `Ask`/`SaveConversation`), `session.rs`(`button_action`, `set_recording_paused`, `Effect::ToggleRecording`, `clear_question`), `engine/mod.rs`(`Event::ToggleRecordingRequested`, `Msg::SetPaused`, 설정 기반 매핑), `ffi/{types,platform}.rs` 노출, Android 최소 스텁(`Recorder.kt`·`ScreenLogicTest.kt`·`CoreBindingTest.kt`) 및 단위·바인딩 테스트 추가. `./build.sh test --target core` 통과(`libreomi-core` 266 passed/0 failed/1 ignored, `mcp` 11, `replay` 3, `libreomi-ffi` 4), `./build.sh test --target app` 통과(`generateBindings`·`testDebugUnitTest`·`lintDebug`).
+- **남은 쟁점**: `./build.sh build --platform ios` 미실행. Android `Recorder.kt` 실제 일시 중지 토글·버튼 설정 UI는 `OP-42`에서 구현한다. 병렬 테스트 실행 시 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 간헐적 타이밍 경합(`recordings` 조회 시점) 1회 관측, 재실행 시 통과(OP-41 범위 외).
 
 #### OP-42 · Android `Recorder` 일시 중지 토글 및 버튼 설정 UI
 - **상태**: 대기
@@ -790,3 +790,4 @@ flowchart LR
 | 2026-12-31 | OP-11 | Android `Texts.kt` 시분초 포맷터·보조 함수, `HistoryScreen`·`ConversationScreen`·`LiveScreen`(`SegmentRow`) 타임라인 UI, 한영 문자열, `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터 `ScreensTest`·시각 확인 미실행) | `ebedabe` |
 | 2026-12-31 | OP-20, OP-21 | 코어·FFI 대기열 진행률·EWMA ETA·`duration_ms` 집계(`engine/progress.rs`, `backend/server.rs`, `recording.rs`, `ffi/`)와 Android 대기열 요약 카드·개별 진행 막대·설정 줄 요약 구현 및 양 언어 문자열·테스트 추가 | `feat/2026-12-31-queue-progress` |
 | 2026-12-31 | OP-32 | `libreomi-server` `secrets.json`(0600)·`Config` 라우팅/과부하 확장·`/v1/info` `queue`·`503 overloaded`·`libreomi_core::backend` 재사용 STT/LLM/실시간 Fallback·OpenAI↔`LlmRequest` 어댑터·웹 `SetSecret` 403 경계 구현 및 통합 테스트 통과(`crates/core` 무수정) | `./build.sh test --target server` (unit 37, main 1, fallback 5, protocol 23 통과) |
+| 2026-12-31 | OP-41 | 코어·FFI `ButtonAction`, `button_single_tap`/`button_double_tap`, `session.button_action`, `set_recording_paused`(`ask_on_start` 잔류 방지), `Effect::ToggleRecording`→`Event::ToggleRecordingRequested` 구현, Android 최소 스텁·단위·바인딩 테스트 추가. `./build.sh test --target core`·`--target app` 통과 | `feat/2026-12-31-button-actions-core` |

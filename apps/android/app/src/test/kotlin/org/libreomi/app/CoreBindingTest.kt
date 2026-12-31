@@ -17,6 +17,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.libreomi.Backend
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.CancelHandle
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
@@ -220,5 +221,25 @@ class CoreBindingTest {
         core.start(Source.PHONE_MIC, null)
         waitFor("start failed") { events.any { it is Event.StartFailed } }
         assertEquals(State.IDLE, core.session().state)
+    }
+
+    @Test
+    fun `버튼 동작 매핑과 토글 이벤트가 바인딩을 넘는다`() {
+        val defaults = core.settings()
+        assertEquals(ButtonAction.ASK, defaults.buttonSingleTap)
+        assertEquals(ButtonAction.SAVE_CONVERSATION, defaults.buttonDoubleTap)
+
+        val updated = defaults.copy(
+            buttonSingleTap = ButtonAction.TOGGLE_RECORDING,
+            buttonDoubleTap = ButtonAction.NONE,
+        )
+        core.saveSettings(updated)
+        val loaded = core.settings()
+        assertEquals(ButtonAction.TOGGLE_RECORDING, loaded.buttonSingleTap)
+        assertEquals(ButtonAction.NONE, loaded.buttonDoubleTap)
+
+        events.clear()
+        core.onButton(byteArrayOf(1, 0, 0, 0))
+        waitFor("toggle requested") { events.contains(Event.ToggleRecordingRequested) }
     }
 }

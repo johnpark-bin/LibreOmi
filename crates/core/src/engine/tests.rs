@@ -11,6 +11,7 @@ use crate::{
     platform::PlatformResult,
     protocol::StorageCommand,
     recording::RecordingFile,
+    settings::ButtonAction,
 };
 
 /// 켜고 끌 수 있는 온디바이스 추론. 먹인 오디오마다 조각 하나를 낸다.
@@ -1408,4 +1409,105 @@ fn changing_stt_backend_resets_transcribe_ewma_samples() {
             .progress
             .snapshot(&[j2], &HashMap::from([("r2".into(), 1_000)]), 0);
     assert_eq!(after.eta_ms, None);
+}
+
+#[test]
+fn button_mapping_routes_swapped_none_toggle_and_ignores_other_codes() {
+    let rig = Rig::new();
+    let swapped = Settings {
+        button_single_tap: ButtonAction::SaveConversation,
+        button_double_tap: ButtonAction::Ask,
+        ..on_device()
+    };
+    rig.engine.save_settings(&swapped).unwrap();
+
+    // 1회 누르기 → 대화 저장(대기 중이라 NothingToSave + Long).
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::Notice(Notice::NothingToSave));
+    assert!(lock(&rig.events).contains(&Event::Haptic(Haptic::Long)));
+
+    // 2회 누르기 → 질문 시작 요청 후 start() 시 Asking 진입.
+    rig.engine.button(&[2, 0, 0, 0]);
+    rig.wait_event(&Event::StartRequested);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Asking);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+
+    // 둘 다 None이면 아무 이벤트도 나지 않는다.
+    let none = Settings {
+        button_single_tap: ButtonAction::None,
+        button_double_tap: ButtonAction::None,
+        ..on_device()
+    };
+    rig.engine.save_settings(&none).unwrap();
+    lock(&rig.events).clear();
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.engine.button(&[2, 0, 0, 0]);
+    // 같은 엔진 채널의 동기 요청으로 앞선 버튼 메시지가 처리될 때까지 기다린다.
+    assert!(!rig.engine.save_now().unwrap());
+    assert!(
+        !lock(&rig.events).iter().any(|e| matches!(
+            e,
+            Event::Haptic(_)
+                | Event::Notice(_)
+                | Event::StartRequested
+                | Event::ToggleRecordingRequested
+        )),
+        "둘 다 None이면 버튼 이벤트가 없어야 한다"
+    );
+
+    // 길게 누르기·떼기·알 수 없는 코드는 ToggleRecording 매핑에서도 무시한다.
+    let toggle = Settings {
+        button_single_tap: ButtonAction::ToggleRecording,
+        button_double_tap: ButtonAction::ToggleRecording,
+        ..on_device()
+    };
+    rig.engine.save_settings(&toggle).unwrap();
+    for code in [3u8, 4, 5, 99] {
+        rig.engine.button(&[code, 0, 0, 0]);
+    }
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::ToggleRecordingRequested);
+    assert!(!rig.engine.save_now().unwrap());
+    let events = lock(&rig.events);
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Haptic(_))),
+        "ToggleRecording은 코어에서 중복 햅틱을 내지 않는다: {events:?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| **e == Event::ToggleRecordingRequested)
+            .count(),
+        1,
+        "무시 코드가 토글 이벤트를 만들면 안 된다: {events:?}"
+    );
+}
+
+#[test]
+fn paused_ask_does_not_leave_ask_on_start_behind() {
+    let rig = Rig::new();
+    let paused = Settings {
+        recording_paused: true,
+        ..on_device()
+    };
+    rig.engine.save_settings(&paused).unwrap();
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::StartRequested);
+
+    // 이후 사용자가 수동으로 일시 중지를 해제하고 녹음을 시작하면 Asking으로 튀면 안 된다.
+    rig.engine.save_settings(&on_device()).unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+
+    // 일시 중지 전에 누른 Ask도 일시 중지로 전환되면 비워진다.
+    rig.engine.button(&[1, 0, 0, 0]);
+    rig.wait_event(&Event::StartRequested);
+    rig.engine.save_settings(&paused).unwrap();
+    rig.engine.save_settings(&on_device()).unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
 }
