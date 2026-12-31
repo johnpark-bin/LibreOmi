@@ -570,6 +570,17 @@
     <string name="models_tinyasr_more_packs">More language packs (%1$d)</string>
     <string name="models_tinyasr_search_hint">Search language, code, or pack</string>
     <string name="models_tinyasr_search_empty">No language packs match “%1$s”.</string>
+    <string name="models_tinyasr_fixed_lang">Fixed recognition language</string>
+    <string name="models_tinyasr_lang_auto">Auto-detect (uses TinyLID)</string>
+    <string name="models_tinyasr_fixed_lang_hint">Pin a language if auto-detection guesses wrong. Fixed language skips LID for better accuracy.</string>
+    <string name="audio_retention_title">Original audio retention</string>
+    <string name="audio_retention_delete">Delete after transcription</string>
+    <string name="audio_retention_7d">Keep 7 days (recommended margin)</string>
+    <string name="audio_retention_30d">Keep 30 days</string>
+    <string name="audio_retention_keep">Keep until deleted</string>
+    <string name="audio_retention_hint">Keeping original audio for a safety margin lets you re-transcribe if language detection or text needs fixing. Pinned conversations are exempt from auto-delete.</string>
+    <string name="conversation_pin_toggle">Toggle audio pin (exempt delete)</string>
+    <string name="conversation_pin_updated">Updated pin protection for this conversation</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown notes</string>

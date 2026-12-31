@@ -570,6 +570,17 @@
     <string name="models_tinyasr_more_packs">더 많은 언어팩 (%1$d개)</string>
     <string name="models_tinyasr_search_hint">언어명·코드·팩 이름 검색</string>
     <string name="models_tinyasr_search_empty">“%1$s”에 맞는 언어팩이 없습니다.</string>
+    <string name="models_tinyasr_fixed_lang">전사 언어 고정</string>
+    <string name="models_tinyasr_lang_auto">자동 감지 (TinyLID 사용)</string>
+    <string name="models_tinyasr_fixed_lang_hint">자동 감지가 자주 틀리면 특정 언어를 고정하세요. 언어 고정을 쓰면 LID 오류 없이 더 정확하게 전사합니다.</string>
+    <string name="audio_retention_title">원본 오디오 보관 기간</string>
+    <string name="audio_retention_delete">전사 완료 후 즉시 삭제</string>
+    <string name="audio_retention_7d">7일 보관 (재전사 여유·권장)</string>
+    <string name="audio_retention_30d">30일 보관</string>
+    <string name="audio_retention_keep">직접 삭제할 때까지 보관</string>
+    <string name="audio_retention_hint">일정 기간 보관하면 오인식 시 재전사할 수 있습니다. 고정(Pin)한 대화의 오디오는 자동 삭제에서 제외됩니다.</string>
+    <string name="conversation_pin_toggle">오디오 보호 고정(Pin) 전환</string>
+    <string name="conversation_pin_updated">대화 고정(Pin) 보호 상태를 변경했습니다</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown 노트</string>
