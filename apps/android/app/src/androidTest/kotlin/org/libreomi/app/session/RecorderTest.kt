@@ -2,11 +2,14 @@ package org.libreomi.app.session
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -25,11 +29,13 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libreomi.app.App
+import org.libreomi.app.R
 import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.device.DeviceInfo
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
 import uniffi.libreomi.Backend
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.Haptic
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.Source
@@ -52,6 +58,7 @@ class RecorderTest {
     private class FakeWearable : Wearable {
         override val state = MutableStateFlow(DeviceState(id = "a", name = "Omi"))
         @Volatile var resumed = 0
+        val vibrated = CopyOnWriteArrayList<Haptic>()
         /** 소리를 켜 달라고 할 때마다 부른다. */
         @Volatile var onStream: () -> Unit = {}
         override fun resume() {
@@ -61,7 +68,9 @@ class RecorderTest {
             if (on) onStream()
             return state.value.link == DeviceLink.CONNECTED
         }
-        override suspend fun vibrate(level: Haptic) = Unit
+        override suspend fun vibrate(level: Haptic) {
+            vibrated += level
+        }
 
         fun set(link: DeviceLink) {
             val info = DeviceInfo("", "", "", "", 247, 21, hasButton = true, hasStorage = true, null, null)
@@ -88,6 +97,7 @@ class RecorderTest {
             copy(
                 stt = Backend.SERVER, serverUrl = "http://127.0.0.1:9", rationaleShown = true,
                 savedDeviceId = savedDevice, recordingPaused = false,
+                buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION,
             )
         }
     }
@@ -97,8 +107,14 @@ class RecorderTest {
 
     @After
     fun close() {
-        runBlocking { recorder.leave(); waitRecording(false) }
-        scope.cancel()
+        if (scope.isActive) {
+            runBlocking { recorder.leave(); waitRecording(false) }
+            scope.cancel()
+        }
+        app.getSystemService(NotificationManager::class.java).apply {
+            cancel("recording", 0)
+            cancel("notice", 0)
+        }
         settle(savedDevice = "")
         scenario.close()
     }
@@ -226,5 +242,107 @@ class RecorderTest {
         recorder.stop()
         waitRecording(false)
         assertFalse(recorder.paused.value)
+    }
+
+    @Test
+    fun toggleRecordingActionPausesAndResumesWithDistinctHaptics() = runBlocking {
+        graph.data.updateSettings { copy(buttonSingleTap = ButtonAction.TOGGLE_RECORDING) }
+        device.set(DeviceLink.CONNECTED)
+        waitRecording(true)
+
+        device.vibrated.clear()
+        graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+        waitRecording(false)
+        assertTrue(recorder.paused.value)
+        assertTrue(graph.data.settings.value.recordingPaused)
+        withTimeout(10_000) { while (device.vibrated.isEmpty()) delay(20) }
+        delay(200)
+        assertEquals(listOf(Haptic.LONG), device.vibrated.toList())
+
+        // 일시 중지 중 다시 누르면 일시 중지가 풀리고 녹음이 시작된다(OD-9).
+        graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+        waitRecording(true)
+        assertFalse(recorder.paused.value)
+        assertFalse(graph.data.settings.value.recordingPaused)
+        withTimeout(10_000) { while (device.vibrated.size < 2) delay(20) }
+        delay(200)
+        assertEquals(listOf(Haptic.LONG, Haptic.MEDIUM), device.vibrated.toList())
+    }
+
+    @Test
+    fun toggleRecordingWhenServiceBlockedShowsTapNotificationAndSkipsHaptic() = runBlocking {
+        graph.data.updateSettings {
+            copy(recordingPaused = true, buttonSingleTap = ButtonAction.TOGGLE_RECORDING)
+        }
+        // 같은 이벤트를 기존 recorder가 중복 처리하지 않도록 이 시험에서는 차단 대역만 구독한다.
+        recorder.leave()
+        waitRecording(false)
+        scope.cancel()
+
+        val blockedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val blocked = Recorder(
+            app,
+            graph.core,
+            graph.data,
+            device,
+            graph.notifications,
+            MutableStateFlow(false),
+            blockedScope,
+            startService = { false },
+        )
+        try {
+            device.vibrated.clear()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.cancel("recording", 0)
+
+            graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+            withTimeout(10_000) { blocked.problem.first { it == SessionProblem.ServiceBlocked } }
+            withTimeout(10_000) {
+                while (manager.activeNotifications.none {
+                        it.tag == "recording" &&
+                            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ==
+                            app.getString(R.string.notify_tap_to_record)
+                    }
+                ) {
+                    delay(50)
+                }
+            }
+            delay(300)
+            assertEquals(State.IDLE, blocked.snapshot.value?.state ?: State.IDLE)
+            assertFalse(serviceRunning())
+            assertTrue("ServiceBlocked에서는 시작 햅틱을 울리지 않는다", device.vibrated.isEmpty())
+        } finally {
+            blockedScope.cancel()
+        }
+    }
+
+    @Test
+    fun askActionWhilePausedShowsPausedTapAndDoesNotStart() = runBlocking {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.cancel("notice", 0)
+        graph.data.updateSettings { copy(buttonSingleTap = ButtonAction.ASK) }
+        device.set(DeviceLink.CONNECTED)
+        waitRecording(true)
+        recorder.stop()
+        waitRecording(false)
+        assertTrue(recorder.paused.value)
+
+        graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+        withTimeout(10_000) {
+            while (manager.activeNotifications.none {
+                    it.tag == "notice" &&
+                        it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ==
+                        app.getString(R.string.notify_paused_tap)
+                }
+            ) {
+                delay(50)
+            }
+        }
+        assertStaysOff()
+
+        // 앞서 막힌 Ask 탭이 ask_on_start를 남기지 않았는지 수동 시작 상태로 확인한다.
+        recorder.switch(true)
+        waitRecording(true)
+        assertFalse(recorder.snapshot.value?.state == State.ASKING)
     }
 }

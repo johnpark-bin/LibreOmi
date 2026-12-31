@@ -102,6 +102,7 @@ private fun DeviceSection(settings: Settings) {
         val connected = device.link == DeviceLink.CONNECTED
         if (settings.savedDeviceId.isEmpty() && !connected) {
             Line(stringResource(R.string.device_none), stringResource(R.string.device_none_hint), R.drawable.ic_bluetooth, onClick = { ui.go(Routes.LIVE) })
+            ButtonSettingsLine(settings)
             return@Section
         }
         val name = device.name.ifBlank { settings.savedDeviceName }.ifBlank { stringResource(R.string.device_omi) }
@@ -122,6 +123,7 @@ private fun DeviceSection(settings: Settings) {
             TextAction(R.string.device_forget, danger = true) { forgetting = true }
             if (device.link == DeviceLink.DISCONNECTED) TextAction(R.string.device_connect, onClick = connect)
         }
+        ButtonSettingsLine(settings)
     }
     if (forgetting) {
         ConfirmDialog(

@@ -13,10 +13,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -57,6 +60,7 @@ import org.libreomi.app.demo.demoBackup
 import org.libreomi.app.platform.McpService
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.ImportMode
 import uniffi.libreomi.QueueProgress
 import uniffi.libreomi.SdPending
@@ -821,5 +825,74 @@ class ScreensTest {
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
                 ?.any { timePattern.matches(it.text) } == true
         }).onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun buttonSummaryTextFormatsBothLanguages() {
+        val en = app.withLanguage("en").resources
+        val ko = app.withLanguage("ko").resources
+        val defaults = data.settings.value.resetButtonActions()
+        assertEquals("Single: Ask · Double: Save conversation", buttonSummaryText(en, defaults))
+        assertEquals("1회: 질문하기 · 2회: 대화 저장", buttonSummaryText(ko, defaults))
+
+        val custom = defaults.copy(
+            buttonSingleTap = ButtonAction.TOGGLE_RECORDING,
+            buttonDoubleTap = ButtonAction.NONE,
+        )
+        assertEquals("Single: Start/stop recording · Double: None", buttonSummaryText(en, custom))
+        assertEquals("1회: 녹음 시작/중단 · 2회: 없음", buttonSummaryText(ko, custom))
+    }
+
+    @Test
+    fun buttonSettingsCanBeChangedWithoutADeviceAndRestored() {
+        val before = data.settings.value
+        runBlocking {
+            data.updateSettings {
+                copy(savedDeviceId = "", savedDeviceName = "").resetButtonActions()
+            }
+        }
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("No saved device"))
+            waitFor(hasText("Omi button"))
+            compose.onNodeWithText("Single: Ask · Double: Save conversation").assertIsDisplayed()
+            compose.onNodeWithText("Omi button").performClick()
+
+            waitFor(hasText("Press actions"))
+            compose.onNodeWithText("Holding the button turns Omi off, so it cannot be remapped.")
+                .performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Restore defaults").performScrollTo().assertIsNotEnabled()
+
+            compose.onNodeWithText("Single press").performScrollTo().performClick()
+            waitFor(hasText("Start/stop recording") and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("Start/stop recording") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.buttonSingleTap == ButtonAction.TOGGLE_RECORDING }
+
+            compose.onNodeWithText("Double press").performScrollTo().performClick()
+            waitFor(hasText("None") and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("None") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.buttonDoubleTap == ButtonAction.NONE }
+
+            compose.onNodeWithText("Restore defaults").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(5_000) { data.settings.value.hasDefaultButtonActions() }
+            compose.onNodeWithText("Restore defaults").performScrollTo().assertIsNotEnabled()
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
+    fun buttonSettingsCanBeOpenedFromDeviceScreen() {
+        DemoDevice.connect("00:11:22:33:44:55", "Omi Demo")
+        open()
+        tap("Device settings")
+        waitFor(hasText("Adjust"))
+        compose.onNodeWithText("Omi button").performScrollTo().performClick()
+        waitFor(hasText("Press actions"))
+        compose.onNodeWithText("Single press").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Double press").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Holding the button turns Omi off, so it cannot be remapped.")
+            .performScrollTo().assertIsDisplayed()
     }
 }
