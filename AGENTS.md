@@ -21,7 +21,8 @@ Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작
 후속 운영·UX 개선(기록 타임라인 시분초, 대기열 진행률·ETA, 다중 자체 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화)은
 [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가, Weft 리브랜딩·확장 이벤트 아키텍처·macOS 데스크톱(GPUI)·회의 전사·전송 차단 보안 모드·캘린더 뷰·다화자 분리는
 [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)가, 전 플랫폼 완성도 보완과 재귀적 검수·개선 루프는
-[`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md)가 기준이다. 다섯 문서의
+[`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md)가, 타임스탬프·장치 영속화·권장 모델·모바일 UX 정합과 3회 재귀 검수는
+[`docs/20-ux-parity-models-timestamp-plan.md`](docs/20-ux-parity-models-timestamp-plan.md)가 기준이다. 여섯 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
 - 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
@@ -73,6 +74,7 @@ mise trust && mise install        # 클론마다 한 번
 | 기록 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화 작업(OP-nn)을 할 때 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) |
 | Weft 리브랜딩·확장 이벤트 아키텍처, macOS GPUI 앱, 전송 차단 보안 모드, 회의 세션·전체 복사, 캘린더 뷰, 다화자 분리 작업(DT-nn)을 할 때 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) |
 | 전 플랫폼 완성도 보완 및 최소 3회 재귀적 검수·개선 루프 작업(PL-nn)을 할 때 | [`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md) |
+| 녹음 시작 날짜·시각/상대 시각, 장치·상태 영속화, 권장 오프라인 모델·Gemma 노출, macOS→Android UX 정합 및 3회 재귀 검수(UX-nn)를 할 때 | [`docs/20-ux-parity-models-timestamp-plan.md`](docs/20-ux-parity-models-timestamp-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |

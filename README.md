@@ -96,6 +96,7 @@ mise trust && mise install
 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정·온디바이스 전사 이원화 계획과 작업 상태(OP-nn) |
 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) | Weft 리브랜딩·확장 이벤트 아키텍처·macOS(GPUI) 앱·보안 모드·회의 전사·캘린더·다화자 계획(DT-nn) |
 | [`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md) | 전 플랫폼 완성도 보완 및 최소 3회 재귀적 검수·개선 루프 계획(PL-nn) |
+| [`docs/20-ux-parity-models-timestamp-plan.md`](docs/20-ux-parity-models-timestamp-plan.md) | 타임스탬프·장치 영속화·권장 모델(Gemma/Cohere)·모바일 UX 정합 및 3회 재귀 검수(UX-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|
