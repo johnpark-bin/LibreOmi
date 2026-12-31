@@ -296,6 +296,7 @@ class Recorder(
             is Event.Haptic -> scope.launch { vibrate(event.level) }
             is Event.Notice -> notifications.notice(event.notice)
             is Event.StartRequested -> post { if (currentPaused.value) notifications.pausedTap() else begin(Source.OMI) }
+            is Event.ToggleRecordingRequested -> Unit // OP-42에서 일시 중지 토글 구현.
             is Event.StartFailed -> post { startFailed(event.failure) }
             is Event.TranscriberFailed -> currentProblem.value = SessionProblem.Transcriber(event.failure)
             is Event.StorageFailed -> {

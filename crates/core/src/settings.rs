@@ -26,6 +26,16 @@ pub enum CloudLlm {
     Custom,
 }
 
+/// Omi 물리 버튼(1회·2회 누르기)에 연결할 동작.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonAction {
+    None,
+    ToggleRecording,
+    SaveConversation,
+    Ask,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretKey {
     Gemini,
@@ -87,6 +97,10 @@ pub struct Settings {
     pub saved_device_name: String,
     /// 사용자가 녹음을 껐다. 다시 켤 때까지 기기가 붙어도 녹음하지 않는다.
     pub recording_paused: bool,
+    /// Omi 버튼 1회 누르기 동작.
+    pub button_single_tap: ButtonAction,
+    /// Omi 버튼 2회 누르기 동작.
+    pub button_double_tap: ButtonAction,
     /// 폰의 MCP 서버를 켠다. 여는 일은 앱이 한다.
     pub mcp_enabled: bool,
     /// 앱 표시 언어. 비어 있으면 시스템을 따른다.
@@ -127,6 +141,8 @@ impl Default for Settings {
             saved_device_id: String::new(),
             saved_device_name: String::new(),
             recording_paused: false,
+            button_single_tap: ButtonAction::Ask,
+            button_double_tap: ButtonAction::SaveConversation,
             mcp_enabled: false,
             app_language: String::new(),
             notify_battery: true,
@@ -256,6 +272,33 @@ mod tests {
         assert_eq!((old.stt, old.notify_battery), (Backend::Cloud, true));
         assert!(!old.recording_paused && !old.mcp_enabled);
         assert!(old.daily_notes && old.note_path_rule.is_empty());
+        assert_eq!(old.button_single_tap, ButtonAction::Ask);
+        assert_eq!(old.button_double_tap, ButtonAction::SaveConversation);
+    }
+
+    #[test]
+    fn button_actions_serialize_as_snake_case_and_round_trip() {
+        let cases = [
+            (ButtonAction::None, "\"none\""),
+            (ButtonAction::ToggleRecording, "\"toggle_recording\""),
+            (ButtonAction::SaveConversation, "\"save_conversation\""),
+            (ButtonAction::Ask, "\"ask\""),
+        ];
+        for (action, json) in cases {
+            assert_eq!(serde_json::to_string(&action).unwrap(), json);
+            assert_eq!(serde_json::from_str::<ButtonAction>(json).unwrap(), action);
+        }
+
+        let store = Store::open_in_memory().unwrap();
+        let settings = Settings {
+            button_single_tap: ButtonAction::ToggleRecording,
+            button_double_tap: ButtonAction::None,
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.button_single_tap, ButtonAction::ToggleRecording);
+        assert_eq!(loaded.button_double_tap, ButtonAction::None);
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub use libreomi_core::{
     },
     path_rule::{PathRuleError, PathRuleKind},
     session::{Haptic, Link, Notice, State},
-    settings::{CloudLlm, CloudStt, LlmPrice, SecretKey, Settings},
+    settings::{ButtonAction, CloudLlm, CloudStt, LlmPrice, SecretKey, Settings},
     store::Job,
 };
 
@@ -52,6 +52,14 @@ pub enum CloudLlm {
     OpenAi,
     Anthropic,
     Custom,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ButtonAction {
+    None,
+    ToggleRecording,
+    SaveConversation,
+    Ask,
 }
 
 #[uniffi::remote(Enum)]
@@ -295,6 +303,8 @@ pub struct Settings {
     pub saved_device_id: String,
     pub saved_device_name: String,
     pub recording_paused: bool,
+    pub button_single_tap: ButtonAction,
+    pub button_double_tap: ButtonAction,
     pub mcp_enabled: bool,
     pub app_language: String,
     pub notify_battery: bool,

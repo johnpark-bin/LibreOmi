@@ -34,7 +34,7 @@ use crate::{
     model::{Backend, ChatMessage, Conversation, Segment, Source, new_id},
     path_rule::{self, PathRuleError, PathRuleKind},
     platform::{OnDevice, SecretStore, VaultFolder},
-    protocol::{Codec, parse_audio, parse_button, parse_storage_list},
+    protocol::{ButtonEvent, Codec, parse_audio, parse_button, parse_storage_list},
     recording::DurationCache,
     ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
@@ -68,6 +68,8 @@ pub enum Event {
     Notice(Notice),
     /// 버튼이 눌렸다. 플랫폼이 서비스를 띄우고 `start`를 부른다.
     StartRequested,
+    /// 녹음 시작/중단(일시 중지 토글)이 요청됐다.
+    ToggleRecordingRequested,
     /// 녹음이 시작되지 못했다.
     StartFailed(BackendError),
     /// 전사가 멈췄다. 녹음은 이어지고 오디오는 나중에 전사한다.
@@ -131,6 +133,7 @@ pub enum EngineError {
 enum Msg {
     Start(Source, AudioFormat, Sender<bool>),
     Stop,
+    SetPaused(bool),
     SaveNow(Sender<bool>),
     Button(Vec<u8>),
     Audio(Vec<u8>, i64),
@@ -531,6 +534,9 @@ impl Engine {
         if llm_key(&old) != llm_key(settings) {
             self.shared.progress.reset_llm_rate();
         }
+        if old.recording_paused != settings.recording_paused {
+            self.send(Msg::SetPaused(settings.recording_paused));
+        }
         self.jobs_changed();
         Ok(())
     }
@@ -925,13 +931,25 @@ impl Core {
                 let _ = reply.send(started);
             }
             Msg::Stop => self.session.stop(now),
+            Msg::SetPaused(paused) => self.session.set_recording_paused(paused),
             Msg::SaveNow(reply) => {
                 let _ = reply.send(self.session.save_now());
             }
             Msg::Button(raw) => {
-                if let Some(event) = parse_button(&raw) {
-                    self.session.button(event, now);
+                let Some(event) = parse_button(&raw) else {
+                    return;
+                };
+                if !matches!(event, ButtonEvent::SingleTap | ButtonEvent::DoubleTap) {
+                    return;
                 }
+                let settings = Settings::load(&self.shared.store()).unwrap_or_default();
+                self.session.set_recording_paused(settings.recording_paused);
+                let action = if event == ButtonEvent::SingleTap {
+                    settings.button_single_tap
+                } else {
+                    settings.button_double_tap
+                };
+                self.session.button_action(action, now);
             }
             Msg::Audio(raw, at) => self.audio(&raw, at),
             Msg::Opened(generation, result) => self.opened(generation, result, now),
@@ -1046,6 +1064,7 @@ impl Core {
                 Effect::Haptic(haptic) => self.shared.emit(Event::Haptic(haptic)),
                 Effect::Notice(notice) => self.shared.emit(Event::Notice(notice)),
                 Effect::RequestStart => self.shared.emit(Event::StartRequested),
+                Effect::ToggleRecording => self.shared.emit(Event::ToggleRecordingRequested),
             }
         }
         if changed {
