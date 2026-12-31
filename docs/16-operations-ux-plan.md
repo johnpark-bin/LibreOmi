@@ -709,7 +709,7 @@ flowchart LR
 - **남은 쟁점**: OQ-7 (`sherpa-onnx` 정식 릴리스 출시 시점에 따라 차단될 수 있으며, 그 동안 `OP-51`과 다른 갈래는 독립 진행한다).
 
 #### OP-53 · Android 온디바이스 전사 모델 선택·언어팩 관리 UI 및 고지 갱신
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-51, OP-52 (단 `OP-52`가 정식 릴리스 대기로 `차단`이면 `OP-51`만으로 1차 구현 후 `OP-52` 완료 시 항목 추가)
 - **할 일**: `ModelsScreen.kt`·`ProcessingScreen.kt`·`Processing.kt`를 확장해 사용자가 `Telegram TinyASR`(초경량·실시간·
   한/영/일/중 언어팩 개별 내려받기·용어 바이어싱)과 `Cohere Transcribe 2 Nano`(고정확도·14언어·한영 혼용·발화 단위)
@@ -718,8 +718,8 @@ flowchart LR
   갱신한다. 영어·한국어 문자열을 함께 넣고 `ScreenLogicTest`·`ScreensTest`를 추가한다.
 - **완료 조건**: OAC-16의 자동·에뮬레이터 검증 부분, [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: OQ-8.
+- **검증 근거**: 1차 `TinyASR` + 현행 `Nemotron` 구현 완료(`feat/2026-12-31-on-device-model-ui`): `ModelCatalog.kt`(`DOWNLOAD_CATALOG` 분리·언어 매핑·`tinyAsrStatus`·`requiredTinyAsrExtras`·`Nemotron` `recommended=false`), `ModelManager.kt`(`tinyAsrPacks`), `ModelDownloads.kt`(`DOWNLOAD_CATALOG` 기반 내려받기·삭제·고아 제외), `AppGraph.kt`(`core.setTinyasrDir(modelRoot(context).absolutePath)`), `ModelsScreen.kt`(`Telegram TinyASR` 개요·한/영/일/중 팩·`tinylid`·`silero_vad` 개별 관리 및 보조 파일 동반 확인, `Cohere Nano` `OP-52` 대기 안내, `Nemotron` 비권장 구버전 표시), `ProcessingScreen.kt`·`Processing.kt`(`ja`/`zh` 언어 선택·지원 안내, `TinyASR`/`Nemotron` 전환, `TinyASR` 팩/VAD/LID/미지원 언어 `gaps()`), `Texts.kt`(`stt vad model`/`tinylid model`), `AboutScreen.kt` + `assets/licenses/tinyasr.txt`(Apache-2.0 전문·모델 고지), `values*/strings.xml`(영/한), `Fakes.kt`·`ScreenLogicTest.kt`·`ScreensTest.kt`. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`) 및 `compileDebugAndroidTestKotlin` 통과.
+- **남은 쟁점**: `OP-52`(`sherpa-onnx` 버전 승인 대기, `OQ-7`) 완료 후 `Cohere Transcribe 2 Nano` 선택·내려받기 항목을 추가한다. `OQ-8`(현행 `Nemotron`은 비권장 구버전 호환으로 유지). 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인, `./build.sh build`(APK) 미실행(통합 UI 검증 시 일괄 실행). `README.md`·`docs/manual/` 반영은 `OP-60`에서 마무리한다.
 
 ### 8.7 F — 통합 검증·다국어·문서·실기기 런북
 
@@ -797,3 +797,4 @@ flowchart LR
 | 2026-12-31 | OP-31 | 코어·FFI `ServerProfile`·`stt_fallbacks`/`llm_fallbacks`·`QueueInfo`(`ServerInfo.queue`), 구 `server_url`/`server_token` 무손실 이행, 실시간 1순위 고정·`SpoolOnly` Fallback, 파일 전사·요약·질문 순차 전환 및 실제 백엔드/`Usage`/`DELETE` 반영, `has_server_token`/`set_server_token`/`test_server_profile` 바인딩·테스트 구현. core/app 테스트·iOS 셸 빌드 통과 | `feat/2026-12-31-multi-server-core` |
 | 2026-12-31 | OP-35 | `crates/server/tests/multi_server_e2e.rs`(실제 `libreomi-server` 2대 ↔ `libreomi_core::{Engine, Server}`: 1순위 과부하 `503 overloaded`/중지→2순위 전환, `DELETE` 정리, 1순위 무오염, `/v1/info` `queue` 조회) 추가, `docs/manual/server.md`·`README.md`(130줄) 갱신 | `test/2026-12-31-multi-server-e2e` |
 | 2026-12-31 | OP-33 | Android 다중 자체 서버 관리(추가·편집·토글·순서 이동·삭제·서버별 토큰/연결 시험·`QueueInfo`), 단계별 Fallback UI(클라우드 외부 전송·비용 안내·OD-4 안내), `privacy_sends_body`·`gaps()`·`Texts.kt` 보강, 영/한 문자열 및 `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터·APK 미실행) | `feat/2026-12-31-multi-server-ui` |
+| 2026-12-31 | OP-53 | 1차(`TinyASR` + 현행 `Nemotron`, `OP-52` 승인 대기): `ModelDownloads` `DOWNLOAD_CATALOG` 통합·`AppGraph` `setTinyasrDir`, `ModelsScreen`·`ProcessingScreen`·`Processing` 모델 전환·언어팩/보조 관리·`ja`/`zh`·`gaps()`, `AboutScreen`·`assets/licenses/tinyasr.txt` Apache-2.0 고지, 영/한 문자열 및 `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터·APK·`OP-52` 대기) | `feat/2026-12-31-on-device-model-ui` |
