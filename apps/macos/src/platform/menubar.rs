@@ -1,6 +1,10 @@
 #![allow(dead_code)]
-//! 메뉴 막대·위젯 상태 스냅샷 변환(전사 원문·제목·요약 무노출 계약 검증).
+//! 메뉴 막대(`NSStatusItem`) 실시간 표시 및 위젯 상태 스냅샷 변환(DT-61).
+//! 전사 원문·제목·요약은 `WidgetSnapshot` 타입 레벨에서 배제된다.
 
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2_foundation::NSString;
 use serde::Serialize;
 use weft_core::settings::EgressPolicy;
 
@@ -40,14 +44,41 @@ pub fn menubar_icon_state(recording: bool, paused: bool) -> MenubarIconState {
 
 pub fn menubar_title(recording: bool, paused: bool, elapsed_seconds: u64) -> String {
     if !recording {
-        return String::new();
+        return "Weft".into();
     }
     let m = elapsed_seconds / 60;
     let s = elapsed_seconds % 60;
     if paused {
-        format!("⏸ {m:02}:{s:02}")
+        format!("Weft ⏸ {m:02}:{s:02}")
     } else {
-        format!("● {m:02}:{s:02}")
+        format!("Weft ● {m:02}:{s:02}")
+    }
+}
+
+/// AppKit 메인 스레드 전용 실제 메뉴 막대 상주 아이템(`NSStatusItem`).
+pub struct StatusBarItem {
+    item: Retained<NSStatusItem>,
+}
+
+impl StatusBarItem {
+    pub fn install() -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let bar = NSStatusBar::systemStatusBar();
+        let item = bar.statusItemWithLength(NSVariableStatusItemLength);
+        if let Some(btn) = item.button(mtm) {
+            btn.setTitle(&NSString::from_str("Weft"));
+        }
+        Some(Self { item })
+    }
+
+    pub fn update(&self, recording: bool, paused: bool, elapsed_seconds: u64) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let label = menubar_title(recording, paused, elapsed_seconds);
+        if let Some(btn) = self.item.button(mtm) {
+            btn.setTitle(&NSString::from_str(&label));
+        }
     }
 }
 
@@ -99,5 +130,8 @@ mod tests {
         assert!(!json.contains("transcript"));
         assert!(!json.contains("title"));
         assert!(!json.contains("summary"));
+        assert_eq!(menubar_title(true, false, 65), "Weft ● 01:05");
+        assert_eq!(menubar_title(true, true, 65), "Weft ⏸ 01:05");
+        assert_eq!(menubar_title(false, false, 0), "Weft");
     }
 }

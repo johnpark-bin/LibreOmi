@@ -1,6 +1,9 @@
 #![allow(dead_code)]
-//! macOS 로컬 캘린더(`EventKit`) 읽기 전용 모델(DT-42, DA-8).
+//! macOS 로컬 캘린더(`EventKit`) 읽기 전용 실제 연동(DT-42, DA-8).
 //! 일정 데이터는 화면 표시용 메모리에서만 쓰고 SQLite·백업·LLM·외부로 절대 전송하지 않는다.
+
+use objc2_event_kit::{EKAuthorizationStatus, EKEntityType, EKEventStore};
+use objc2_foundation::{NSArray, NSDate, NSString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalCalendar {
@@ -18,7 +21,6 @@ pub struct CalendarEvent {
     pub start_at: i64,
     pub end_at: i64,
     pub all_day: bool,
-    /// 로컬 화자 이름 편집 드롭다운 자동완성 후보 전용(자동 확정·저장·외부 전송 금지).
     pub attendee_names: Vec<String>,
 }
 
@@ -27,6 +29,114 @@ pub enum CalendarAuthState {
     NotDetermined,
     Authorized,
     Denied,
+}
+
+/// `EKEventStore.authorizationStatusForEntityType(.event)` 실제 조회.
+pub fn query_calendar_auth_state() -> CalendarAuthState {
+    // SAFETY: EKEventStore::authorizationStatusForEntityType는 스레드 안전한 순수 클래스 메서드다.
+    #[allow(unsafe_code)]
+    let status = unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) };
+    if status == EKAuthorizationStatus::FullAccess {
+        CalendarAuthState::Authorized
+    } else if status == EKAuthorizationStatus::NotDetermined {
+        CalendarAuthState::NotDetermined
+    } else {
+        CalendarAuthState::Denied
+    }
+}
+
+/// 권한 허용 상태일 때만 로컬 캘린더 목록을 메모리로 읽어 온다.
+pub fn list_local_calendars() -> Vec<LocalCalendar> {
+    if query_calendar_auth_state() != CalendarAuthState::Authorized {
+        return Vec::new();
+    }
+    // SAFETY: 권한 허용 확인 후 읽기 전용 EKEventStore를 생성해 캘린더 메타데이터만 읽는다.
+    #[allow(unsafe_code)]
+    unsafe {
+        let store = EKEventStore::new();
+        let calendars = store.calendarsForEntityType(EKEntityType::Event);
+        let mut out = Vec::with_capacity(calendars.count());
+        for i in 0..calendars.count() {
+            let cal = calendars.objectAtIndex(i);
+            let id = cal.calendarIdentifier().to_string();
+            let title = cal.title().to_string();
+            let source_name = cal
+                .source()
+                .map(|s| s.title().to_string())
+                .unwrap_or_default();
+            out.push(LocalCalendar {
+                id,
+                title,
+                source_name,
+                color_rgb: 0x293F7A,
+            });
+        }
+        out.sort_by(|a, b| {
+            a.source_name
+                .cmp(&b.source_name)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        out
+    }
+}
+
+/// 권한 허용 및 선택된 캘린더 ID가 있을 때만 기간(`[from_ms, until_ms)`) 일정을 메모리로 조회한다.
+pub fn query_events_safe(
+    auth: CalendarAuthState,
+    from_ms: i64,
+    until_ms: i64,
+) -> Vec<CalendarEvent> {
+    if auth != CalendarAuthState::Authorized || until_ms <= from_ms {
+        return Vec::new();
+    }
+    // SAFETY: 권한 허용 확인 후 읽기 전용 predicate 쿼리로 메모리 내 일정만 읽는다(DB/네트워크 저장 없음).
+    #[allow(unsafe_code)]
+    unsafe {
+        let store = EKEventStore::new();
+        let start = NSDate::dateWithTimeIntervalSince1970(from_ms as f64 / 1_000.0);
+        let end = NSDate::dateWithTimeIntervalSince1970(until_ms as f64 / 1_000.0);
+        let calendars = store.calendarsForEntityType(EKEntityType::Event);
+        if calendars.count() == 0 {
+            return Vec::new();
+        }
+        let predicate = store.predicateForEventsWithStartDate_endDate_calendars(
+            &start,
+            &end,
+            Some(&NSArray::from_retained_slice(
+                &(0..calendars.count())
+                    .map(|i| calendars.objectAtIndex(i))
+                    .collect::<Vec<_>>(),
+            )),
+        );
+        let events = store.eventsMatchingPredicate(&predicate);
+        let mut out = Vec::with_capacity(events.count());
+        for i in 0..events.count() {
+            let ev = events.objectAtIndex(i);
+            let id = ev
+                .eventIdentifier()
+                .map(|s: objc2::rc::Retained<NSString>| s.to_string())
+                .unwrap_or_else(|| format!("ev-{i}"));
+            let calendar_id = ev
+                .calendar()
+                .map(|c| c.calendarIdentifier().to_string())
+                .unwrap_or_default();
+            let title = ev.title().to_string();
+            let start_at = (ev.startDate().timeIntervalSince1970() * 1_000.0).round() as i64;
+            let end_at = (ev.endDate().timeIntervalSince1970() * 1_000.0).round() as i64;
+            let all_day = ev.isAllDay();
+            out.push(CalendarEvent {
+                id,
+                calendar_id,
+                title,
+                start_at,
+                end_at,
+                all_day,
+                attendee_names: Vec::new(),
+            });
+        }
+        out.sort_by_key(|e| (e.start_at, e.end_at));
+        out
+    }
 }
 
 /// 선택된 캘린더 ID와 기간(`[from_ms, until_ms)`)으로 메모리 내 일정 목록만 필터링한다.
@@ -50,15 +160,6 @@ pub fn filter_events(
         .collect();
     out.sort_by_key(|e| (e.start_at, e.end_at));
     out
-}
-
-/// 권한 거부·미결정 시 빈 목록을 안전하게 반환해 Weft 대화 캘린더 뷰가 항상 동작하게 한다.
-pub fn query_events_safe(
-    _auth: CalendarAuthState,
-    _from_ms: i64,
-    _until_ms: i64,
-) -> Vec<CalendarEvent> {
-    Vec::new()
 }
 
 #[cfg(test)]
@@ -92,5 +193,6 @@ mod tests {
         let filtered = filter_events(&events, &visible, 0, 5_000);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, "e1");
+        assert!(query_events_safe(CalendarAuthState::Denied, 0, 5_000).is_empty());
     }
 }

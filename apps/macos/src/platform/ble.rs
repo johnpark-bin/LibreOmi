@@ -2,7 +2,30 @@
 //! macOS 직접 Omi BLE 어댑터(DT-22).
 //! GATT UUID 상수와 패킷 파싱은 반드시 `weft_core::protocol` 단일 원본을 재사용한다.
 
+use objc2_core_bluetooth::CBManagerAuthorization;
 use weft_core::protocol;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BleAuthState {
+    NotDetermined,
+    AllowedAlways,
+    Denied,
+    Restricted,
+}
+
+/// CoreBluetooth 실제 권한 상태 조회(`CBManager.authorization` 클래스 메서드).
+pub fn bluetooth_auth_state() -> BleAuthState {
+    // SAFETY: CBManager.authorization은 스레드 안전한 클래스 프로퍼티다.
+    #[allow(unsafe_code)]
+    let auth: CBManagerAuthorization =
+        unsafe { objc2::msg_send![objc2::class!(CBManager), authorization] };
+    match auth {
+        a if a == CBManagerAuthorization::AllowedAlways => BleAuthState::AllowedAlways,
+        a if a == CBManagerAuthorization::NotDetermined => BleAuthState::NotDetermined,
+        a if a == CBManagerAuthorization::Restricted => BleAuthState::Restricted,
+        _ => BleAuthState::Denied,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BleConnectionState {
@@ -15,7 +38,6 @@ pub enum BleConnectionState {
     },
 }
 
-/// CoreBluetooth 스캔·연결 시 참조하는 Omi GATT UUID 집합(`weft_core::protocol` 원본).
 pub struct OmiGattIds {
     pub omi_service: &'static str,
     pub audio_data: &'static str,
