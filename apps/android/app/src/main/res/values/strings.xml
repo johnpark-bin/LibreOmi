@@ -548,6 +548,8 @@
     <string name="models_llm_quick_title">Local summary model (LLM)</string>
     <string name="models_llm_quick_hint">Gemma 4 runs offline for summaries and chat without sending transcripts to the cloud.</string>
     <string name="models_llm_view_all">View summary models</string>
+    <string name="models_llm_quick_install">Install %1$s</string>
+    <string name="models_llm_quick_use">Use %1$s</string>
     <string name="models_llm_memory_gpu_cpu">GPU %1$s · CPU %2$s RAM</string>
     <string name="models_llm_memory_single">~%1$s RAM</string>
     <string name="models_llm_purpose">Offline conversation summaries &amp; chat (LiteRT-LM)</string>

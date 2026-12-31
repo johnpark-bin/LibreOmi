@@ -548,6 +548,8 @@
     <string name="models_llm_quick_title">로컬 요약 모델 (LLM)</string>
     <string name="models_llm_quick_hint">클라우드로 전사문을 보내지 않고 오프라인에서 대화 요약·질문에 씁니다.</string>
     <string name="models_llm_view_all">요약 모델 보기</string>
+    <string name="models_llm_quick_install">%1$s 받기</string>
+    <string name="models_llm_quick_use">%1$s 사용</string>
     <string name="models_llm_memory_gpu_cpu">GPU %1$s · CPU %2$s RAM</string>
     <string name="models_llm_memory_single">RAM 약 %1$s</string>
     <string name="models_llm_purpose">오프라인 대화 요약·질문 (LiteRT-LM)</string>

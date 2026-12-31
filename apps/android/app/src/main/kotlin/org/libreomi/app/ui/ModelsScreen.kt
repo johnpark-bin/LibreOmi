@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -184,6 +187,9 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
                 model = featuredLlm,
                 state = states[featuredLlm.id] ?: ModelState.Missing,
                 selected = selectedLlmId == featuredLlm.id,
+                onDownload = { downloading = featuredLlm.id },
+                onCancel = { manager.cancel(featuredLlm.id) },
+                onSelect = { selectLlm(featuredLlm.id) },
                 onViewAll = { filter = ModelFilter.LLM },
             )
         }
@@ -457,16 +463,24 @@ private fun RecommendedBadge() {
     }
 }
 
+/** 상단 바로가기 카드 버튼에 쓸 짧은 모델명(예: `Gemma 4 E2B` → `E2B`). */
+internal fun featuredLlmShortName(model: ModelInfo): String =
+    model.name.removePrefix("Gemma 4 ").trim().ifEmpty { model.name }
+
 @Composable
 private fun FeaturedLlmCard(
     model: ModelInfo,
     state: ModelState,
     selected: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onSelect: () -> Unit,
     onViewAll: () -> Unit,
 ) {
     val resources = LocalResources.current
     val memoryHint = llmMemoryHint(resources, model)
-    AppCard(color = MaterialTheme.colorScheme.secondaryContainer) {
+    val shortName = featuredLlmShortName(model)
+    AppCard {
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -477,7 +491,6 @@ private fun FeaturedLlmCard(
                     stringResource(R.string.models_llm_quick_title),
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 if (model.recommended) RecommendedBadge()
             }
@@ -487,21 +500,63 @@ private fun FeaturedLlmCard(
                     stringResource(R.string.models_download_size, resources.memoryAmount(model.downloadBytes)),
                     memoryHint,
                 ).joinToString(" · "),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            Hint(
-                stringResource(R.string.models_llm_quick_hint),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            if (state == ModelState.Ready) {
-                Hint(
-                    stringResource(
-                        if (selected) R.string.models_selected_for_llm else R.string.models_ready,
-                    ),
-                    color = MaterialTheme.colorScheme.ok,
-                )
+            Hint(stringResource(R.string.models_llm_quick_hint))
+            when (state) {
+                ModelState.Ready -> if (selected) {
+                    Hint(stringResource(R.string.models_selected_for_llm), color = MaterialTheme.colorScheme.ok)
+                }
+                is ModelState.Downloading -> {
+                    if (state.total > 0) {
+                        val done = state.received.toFloat() / state.total
+                        LinearProgressIndicator({ done }, Modifier.fillMaxWidth())
+                        Hint(
+                            stringResource(
+                                R.string.models_progress,
+                                resources.megabytes(state.received),
+                                resources.megabytes(state.total),
+                                (done * 100).toInt(),
+                            ),
+                        )
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Hint(resources.megabytes(state.received))
+                    }
+                }
+                ModelState.Installing -> {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Hint(stringResource(R.string.models_installing))
+                }
+                is ModelState.Failed -> Hint(stringResource(state.reason.text()), color = MaterialTheme.colorScheme.error)
+                ModelState.Missing -> Unit
             }
-            SideButton(R.string.models_llm_view_all, onClick = onViewAll)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                // `Download` 정확 일치 검색을 쓰는 기존 ScreensTest(STT 첫 다운로드 버튼)와 충돌하지 않도록 모델명을 포함한 라벨을 쓴다.
+                when (state) {
+                    ModelState.Missing, is ModelState.Failed -> FilledTonalButton(
+                        onClick = onDownload,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = Sizes.touch),
+                    ) {
+                        Text(stringResource(R.string.models_llm_quick_install, shortName), textAlign = TextAlign.Center)
+                    }
+                    ModelState.Ready -> if (!selected) {
+                        FilledTonalButton(
+                            onClick = onSelect,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.heightIn(min = Sizes.touch),
+                        ) {
+                            Text(stringResource(R.string.models_llm_quick_use, shortName), textAlign = TextAlign.Center)
+                        }
+                    }
+                    is ModelState.Downloading -> SideButton(R.string.common_cancel, onClick = onCancel)
+                    ModelState.Installing -> Unit
+                }
+                TextAction(R.string.models_llm_view_all, onClick = onViewAll)
+            }
         }
     }
 }
