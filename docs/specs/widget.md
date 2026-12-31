@@ -45,6 +45,31 @@
 | 앱이 뒤에 있거나 죽었을 때 켜기와 끄기, 듣는 중 프로세스 종료, 재부팅 | 에뮬레이터에서 직접 |
 | 실제 Omi로 켜고 끄기, 화면 잠금, 폴더블의 두 화면 | 실기기([`../09-device-verification.md`](../09-device-verification.md) §12.5–12.6) |
 
+## macOS 네이티브 WidgetKit 확장 (`DT-62`)
+
+구현은 `apps/macos/widget/`(`WeftWidget.swift`, `Info.plist`, `WeftWidget.entitlements`, `README.md`)다.
+번들 ID는 `org.weft.app.widget`(`com.apple.widgetkit-extension`, 최소 macOS 14.4)이며, 서명 빌드에서
+`Weft.app/Contents/PlugIns/WeftWidget.appex`에 번들링한다(DQ-6).
+
+- **지원 크기.** `.systemSmall`(녹음 상태·경과 시간 또는 입력 소스·전송 정책 배지·녹음 토글), `.systemMedium`(Small 정보 + 대기열 진행/대기/보류 건수 및 대기열 열기 링크).
+- **공유 스냅샷.** App Group `group.org.weft.app` 컨테이너의 `widget_state.json`에서 아래 비민감 필드만 읽는다(`apps/macos/src/platform/menubar.rs` `WidgetSnapshot`과 동일 스키마). 파일이 없거나 손상되면 대기 상태(`.idle`)로 표시하고, 30분 주기 갱신을 안전망으로 둔다.
+
+  ```json
+  {
+    "recording": false,
+    "paused": false,
+    "elapsed_seconds": 0,
+    "egress_policy": "standard",
+    "input_source": "mic",
+    "queue": { "active": 0, "queued": 0, "held": 0 }
+  }
+  ```
+
+- **개인정보 불변식.** 전사 원문, 대화 제목, 요약, 캘린더 일정은 스냅샷 모델·UI 어디에도 포함하지 않는다. 알 수 없는 `egress_policy` 값은 `standard`로 폴백하지 않고 `"정책 확인 필요"`로 표시한다.
+- **URL 액션.** `Link(destination:)`(및 Small `.widgetURL`)로 `weft://action/toggle-recording`(녹음 시작/종료 토글)과 `weft://open/queue`(대기열 화면 열기)를 메인 앱으로 전달한다.
+- **서명 및 현재 상태.** 로컬 Apple Developer 서명 팀이 없으면 메뉴 막대 위젯만 포함된 Ad-hoc `Weft.app`을 유지한다. 메인 앱의 App Group 원자적 쓰기·`WidgetCenter.shared.reloadAllTimelines()` 호출·`build.sh --platform macos` 선택적 `.appex` 번들링은 별도 작업에서 연결한다.
+
 ## 미결 사항
 
 - 제조사의 절전 정책이 위젯의 방송을 늦추는지는 실기기로 봐야 한다.
+- macOS WidgetKit `.appex`의 알림 센터·바탕화면 실기기 확인은 로컬 Apple Developer 서명 팀이 있는 환경에서 진행한다(DQ-6).
