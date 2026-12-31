@@ -105,6 +105,13 @@ val ColorScheme.warn get() = if (isLight) Color(0xFF805000) else Color(0xFFF9E2A
 val ColorScheme.warnContainer get() = if (isLight) Color(0xFFF7E4C2) else Color(0xFF4D3E24)
 val ColorScheme.onWarnContainer get() = if (isLight) Color(0xFF523300) else Color(0xFFF9E2AF)
 
+/** 월간 캘린더 고정 6주 격자의 전경(현재 달)·후경(인접 월)·저채도 배지 불투명 토큰(`docs/11-ui-guide.md`). */
+val ColorScheme.calendarInMonth get() = if (isLight) Color.White else Color(0xFF252636)
+val ColorScheme.calendarOutOfMonth get() = background
+val ColorScheme.calendarBadgeMuted get() = surfaceContainerHigh
+val ColorScheme.onCalendarBadgeMuted get() = onSurfaceVariant
+val ColorScheme.onOk get() = if (isLight) Color.White else Color(0xFF11111B)
+
 /** 녹음 중 표시와 멈춤 버튼에만 쓴다(Catppuccin Latte Red). */
 val ColorScheme.recording get() = Color(0xFFD20F39)
 val ColorScheme.onRecording get() = Color.White

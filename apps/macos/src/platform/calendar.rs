@@ -237,6 +237,131 @@ pub fn civil_from_unix_ms(ms: i64, tz_offset_min: i32) -> (i32, u32, u32) {
     ((y + i64::from(m <= 2)) as i32, m as u32, d as u32)
 }
 
+/// 월간 6주×7열(42칸) 달력 셀(이전·다음 달 인접 날짜 포함).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarGridCell {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub in_month: bool,
+}
+
+fn prev_year_month(year: i32, month: u32) -> (i32, u32) {
+    if month <= 1 {
+        (year - 1, 12)
+    } else {
+        (year, month - 1)
+    }
+}
+
+fn next_year_month(year: i32, month: u32) -> (i32, u32) {
+    if month >= 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    }
+}
+
+/// 인접 월 1일은 `M/1` 형식으로 표시해 월 전환 지점을 한눈에 드러낸다.
+pub fn format_cell_day_label(cell: CalendarGridCell) -> String {
+    if !cell.in_month && cell.day == 1 {
+        format!("{}/1", cell.month)
+    } else {
+        cell.day.to_string()
+    }
+}
+
+/// 모든 월을 일요일 시작 고정 6주 × 7열(42칸)로 채워 이전 달 말일·다음 달 초일을 포함한다.
+pub fn month_grid_42_cells(year: i32, month: u32) -> Vec<CalendarGridCell> {
+    let first_days = days_from_civil(year, month, 1);
+    // 1970-01-01은 목요일(4). 일요일=0으로 맞춘다.
+    let leading = (first_days + 4).rem_euclid(7) as usize;
+    let (py, pm) = prev_year_month(year, month);
+    let prev_total = days_in_month(py, pm);
+    let total = days_in_month(year, month);
+    let (ny, nm) = next_year_month(year, month);
+
+    let mut cells = Vec::with_capacity(42);
+    for offset in (0..leading).rev() {
+        cells.push(CalendarGridCell {
+            year: py,
+            month: pm,
+            day: prev_total - offset as u32,
+            in_month: false,
+        });
+    }
+    for day in 1..=total {
+        cells.push(CalendarGridCell {
+            year,
+            month,
+            day,
+            in_month: true,
+        });
+    }
+    let mut next_day = 1u32;
+    while cells.len() < 42 {
+        cells.push(CalendarGridCell {
+            year: ny,
+            month: nm,
+            day: next_day,
+            in_month: false,
+        });
+        next_day += 1;
+    }
+    cells
+}
+
+/// 지정한 현지 날짜 `[00:00:00, 다음 날 00:00:00)`의 유닉스 밀리초 범위.
+pub fn cell_day_range_ms(year: i32, month: u32, day: u32, tz_offset_min: i32) -> (i64, i64) {
+    let start_days = days_from_civil(year, month, day);
+    let offset_ms = i64::from(tz_offset_min) * 60_000;
+    let start = start_days * 86_400_000 - offset_ms;
+    (start, start + 86_400_000)
+}
+
+/// 대화 구간(`[created_at, created_at + duration_ms]`)이 `[day_start_ms, day_end_ms)`와 겹치는지 판정한다.
+pub fn conv_overlaps_day(
+    created_at: i64,
+    duration_ms: i64,
+    day_start_ms: i64,
+    day_end_ms: i64,
+) -> bool {
+    let end = created_at.saturating_add(duration_ms.max(0));
+    if end == created_at {
+        created_at >= day_start_ms && created_at < day_end_ms
+    } else {
+        created_at < day_end_ms && end > day_start_ms
+    }
+}
+
+/// 로컬 일정(종일 UTC 날짜·시간 지정 다일 포함)이 현지 날짜와 겹치는지 판정한다.
+pub fn event_overlaps_day(
+    ev: &CalendarEvent,
+    year: i32,
+    month: u32,
+    day: u32,
+    tz_offset_min: i32,
+) -> bool {
+    if ev.all_day {
+        let target_days = days_from_civil(year, month, day);
+        let start_days = ev.start_at.div_euclid(86_400_000);
+        let raw_end_days = ev.end_at.div_euclid(86_400_000);
+        let end_days = if raw_end_days > start_days {
+            raw_end_days
+        } else {
+            start_days + 1
+        };
+        return target_days >= start_days && target_days < end_days;
+    }
+    let (day_start, day_end) = cell_day_range_ms(year, month, day, tz_offset_min);
+    let eff_end = if ev.end_at > ev.start_at {
+        ev.end_at
+    } else {
+        ev.start_at + 1
+    };
+    ev.start_at < day_end && eff_end > day_start
+}
+
 /// 해당 월의 1일 요일(0=일..6=토)과 일자를 7열 달력 셀 벡터(앞뒤 빈 칸 `None`)로 돌려준다.
 pub fn month_grid_cells(year: i32, month: u32) -> Vec<Option<u32>> {
     let first_days = days_from_civil(year, month, 1);
@@ -267,6 +392,97 @@ mod tests {
         assert!(cells.contains(&Some(31)));
         assert_eq!(days_in_month(2024, 2), 29);
         assert_eq!(days_in_month(2027, 2), 28);
+
+        // 고정 6주(42칸) 격자: 2027년 1월(금 시작) → 앞 2026-12-27..31, 뒤 2027-02-01..06
+        let full = month_grid_42_cells(2027, 1);
+        assert_eq!(full.len(), 42);
+        assert_eq!(
+            full[0],
+            CalendarGridCell {
+                year: 2026,
+                month: 12,
+                day: 27,
+                in_month: false,
+            }
+        );
+        assert_eq!(
+            full[4],
+            CalendarGridCell {
+                year: 2026,
+                month: 12,
+                day: 31,
+                in_month: false,
+            }
+        );
+        assert_eq!(
+            full[5],
+            CalendarGridCell {
+                year: 2027,
+                month: 1,
+                day: 1,
+                in_month: true,
+            }
+        );
+        assert_eq!(
+            full[36],
+            CalendarGridCell {
+                year: 2027,
+                month: 2,
+                day: 1,
+                in_month: false,
+            }
+        );
+        assert_eq!(format_cell_day_label(full[36]), "2/1");
+        assert_eq!(format_cell_day_label(full[4]), "31");
+        assert_eq!(format_cell_day_label(full[5]), "1");
+        assert_eq!(
+            full[41],
+            CalendarGridCell {
+                year: 2027,
+                month: 2,
+                day: 6,
+                in_month: false,
+            }
+        );
+
+        // 일요일 시작 28일 달(2026년 2월)도 42칸 유지
+        let feb = month_grid_42_cells(2026, 2);
+        assert_eq!(feb.len(), 42);
+        assert!(feb[0].in_month && feb[0].day == 1);
+        assert!(feb[27].in_month && feb[27].day == 28);
+        assert!(!feb[28].in_month && feb[28].month == 3 && feb[28].day == 1);
+        assert!(!feb[41].in_month && feb[41].month == 3 && feb[41].day == 14);
+
+        // 자정 넘김 대화 및 종일/다일 일정 겹침 판정
+        let (d31_start, d31_end) = cell_day_range_ms(2026, 12, 31, 9 * 60);
+        let (d01_start, d01_end) = cell_day_range_ms(2027, 1, 1, 9 * 60);
+        assert_eq!(d31_end, d01_start);
+        assert!(conv_overlaps_day(
+            d31_end - 300_000,
+            600_000,
+            d31_start,
+            d31_end
+        ));
+        assert!(conv_overlaps_day(
+            d31_end - 300_000,
+            600_000,
+            d01_start,
+            d01_end
+        ));
+
+        let utc_dec31 = days_from_civil(2026, 12, 31) * 86_400_000;
+        let utc_jan01 = days_from_civil(2027, 1, 1) * 86_400_000;
+        let all_day = CalendarEvent {
+            id: "ad".into(),
+            calendar_id: "work".into(),
+            title: "연말 휴무".into(),
+            start_at: utc_dec31,
+            end_at: utc_jan01,
+            all_day: true,
+            attendee_names: vec![],
+        };
+        assert!(event_overlaps_day(&all_day, 2026, 12, 31, 9 * 60));
+        assert!(!event_overlaps_day(&all_day, 2027, 1, 1, 9 * 60));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 package org.libreomi.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,20 +109,17 @@ fun weekDaysOf(date: LocalDate, firstDay: DayOfWeek = DayOfWeek.SUNDAY): List<Lo
     return (0L..6L).map { start.plusDays(it) }
 }
 
-/** 7열 월간 달력 격자. 앞뒤 빈 칸은 `null`이다. */
-fun monthGridDays(month: YearMonth, firstDay: DayOfWeek = DayOfWeek.SUNDAY): List<LocalDate?> {
+/** 모든 월을 고정 6주 × 7열(42칸)로 채워 이전 달 말일·다음 달 초일을 포함한다. */
+fun monthGridDays(month: YearMonth, firstDay: DayOfWeek = DayOfWeek.SUNDAY): List<LocalDate> {
     val first = month.atDay(1)
     val leading = (first.dayOfWeek.value - firstDay.value + 7) % 7
-    val cells = mutableListOf<LocalDate?>()
-    repeat(leading) { cells.add(null) }
-    for (day in 1..month.lengthOfMonth()) {
-        cells.add(month.atDay(day))
-    }
-    while (cells.size % 7 != 0) {
-        cells.add(null)
-    }
-    return cells
+    val start = first.minusDays(leading.toLong())
+    return (0L until 42L).map { start.plusDays(it) }
 }
+
+/** 인접 월 1일은 `M/1` 형식으로 표시해 월 전환 지점을 한눈에 드러낸다. */
+fun calendarDayLabel(day: LocalDate, inMonth: Boolean): String =
+    if (!inMonth && day.dayOfMonth == 1) "${day.monthValue}/1" else "${day.dayOfMonth}"
 
 /** `DayBucket.day`(`YYYY-MM-DD`)를 `LocalDate` 키 맵으로 바꾼다. */
 fun dayBucketsByDate(buckets: List<DayBucket>): Map<LocalDate, DayBucket> = buildMap {
@@ -202,16 +201,14 @@ fun HistoryCalendarView(
 
     var span by rememberSaveable { mutableStateOf(CalendarSpan.MONTH) }
     val currentMonth = YearMonth.from(selectedDate)
-    val (gridStartMs, gridEndMs) = remember(span, selectedDate, firstDay, zone) {
-        if (span == CalendarSpan.MONTH) {
-            monthRangeMs(currentMonth, zone)
-        } else {
-            val start = weekStartOf(selectedDate, firstDay)
-            dayRangeMs(start, zone).first to dayRangeMs(start.plusDays(6), zone).second
-        }
+    val gridDays = remember(span, currentMonth, selectedDate, firstDay) {
+        if (span == CalendarSpan.MONTH) monthGridDays(currentMonth, firstDay) else weekDaysOf(selectedDate, firstDay)
+    }
+    val (gridStartMs, gridEndMs) = remember(gridDays, zone) {
+        dayRangeMs(gridDays.first(), zone).first to dayRangeMs(gridDays.last(), zone).second
     }
     val (dayStartMs, dayEndMs) = remember(selectedDate, zone) { dayRangeMs(selectedDate, zone) }
-    val tzOffset = remember(selectedDate, zone) { tzOffsetMinutesFor(selectedDate, zone) }
+    val tzOffset = remember(gridDays, zone) { tzOffsetMinutesFor(gridDays[gridDays.size / 2], zone) }
 
     val buckets by produceState(emptyList<DayBucket>(), gridStartMs, gridEndMs, tzOffset) {
         ui.data.watch(Topic.CONVERSATIONS) {
@@ -229,15 +226,21 @@ fun HistoryCalendarView(
     val permissionGranted = rememberOnResume { hasCalendarPermission(context) }
 
     // 로컬 캘린더 일정은 메모리에서만 조회하며 DB·백업·로그에 남기지 않는다.
-    var dayEvents by remember { mutableStateOf<List<LocalCalendarEvent>>(emptyList()) }
-    LaunchedEffect(permissionGranted, visibleIds, dayStartMs, dayEndMs) {
-        dayEvents = if (permissionGranted && visibleIds.isNotEmpty()) {
+    var gridEvents by remember { mutableStateOf<List<LocalCalendarEvent>>(emptyList()) }
+    LaunchedEffect(permissionGranted, visibleIds, gridStartMs, gridEndMs) {
+        gridEvents = if (permissionGranted && visibleIds.isNotEmpty()) {
             withContext(Dispatchers.IO) {
-                queryLocalCalendarEvents(context, dayStartMs, dayEndMs, visibleIds)
+                queryLocalCalendarEvents(context, gridStartMs, gridEndMs, visibleIds)
             }
         } else {
             emptyList()
         }
+    }
+    val eventCountsByDate = remember(gridDays, gridEvents, zone) {
+        gridDays.associateWith { d -> gridEvents.count { localCalendarEventOverlapsDay(it, d, zone) } }
+    }
+    val dayEvents = remember(gridEvents, selectedDate, zone) {
+        gridEvents.filter { localCalendarEventOverlapsDay(it, selectedDate, zone) }
     }
 
     val timeline = remember(dayConversations, dayEvents, selectedDate, zone) {
@@ -250,9 +253,6 @@ fun HistoryCalendarView(
     }
     val weekdayLabels = remember(firstDay, locale) {
         (0..6).map { firstDay.plus(it.toLong()).getDisplayName(TextStyle.SHORT, locale) }
-    }
-    val gridDays = remember(span, currentMonth, selectedDate, firstDay) {
-        if (span == CalendarSpan.MONTH) monthGridDays(currentMonth, firstDay) else weekDaysOf(selectedDate, firstDay)
     }
     val today = remember { LocalDate.now() }
     val dayHeader = remember(selectedDate, locale) {
@@ -283,22 +283,28 @@ fun HistoryCalendarView(
                         }
                     }
                 }
+                val segColors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = span == CalendarSpan.MONTH,
                         onClick = { span = CalendarSpan.MONTH },
                         shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        colors = segColors,
                     ) { Text(stringResource(R.string.calendar_span_month)) }
                     SegmentedButton(
                         selected = span == CalendarSpan.WEEK,
                         onClick = { span = CalendarSpan.WEEK },
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        colors = segColors,
                     ) { Text(stringResource(R.string.calendar_span_week)) }
                 }
             }
         }
         item("grid") {
-            AppCard {
+            AppCard(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     Row(Modifier.fillMaxWidth()) {
                         for (label in weekdayLabels) {
@@ -313,22 +319,25 @@ fun HistoryCalendarView(
                         }
                     }
                     for (week in gridDays.chunked(7)) {
-                        Row(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                        ) {
                             for (day in week) {
-                                if (day == null) {
-                                    Spacer(Modifier.weight(1f))
-                                } else {
-                                    CalendarDayCell(
-                                        day = day,
-                                        selected = day == selectedDate,
-                                        isToday = day == today,
-                                        conversationCount = bucketsByDate[day]?.count?.toInt() ?: 0,
-                                        modifier = Modifier.weight(1f),
-                                    ) { onSelectDate(day) }
-                                }
+                                val inMonth = span == CalendarSpan.WEEK || YearMonth.from(day) == currentMonth
+                                CalendarDayCell(
+                                    day = day,
+                                    inMonth = inMonth,
+                                    selected = day == selectedDate,
+                                    isToday = day == today,
+                                    conversationCount = bucketsByDate[day]?.count?.toInt() ?: 0,
+                                    eventCount = eventCountsByDate[day] ?: 0,
+                                    modifier = Modifier.weight(1f),
+                                ) { onSelectDate(day) }
                             }
                         }
                     }
+                    Hint(stringResource(R.string.calendar_legend))
                 }
             }
         }
@@ -340,7 +349,7 @@ fun HistoryCalendarView(
                         stringResource(
                             R.string.calendar_day_summary,
                             selectedBucket.count.toInt(),
-                            resources.duration(selectedBucket.totalDurationMs),
+                            TimeFormats.formatDurationCompact(selectedBucket.totalDurationMs),
                         ),
                     )
                 }
@@ -401,7 +410,7 @@ fun HistoryCalendarView(
                                 Hint(
                                     listOfNotNull(
                                         formatTimeRange(conv.createdAt, conv.durationMs, zone),
-                                        resources.duration(conv.durationMs),
+                                        TimeFormats.formatDurationCompact(conv.durationMs),
                                         conv.source?.let { stringResource(it.label()) },
                                         if (conv.fragment) stringResource(R.string.fragment_label) else null,
                                     ).joinToString(" · "),
@@ -418,58 +427,91 @@ fun HistoryCalendarView(
 @Composable
 private fun CalendarDayCell(
     day: LocalDate,
+    inMonth: Boolean,
     selected: Boolean,
     isToday: Boolean,
     conversationCount: Int,
+    eventCount: Int,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val cd = stringResource(R.string.calendar_day_conversations_cd, day.toString(), conversationCount)
+    val todayTag = if (isToday) stringResource(R.string.calendar_day_today_tag) else ""
+    val adjTag = if (!inMonth) stringResource(R.string.calendar_day_adjacent_tag) else ""
+    val cd = stringResource(R.string.calendar_day_full_cd, day.toString(), todayTag, adjTag, conversationCount, eventCount)
     val bg = when {
         selected -> scheme.primaryContainer
-        isToday -> scheme.secondaryContainer
-        else -> Color.Transparent
+        inMonth -> scheme.calendarInMonth
+        else -> scheme.calendarOutOfMonth
     }
     val fg = when {
         selected -> scheme.onPrimaryContainer
-        isToday -> scheme.onSecondaryContainer
-        else -> scheme.onSurface
+        inMonth -> scheme.onSurface
+        else -> scheme.onSurfaceVariant
+    }
+    val ringModifier = when {
+        isToday -> Modifier.border(BorderStroke(2.dp, scheme.warn), MaterialTheme.shapes.small)
+        selected -> Modifier.border(BorderStroke(2.dp, scheme.primary), MaterialTheme.shapes.small)
+        else -> Modifier
     }
     Column(
         modifier
             .heightIn(min = Sizes.touch)
             .clip(MaterialTheme.shapes.small)
             .background(bg)
+            .then(ringModifier)
             .clickable(onClick = onClick)
             .semantics {
                 this.selected = selected
                 contentDescription = cd
             }
-            .padding(vertical = Space.xs),
+            .padding(vertical = Space.xs, horizontal = Space.hair),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Top,
     ) {
-        Text(
-            "${day.dayOfMonth}",
-            color = fg,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        if (conversationCount > 0) {
-            Box(
-                Modifier.padding(top = Space.hair).clip(CircleShape).background(scheme.primary)
-                    .padding(horizontal = Space.xs),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "$conversationCount",
-                    color = scheme.onPrimary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
+        CappedText {
+            Text(
+                calendarDayLabel(day, inMonth),
+                color = fg,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+            )
+        }
+        Row(
+            Modifier.padding(top = Space.hair).heightIn(min = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.hair),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (conversationCount > 0) {
+                val badgeBg = if (inMonth || selected) scheme.primary else scheme.calendarBadgeMuted
+                val badgeFg = if (inMonth || selected) scheme.onPrimary else scheme.onCalendarBadgeMuted
+                Box(
+                    Modifier.clip(CircleShape).background(badgeBg).padding(horizontal = Space.xs),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "$conversationCount",
+                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
             }
-        } else {
-            Spacer(Modifier.size(Space.xs))
+            if (eventCount > 0) {
+                val badgeBg = if (inMonth || selected) scheme.ok else scheme.calendarBadgeMuted
+                val badgeFg = if (inMonth || selected) scheme.onOk else scheme.onCalendarBadgeMuted
+                Box(
+                    Modifier.clip(CircleShape).background(badgeBg).padding(horizontal = Space.xs),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "$eventCount",
+                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

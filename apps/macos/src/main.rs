@@ -64,9 +64,10 @@ use crate::{
         audio_player::AudioPlayer,
         ble::{OmiBleAdapter, OmiCentralManager, bluetooth_auth_state, omi_gatt_ids},
         calendar::{
-            CalendarAuthState, CalendarEvent, LocalCalendar, civil_from_unix_ms, filter_events,
-            list_local_calendars, month_grid_cells, query_calendar_auth_state, query_events_safe,
-            request_calendar_access,
+            CalendarAuthState, CalendarEvent, LocalCalendar, cell_day_range_ms, civil_from_unix_ms,
+            conv_overlaps_day, days_in_month, event_overlaps_day, filter_events,
+            format_cell_day_label, list_local_calendars, month_grid_42_cells,
+            query_calendar_auth_state, query_events_safe, request_calendar_access,
         },
         keychain::KeychainSecrets,
         menubar::{MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot, parse_weft_url},
@@ -465,6 +466,7 @@ struct WeftView {
     selected_markers: Vec<Marker>,
     editing_segment: Option<(String, usize)>,
     day_buckets: Vec<DayBucket>,
+    cal_conversations: Vec<ConversationSummary>,
     memories: Vec<Memory>,
     tasks: Vec<Task>,
     chat_messages: Vec<ChatMessage>,
@@ -662,8 +664,11 @@ impl WeftView {
         });
         let calendar_auth = query_calendar_auth_state();
         let local_calendars = list_local_calendars();
-        let local_events =
-            query_events_safe(calendar_auth, now - 30 * 86_400_000, now + 86_400_000);
+        let local_events = query_events_safe(
+            calendar_auth,
+            now - 365 * 86_400_000,
+            now + 365 * 86_400_000,
+        );
         menus::install_menus(cx, lang);
         let status_item = StatusBarItem::install(lang);
         let (download_tx, download_rx) = mpsc::channel();
@@ -975,6 +980,7 @@ impl WeftView {
             selected_markers: Vec::new(),
             editing_segment: None,
             day_buckets: Vec::new(),
+            cal_conversations: Vec::new(),
             memories: Vec::new(),
             tasks: Vec::new(),
             chat_messages: Vec::new(),
@@ -1200,13 +1206,51 @@ impl WeftView {
         }
     }
 
+    fn calendar_grid_range_ms(&self) -> (i64, i64, i32) {
+        let cells = month_grid_42_cells(self.cal_year, self.cal_month);
+        let first = cells[0];
+        let last = cells[41];
+        let mid_tz = local_tz_offset_minutes(now_ms());
+        let (start_ms, _) = cell_day_range_ms(first.year, first.month, first.day, mid_tz);
+        let (_, end_ms) = cell_day_range_ms(last.year, last.month, last.day, mid_tz);
+        (start_ms, end_ms, mid_tz)
+    }
+
+    fn refresh_calendar_data(&mut self) {
+        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| {
+                if let Ok(buckets) = s.daily_conversation_stats(grid_start, grid_end, mid_tz) {
+                    self.day_buckets = buckets;
+                }
+                if let Ok(convs) = s.conversations_in_range(grid_start, grid_end) {
+                    self.cal_conversations = convs;
+                }
+                Ok(())
+            });
+        }
+        self.local_events = query_events_safe(self.calendar_auth, grid_start, grid_end);
+    }
+
+    fn shift_calendar_month(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let total = self.cal_year * 12 + (self.cal_month as i32 - 1) + delta;
+        let next_year = total.div_euclid(12);
+        let next_month = (total.rem_euclid(12) + 1) as u32;
+        self.cal_year = next_year;
+        self.cal_month = next_month;
+        self.cal_selected_day = self
+            .cal_selected_day
+            .min(days_in_month(next_year, next_month));
+        self.refresh_calendar_data();
+        cx.notify();
+    }
+
     fn refresh_data(&mut self, cx: &App) {
         let query = self.search_input.read(cx).value().trim().to_owned();
         let Some(engine) = &self.engine else {
             return;
         };
-        let now = now_ms();
-        let month_ago = now.saturating_sub(30 * 86_400_000);
+        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
         let _ = engine.with_store(|s| {
             if let Ok(list) = s.conversations(&query, 100, 0) {
                 self.conversations = list;
@@ -1226,12 +1270,11 @@ impl WeftView {
             if let Ok(profiles) = s.speaker_profiles() {
                 self.speaker_profiles = profiles;
             }
-            if let Ok(buckets) = s.daily_conversation_stats(
-                month_ago,
-                now + 86_400_000,
-                local_tz_offset_minutes(now),
-            ) {
+            if let Ok(buckets) = s.daily_conversation_stats(grid_start, grid_end, mid_tz) {
                 self.day_buckets = buckets;
+            }
+            if let Ok(convs) = s.conversations_in_range(grid_start, grid_end) {
+                self.cal_conversations = convs;
             }
             Ok(())
         });
@@ -4652,13 +4695,14 @@ impl WeftView {
         let (today_y, today_m, today_d) =
             civil_from_unix_ms(today_ms, local_tz_offset_minutes(today_ms));
 
+        let (grid_start, grid_end, mid_tz) = self.calendar_grid_range_ms();
         let all_events = filter_events(
             &self.local_events,
             &self.visible_calendar_ids,
-            now_ms() - 365 * 86_400_000,
-            now_ms() + 365 * 86_400_000,
+            grid_start,
+            grid_end,
         );
-        let cells = month_grid_cells(year, month);
+        let cells = month_grid_42_cells(year, month);
         let weekdays = [
             i18n::tr(lang, "일", "Sun"),
             i18n::tr(lang, "월", "Mon"),
@@ -4671,133 +4715,141 @@ impl WeftView {
 
         let mut month_grid = div().flex().flex_col().gap(px(6.));
         let mut wd_row = div().flex().gap(px(6.));
-        for (i, wd) in weekdays.iter().enumerate() {
+        for wd in weekdays {
             wd_row = wd_row.child(
                 div()
                     .flex_1()
                     .text_center()
                     .text_xs()
-                    .text_color(if i == 0 { p.danger } else { p.subtle })
-                    .child(*wd),
+                    .text_color(p.subtle)
+                    .child(wd),
             );
         }
         month_grid = month_grid.child(wd_row);
 
         for week in cells.chunks(7) {
             let mut row = div().flex().gap(px(6.));
-            for (wd_idx, cell) in week.iter().enumerate() {
-                if let Some(day) = *cell {
-                    let iso = format!("{year:04}-{month:02}-{day:02}");
-                    let rec_count = self
-                        .day_buckets
-                        .iter()
-                        .find(|b| b.day == iso)
-                        .map(|b| b.count)
-                        .unwrap_or(0);
-                    let ev_count = all_events
-                        .iter()
-                        .filter(|ev| {
-                            civil_from_unix_ms(ev.start_at, local_tz_offset_minutes(ev.start_at))
-                                == (year, month, day)
-                        })
-                        .count();
-                    let is_selected = day == selected_day;
-                    let is_today = (year, month, day) == (today_y, today_m, today_d);
-                    row = row.child(
+            for cell in week.iter().copied() {
+                let (cell_start, cell_end) =
+                    cell_day_range_ms(cell.year, cell.month, cell.day, mid_tz);
+                let rec_count = self
+                    .cal_conversations
+                    .iter()
+                    .filter(|c| {
+                        conv_overlaps_day(c.created_at, c.duration_ms, cell_start, cell_end)
+                    })
+                    .count();
+                let ev_count = all_events
+                    .iter()
+                    .filter(|ev| event_overlaps_day(ev, cell.year, cell.month, cell.day, mid_tz))
+                    .count();
+                let is_selected = cell.in_month && cell.day == selected_day;
+                let is_today = (cell.year, cell.month, cell.day) == (today_y, today_m, today_d);
+                let day_label = format_cell_day_label(cell);
+                let cell_bg = if is_selected {
+                    p.accent_soft
+                } else if cell.in_month {
+                    p.surface
+                } else {
+                    p.bg
+                };
+                let numeral_color = if is_selected {
+                    p.on_accent_soft
+                } else if !cell.in_month {
+                    p.subtle
+                } else {
+                    p.text
+                };
+                let cell_el = div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .flex_1()
+                    .h(px(68.))
+                    .p(px(8.))
+                    .rounded(px(10.))
+                    .bg(cell_bg)
+                    .cursor_pointer()
+                    .when(is_today, |d| d.border_2().border_color(p.warn))
+                    .when(!is_today && is_selected, |d| {
+                        d.border_2().border_color(p.accent)
+                    })
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let month_changed =
+                                this.cal_year != cell.year || this.cal_month != cell.month;
+                            this.cal_year = cell.year;
+                            this.cal_month = cell.month;
+                            this.cal_selected_day = cell.day;
+                            if month_changed {
+                                this.refresh_calendar_data();
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(div().text_xs().text_color(numeral_color).child(day_label))
+                    .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .justify_between()
-                            .flex_1()
-                            .h(px(68.))
-                            .p(px(8.))
-                            .rounded(px(10.))
-                            .border_1()
-                            .border_color(if is_selected {
-                                p.accent
-                            } else if is_today {
-                                p.warn
-                            } else {
-                                p.border
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .when(rec_count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(px(999.))
+                                        .bg(if cell.in_month || is_selected {
+                                            p.accent
+                                        } else {
+                                            p.elevated
+                                        })
+                                        .text_xs()
+                                        .text_color(if cell.in_month || is_selected {
+                                            p.on_accent
+                                        } else {
+                                            p.muted
+                                        })
+                                        .child(format!("{rec_count}")),
+                                )
                             })
-                            .bg(if is_selected {
-                                p.accent_soft
-                            } else {
-                                p.surface
-                            })
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.cal_selected_day = day;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if is_selected {
-                                        p.on_accent_soft
-                                    } else if wd_idx == 0 {
-                                        p.danger
-                                    } else {
-                                        p.text
-                                    })
-                                    .child(day.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(4.))
-                                    .when(rec_count > 0, |d| {
-                                        d.child(
-                                            div()
-                                                .px(px(5.))
-                                                .py(px(1.))
-                                                .rounded(px(999.))
-                                                .bg(p.accent)
-                                                .text_xs()
-                                                .text_color(p.on_accent)
-                                                .child(format!("{rec_count}")),
-                                        )
-                                    })
-                                    .when(ev_count > 0, |d| {
-                                        d.child(
-                                            div()
-                                                .px(px(5.))
-                                                .py(px(1.))
-                                                .rounded(px(999.))
-                                                .bg(p.ok)
-                                                .text_xs()
-                                                .text_color(p.on_ok)
-                                                .child(format!("·{ev_count}")),
-                                        )
-                                    }),
-                            ),
+                            .when(ev_count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(px(999.))
+                                        .bg(if cell.in_month || is_selected {
+                                            p.ok
+                                        } else {
+                                            p.elevated
+                                        })
+                                        .text_xs()
+                                        .text_color(if cell.in_month || is_selected {
+                                            p.on_ok
+                                        } else {
+                                            p.muted
+                                        })
+                                        .child(format!("{ev_count}")),
+                                )
+                            }),
                     );
-                } else {
-                    row = row.child(div().flex_1().h(px(68.)));
-                }
+                row = row.child(cell_el);
             }
             month_grid = month_grid.child(row);
         }
 
+        let (sel_start, sel_end) = cell_day_range_ms(year, month, selected_day, mid_tz);
         let day_convs: Vec<_> = self
-            .conversations
+            .cal_conversations
             .iter()
-            .filter(|c| {
-                civil_from_unix_ms(c.created_at, local_tz_offset_minutes(c.created_at))
-                    == (year, month, selected_day)
-            })
+            .filter(|c| conv_overlaps_day(c.created_at, c.duration_ms, sel_start, sel_end))
             .cloned()
             .collect();
         let day_events: Vec<_> = all_events
             .iter()
-            .filter(|ev| {
-                civil_from_unix_ms(ev.start_at, local_tz_offset_minutes(ev.start_at))
-                    == (year, month, selected_day)
-            })
+            .filter(|ev| event_overlaps_day(ev, year, month, selected_day, mid_tz))
             .cloned()
             .collect();
 
@@ -4822,7 +4874,7 @@ impl WeftView {
                             day_events.len()
                         ),
                         Lang::En => format!(
-                            "{} recording(s) · {} selected local event(s)",
+                            "Recordings: {} · Local events: {}",
                             day_convs.len(),
                             day_events.len()
                         ),
@@ -4851,6 +4903,16 @@ impl WeftView {
                     .find(|c| c.id == ev.calendar_id)
                     .map(|c| c.color_rgb)
                     .unwrap_or(0x2EC48A);
+                let ev_time = if ev.all_day {
+                    i18n::tr(lang, "종일", "All day").to_owned()
+                } else {
+                    let s = format_time_hms(ev.start_at, local_tz_offset_minutes(ev.start_at));
+                    let e = format_time_hms(
+                        ev.end_at.max(ev.start_at),
+                        local_tz_offset_minutes(ev.end_at.max(ev.start_at)),
+                    );
+                    format!("{}–{}", &s[..5], &e[..5])
+                };
                 agenda = agenda.child(
                     div()
                         .flex()
@@ -4870,11 +4932,13 @@ impl WeftView {
                         )
                         .child(
                             div()
+                                .flex()
+                                .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .text_xs()
-                                .text_color(p.text)
-                                .child(ev.title),
+                                .gap(px(1.))
+                                .child(div().text_xs().text_color(p.text).child(ev.title))
+                                .child(div().text_xs().text_color(p.subtle).child(ev_time)),
                         ),
                 );
             }
@@ -4885,12 +4949,20 @@ impl WeftView {
                 } else {
                     c.title
                 };
+                let end_ms = c.created_at.saturating_add(c.duration_ms.max(0));
+                let start_hm = format_time_hms(c.created_at, local_tz_offset_minutes(c.created_at));
+                let end_hm = format_time_hms(end_ms, local_tz_offset_minutes(end_ms));
+                let meta = format!(
+                    "{}–{} · {}",
+                    &start_hm[..5],
+                    &end_hm[..5],
+                    format_duration_ms(c.duration_ms),
+                );
                 agenda = agenda.child(
                     div()
                         .flex()
-                        .justify_between()
-                        .items_center()
-                        .gap(px(8.))
+                        .flex_col()
+                        .gap(px(2.))
                         .px(px(10.))
                         .py(px(8.))
                         .rounded(px(8.))
@@ -4905,19 +4977,13 @@ impl WeftView {
                         )
                         .child(
                             div()
-                                .flex_1()
+                                .w_full()
                                 .min_w_0()
                                 .text_xs()
                                 .text_color(p.on_accent_soft)
                                 .child(title),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(p.on_accent_soft)
-                                .child(format_duration_ms(c.duration_ms)),
-                        ),
+                        .child(div().text_xs().text_color(p.on_accent_soft).child(meta)),
                 );
             }
         }
@@ -4961,12 +5027,7 @@ impl WeftView {
                                 cx.listener(|this, _, _, cx| {
                                     this.calendar_auth = query_calendar_auth_state();
                                     this.local_calendars = list_local_calendars();
-                                    let n = now_ms();
-                                    this.local_events = query_events_safe(
-                                        this.calendar_auth,
-                                        n - 365 * 86_400_000,
-                                        n + 365 * 86_400_000,
-                                    );
+                                    this.refresh_calendar_data();
                                     this.status_toast =
                                         Some(i18n::tr(this.lang, "로컬 캘린더를 새로고침했습니다", "Refreshed local calendars").into());
                                     cx.notify();
@@ -5010,14 +5071,7 @@ impl WeftView {
                                 false,
                                 p,
                                 cx.listener(|this, _, _, cx| {
-                                    if this.cal_month == 1 {
-                                        this.cal_year -= 1;
-                                        this.cal_month = 12;
-                                    } else {
-                                        this.cal_month -= 1;
-                                    }
-                                    this.cal_selected_day = 1;
-                                    cx.notify();
+                                    this.shift_calendar_month(-1, cx);
                                 }),
                             ))
                             .child(
@@ -5033,14 +5087,7 @@ impl WeftView {
                                 false,
                                 p,
                                 cx.listener(|this, _, _, cx| {
-                                    if this.cal_month == 12 {
-                                        this.cal_year += 1;
-                                        this.cal_month = 1;
-                                    } else {
-                                        this.cal_month += 1;
-                                    }
-                                    this.cal_selected_day = 1;
-                                    cx.notify();
+                                    this.shift_calendar_month(1, cx);
                                 }),
                             ))
                             .child(ui::components::soft_button(
@@ -5052,15 +5099,11 @@ impl WeftView {
                                     this.cal_year = today_y;
                                     this.cal_month = today_m;
                                     this.cal_selected_day = today_d;
+                                    this.refresh_calendar_data();
                                     cx.notify();
                                 }),
                             )),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(match lang { Lang::Ko => format!("보라 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 (표시 중인 캘린더 {}개)",
-                        self.visible_calendar_ids.len()
-                    ), Lang::En => format!("Purple badge = recordings · Green badge = local events ({} calendar(s) shown)",
-                        self.visible_calendar_ids.len()
-                    ) })),
+                    ),
             )
             .child(
                 div()
@@ -5071,11 +5114,38 @@ impl WeftView {
                     .child(
                         div()
                             .id("calendar-grid-scroll")
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(month_grid),
+                            .child(month_grid)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(12.))
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(i18n::tr(
+                                        lang,
+                                        "보라 배지: 녹음 건수 · 초록 배지: 로컬 일정 · 노란 테두리: 오늘",
+                                        "Purple badge: recordings · Green badge: local events · Amber ring: today",
+                                    ))
+                                    .child(match lang {
+                                        Lang::Ko => format!(
+                                            "(표시 중인 캘린더 {}개)",
+                                            self.visible_calendar_ids.len()
+                                        ),
+                                        Lang::En => format!(
+                                            "(Calendars shown: {})",
+                                            self.visible_calendar_ids.len()
+                                        ),
+                                    }),
+                            ),
                     )
                     .child(agenda),
             )
@@ -8390,7 +8460,7 @@ impl Render for WeftView {
                     match self.page {
                         Page::Live => tr(Key::NavLive),
                         Page::History => tr(Key::NavHistory),
-                        Page::Calendar => tr(Key::HistoryCalendar),
+                        Page::Calendar => tr(Key::NavHistory),
                         Page::Memories => tr(Key::NavMemories),
                         Page::Tasks => tr(Key::NavTasks),
                         Page::Chat => tr(Key::NavChat),

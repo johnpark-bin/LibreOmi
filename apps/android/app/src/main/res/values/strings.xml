@@ -1053,6 +1053,9 @@
     <string name="calendar_day_empty_hint">No conversations or selected calendar events.</string>
     <string name="calendar_event_badge">Calendar</string>
     <string name="calendar_all_day">All day</string>
-    <string name="calendar_day_conversations_cd">%1$s, conversations: %2$d</string>
+    <string name="calendar_day_full_cd">%1$s%2$s%3$s, recordings: %4$d, events: %5$d</string>
+    <string name="calendar_day_today_tag">, today</string>
+    <string name="calendar_day_adjacent_tag">, other month</string>
+    <string name="calendar_legend">Purple: recordings · Green: events · Amber ring: today</string>
     <string name="calendar_untitled_event">Untitled event</string>
 </resources>

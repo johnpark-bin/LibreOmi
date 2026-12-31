@@ -971,9 +971,20 @@ class ScreenLogicTest {
         assertEquals(7, weekDaysOf(day, DayOfWeek.MONDAY).size)
 
         val grid = monthGridDays(month, DayOfWeek.SUNDAY)
-        assertEquals(0, grid.size % 7)
-        assertEquals(31, grid.filterNotNull().size)
-        assertEquals(LocalDate.of(2026, 12, 1), grid.first { it != null })
+        assertEquals(42, grid.size)
+        assertEquals(LocalDate.of(2026, 11, 29), grid.first())
+        assertEquals(31, grid.count { YearMonth.from(it) == month })
+        assertEquals(LocalDate.of(2026, 12, 1), grid[2])
+        assertEquals(LocalDate.of(2027, 1, 1), grid[33])
+        assertEquals("1/1", calendarDayLabel(grid[33], inMonth = false))
+        assertEquals("30", calendarDayLabel(grid[1], inMonth = false))
+        assertEquals("1", calendarDayLabel(grid[2], inMonth = true))
+        assertEquals(LocalDate.of(2027, 1, 9), grid.last())
+
+        val feb2026 = monthGridDays(YearMonth.of(2026, 2), DayOfWeek.SUNDAY)
+        assertEquals(42, feb2026.size)
+        assertEquals(LocalDate.of(2026, 2, 1), feb2026.first())
+        assertEquals(LocalDate.of(2026, 3, 14), feb2026.last())
 
         val buckets = dayBucketsByDate(
             listOf(
