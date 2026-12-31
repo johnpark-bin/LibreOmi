@@ -112,7 +112,12 @@
   form label { flex: 1 0 100%; font-weight: 600; }
   form small { flex: 1 0 100%; }
   input, select { flex: 1 1 10rem; padding: 0 1rem; border-radius: .75rem; background: var(--bg); box-shadow: inset 0 0 0 1px var(--soft); }
-  select { max-width: 100%; }
+  select { max-width: 100%; width: 100%; appearance: none; padding: 0 2.75rem 0 1rem; }
+  .select-wrap { position: relative; display: grid; }
+  .select-wrap::after { content: ""; position: absolute; right: 1rem; top: 50%; width: .5rem; height: .5rem;
+    margin-top: -.35rem; border-right: 2px solid var(--soft); border-bottom: 2px solid var(--soft);
+    transform: rotate(45deg); pointer-events: none; }
+  .egress-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
   .form-grid { display: grid; gap: .75rem; }
   .field { display: grid; gap: .25rem; }
   .field label { font-size: .875rem; font-weight: 600; color: var(--soft); }
@@ -129,9 +134,11 @@
   .bar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; margin-bottom: .75rem; }
   .bar div { display: flex; flex-wrap: wrap; gap: .5rem; }
   button[aria-pressed=true] { background: var(--tint); color: var(--on-tint); }
-  #logs { max-height: calc(100vh - 20rem); min-height: 12rem; overflow: auto; border-radius: var(--round); padding: 1rem;
-    background: var(--card); font: .8125rem/1.6 ui-monospace, Menlo, monospace; }
-  #logs div { white-space: pre; }
+  .logs-box { border-radius: var(--round); background: var(--card); padding: .75rem 0; }
+  #logs { max-height: calc(100vh - 20rem); max-height: round(down, calc(100vh - 20rem), 1.375rem); min-height: 11rem;
+    overflow: auto; padding: 0 1rem; font: .8125rem/1.375rem ui-monospace, Menlo, monospace;
+    scroll-snap-type: y proximity; }
+  #logs div { white-space: pre; scroll-snap-align: start; }
   #logs [data-level=warn] { color: var(--warn); } #logs [data-level=error] { color: var(--error); }
   dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1.5rem; border: 0; border-radius: 1.75rem; background: var(--bg); color: var(--ink); }
   dialog::backdrop { background: #0009; }
@@ -139,6 +146,15 @@
   dialog code { display: block; margin: 1rem 0 0; padding: 1rem; border-radius: .75rem; background: var(--card);
     font: .9375rem/1.5 ui-monospace, Menlo, monospace; word-break: break-all; user-select: all; }
   dialog .bar { justify-content: flex-end; margin: 1.5rem 0 0; }
+  @media (max-width: 799px) {
+    main { padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); }
+    #health, .banner { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; }
+    .banner svg { margin-top: 0; }
+    #message { padding: 4px 4px 4px 12px; }
+    .group > *, .summary-line, .card, .roles > * { padding-left: 12px; padding-right: 12px; }
+    .logs-box { padding: .75rem 0; }
+    #logs { padding: 0 12px; }
+  }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <body>
@@ -149,6 +165,7 @@
   <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
   <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
   <symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><path d="M15 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"/><path d="M3 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"/></symbol>
   <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
   <symbol id="i-circle-check" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
   <symbol id="i-triangle-exclamation-point" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
@@ -167,7 +184,7 @@
     <li><a href="#tokens"><svg class="icon" aria-hidden="true"><use href="#i-key-round"/></svg>토큰</a></li>
     <li><a href="#jobs"><svg class="icon" aria-hidden="true"><use href="#i-list-checks"/></svg>대기열</a></li>
     <li><a href="#logs-view"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg>로그</a></li>
-    <li><a href="#routing"><svg class="icon" aria-hidden="true"><use href="#i-audio-lines"/></svg>경로</a></li>
+    <li><a href="#routing"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>경로</a></li>
   </ul></nav>
 <main id="main" tabindex="-1">
   <div id="health" role="status" data-level="busy"><svg class="icon" aria-hidden="true"><use href="#i-hourglass"/></svg><span>서버에 연결하는 중</span></div>
@@ -194,7 +211,7 @@
   <section data-view="logs-view" hidden><h1 tabindex="-1">로그</h1>
     <div class="bar"><div role="group" aria-label="보일 로그"><button id="all" aria-pressed="true">모두</button><button id="problems" aria-pressed="false">문제만</button></div>
       <button id="copy-logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>복사</span></button></div>
-    <div id="logs" tabindex="0" role="region" aria-label="최근 로그 200줄"></div>
+    <div class="logs-box"><div id="logs" tabindex="0" role="region" aria-label="최근 로그 200줄"></div></div>
   </section>
   <section data-view="routing" hidden><h1 tabindex="-1">경로</h1>
     <div id="routing-cloud" class="banner" role="note"><svg class="icon" aria-hidden="true"><use href="#i-circle"/></svg><span>로컬 전용입니다. 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다.</span></div>
@@ -203,11 +220,11 @@
     <h2>전사 (STT) 경로</h2>
     <form id="stt-form" class="card form-grid" novalidate>
       <div class="field"><label for="stt-primary">1순위</label>
-        <select id="stt-primary">
-          <option value="local">local (로컬 llama-server)</option>
+        <div class="select-wrap"><select id="stt-primary">
+          <option value="local">local (로컬 전사 모델)</option>
           <option value="gemini">gemini (Gemini 클라우드)</option>
           <option value="deepgram">deepgram (Deepgram 클라우드)</option>
-        </select></div>
+        </select></div></div>
       <div class="field"><label for="stt-fallbacks">Fallback 순서 (쉼표 구분)</label>
         <input id="stt-fallbacks" placeholder="예: gemini, deepgram" autocomplete="off">
         <small id="stt-chain-preview" class="soft">실행 순서: local</small></div>
@@ -222,14 +239,14 @@
     <h2>요약 (LLM) 경로</h2>
     <form id="llm-form" class="card form-grid" novalidate>
       <div class="field"><label for="llm-primary">1순위</label>
-        <select id="llm-primary">
+        <div class="select-wrap"><select id="llm-primary">
           <option value="local">local (로컬 llama-server)</option>
           <option value="acp">acp (로컬 에이전트 위임)</option>
           <option value="openai">openai (OpenAI 클라우드)</option>
           <option value="gemini">gemini (Gemini 클라우드)</option>
           <option value="anthropic">anthropic (Anthropic 클라우드)</option>
           <option value="custom">custom (직접 입력 OpenAI 호환)</option>
-        </select></div>
+        </select></div></div>
       <div class="field"><label for="llm-fallbacks">Fallback 순서 (쉼표 구분)</label>
         <input id="llm-fallbacks" placeholder="예: openai, anthropic" autocomplete="off">
         <small id="llm-chain-preview" class="soft">실행 순서: local</small></div>
@@ -244,13 +261,13 @@
       <div class="field"><label for="custom-llm-model">Custom LLM 모델</label>
         <input id="custom-llm-model" placeholder="모델 이름" autocomplete="off"></div>
       <div class="field"><label for="acp-model">ACP 에이전트</label>
-        <select id="acp-model">
+        <div class="select-wrap"><select id="acp-model">
           <option value="">기본</option>
           <option value="claude-haiku">claude-haiku</option>
           <option value="claude-sonnet">claude-sonnet</option>
           <option value="codex">codex</option>
           <option value="antigravity">antigravity</option>
-        </select></div>
+        </select></div></div>
       <p id="llm-error" class="field-error" role="alert" hidden></p>
       <div class="form-actions"><button class="main" type="submit">저장</button></div>
     </form>
