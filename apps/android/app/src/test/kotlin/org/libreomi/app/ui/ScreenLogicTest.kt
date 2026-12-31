@@ -1,13 +1,16 @@
 package org.libreomi.app.ui
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.libreomi.app.R
+import org.libreomi.app.platform.LocalCalendarEvent
 import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
@@ -41,11 +44,16 @@ import uniffi.weft.ButtonAction
 import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
 import uniffi.weft.Conversation
+import uniffi.weft.ConversationSummary
+import uniffi.weft.CopyPreset
 import uniffi.weft.CoreException
+import uniffi.weft.DayBucket
 import uniffi.weft.EgressPolicy
 import uniffi.weft.Failure
 import uniffi.weft.FailureKind
 import uniffi.weft.Job
+import uniffi.weft.Marker
+import uniffi.weft.MarkerKind
 import uniffi.weft.Memory
 import uniffi.weft.QueueProgress
 import uniffi.weft.ReplacementRule
@@ -895,5 +903,102 @@ class ScreenLogicTest {
             Problem(R.string.failure_blocked_by_policy, "cloud blocked in device-only mode"),
             job("j-policy", "blocked by egress policy: cloud blocked in device-only mode", held = true).problem(),
         )
+    }
+
+    @Test
+    fun speakerNamesMarkersAndCopyPresetHelpersMatchContract() {
+        val conv = Conversation(
+            id = "c1",
+            createdAt = 1_700_000_000_000L,
+            title = "Weekly Sync",
+            summary = "Summary",
+            segments = listOf(
+                Segment("hi", 0, 0.0, 2.0, false, 1_700_000_000_000L, 1_700_000_002_000L, null, false),
+                Segment("hello", 2, 2.0, 4.0, false, 1_700_000_002_000L, 1_700_000_004_000L, null, false),
+            ),
+            source = null,
+            sttBackend = null,
+            llmBackend = null,
+            topics = emptyList(),
+            fragment = false,
+            speakerNames = mapOf(0L to "  Alice  ", 1L to "   ", 5L to "Bob"),
+        )
+        val fallback: (Int) -> String = { "Speaker $it" }
+        assertEquals("Alice", resolveSpeakerName(0L, conv.speakerNames, fallback))
+        assertEquals("Speaker 2", resolveSpeakerName(1L, conv.speakerNames, fallback))
+        assertEquals("Speaker 3", resolveSpeakerName(2L, conv.speakerNames, fallback))
+        assertEquals(listOf(0L, 1L, 2L, 5L), conversationSpeakerIds(conv))
+
+        assertEquals("[Decision]", markerDisplayText("Decision", "   "))
+        assertEquals("[Action] Send notes", markerDisplayText("Action", "  Send notes "))
+        assertEquals(4, MarkerKind.entries.map { it.label() }.toSet().size)
+        assertEquals(4, MarkerKind.entries.map { it.icon() }.toSet().size)
+
+        val markers = listOf(
+            Marker(10L, "c1", 1_700_000_000_000L, MarkerKind.BOOKMARK, "same time as seg 0", 0L),
+            Marker(11L, "c1", 1_700_000_001_000L, MarkerKind.DECISION, "mid", 0L),
+        )
+        val timeline = mergeConversationTimeline(conv.createdAt, conv.segments, markers)
+        assertEquals(4, timeline.size)
+        assertEquals(true, timeline[0] is ConversationTimelineItem.SegmentItem)
+        assertEquals(10L, (timeline[1] as ConversationTimelineItem.MarkerItem).marker.id)
+        assertEquals(11L, (timeline[2] as ConversationTimelineItem.MarkerItem).marker.id)
+        assertEquals(1, (timeline[3] as ConversationTimelineItem.SegmentItem).index)
+
+        assertEquals(2, CopyPreset.entries.map { it.label() }.toSet().size)
+        assertEquals(2, CopyPreset.entries.map { it.hint() }.toSet().size)
+        assertEquals(true, defaultCopyOptions("ko").korean)
+        assertEquals(false, defaultCopyOptions("en").korean)
+        assertEquals(true, defaultCopyOptions("en").mergeConsecutiveSpeaker)
+        assertEquals(false, defaultCopyOptions("en", useCorrectedText = false).useCorrectedText)
+    }
+
+    @Test
+    fun calendarRangeGridBucketsAndDayTimelineHandleBoundaries() {
+        val zone = ZoneId.of("Asia/Seoul")
+        val day = LocalDate.of(2026, 12, 31)
+        val (dayStart, dayEnd) = dayRangeMs(day, zone)
+        assertEquals(86_400_000L, dayEnd - dayStart)
+        assertEquals(540, tzOffsetMinutesFor(day, zone))
+
+        val month = YearMonth.of(2026, 12)
+        val (monthStart, monthEnd) = monthRangeMs(month, zone)
+        assertEquals(31L * 86_400_000L, monthEnd - monthStart)
+
+        assertEquals(LocalDate.of(2026, 12, 27), weekStartOf(day, DayOfWeek.SUNDAY))
+        assertEquals(LocalDate.of(2026, 12, 28), weekStartOf(day, DayOfWeek.MONDAY))
+        assertEquals(7, weekDaysOf(day, DayOfWeek.MONDAY).size)
+
+        val grid = monthGridDays(month, DayOfWeek.SUNDAY)
+        assertEquals(0, grid.size % 7)
+        assertEquals(31, grid.filterNotNull().size)
+        assertEquals(LocalDate.of(2026, 12, 1), grid.first { it != null })
+
+        val buckets = dayBucketsByDate(
+            listOf(
+                DayBucket("2026-12-31", 3u, 90_000L),
+                DayBucket("not-a-date", 1u, 10_000L),
+            ),
+        )
+        assertEquals(1, buckets.size)
+        assertEquals(3uL, buckets[day]?.count)
+
+        val allDayStart = LocalDate.of(2026, 12, 31).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val allDayEnd = LocalDate.of(2027, 1, 1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val allDayEvent = LocalCalendarEvent("e1", "cal1", "Holiday", allDayStart, allDayEnd, allDay = true)
+        val morningEvent = LocalCalendarEvent("e2", "cal1", "Standup", dayStart + 3600_000L, dayStart + 5400_000L, allDay = false)
+        val nextDayEvent = LocalCalendarEvent("e3", "cal1", "Tomorrow", dayEnd + 3600_000L, dayEnd + 7200_000L, allDay = false)
+        assertEquals(true, localCalendarEventOverlapsDay(allDayEvent, day, zone))
+        assertEquals(false, localCalendarEventOverlapsDay(allDayEvent, day.plusDays(1), zone))
+        assertEquals(false, localCalendarEventOverlapsDay(nextDayEvent, day, zone))
+
+        val conv = ConversationSummary("cv1", dayStart + 1800_000L, "Talk", "", 60_000L, null, false)
+        val merged = mergeDayTimeline(listOf(conv), listOf(morningEvent, nextDayEvent, allDayEvent), day, zone)
+        assertEquals(3, merged.size)
+        assertEquals("e1", (merged[0] as DayTimelineEntry.CalendarEntry).event.id)
+        assertEquals("cv1", (merged[1] as DayTimelineEntry.ConversationEntry).conversation.id)
+        assertEquals("e2", (merged[2] as DayTimelineEntry.CalendarEntry).event.id)
+
+        assertEquals(listOf("READ_CALENDAR"), Need.CALENDAR.permissions(33).map { it.substringAfterLast('.') })
     }
 }

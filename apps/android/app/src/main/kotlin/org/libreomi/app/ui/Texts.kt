@@ -3,6 +3,7 @@ package org.libreomi.app.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalResources
@@ -26,10 +27,14 @@ import org.libreomi.app.session.SessionProblem
 import uniffi.weft.Backend
 import uniffi.weft.ButtonAction
 import uniffi.weft.Conversation
+import uniffi.weft.CopyOptions
+import uniffi.weft.CopyPreset
 import uniffi.weft.CoreException
 import uniffi.weft.Failure
 import uniffi.weft.FailureKind
 import uniffi.weft.Job
+import uniffi.weft.Marker
+import uniffi.weft.MarkerKind
 import uniffi.weft.QueueInfo
 import uniffi.weft.Segment
 import uniffi.weft.Settings
@@ -354,3 +359,102 @@ fun queueInfoSummary(resources: Resources, queue: QueueInfo): String {
 }
 
 fun Resources.megabytes(bytes: Long): String = getString(R.string.size_mb, (bytes + 500_000) / 1_000_000)
+
+// --- 마커, 화자 이름, 대화 전체 복사 -----------------------------------------
+
+const val REDACTED_MASK = "[REDACTED]"
+
+@StringRes
+fun MarkerKind.label(): Int = when (this) {
+    MarkerKind.DECISION -> R.string.marker_kind_decision
+    MarkerKind.ACTION -> R.string.marker_kind_action
+    MarkerKind.QUESTION -> R.string.marker_kind_question
+    MarkerKind.BOOKMARK -> R.string.marker_kind_bookmark
+}
+
+@DrawableRes
+fun MarkerKind.icon(): Int = when (this) {
+    MarkerKind.DECISION -> R.drawable.ic_circle_check
+    MarkerKind.ACTION -> R.drawable.ic_list_checks
+    MarkerKind.QUESTION -> R.drawable.ic_info
+    MarkerKind.BOOKMARK -> R.drawable.ic_bookmark
+}
+
+@StringRes
+fun CopyPreset.label(): Int = when (this) {
+    CopyPreset.MEETING_FULL -> R.string.copy_preset_meeting_full
+    CopyPreset.TRANSCRIPT_ONLY -> R.string.copy_preset_transcript_only
+}
+
+@StringRes
+fun CopyPreset.hint(): Int = when (this) {
+    CopyPreset.MEETING_FULL -> R.string.copy_preset_meeting_full_hint
+    CopyPreset.TRANSCRIPT_ONLY -> R.string.copy_preset_transcript_only_hint
+}
+
+/** 로케일 태그 기준으로 전체 복사 기본 옵션을 만든다. */
+fun defaultCopyOptions(
+    localeTag: String,
+    mergeConsecutiveSpeaker: Boolean = true,
+    useCorrectedText: Boolean = true,
+): CopyOptions = CopyOptions(
+    mergeConsecutiveSpeaker = mergeConsecutiveSpeaker,
+    useCorrectedText = useCorrectedText,
+    korean = localeTag.lowercase(Locale.ROOT).startsWith("ko"),
+)
+
+/** 현재 시간대의 UTC 오프셋(분). */
+fun tzOffsetMinutesAt(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): Int =
+    zone.rules.getOffset(Instant.ofEpochMilli(atMs)).totalSeconds / 60
+
+/** 화자 표시명. `speakerNames`에 비어 있지 않은 이름이 있으면 그 값을, 없으면 기본 번호 라벨을 쓴다. */
+fun resolveSpeakerName(
+    speakerId: Long,
+    speakerNames: Map<Long, String>,
+    fallback: (Int) -> String,
+): String = speakerNames[speakerId]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback(speakerId.toInt() + 1)
+
+/** 대화에 등장하거나 이름이 지정된 화자 ID 목록(오름차순 중복 제거). */
+fun conversationSpeakerIds(conversation: Conversation): List<Long> =
+    (conversation.segments.map { it.speakerId } + conversation.speakerNames.keys).distinct().sorted()
+
+/** 마커 표시 문자열. 메모가 비면 `[유형]`, 있으면 `[유형] 메모` 형식이다. */
+fun markerDisplayText(kindLabel: String, note: String): String {
+    val trimmed = note.trim()
+    return if (trimmed.isEmpty()) "[$kindLabel]" else "[$kindLabel] $trimmed"
+}
+
+/** 전사 조각과 마커를 시간순으로 섞은 항목. */
+sealed interface ConversationTimelineItem {
+    val sortMs: Long
+
+    data class SegmentItem(val index: Int, val segment: Segment, val atMs: Long?) : ConversationTimelineItem {
+        override val sortMs: Long = atMs ?: Long.MAX_VALUE
+    }
+
+    data class MarkerItem(val marker: Marker) : ConversationTimelineItem {
+        override val sortMs: Long = marker.atMs
+    }
+}
+
+/** 전사 조각과 마커를 시각 순으로 정렬한다. 같은 시각이면 전사 조각이 마커보다 먼저 온다. */
+fun mergeConversationTimeline(
+    createdAt: Long,
+    segments: List<Segment>,
+    markers: List<Marker>,
+): List<ConversationTimelineItem> {
+    val segmentItems = segments.mapIndexed { index, segment ->
+        ConversationTimelineItem.SegmentItem(index, segment, segmentTimestampMs(createdAt, segment))
+    }
+    val markerItems = markers.map { ConversationTimelineItem.MarkerItem(it) }
+    return (segmentItems + markerItems).sortedWith(
+        compareBy<ConversationTimelineItem> { it.sortMs }
+            .thenBy { if (it is ConversationTimelineItem.SegmentItem) 0 else 1 }
+            .thenBy {
+                when (it) {
+                    is ConversationTimelineItem.SegmentItem -> it.index.toLong()
+                    is ConversationTimelineItem.MarkerItem -> it.marker.id
+                }
+            },
+    )
+}

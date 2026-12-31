@@ -498,6 +498,7 @@ fun SegmentRow(
     segment: Segment,
     timestamp: String? = null,
     displayText: String = segment.text,
+    speakerName: String? = null,
     below: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) = Row(
@@ -505,7 +506,7 @@ fun SegmentRow(
     horizontalArrangement = Arrangement.spacedBy(Space.m),
 ) {
     val speaker = segment.speakerId.toInt() + 1
-    val label = stringResource(R.string.speaker, speaker)
+    val label = speakerName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.speaker, speaker)
     Box(
         Modifier.size(Sizes.badge).background(SpeakerColors[segment.speakerId.mod(SpeakerColors.size)], CircleShape)
             .semantics(mergeDescendants = true) { contentDescription = label },
@@ -514,10 +515,11 @@ fun SegmentRow(
         // 배지는 장식이라 글자 크기를 따라 커지지 않는다. 이름은 설명이 읽어 준다.
         Text("$speaker", color = OnSpeaker, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
-    Column(Modifier.weight(1f).padding(top = if (timestamp == null) Space.xs else Space.hair)) {
-        if (timestamp != null) {
+    Column(Modifier.weight(1f).padding(top = if (timestamp == null && speakerName == null) Space.xs else Space.hair)) {
+        if (timestamp != null || speakerName != null) {
+            val header = listOfNotNull(timestamp, speakerName?.takeIf { it.isNotBlank() }).joinToString(" · ")
             Text(
-                timestamp,
+                header,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )

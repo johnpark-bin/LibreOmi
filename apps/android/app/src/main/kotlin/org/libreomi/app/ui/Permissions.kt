@@ -38,6 +38,7 @@ enum class Need(@param:StringRes val denied: Int) {
     BLUETOOTH(R.string.permission_bluetooth_denied),
     MICROPHONE(R.string.permission_microphone_denied),
     NOTIFICATIONS(R.string.permission_notifications_denied),
+    CALENDAR(R.string.permission_calendar_denied),
     ;
 
     /** 이 Android 버전에서 물어야 하는 것. 비어 있으면 물을 필요가 없다. */
@@ -50,6 +51,7 @@ enum class Need(@param:StringRes val denied: Int) {
             }
         MICROPHONE -> listOf(Manifest.permission.RECORD_AUDIO)
         NOTIFICATIONS -> if (sdk >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+        CALENDAR -> listOf(Manifest.permission.READ_CALENDAR)
     }
 
     fun granted(context: Context): Boolean =

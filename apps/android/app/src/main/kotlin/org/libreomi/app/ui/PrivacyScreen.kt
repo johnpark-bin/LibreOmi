@@ -101,6 +101,12 @@ private fun Permissions() {
             row(R.string.settings_notifications, R.string.privacy_notifications_body, stringResource(R.string.privacy_not_needed))
         }
         row(R.string.privacy_service, R.string.privacy_service_body, stringResource(R.string.privacy_automatic))
+        row(
+            R.string.privacy_calendar,
+            R.string.privacy_calendar_body,
+            status(granted.getValue(Need.CALENDAR)),
+            openApp,
+        )
         row(R.string.settings_exact, R.string.privacy_exact_body, status(exact)) {
             context.openSystem(act, context.exactAlarmSettings())
         }
