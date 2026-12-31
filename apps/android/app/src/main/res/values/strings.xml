@@ -546,6 +546,10 @@
     <string name="models_nemotron_specs">475 MB download (~683 MB installed) · ~900 MB RAM</string>
     <string name="models_nemotron_legacy_note">Kept for backward compatibility with existing installations.</string>
     <string name="models_nemotron_choice_legacy">%1$s (legacy)</string>
+    <!-- TinyASR 전체 언어팩 -->
+    <string name="models_tinyasr_more_packs">More language packs (%1$d)</string>
+    <string name="models_tinyasr_search_hint">Search language, code, or pack</string>
+    <string name="models_tinyasr_search_empty">No language packs match “%1$s”.</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown notes</string>
