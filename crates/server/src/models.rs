@@ -301,16 +301,28 @@ pub fn llama_server(dir: &Path, preferred: Option<&str>) -> Option<PathBuf> {
 
 /// 머신 전체 공용 모델 저장 디렉터리: `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`.
 pub fn shared_models_dir() -> Option<PathBuf> {
-    if let Some(override_dir) = env::var_os("WEFT_MODELS_DIR").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(override_dir));
+    shared_models_dir_with(
+        env::var_os("WEFT_MODELS_DIR").as_deref(),
+        env::var_os("XDG_DATA_HOME").as_deref(),
+        env::home_dir(),
+    )
+}
+
+pub(crate) fn shared_models_dir_with(
+    override_dir: Option<&std::ffi::OsStr>,
+    xdg_data_home: Option<&std::ffi::OsStr>,
+    home_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
     }
-    if let Some(xdg) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+    if let Some(xdg) = xdg_data_home.filter(|v| !v.is_empty()) {
         let p = PathBuf::from(xdg);
         if p.is_absolute() {
             return Some(p.join("weft").join("models"));
         }
     }
-    env::home_dir().map(|h| h.join(".local/share/weft/models"))
+    home_dir.map(|h| h.join(".local/share/weft/models"))
 }
 
 impl RemoteFile<'_> {
@@ -852,6 +864,35 @@ mod tests {
     }
 
     #[test]
+    fn shared_models_dir_follows_precedence_and_validates_xdg() {
+        use std::ffi::OsStr;
+        let home = Some(PathBuf::from("/home/alice"));
+        assert_eq!(
+            shared_models_dir_with(
+                Some(OsStr::new("/custom/models")),
+                Some(OsStr::new("/xdg")),
+                home.clone()
+            ),
+            Some(PathBuf::from("/custom/models"))
+        );
+        // 빈 WEFT_MODELS_DIR은 무시하고 절대 경로 XDG_DATA_HOME으로 내려간다.
+        assert_eq!(
+            shared_models_dir_with(Some(OsStr::new("")), Some(OsStr::new("/xdg")), home.clone()),
+            Some(PathBuf::from("/xdg/weft/models"))
+        );
+        // 상대 경로 XDG_DATA_HOME은 사양상 무시하고 HOME 기본 경로를 쓴다.
+        assert_eq!(
+            shared_models_dir_with(None, Some(OsStr::new("relative/xdg")), home.clone()),
+            Some(PathBuf::from("/home/alice/.local/share/weft/models"))
+        );
+        assert_eq!(
+            shared_models_dir_with(None, Some(OsStr::new("")), home),
+            Some(PathBuf::from("/home/alice/.local/share/weft/models"))
+        );
+        assert_eq!(shared_models_dir_with(None, None, None), None);
+    }
+
+    #[test]
     fn resolve_path_uses_shared_models_dir_when_local_missing() {
         let local_dir = tempfile::tempdir().unwrap();
         let shared_dir = tempfile::tempdir().unwrap();
@@ -874,5 +915,28 @@ mod tests {
             file.resolve_path_with_shared(local_dir.path(), Some(shared_dir.path())),
             local_file
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_path_follows_symlink_in_shared_models_dir() {
+        let local_dir = tempfile::tempdir().unwrap();
+        let shared_dir = tempfile::tempdir().unwrap();
+        let legacy_dir = tempfile::tempdir().unwrap();
+        let file = RemoteFile {
+            name: "cohere-demo.gguf",
+            url: "",
+            size: 1,
+            sha256: "",
+        };
+        let legacy_file = legacy_dir.path().join(file.name);
+        fs::write(&legacy_file, b"legacy").unwrap();
+        let link = shared_dir.path().join(file.name);
+        std::os::unix::fs::symlink(&legacy_file, &link).unwrap();
+        assert_eq!(
+            file.resolve_path_with_shared(local_dir.path(), Some(shared_dir.path())),
+            link
+        );
+        assert_eq!(fs::read(&link).unwrap(), b"legacy");
     }
 }
