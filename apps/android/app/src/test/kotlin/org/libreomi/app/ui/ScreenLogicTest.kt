@@ -35,12 +35,14 @@ import org.libreomi.app.inference.tinyAsrPackLabel
 import org.libreomi.app.inference.tinyAsrPackMatchesQuery
 import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.weft.ActiveJob
+import uniffi.weft.AudioRetention
 import uniffi.weft.Backend
 import uniffi.weft.ButtonAction
 import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
 import uniffi.weft.Conversation
 import uniffi.weft.CoreException
+import uniffi.weft.EgressPolicy
 import uniffi.weft.Failure
 import uniffi.weft.FailureKind
 import uniffi.weft.Job
@@ -56,7 +58,14 @@ import uniffi.weft.Task
 
 class ScreenLogicTest {
     private val settings = Settings(
-        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, sttFallbacks = emptyList(), llmFallbacks = emptyList(),
+        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE,
+        egressPolicy = EgressPolicy.STANDARD,
+        allowModelDownloadInDeviceOnly = false,
+        allowLoopbackMcpInDeviceOnly = false,
+        visibleCalendarIds = emptyList(),
+        sessionIdleReminderMs = 0L,
+        audioRetention = AudioRetention.DELETE_AFTER_TRANSCRIBE,
+        sttFallbacks = emptyList(), llmFallbacks = emptyList(),
         speechLanguage = "", terms = emptyList(), replacements = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", servers = emptyList(),
@@ -324,10 +333,14 @@ class ScreenLogicTest {
         val day = 86_400_000L
         val now = 100 * day
         fun conversation(at: Long, vararg segments: Segment) =
-            Conversation("$at", at, "", "", segments.toList(), null, null, null, emptyList(), false)
+            Conversation("$at", at, "", "", segments.toList(), null, null, null, emptyList(), false, emptyMap())
         val totals = totals(
             sequenceOf(
-                conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null, null)),
+                conversation(
+                    now - day,
+                    Segment("두 단어", 0, 0.0, 2.0, false, null, null, null, userEdited = false),
+                    Segment(" one ", 1, 2.0, 5.5, false, null, null, null, userEdited = false),
+                ),
                 conversation(now - 8 * day),
             ),
             listOf(Memory("m", "x", "general", 0, null)),
@@ -366,16 +379,16 @@ class ScreenLogicTest {
     @Test
     fun segmentTimestampsAndDurationFallBackCleanlyWhenStartAtIsMissing() {
         val created = 1_700_000_000_000L
-        val withStartAt = Segment("a", 0, 1.5, 4.0, false, created + 5_200L, created + 8_900L, null)
-        val missingStartAt = Segment("b", 1, 12.6, 20.4, false, null, null, null)
-        val nonFinite = Segment("c", 0, Double.NaN, 2.0, false, null, null, null)
+        val withStartAt = Segment("a", 0, 1.5, 4.0, false, created + 5_200L, created + 8_900L, null, userEdited = false)
+        val missingStartAt = Segment("b", 1, 12.6, 20.4, false, null, null, null, userEdited = false)
+        val nonFinite = Segment("c", 0, Double.NaN, 2.0, false, null, null, null, userEdited = false)
 
         assertEquals(created + 5_200L, segmentTimestampMs(created, withStartAt))
         assertEquals(created + 12_600L, segmentTimestampMs(created, missingStartAt))
         assertNull(segmentTimestampMs(created, nonFinite))
 
         fun conversation(vararg segments: Segment) =
-            Conversation("c", created, "", "", segments.toList(), null, null, null, emptyList(), false)
+            Conversation("c", created, "", "", segments.toList(), null, null, null, emptyList(), false, emptyMap())
         assertEquals(0L, conversationDurationMs(conversation()))
         assertEquals(8_900L, conversationDurationMs(conversation(withStartAt)))
         assertEquals(7_800L, conversationDurationMs(conversation(missingStartAt)))
@@ -792,5 +805,95 @@ class ScreenLogicTest {
         assertEquals(ReplacementDraftIssue.LIMIT_REACHED, validateReplacementDraft(full, "extra"))
         assertNull(validateReplacementDraft(full, "w0", editingIndex = 0))
         assertEquals(full, addReplacementRule(full, "extra", "r"))
+    }
+
+    @Test
+    fun egressPolicyLocksDisallowedBackendsAndReportsPolicyGaps() {
+        assertEquals(true, EgressPolicy.STANDARD.allowsBackend(Backend.ON_DEVICE))
+        assertEquals(true, EgressPolicy.STANDARD.allowsBackend(Backend.CLOUD))
+        assertEquals(true, EgressPolicy.STANDARD.allowsBackend(Backend.SERVER))
+        assertEquals(true, EgressPolicy.STANDARD.allowsBackend(Backend.DISABLED))
+        assertNull(EgressPolicy.STANDARD.backendLockReason(Backend.CLOUD))
+        assertNull(EgressPolicy.STANDARD.backendLockReason(Backend.SERVER))
+
+        assertEquals(true, EgressPolicy.PRIVATE_ONLY.allowsBackend(Backend.ON_DEVICE))
+        assertEquals(true, EgressPolicy.PRIVATE_ONLY.allowsBackend(Backend.SERVER))
+        assertEquals(false, EgressPolicy.PRIVATE_ONLY.allowsBackend(Backend.CLOUD))
+        assertEquals(true, EgressPolicy.PRIVATE_ONLY.allowsBackend(Backend.DISABLED))
+        assertEquals(R.string.egress_locked_private_only, EgressPolicy.PRIVATE_ONLY.backendLockReason(Backend.CLOUD))
+        assertNull(EgressPolicy.PRIVATE_ONLY.backendLockReason(Backend.SERVER))
+
+        assertEquals(true, EgressPolicy.DEVICE_ONLY.allowsBackend(Backend.ON_DEVICE))
+        assertEquals(false, EgressPolicy.DEVICE_ONLY.allowsBackend(Backend.SERVER))
+        assertEquals(false, EgressPolicy.DEVICE_ONLY.allowsBackend(Backend.CLOUD))
+        assertEquals(true, EgressPolicy.DEVICE_ONLY.allowsBackend(Backend.DISABLED))
+        assertEquals(R.string.egress_locked_device_only_cloud, EgressPolicy.DEVICE_ONLY.backendLockReason(Backend.CLOUD))
+        assertEquals(R.string.egress_locked_device_only_server, EgressPolicy.DEVICE_ONLY.backendLockReason(Backend.SERVER))
+
+        // 정책 전환 시 차단된 후보만 있고 허용된 후보가 없으면 키 누락 대신 정책 차단 Gap을 보고한다.
+        val cloudBoth = settings.copy(
+            egressPolicy = EgressPolicy.PRIVATE_ONLY,
+            stt = Backend.CLOUD,
+            llm = Backend.CLOUD,
+        )
+        assertEquals(listOf(Gap.STT_BLOCKED_BY_POLICY, Gap.LLM_BLOCKED_BY_POLICY), gaps(cloudBoth, emptySet()) { true })
+
+        val serverOnlyDevice = settings.copy(
+            egressPolicy = EgressPolicy.DEVICE_ONLY,
+            stt = Backend.SERVER,
+            llm = Backend.SERVER,
+            servers = listOf(ServerProfile("mac", "Mac", "https://mac.example", true)),
+        )
+        assertEquals(listOf(Gap.STT_BLOCKED_BY_POLICY, Gap.LLM_BLOCKED_BY_POLICY), gaps(serverOnlyDevice, emptySet()) { true })
+
+        // 차단된 예비 경로의 누락 경고는 띄우지 않는다.
+        val blockedFallback = settings.copy(
+            egressPolicy = EgressPolicy.PRIVATE_ONLY,
+            stt = Backend.ON_DEVICE,
+            llm = Backend.ON_DEVICE,
+            sttFallbacks = listOf(Backend.CLOUD),
+            llmFallbacks = listOf(Backend.CLOUD),
+        )
+        assertEquals(emptyList<Gap>(), gaps(blockedFallback, emptySet()) { true })
+        assertEquals(R.string.egress_badge_private_only, EgressPolicy.PRIVATE_ONLY.badgeLabel())
+        assertEquals(R.string.egress_badge_device_only, EgressPolicy.DEVICE_ONLY.badgeLabel())
+    }
+
+    @Test
+    fun disabledLlmProducesNoMissingLlmGapAndIsExcludedFromSttAndFallbacks() {
+        assertEquals(listOf(Backend.ON_DEVICE, Backend.CLOUD, Backend.SERVER), sttBackendChoices())
+        assertEquals(listOf(Backend.ON_DEVICE, Backend.CLOUD, Backend.SERVER, Backend.DISABLED), llmBackendChoices())
+        assertEquals(
+            listOf(Backend.CLOUD, Backend.ON_DEVICE),
+            cleanFallbacks(Backend.SERVER, listOf(Backend.DISABLED, Backend.CLOUD, Backend.ON_DEVICE)),
+        )
+        assertEquals(listOf(Backend.CLOUD, Backend.SERVER), availableFallbacks(Backend.ON_DEVICE, emptyList()))
+
+        val transcriptionOnly = settings.copy(
+            stt = Backend.ON_DEVICE,
+            llm = Backend.DISABLED,
+            llmFallbacks = listOf(Backend.CLOUD),
+            cloudLlm = CloudLlm.OPEN_AI,
+        )
+        assertEquals(listOf(Backend.DISABLED), transcriptionOnly.llmCandidates())
+        assertEquals(emptyList<Gap>(), gaps(transcriptionOnly, emptySet()) { true })
+        assertEquals(listOf(Gap.STT_MODEL), gaps(transcriptionOnly, emptySet()) { false })
+        assertEquals(R.string.backend_disabled, Backend.DISABLED.label())
+    }
+
+    @Test
+    fun blockedByPolicyFailureAndJobMapToPolicyText() {
+        assertEquals(
+            Problem(R.string.failure_blocked_by_policy, "cloud blocked in private-only mode"),
+            Failure(FailureKind.BLOCKED_BY_POLICY, "cloud blocked in private-only mode").problem(),
+        )
+        assertEquals(
+            Problem(R.string.failure_blocked_by_policy, "server blocked in device-only mode"),
+            CoreException.Backend(FailureKind.BLOCKED_BY_POLICY, "server blocked in device-only mode").problem(),
+        )
+        assertEquals(
+            Problem(R.string.failure_blocked_by_policy, "cloud blocked in device-only mode"),
+            job("j-policy", "blocked by egress policy: cloud blocked in device-only mode", held = true).problem(),
+        )
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +63,7 @@ import org.libreomi.app.device.StorageWarning
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.device.storageWarning
 import org.libreomi.app.session.SessionProblem
+import uniffi.weft.EgressPolicy
 import uniffi.weft.FailureKind
 import uniffi.weft.Link
 import uniffi.weft.Segment
@@ -78,6 +80,7 @@ fun LiveScreen() {
     val snapshot by ui.services.session.snapshot.collectAsStateWithLifecycle()
     val problem by ui.services.session.problem.collectAsStateWithLifecycle()
     val paused by ui.services.session.paused.collectAsStateWithLifecycle()
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
     val gaps = rememberGaps()
     val session = snapshot?.takeIf { it.state != State.IDLE }
 
@@ -108,6 +111,9 @@ fun LiveScreen() {
             val tall = LocalConfiguration.current.screenHeightDp >= 480
             val pinStatus = session != null || (connected && tall)
             if (pinStatus) StatusCard(session, paused)
+            if (settings.egressPolicy != EgressPolicy.STANDARD) {
+                EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) }
+            }
             if (connected && tall) BacklogCard(overview)
             LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 if (connected && !pinStatus) item("status") { StatusCard(null, paused) }
@@ -182,7 +188,9 @@ private fun ProblemCard(problem: SessionProblem) {
         when {
             problem == SessionProblem.MicrophonePermission ->
                 TextAction(R.string.common_open_settings) { context.openAppSettings() }
-            failure?.kind == FailureKind.NOT_CONFIGURED || failure?.kind == FailureKind.PERMANENT ->
+            failure?.kind == FailureKind.NOT_CONFIGURED ||
+                failure?.kind == FailureKind.PERMANENT ||
+                failure?.kind == FailureKind.BLOCKED_BY_POLICY ->
                 TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
         }
         TextAction(R.string.common_close) { ui.services.session.dismissProblem() }
@@ -197,6 +205,27 @@ private fun GapsCard(gaps: List<Gap>) {
     val title = if (gaps.any { it.blocksSpeech }) R.string.live_gap_speech else R.string.live_gap_summary
     NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(title), detail = lines.joinToString("\n")) {
         TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
+    }
+}
+
+@Composable
+private fun EgressPolicyBadge(policy: EgressPolicy, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = Sizes.touch),
+        shape = CircleShape,
+        color = scheme.secondaryContainer,
+        contentColor = scheme.onSecondaryContainer,
+    ) {
+        Row(
+            Modifier.padding(horizontal = Space.l, vertical = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(R.drawable.ic_shield_check, null, Modifier.size(Sizes.iconSmall), scheme.onSecondaryContainer)
+            Text(stringResource(policy.badgeLabel()), style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

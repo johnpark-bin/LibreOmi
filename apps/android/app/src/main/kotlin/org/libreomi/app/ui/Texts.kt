@@ -70,6 +70,7 @@ private fun failure(kind: FailureKind, message: String): Problem = when (kind) {
         else -> Problem(R.string.failure_retryable, message)
     }
     FailureKind.PERMANENT -> Problem(R.string.failure_permanent, message)
+    FailureKind.BLOCKED_BY_POLICY -> Problem(R.string.failure_blocked_by_policy, message)
     FailureKind.CANCELLED -> Problem(R.string.failure_cancelled)
     FailureKind.NOT_CONFIGURED -> when (message) {
         "key" -> Problem(R.string.failure_no_key)
@@ -102,8 +103,10 @@ fun CoreException.problem(): Problem = when (this) {
 fun Job.problem(): Problem? {
     val error = lastError ?: return null
     val missing = error.removePrefix("not configured: ")
+    val blocked = error.removePrefix("blocked by egress policy: ")
     return when {
         missing != error -> failure(FailureKind.NOT_CONFIGURED, missing)
+        blocked != error -> failure(FailureKind.BLOCKED_BY_POLICY, blocked)
         error == "note was edited outside the app" -> Problem(R.string.queue_note_edited)
         error == "daily note has no usable markers" -> Problem(R.string.queue_daily_markers)
         error == "daily note was updated but not moved to the new path" -> Problem(R.string.queue_daily_not_moved)
@@ -160,6 +163,7 @@ fun Backend.label(): Int = when (this) {
     Backend.ON_DEVICE -> R.string.backend_on_device
     Backend.CLOUD -> R.string.backend_cloud
     Backend.SERVER -> R.string.backend_server
+    Backend.DISABLED -> R.string.backend_disabled
 }
 
 @StringRes

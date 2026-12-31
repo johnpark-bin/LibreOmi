@@ -41,6 +41,7 @@
     <string name="backend_on_device">On device</string>
     <string name="backend_cloud">Cloud</string>
     <string name="backend_server">Own server</string>
+    <string name="backend_disabled">Off (transcription only)</string>
 
     <!-- 날짜와 길이 -->
     <string name="date_today">Today</string>
@@ -69,6 +70,7 @@
     <string name="failure_overloaded">The server queue is overloaded. Try again in a moment.</string>
     <string name="failure_model_not_ready">The server model is not ready yet. Try again in a moment.</string>
     <string name="failure_permanent">The service refused the request. Check the key, address and model.</string>
+    <string name="failure_blocked_by_policy">Blocked by the current transmission policy.</string>
     <string name="failure_cancelled">Cancelled</string>
     <string name="failure_not_configured">Something is missing in the processing settings.</string>
     <string name="failure_no_key">There is no API key for the selected cloud service.</string>
@@ -419,6 +421,23 @@
     <string name="gap_fallback_llm_key">There is no API key for fallback cloud summaries.</string>
     <string name="gap_fallback_llm_address">The fallback summary service has no address or model name.</string>
     <string name="gap_fallback_server">No enabled own server with an address and token is ready for fallback.</string>
+    <string name="gap_stt_blocked_by_policy">Transcription is blocked by the current transmission policy. Choose an allowed path or change the policy.</string>
+    <string name="gap_llm_blocked_by_policy">Summaries are blocked by the current transmission policy. Choose an allowed path, turn summaries off, or change the policy.</string>
+    <string name="egress_title">Transmission policy</string>
+    <string name="egress_standard">Standard</string>
+    <string name="egress_standard_hint">Allows on-device, own servers, and cloud services according to your step settings.</string>
+    <string name="egress_private_only">Private only (no cloud)</string>
+    <string name="egress_private_only_hint">Blocks external cloud services. Own servers are allowed only in verified local-only mode (X-Weft-Local-Only: 1).</string>
+    <string name="egress_device_only">Device only (offline)</string>
+    <string name="egress_device_only_hint">Blocks cloud and own servers. All transcription and summarization stay on this phone.</string>
+    <string name="egress_locked_private_only">Locked in Private only mode (cloud blocked)</string>
+    <string name="egress_locked_device_only_cloud">Locked in Device only mode (cloud blocked)</string>
+    <string name="egress_locked_device_only_server">Locked in Device only mode (own server blocked)</string>
+    <string name="egress_fallback_locked">Skipped while current transmission policy blocks it.</string>
+    <string name="egress_section_locked">This section is blocked by the current transmission policy and will not be used.</string>
+    <string name="egress_badge_private_only">Private only · cloud blocked</string>
+    <string name="egress_badge_device_only">Device only · offline</string>
+    <string name="egress_llm_disabled_hint">Transcription-only mode: transcripts and Markdown notes are saved without summaries.</string>
     <string name="fallback_title">Fallback paths</string>
     <string name="fallback_hint">Off by default. Used in order when earlier paths fail, are overloaded, or are not ready. Live transcription stays pinned to the 1st enabled server; if it drops or is overloaded, audio is recorded locally and retried via these paths in the queue.</string>
     <string name="fallback_stt">Transcription fallback</string>
@@ -798,6 +817,8 @@
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
     <string name="privacy_sends_body">Weft has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address(es) you entered in priority order. weft-server is local-only by default, but if you configure cloud transcription, a cloud LLM, or an agent (Claude Code, Codex, Antigravity) with your keys on that server, audio or transcripts may be sent on to that company.\n\nFallback paths: off by default (no automatic switching). If you add a cloud service as a fallback path, audio or transcripts are sent to that company and costs may apply only when earlier paths fail, are overloaded, or are not ready.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_egress">Transmission policy and summary off</string>
+    <string name="privacy_egress_body">You can choose one of three transmission policies in Processing settings.\n\nStandard: follows your step and fallback settings.\nPrivate only: blocks external cloud services and sends X-Weft-Local-Only: 1 to own servers (blocked if local-only support is not confirmed).\nDevice only: blocks both cloud and own servers so processing stays on this phone.\n\nSummary off (transcription only): turning Summaries and answers off skips summarization completely with no missing-key warnings. Transcripts, timestamps, and Markdown notes are still saved.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>
