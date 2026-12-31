@@ -5404,67 +5404,287 @@ impl Render for WeftView {
         let p = palette(window.appearance());
         let tr = |k: Key| t(self.lang, k);
 
-        let nav_items = [
-            (Page::Live, Key::NavLive),
-            (Page::History, Key::NavHistory),
-            (Page::Memories, Key::NavMemories),
-            (Page::Tasks, Key::NavTasks),
-            (Page::Chat, Key::NavChat),
-            (Page::Settings, Key::NavSettings),
-            (Page::About, Key::NavAbout),
+        let expanded = self.sidebar_open;
+        let primary_nav = [
+            (Page::Live, Key::NavLive, "⌘1"),
+            (Page::History, Key::NavHistory, "⌘2"),
+            (Page::Memories, Key::NavMemories, "⌘3"),
+            (Page::Tasks, Key::NavTasks, "⌘4"),
+            (Page::Chat, Key::NavChat, "⌘5"),
+            (Page::Settings, Key::NavSettings, "⌘,"),
         ];
+        let secondary_nav = [(Page::About, Key::NavAbout, "")];
+
+        let brand_badge = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(28.))
+            .h(px(28.))
+            .rounded(px(8.))
+            .bg(p.accent)
+            .flex_shrink_0()
+            .child(assets::icon(
+                "icons/weft-mark.svg",
+                17.,
+                gpui::rgb(0xFFFFFF),
+            ));
+
+        let toggle_btn = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(28.))
+            .h(px(28.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_open = !this.sidebar_open;
+                    cx.notify();
+                }),
+            )
+            .child(assets::icon(
+                if expanded {
+                    "icons/panel-left-close.svg"
+                } else {
+                    "icons/panel-left-open.svg"
+                },
+                16.,
+                p.muted,
+            ));
 
         let mut sidebar = div()
             .flex()
             .flex_col()
-            .w(px(220.))
+            .w(if expanded { px(224.) } else { px(64.) })
+            .flex_shrink_0()
             .h_full()
-            .p(px(12.))
-            .gap(px(4.))
             .bg(p.sidebar)
             .border_r_1()
             .border_color(p.border)
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .text_lg()
-                    .text_color(p.text)
-                    .child(tr(Key::AppName)),
-            );
-
-        for (page, key) in nav_items {
-            let active =
-                self.page == page || (page == Page::History && self.page == Page::Calendar);
-            sidebar = sidebar.child(
+            .child(if expanded {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .bg(if active { p.accent_soft } else { p.sidebar })
-                    .text_sm()
-                    .text_color(if active { p.accent } else { p.text })
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.page = page;
-                            this.about_copied = false;
-                            this.refresh_data(cx);
-                            cx.notify();
-                        }),
+                    .justify_between()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .child(brand_badge)
+                            .child(div().text_base().text_color(p.text).child(tr(Key::AppName))),
                     )
-                    .child(assets::icon(
-                        nav_icon(page),
-                        15.,
-                        if active { p.accent } else { p.muted },
-                    ))
-                    .child(tr(key)),
-            );
+                    .child(toggle_btn)
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(12.))
+                    .child(brand_badge)
+                    .child(toggle_btn)
+                    .into_any_element()
+            })
+            .child(ui::components::hairline(p));
+
+        let mut nav_container = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p(if expanded { px(10.) } else { px(8.) })
+            .gap(px(3.));
+
+        let render_nav_row =
+            |page: Page, key: Key, shortcut: &'static str, cx: &mut Context<Self>| {
+                let active =
+                    self.page == page || (page == Page::History && self.page == Page::Calendar);
+                if expanded {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(9.))
+                        .bg(if active { p.accent_soft } else { p.sidebar })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.page = page;
+                                this.about_copied = false;
+                                this.refresh_data(cx);
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(assets::icon(
+                                    nav_icon(page),
+                                    16.,
+                                    if active { p.accent } else { p.muted },
+                                ))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(if active { p.accent } else { p.text })
+                                        .child(tr(key)),
+                                ),
+                        )
+                        .when(!shortcut.is_empty(), |d| {
+                            d.child(div().text_xs().text_color(p.subtle).child(shortcut))
+                        })
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w_full()
+                        .h(px(40.))
+                        .rounded(px(10.))
+                        .bg(if active { p.accent_soft } else { p.sidebar })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.page = page;
+                                this.about_copied = false;
+                                this.refresh_data(cx);
+                                cx.notify();
+                            }),
+                        )
+                        .child(assets::icon(
+                            nav_icon(page),
+                            17.,
+                            if active { p.accent } else { p.muted },
+                        ))
+                        .into_any_element()
+                }
+            };
+
+        for (page, key, shortcut) in primary_nav {
+            nav_container = nav_container.child(render_nav_row(page, key, shortcut, cx));
         }
+        nav_container = nav_container.child(div().py(px(6.)).child(ui::components::hairline(p)));
+        for (page, key, shortcut) in secondary_nav {
+            nav_container = nav_container.child(render_nav_row(page, key, shortcut, cx));
+        }
+
+        let policy_color = match self.egress_policy {
+            EgressPolicy::Standard => p.accent,
+            EgressPolicy::PrivateOnly => p.warn,
+            EgressPolicy::DeviceOnly => p.ok,
+        };
+        let status_dot_color = if self.recording {
+            p.danger
+        } else if self.paused {
+            p.warn
+        } else {
+            policy_color
+        };
+
+        let footer = if expanded {
+            div()
+                .flex()
+                .flex_col()
+                .child(ui::components::hairline(p))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(12.))
+                        .py(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(9.))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .w(px(28.))
+                                        .h(px(28.))
+                                        .rounded(px(999.))
+                                        .bg(p.accent_soft)
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .w(px(8.))
+                                                .h(px(8.))
+                                                .rounded(px(999.))
+                                                .bg(status_dot_color),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.text)
+                                                .child(self.policy_label()),
+                                        )
+                                        .child(div().text_xs().text_color(p.subtle).child(
+                                            if self.paused {
+                                                tr(Key::StatusPaused)
+                                            } else if self.recording {
+                                                tr(Key::StatusRecording)
+                                            } else {
+                                                tr(Key::StatusIdle)
+                                            },
+                                        )),
+                                ),
+                        )
+                        .child(div().text_xs().text_color(p.subtle).child("⌃Z")),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(ui::components::hairline(p))
+                .child(
+                    div().py(px(12.)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(30.))
+                            .h(px(30.))
+                            .rounded(px(999.))
+                            .bg(p.accent_soft)
+                            .child(
+                                div()
+                                    .w(px(8.))
+                                    .h(px(8.))
+                                    .rounded(px(999.))
+                                    .bg(status_dot_color),
+                            ),
+                    ),
+                )
+                .into_any_element()
+        };
+
+        sidebar = sidebar.child(nav_container).child(footer);
 
         let header = div()
             .flex()
@@ -5477,43 +5697,9 @@ impl Render for WeftView {
             .bg(p.surface)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(6.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .bg(p.elevated)
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.sidebar_open = !this.sidebar_open;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(assets::icon(
-                                if self.sidebar_open {
-                                    "icons/panel-left-close.svg"
-                                } else {
-                                    "icons/panel-left-open.svg"
-                                },
-                                15.,
-                                p.text,
-                            ))
-                            .child(div().text_xs().text_color(p.subtle).child("⌥⌘S")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(p.muted)
-                            .child(tr(source_label_key(self.capture_mode))),
-                    ),
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(tr(source_label_key(self.capture_mode))),
             )
             .child(
                 div()
@@ -6090,9 +6276,8 @@ impl Render for WeftView {
                 cx.notify();
             }));
 
-        if self.sidebar_open {
-            root = root.child(sidebar);
-        }
+        // 접힘 상태에서도 64px 아이콘 레일을 항상 유지한다(LedgerMind 패턴).
+        root = root.child(sidebar);
         let mut main = div()
             .flex()
             .flex_col()

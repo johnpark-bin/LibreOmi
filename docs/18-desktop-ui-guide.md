@@ -54,7 +54,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 
 | 화면 | TO-BE 레이아웃 (macOS) | 교차 플랫폼 정렬 (`Android` / `Server`) |
 |------|------------------------|-----------------------------------------|
-| **공통 프레임** | 좌측 220px 톤 사이드바(`Opt+Cmd+S` 및 상단 헤더 버튼으로 접기/펴기, 상태별 Lucide `panel-left-close` / `panel-left-open` 아이콘 전환), 상단 52px 단일 헤더(사이드바 토글 + 현재 소스 + 보안 모드 배지 + 상태), 우측 `w_full().min_h_0().overflow_y_scroll()` | Android 하단 탭/레일, Server 상단 상태바 |
+| **공통 프레임** | 좌측 **2단 접이식 사이드바(LedgerMind 패턴)**: 펼침(224px: 브랜드 마크+`Weft`+우측 `panel-left-close`, Lucide 아이콘+이름+우측 단축키 `⌘1..5`/`⌘,`, 하단 보안·상태 요약) ↔ 접힘(64px 아이콘 레일: 브랜드 마크/`panel-left-open`, 중앙 아이콘 목록, 하단 상태 점). 단축키 **`Ctrl+Z`**(`Cmd+Z` Undo 보존) 또는 `Opt+Cmd+S`로 토글 | Android 하단 탭/레일, Server 상단 상태바 |
 | **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 미설치 언어 모델 경고 배너(`tinyasr_installed` 실검사, 1클릭 다운로드 CTA) → 세그먼트 입력 소스 바 → 히어로 타이머·단일 `녹음 시작`/`중지` 알약 버튼·레벨 미터 → 헤어라인 마이크 선택 카드(`cpal` 실목록 + 새로고침) | Android `LiveScreen` 단일 주 동작 원칙 동일 |
 | **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
 | **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |

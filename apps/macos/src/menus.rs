@@ -85,6 +85,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-3", ViewMemories, None),
         KeyBinding::new("cmd-4", ViewTasks, None),
         KeyBinding::new("cmd-5", ViewChat, None),
+        // macOS HIG Undo는 Cmd+Z로 유지하고, 사이드바 접기/펴기(아이콘 레일 전환)는 Ctrl+Z(및 Opt+Cmd+S)를 사용한다.
+        KeyBinding::new("ctrl-z", ToggleSidebar, None),
         KeyBinding::new("alt-cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
         KeyBinding::new("cmd--", ZoomOut, None),
