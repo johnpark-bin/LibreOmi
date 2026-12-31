@@ -167,6 +167,8 @@ private fun PathRuleException.message(): String = when (this) {
 private fun NoteStatus(jobs: List<Job>) {
     val ui = LocalUi.current
     val failed = jobs.filter { it.lastError != null }
+    val conflicts = failed.filter { it.lastError == "note was edited outside the app" }
+    var confirmOverwrite by rememberSaveable { mutableStateOf(false) }
     when {
         failed.isNotEmpty() -> {
             // 이유가 여럿이면 종류마다 한 줄씩 보인다.
@@ -178,6 +180,16 @@ private fun NoteStatus(jobs: List<Job>) {
             ) {
                 TextAction(R.string.common_view) { ui.go(Routes.QUEUE) }
                 TextAction(R.string.common_retry) { ui.act.run { ui.data.io { retryJobs() } } }
+                if (conflicts.isNotEmpty()) {
+                    TextAction(R.string.notes_conflict_skip_all) {
+                        ui.act.run(R.string.notes_conflict_skipped) {
+                            ui.data.io { resolveVaultConflictsSkip() }
+                        }
+                    }
+                    TextAction(R.string.notes_conflict_overwrite_all, danger = true) {
+                        confirmOverwrite = true
+                    }
+                }
             }
         }
         jobs.isNotEmpty() -> NoticeCard(
@@ -186,5 +198,17 @@ private fun NoteStatus(jobs: List<Job>) {
             MaterialTheme.colorScheme.primary,
         )
         else -> NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.notes_ok), MaterialTheme.colorScheme.ok)
+    }
+    if (confirmOverwrite) {
+        ConfirmDialog(
+            stringResource(R.string.notes_conflict_overwrite_all),
+            stringResource(R.string.notes_conflict_overwrite_body, conflicts.size),
+            R.string.notes_conflict_overwrite_all,
+            onDismiss = { confirmOverwrite = false },
+        ) {
+            ui.act.run(R.string.notes_conflict_overwriting) {
+                ui.data.io { resolveVaultConflictsOverwrite() }
+            }
+        }
     }
 }

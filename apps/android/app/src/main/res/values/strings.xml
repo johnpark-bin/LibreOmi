@@ -584,6 +584,11 @@
     <string name="notes_ok">All notes are written.</string>
     <string name="notes_writing">Notes being written: %1$d</string>
     <string name="notes_failed">Notes not written: %1$d</string>
+    <string name="notes_conflict_skip_all">Skip warnings</string>
+    <string name="notes_conflict_skipped">Cleared note conflict warnings without modifying files</string>
+    <string name="notes_conflict_overwrite_all">Overwrite with app copy</string>
+    <string name="notes_conflict_overwrite_body">Replace %1$d conflicting conversation notes with the current app version? External edits in those files will be overwritten.</string>
+    <string name="notes_conflict_overwriting">Queued conflicting notes to overwrite</string>
     <string name="notes_layout">Layout</string>
     <string name="notes_daily">Daily notes</string>
     <string name="notes_daily_hint">One note per day links that day\'s conversations, tasks, and memories.</string>

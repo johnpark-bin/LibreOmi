@@ -610,7 +610,11 @@ fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
         let language = conversation
             .as_ref()
             .map_or(NoteLanguage::English, vault::language_of);
-        vault::write_note(&shared.store, folder, &job.target, &tz, language)
+        if job.payload == "force" {
+            vault::write_note_force(&shared.store, folder, &job.target, &tz, language)
+        } else {
+            vault::write_note(&shared.store, folder, &job.target, &tz, language)
+        }
     };
     if let (Some(c), Ok(_)) = (conversation, &outcome) {
         // 링크할 경로가 정해졌다. 먼저 등록된 노트들이 끝난 뒤에 한 번만 쓰인다.

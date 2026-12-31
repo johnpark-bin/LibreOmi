@@ -959,6 +959,46 @@ impl Engine {
         Ok(())
     }
 
+    /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리(건너뛰기)한다.
+    pub fn resolve_vault_conflicts_skip(&self) -> store::Result<u32> {
+        let store = self.shared.store();
+        let mut cleared = 0u32;
+        for job in store.jobs()? {
+            if job.kind == vault::JOB_KIND
+                && job.last_error.as_deref() == Some("note was edited outside the app")
+            {
+                store.finish_job(&job.id)?;
+                cleared += 1;
+            }
+        }
+        drop(store);
+        if cleared > 0 {
+            self.jobs_changed();
+        }
+        Ok(cleared)
+    }
+
+    /// 외부 수정으로 멈춘 대화 노트 작업을 앱 내용으로 강제 덮어쓰도록 다시 대기열에 넣는다.
+    pub fn resolve_vault_conflicts_overwrite(&self) -> store::Result<u32> {
+        let now = now_ms();
+        let store = self.shared.store();
+        let mut queued = 0u32;
+        for job in store.jobs()? {
+            if job.kind == vault::JOB_KIND
+                && job.last_error.as_deref() == Some("note was edited outside the app")
+                && vault::day_of(&job.target).is_none()
+            {
+                store.put_job(vault::JOB_KIND, &job.target, "force", now)?;
+                queued += 1;
+            }
+        }
+        drop(store);
+        if queued > 0 {
+            self.jobs_changed();
+        }
+        Ok(queued)
+    }
+
     /// 코어 내장 TinyASR 모델 폴더를 설정한다. `None`이면 해제한다.
     pub fn set_tinyasr_dir(&self, path: Option<PathBuf>) {
         self.shared.tinyasr.set_dir(path);
