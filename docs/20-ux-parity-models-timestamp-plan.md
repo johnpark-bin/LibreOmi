@@ -307,11 +307,18 @@ flowchart TD
 
 #### UX-10 — 최종 전체 검증·설치 및 소유자 플레이 준비
 - **선행**: `UX-09`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: §7 전체 검증 실행, 이 머신 `/Applications/Weft.app` 릴리스 설치·`codesign`·실행 확인, 연결된 Android 기기 dev APK `adb install -r --user 0` 설치, `crates/server` 코드 변경이 있으면 로컬(`org.weft.server`)·`darkshire`(`weft-server.service`) 재배포(`UXD-12`), 소유자 플레이 체크리스트 정리(`push`는 별도 요청 시).
 - **완료 조건**: `UXAC-7`, `UXAC-8` 충족, `git status` 클린, `main` 병합 완료.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**:
+  - `git diff --name-only 0141bfc..HEAD -- crates/server/` 결과 0건(`UXD-12`에 따라 로컬·`darkshire` 서버 재배포 불필요).
+  - `cargo fmt --check -p weft-core -p weft-ffi -p weft-macos -p weft-server` 통과.
+  - `./scripts/build_test.sh` 통과(`45건 통과`).
+  - `./build.sh test` 통과(`weft-core` 338/11/3/4, `weft-server` 48/2/8/2/23, Android 단위+린트 `BUILD SUCCESSFUL`).
+  - `./build.sh test --target app --platform macos` 통과(`clippy -D warnings` 0경고, 36/36).
+  - `./build.sh build --platform macos --mode release` + `codesign --verify --deep --strict target/macos/Weft.app` 통과 → `/Applications/Weft.app` 설치(`0.1.0`/`1`, `codesign` OK, 실행 PID `53343`).
+  - `./build.sh build --target app --platform android --mode dev` 통과(`114M`) → 연결 Android 3대(`TB322FC` `100.64.135.37:35423`, `2412DPC0AG` `100.64.41.26:44397`, `SM-F966N` `100.97.102.38:34559`) `adb install -r --user 0` 전건 `Success`(`rodin` mDNS 중복 별칭 1회로 통합 설치).
+- **남은 쟁점**: `origin/main` `push`는 별도 요청 시까지 보류(`UXD-12`). 미확인 항목(macOS Light Latte 전면, 양 플랫폼 녹음 중 활성 화면, Android `Developer` 접힘 행·한국어·200% 글자 크기·실기기 `ScreensTest`, 실제 2.27–14.44 GB 다운로드·`Omi BLE`·물리 마이크 분리)은 소유자 실사용 확인 대상으로 남김.
 
 ---
 
@@ -346,4 +353,5 @@ flowchart TD
 | 2027-01-01 | UX-07 (macOS) | Cycle 1 독립 검수 Top 3(토스트 5초 자동 해제+`×`/클릭 닫기, 배너 버튼 크기 축약, `Live` 전용 `copy_live_transcript`+조건부 노출) + 추가(오프라인 배지·2GB 확인·진행률·동적 런타임 감지, `History` 화자 선택/병합 확인/마커 시각) + 사소 5건 반영. `weft-macos` clippy 0경고·36/36·codesign OK | `fix/2027-01-01-ux07-c1-fixes` (`9258829`) |
 | 2027-01-01 | UX-07 (Android) | `Common.kt` `Section` description 분리, `FeaturedLlmCard` 직접 `Install E2B`/`Use` CTA + WCAG AA 대비 개선(`4.49:1 → 7.34:1`). 126/126·경고 0·lint 오류 0 | `fix/2027-01-01-ux07-c1-android` (`b962dcd`) |
 | 2027-01-01 | UX-08 | macOS `History` 테두리 정리·런타임 `~/` 2행·`NBSP`·라이선스 고지(`38feaa3`), Android `All \| Speech \| Summary` 동일 높이/Mauve 활성·`OP-52` 제거·`⇄` 아이콘·`01:37` 통일·미설치 선택 문구(`4973c3c`) 병합 완료 | `fix/2027-01-01-ux08-c2-{macos,android}` |
-| 2027-01-01 | UX-09 | Cycle 3 독립 검수 **`치명 결함: 0건`**(Cycle 4 불필요, WCAG AA HEX 실측 전 항목 통과). 경미 Top 3(macOS 배너 버튼 `p.thumb`·`Calendar` `format_duration_ms`·Android `FeaturedLlmCard` 미설치 선택 안내) + 문구 2건 반영 | `fix/2027-01-01-ux09-c3-polish` |
+| 2027-01-01 | UX-09 | Cycle 3 독립 검수 **`치명 결함: 0건`**(Cycle 4 불필요, WCAG AA HEX 실측 전 항목 통과). 경미 Top 3(macOS 배너 버튼 `p.thumb`·`Calendar` `format_duration_ms`·Android `FeaturedLlmCard` 미설치 선택 안내) + 문구 2건 반영 | `fix/2027-01-01-ux09-c3-polish` (`519d092`) |
+| 2027-01-01 | UX-10 | §7 전체 검증(`fmt`·`build_test.sh` 45/45·`./build.sh test`·macOS 36/36·release `codesign`·Android dev APK 114M) 통과, `crates/server` 변경 0건(재배포 불필요). `/Applications/Weft.app` 설치·실행(PID `53343`) 및 Android 3대(`TB322FC`·`2412DPC0AG`·`SM-F966N`) `adb install -r --user 0` 완료(`push` 미실행) | `docs/2027-01-01-ux10-done` |
