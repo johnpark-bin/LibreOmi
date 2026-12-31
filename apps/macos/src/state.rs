@@ -39,5 +39,9 @@ pub fn open_engine() -> Result<Engine, EngineError> {
         on_device: Box::new(MacOnDevice),
         listener: Box::new(|_| {}),
     };
-    Engine::open(&dir, platform)
+    let engine = Engine::open(&dir, platform)?;
+    let models_dir = dir.join("models");
+    let _ = fs::create_dir_all(&models_dir);
+    engine.set_tinyasr_dir(Some(models_dir));
+    Ok(engine)
 }

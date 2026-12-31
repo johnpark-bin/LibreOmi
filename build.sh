@@ -290,6 +290,9 @@ build_macos() {
     if command -v codesign >/dev/null 2>&1; then
         codesign --force --sign - "$bundle" >/dev/null 2>&1 || true
     fi
+    if [ -n "${WEFT_SIGNING_TEAM:-}" ] && [ -f apps/macos/widget/WeftWidget.swift ]; then
+        echo "참고: WEFT_SIGNING_TEAM이 설정됐습니다. WidgetKit(.appex) 번들링은 Xcode 타깃(apps/macos/widget/README.md)으로 서명 빌드하세요."
+    fi
     echo "==> 산출물"
     echo "$bundle"
 }

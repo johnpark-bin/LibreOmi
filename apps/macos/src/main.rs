@@ -17,7 +17,7 @@ use std::sync::{
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Entity, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use weft_core::{
     audio::{AudioLevel, MAX_GAIN_DB, MIN_GAIN_DB},
@@ -55,6 +55,7 @@ use crate::{
         },
         keychain::KeychainSecrets,
         menubar::{QueueCounts, StatusBarItem, WidgetSnapshot},
+        model_download::{TINYASR_CORE_PACKS, download_pack_verified, pack_installed},
         system_audio::{CaptureMode, process_tap_supported},
         widget_bridge::{widget_state_path, write_widget_snapshot},
         window::{
@@ -63,7 +64,7 @@ use crate::{
         },
     },
     theme::{Palette, palette},
-    transcribe::{LiveMetrics, format_clock_ms, tinyasr_models_dir},
+    transcribe::{LiveMetrics, format_clock_ms},
     ui::{
         about::{BuildInfo, render_about},
         text_input::TextInput,
@@ -1009,25 +1010,49 @@ impl WeftView {
                         .text_color(p.text)
                         .child(format!("{speaker}: {}", seg.text))
                         .child(
-                            div().flex().gap(px(4.)).child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                let _ = engine.edit_segment_text(
-                                                    &cid,
-                                                    idx,
-                                                    "[REDACTED]",
-                                                );
-                                                this.select_conversation(&cid, cx);
-                                            }
-                                        }),
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener({
+                                                let cid = cid.clone();
+                                                move |this, _, _, cx| {
+                                                    if let Some(engine) = &this.engine {
+                                                        let _ = engine.edit_segment_text(
+                                                            &cid,
+                                                            idx,
+                                                            "[REDACTED]",
+                                                        );
+                                                        this.select_conversation(&cid, cx);
+                                                    }
+                                                }
+                                            }),
+                                        )
+                                        .child("가리기"),
+                                )
+                                .when(seg.raw_text.is_some(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.accent)
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    if let Some(engine) = &this.engine {
+                                                        let _ = engine
+                                                            .restore_segment_raw_text(&cid, idx);
+                                                        this.select_conversation(&cid, cx);
+                                                    }
+                                                }),
+                                            )
+                                            .child("원문 복원"),
                                     )
-                                    .child("가리기"),
-                            ),
+                                }),
                         ),
                 );
             }
@@ -1399,28 +1424,59 @@ impl WeftView {
                             ))
                             .child(
                                 div()
-                                    .text_color(p.accent)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                match engine.test_server_profile(&sid) {
-                                                    Ok(info) => {
-                                                        this.status_toast = Some(format!(
-                                                            "{} 연결 OK ({})",
-                                                            sid, info.version
-                                                        ));
+                                    .flex()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .text_color(p.accent)
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener({
+                                                    let sid = sid.clone();
+                                                    move |this, _, _, cx| {
+                                                        if let Some(engine) = &this.engine {
+                                                            match engine.test_server_profile(&sid) {
+                                                                Ok(info) => {
+                                                                    this.status_toast =
+                                                                        Some(format!(
+                                                                            "{} 연결 OK ({})",
+                                                                            sid, info.version
+                                                                        ));
+                                                                }
+                                                                Err(err) => {
+                                                                    this.status_toast =
+                                                                        Some(format!(
+                                                                            "{sid} 시험 실패: {err}"
+                                                                        ));
+                                                                }
+                                                            }
+                                                            cx.notify();
+                                                        }
                                                     }
-                                                    Err(err) => {
-                                                        this.status_toast =
-                                                            Some(format!("{sid} 시험 실패: {err}"));
-                                                    }
-                                                }
-                                                cx.notify();
-                                            }
-                                        }),
+                                                }),
+                                            )
+                                            .child("연결 시험"),
                                     )
-                                    .child("연결 시험"),
+                                    .child(
+                                        div()
+                                            .text_color(p.danger)
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    let _ = KeychainSecrets::default()
+                                                        .set(&format!("server_token:{sid}"), "");
+                                                    if let Some(engine) = &this.engine
+                                                        && let Ok(mut s) = engine.settings()
+                                                    {
+                                                        s.servers.retain(|x| x.id != sid);
+                                                        let _ = engine.save_settings(&s);
+                                                    }
+                                                    this.refresh_data(cx);
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child("삭제"),
+                                    ),
                             ),
                     );
                 }
@@ -1534,10 +1590,9 @@ impl WeftView {
             }
             SettingsTab::Models => {
                 let data_dir = state::app_data_dir();
-                let dir = tinyasr_models_dir(&data_dir);
-                let installed = transcribe::tinyasr_installed(&data_dir);
+                let models_root = data_dir.join("models");
                 let can_dl = transcribe::can_download_tinyasr(self.egress_policy, false);
-                div()
+                let mut col = div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -1545,17 +1600,92 @@ impl WeftView {
                         div()
                             .text_sm()
                             .text_color(p.text)
-                            .child(format!("TinyASR 모델 폴더: {}", dir.display())),
+                            .child(format!("TinyASR 모델 폴더: {}", models_root.display())),
                     )
                     .child(div().text_xs().text_color(p.muted).child(format!(
-                        "설치 상태: {} · 다운로드 허용: {}",
-                        if installed { "설치됨" } else { "미설치" },
+                        "다운로드 정책: {}",
                         if can_dl {
-                            "허용"
+                            "허용 (SHA-256 검증)"
                         } else {
                             "차단됨(기기 내 완결 모드)"
                         }
-                    )))
+                    )));
+                for spec in TINYASR_CORE_PACKS {
+                    let installed = pack_installed(&models_root, spec);
+                    let root_clone = models_root.clone();
+                    let policy = self.egress_policy;
+                    let eng_opt = self.engine.clone();
+                    col = col.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .p(px(8.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .text_xs()
+                            .text_color(p.text)
+                            .child(format!(
+                                "{} — {}",
+                                spec.label,
+                                if installed { "설치됨" } else { "미설치" }
+                            ))
+                            .child(
+                                div()
+                                    .px(px(8.))
+                                    .py(px(3.))
+                                    .rounded(px(4.))
+                                    .bg(if installed || !can_dl {
+                                        p.bg
+                                    } else {
+                                        p.accent
+                                    })
+                                    .text_color(if installed || !can_dl {
+                                        p.muted
+                                    } else {
+                                        gpui::rgb(0xFFFFFF)
+                                    })
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if !can_dl {
+                                                this.status_toast = Some(
+                                                    "기기 내 완결 모드에서 다운로드가 차단되었습니다".into(),
+                                                );
+                                                cx.notify();
+                                                return;
+                                            }
+                                            let root = root_clone.clone();
+                                            let eng = eng_opt.clone();
+                                            this.status_toast = Some(format!(
+                                                "{} 다운로드 시작(백그라운드)…",
+                                                spec.id
+                                            ));
+                                            std::thread::spawn(move || {
+                                                let res = download_pack_verified(
+                                                    spec, &root, policy, false,
+                                                );
+                                                if res.is_ok()
+                                                    && let Some(e) = eng
+                                                {
+                                                    e.set_tinyasr_dir(Some(root));
+                                                }
+                                                if let Err(err) = res {
+                                                    log::warn!(
+                                                        "event=tinyasr_download_failed id={} err={err}",
+                                                        spec.id
+                                                    );
+                                                }
+                                            });
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(if installed { "재설치" } else { "다운로드" }),
+                            ),
+                    );
+                }
+                col
             }
             SettingsTab::Calendar => {
                 let mut col = div().flex().flex_col().gap(px(6.)).child(
@@ -1649,11 +1779,32 @@ impl WeftView {
                             ),
                     );
                 for term in &self.terms {
+                    let term_del = term.clone();
                     col = col.child(
                         div()
+                            .flex()
+                            .justify_between()
                             .text_xs()
                             .text_color(p.text)
-                            .child(format!("• {term}")),
+                            .child(format!("• {term}"))
+                            .child(
+                                div()
+                                    .text_color(p.danger)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine
+                                                && let Ok(mut s) = engine.settings()
+                                            {
+                                                s.terms.retain(|x| x != &term_del);
+                                                let _ = engine.save_settings(&s);
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child("삭제"),
+                            ),
                     );
                 }
                 col
