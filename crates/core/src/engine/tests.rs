@@ -273,7 +273,19 @@ impl Rig {
     fn recording_files(&self) -> usize {
         fs::read_dir(self.dir.path().join("app/recordings"))
             .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| !e.file_name().to_string_lossy().starts_with(".live-"))
             .count()
+    }
+
+    fn all_recording_entries(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.dir.path().join("app/recordings"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
     }
 }
 
@@ -2594,4 +2606,203 @@ fn tinyasr_hints_sync_without_polluting_cloud_terms() {
         !lock(&r.fake.file_terms).is_empty()
     });
     assert_eq!(lock(&rig.fake.file_terms)[0], ["LibreOmi"]);
+}
+
+#[test]
+fn live_ready_recording_retains_valid_wav_and_deletes_with_conversation() {
+    // PCM16 실시간 녹음(Keep7Days 기본) → 유효한 WAV 보존, 중복 프레임 없음, 대화 삭제 시 제거.
+    let rig = Rig::new();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    let conv_id = rig.engine.snapshot().conversation_id;
+    let chunk = vec![1u8; 3_200];
+    rig.engine.mic_pcm(&chunk);
+    rig.engine.mic_pcm(&chunk);
+    rig.wait("segments", |r| r.engine.snapshot().segments.len() == 2);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    let kept = rig
+        .engine
+        .retained_audio_path(&conv_id)
+        .unwrap()
+        .expect("live recording WAV must be retained under default Keep7Days");
+    assert_eq!(kept.extension().and_then(|e| e.to_str()), Some("wav"));
+    let bytes = fs::read(&kept).unwrap();
+    let wav = crate::audio::parse_wav(&bytes).expect("must be valid RIFF/WAVE");
+    assert_eq!(
+        (wav.sample_rate, wav.channels, wav.bits_per_sample),
+        (16_000, 1, 16)
+    );
+    assert_eq!(
+        wav.pcm.len(),
+        chunk.len() * 2,
+        "must record each frame exactly once"
+    );
+    assert_eq!(
+        rig.all_recording_entries(),
+        vec![format!("{conv_id}.wav")],
+        "no leftover .live-* dotfiles"
+    );
+
+    rig.engine.delete_conversation(&conv_id).unwrap();
+    assert_eq!(rig.engine.retained_audio_path(&conv_id).unwrap(), None);
+    assert!(rig.all_recording_entries().is_empty());
+
+    // Opus 실시간 녹음(Source::Omi) → 디코드된 PCM16 WAV 보존.
+    let mut encoder =
+        opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let opus_pkt = encoder.encode_vec(&[0i16; 320], 400).unwrap();
+    rig.engine.start(Source::Omi, Some(20)).unwrap();
+    rig.wait_state(State::Listening);
+    let omi_conv_id = rig.engine.snapshot().conversation_id;
+    let mut ble_pkt = vec![0u8, 0, 0];
+    ble_pkt.extend_from_slice(&opus_pkt);
+    rig.engine.audio_packet(&ble_pkt);
+    rig.wait("omi segment", |r| r.engine.snapshot().segments.len() == 1);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("omi saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    let omi_kept = rig
+        .engine
+        .retained_audio_path(&omi_conv_id)
+        .unwrap()
+        .expect("live Opus recording WAV must be retained");
+    let omi_bytes = fs::read(&omi_kept).unwrap();
+    let omi_wav = crate::audio::parse_wav(&omi_bytes).unwrap();
+    assert_eq!(
+        (
+            omi_wav.sample_rate,
+            omi_wav.channels,
+            omi_wav.bits_per_sample
+        ),
+        (16_000, 1, 16)
+    );
+    assert_eq!(omi_wav.pcm.len(), 320 * 2);
+    assert!(
+        !rig.all_recording_entries()
+            .iter()
+            .any(|n| n.starts_with(".live-"))
+    );
+    assert!(rig.engine.delete_retained_audio(&omi_conv_id).unwrap());
+    assert_eq!(rig.engine.retained_audio_path(&omi_conv_id).unwrap(), None);
+    assert!(rig.all_recording_entries().is_empty());
+}
+
+#[test]
+fn live_ready_delete_after_transcribe_removes_temp_file() {
+    let rig = Rig::new();
+    let mut settings = rig.engine.settings().unwrap();
+    settings.audio_retention = crate::settings::AudioRetention::DeleteAfterTranscribe;
+    rig.engine.save_settings(&settings).unwrap();
+
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    let conv_id = rig.engine.snapshot().conversation_id;
+    rig.engine.mic_pcm(&vec![2u8; 3_200]);
+    rig.wait("segment", |r| r.engine.snapshot().segments.len() == 1);
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    assert_eq!(rig.engine.retained_audio_path(&conv_id).unwrap(), None);
+    assert!(
+        rig.all_recording_entries().is_empty(),
+        "DeleteAfterTranscribe must leave zero files including .live-* dotfiles"
+    );
+}
+
+#[test]
+fn live_ready_pinned_conversation_is_retained_even_when_delete_after_transcribe() {
+    let rig = Rig::new();
+    let mut settings = rig.engine.settings().unwrap();
+    settings.audio_retention = crate::settings::AudioRetention::DeleteAfterTranscribe;
+    rig.engine.save_settings(&settings).unwrap();
+
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    let conv_id = rig.engine.snapshot().conversation_id;
+    rig.engine.mic_pcm(&vec![3u8; 3_200]);
+    rig.wait("segment", |r| r.engine.snapshot().segments.len() == 1);
+    // 녹음 도중 고정(Pin)해도 원음이 유지돼야 한다.
+    rig.engine.set_conversation_pinned(&conv_id, true).unwrap();
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    let kept = rig
+        .engine
+        .retained_audio_path(&conv_id)
+        .unwrap()
+        .expect("pinned conversation must retain live WAV");
+    let bytes = fs::read(&kept).unwrap();
+    let wav = crate::audio::parse_wav(&bytes).unwrap();
+    assert_eq!(wav.pcm.len(), 3_200);
+    assert_eq!(rig.all_recording_entries(), vec![format!("{conv_id}.wav")]);
+}
+
+#[test]
+fn live_finalize_does_not_overwrite_existing_retained_audio() {
+    let rig = Rig::new();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    let conv_id = rig.engine.snapshot().conversation_id;
+    rig.engine.mic_pcm(&vec![4u8; 3_200]);
+    rig.wait("segment", |r| r.engine.snapshot().segments.len() == 1);
+
+    // macOS 앵커 보존 경로가 먼저 retained_audio:{id}를 등록한 상황을 모사한다.
+    let anchor_name = format!("anchor-{conv_id}.wav");
+    let anchor_path = rig.dir.path().join("app/recordings").join(&anchor_name);
+    let anchor_bytes = [&crate::audio::wav_header(4)[..], &[0x11, 0x22, 0x33, 0x44]].concat();
+    fs::write(&anchor_path, &anchor_bytes).unwrap();
+    rig.engine
+        .with_store(|s| s.put(&format!("retained_audio:{conv_id}"), &anchor_name))
+        .unwrap();
+
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    assert_eq!(
+        rig.engine.retained_audio_path(&conv_id).unwrap(),
+        Some(anchor_path.clone())
+    );
+    assert_eq!(fs::read(&anchor_path).unwrap(), anchor_bytes);
+    assert_eq!(
+        rig.all_recording_entries(),
+        vec![anchor_name],
+        "must not create duplicate <conv_id>.wav or leak .live-* dotfile"
+    );
+}
+
+#[test]
+fn recover_cleans_stale_live_dotfile_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let recordings = dir.path().join("recordings");
+    fs::create_dir(&recordings).unwrap();
+    let stale_live = recordings.join(".live-stale.wav");
+    let recovery_pcm = recordings.join(".recovery_session.pcm");
+    let pending_wav = recordings.join(".pending-123.wav");
+    let retained_wav = recordings.join("conv-123.wav");
+    fs::write(&stale_live, b"live").unwrap();
+    fs::write(&recovery_pcm, b"pcm").unwrap();
+    fs::write(&pending_wav, b"wav").unwrap();
+    fs::write(&retained_wav, b"wav").unwrap();
+
+    let mut store = Store::open(&dir.path().join("weft.db")).unwrap();
+    recover(&mut store, &recordings).unwrap();
+    assert!(
+        !stale_live.exists(),
+        "stale .live-* dotfile must be cleaned"
+    );
+    assert!(recovery_pcm.exists());
+    assert!(pending_wav.exists());
+    assert!(retained_wav.exists());
 }
