@@ -15,7 +15,39 @@ use cpal::{
 };
 use weft_core::audio::{AudioLevel, MicDsp, MicDspConfig};
 
-use super::audio_input::resample_f32_to_16k_mono;
+use super::audio_input::{AudioInputDevice, resample_f32_to_16k_mono};
+
+/// `cpal`(CoreAudio)에서 직접 입력 장치를 열거해 실제 캡처 시 선택 이름과 100% 일치시킨다.
+pub fn list_cpal_input_devices() -> Vec<AudioInputDevice> {
+    let host = cpal::default_host();
+    let default_name = host
+        .default_input_device()
+        .and_then(|d| d.description().ok().map(|desc| desc.name().to_owned()));
+    let Ok(devices) = host.input_devices() else {
+        return super::audio_input::list_input_devices();
+    };
+    let mut out = Vec::new();
+    for dev in devices {
+        let Ok(desc) = dev.description() else {
+            continue;
+        };
+        let name = desc.name().to_owned();
+        let (sample_rate, input_channels) = dev
+            .default_input_config()
+            .map(|cfg| (cfg.sample_rate(), cfg.channels()))
+            .unwrap_or((16_000, 1));
+        let is_default = default_name.as_deref() == Some(name.as_str());
+        out.push(AudioInputDevice {
+            uid: name.clone(),
+            name,
+            sample_rate,
+            input_channels,
+            is_default,
+        });
+    }
+    out.sort_by_key(|d| (!d.is_default, d.name.to_lowercase()));
+    out
+}
 
 #[derive(Debug, Clone)]
 pub struct AudioChunkPacket {
