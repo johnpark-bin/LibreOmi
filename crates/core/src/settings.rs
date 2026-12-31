@@ -1,6 +1,6 @@
 //! 설정과 사용량. 비밀이 아닌 값만 SQLite에 JSON 하나로 둔다. 키는 [`SecretKey`]로 플랫폼에 맡긴다.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -66,12 +66,100 @@ pub struct LlmPrice {
     pub output: f64,
 }
 
+/// 구 단일 서버 설정을 자동 이행할 때 쓰는 고정 프로파일 ID.
+pub const DEFAULT_SERVER_ID: &str = "default";
+
+/// 자체 서버 프로파일. `Settings.servers`에서 인덱스 0이 1순위다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerProfile {
+    pub id: String,
+    /// 비어 있으면 UI가 `url`의 호스트를 대신 보인다.
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+}
+
+impl Default for ServerProfile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            url: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl ServerProfile {
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.url.trim().is_empty()
+    }
+}
+
+/// 서버 프로파일 ID 규칙: 비어 있지 않은 ASCII 영숫자 또는 하이픈.
+pub fn is_valid_server_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// 프로파일별 `SecretStore` 토큰 키(`server_token:<id>`).
+pub fn server_token_key(id: &str) -> String {
+    format!("{}:{id}", SecretKey::ServerToken.as_str())
+}
+
+/// 주소 앞뒤 공백과 끝 슬래시를 뗀다.
+pub fn normalize_server_url(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_owned()
+}
+
+/// 1순위와 중복을 제거하고 사용자가 정한 순서를 유지한다.
+pub fn clean_fallbacks(primary: Backend, fallbacks: &[Backend]) -> Vec<Backend> {
+    let mut out = Vec::new();
+    for &backend in fallbacks {
+        if backend != primary && !out.contains(&backend) {
+            out.push(backend);
+        }
+    }
+    out
+}
+
+fn clean_servers(servers: &[ServerProfile]) -> Vec<ServerProfile> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(servers.len());
+    for profile in servers {
+        let id = profile.id.trim().to_owned();
+        if !is_valid_server_id(&id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(ServerProfile {
+            id,
+            name: profile.name.trim().to_owned(),
+            url: normalize_server_url(&profile.url),
+            enabled: profile.enabled,
+        });
+    }
+    out
+}
+
+fn mirror_server_url(servers: &[ServerProfile]) -> String {
+    servers
+        .iter()
+        .find(|s| s.is_active())
+        .or_else(|| servers.first())
+        .map(|s| s.url.clone())
+        .unwrap_or_default()
+}
+
 /// 필드를 더할 때는 기본값만 정하면 옛 저장값이 그대로 읽힌다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
+    /// 전사 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
+    pub stt_fallbacks: Vec<Backend>,
+    /// LLM 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
+    pub llm_fallbacks: Vec<Backend>,
     /// 말하는 언어(`ko`, `en`). 비어 있으면 자동 감지.
     pub speech_language: String,
     /// 이름과 용어. 요약과 질문에, 그리고 지원하는 업체의 전사에 넘긴다. 저장할 때 [`clean_terms`]를 거친다.
@@ -83,7 +171,10 @@ pub struct Settings {
     pub cloud_llm_model: String,
     pub custom_llm_url: String,
     pub custom_llm_model: String,
+    /// 하위 호환 미러 필드. 저장 시 첫 번째 활성 프로파일(없으면 첫 프로파일)의 주소로 맞춘다.
     pub server_url: String,
+    /// 자체 서버 프로파일. 인덱스 0이 1순위다.
+    pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
     pub on_device_llm_model: String,
     /// 고른 폴더를 플랫폼이 알아보는 값. 비어 있으면 Markdown을 쓰지 않는다.
@@ -123,6 +214,8 @@ impl Default for Settings {
             // 넣을 때까지 기다린다.
             stt: Backend::OnDevice,
             llm: Backend::Cloud,
+            stt_fallbacks: Vec::new(),
+            llm_fallbacks: Vec::new(),
             speech_language: String::new(),
             terms: Vec::new(),
             cloud_stt: CloudStt::Gemini,
@@ -132,6 +225,7 @@ impl Default for Settings {
             custom_llm_url: String::new(),
             custom_llm_model: String::new(),
             server_url: String::new(),
+            servers: Vec::new(),
             on_device_stt_model: String::new(),
             on_device_llm_model: String::new(),
             vault_folder: String::new(),
@@ -159,18 +253,76 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(store: &Store) -> Result<Self> {
-        Ok(store.get("settings")?.unwrap_or_default())
+        let mut settings: Self = store.get("settings")?.unwrap_or_default();
+        settings.migrate_legacy_server();
+        Ok(settings)
     }
 
     pub fn save(&self, store: &Store) -> Result<()> {
+        let prev: Option<Self> = store.get("settings")?;
+        let normalized = self.normalized(prev.as_ref());
+        store.put("settings", &normalized)
+    }
+
+    /// 저장 전 정규화 규칙을 적용한 사본.
+    pub(crate) fn normalized(&self, prev: Option<&Self>) -> Self {
         let terms = clean_terms(&self.terms);
-        store.put(
-            "settings",
-            &Self {
-                terms,
-                ..self.clone()
-            },
-        )
+        let mut servers = clean_servers(&self.servers);
+        let raw_url = normalize_server_url(&self.server_url);
+        let server_url = if !servers.is_empty() {
+            mirror_server_url(&servers)
+        } else if raw_url.is_empty() {
+            String::new()
+        } else if let Some(prev) = prev
+            && !prev.servers.is_empty()
+            && (normalize_server_url(&prev.server_url) == raw_url
+                || prev
+                    .servers
+                    .iter()
+                    .any(|s| normalize_server_url(&s.url) == raw_url))
+        {
+            // 사용자가 서버 목록을 모두 지웠지만 구 `server_url` 미러 필드가 그대로 남아 있는 경우.
+            String::new()
+        } else {
+            // 구 설정 경로나 테스트가 `server_url`만 직접 지정한 경우.
+            servers.push(ServerProfile {
+                id: DEFAULT_SERVER_ID.into(),
+                name: String::new(),
+                url: raw_url.clone(),
+                enabled: true,
+            });
+            raw_url
+        };
+        let stt_fallbacks = clean_fallbacks(self.stt, &self.stt_fallbacks);
+        let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
+        Self {
+            terms,
+            servers,
+            server_url,
+            stt_fallbacks,
+            llm_fallbacks,
+            ..self.clone()
+        }
+    }
+
+    /// 활성 상태이고 주소가 비어 있지 않은 서버 프로파일을 우선순위 순으로 돌려준다.
+    pub fn active_servers(&self) -> Vec<&ServerProfile> {
+        self.servers.iter().filter(|s| s.is_active()).collect()
+    }
+
+    fn migrate_legacy_server(&mut self) {
+        if self.servers.is_empty() {
+            let url = normalize_server_url(&self.server_url);
+            if !url.is_empty() {
+                self.server_url = url.clone();
+                self.servers.push(ServerProfile {
+                    id: DEFAULT_SERVER_ID.into(),
+                    name: String::new(),
+                    url,
+                    enabled: true,
+                });
+            }
+        }
     }
 }
 
@@ -259,7 +411,18 @@ mod tests {
         );
         settings.server_url = "https://mac.local".into();
         settings.save(&store).unwrap();
-        assert_eq!(Settings::load(&store).unwrap(), settings);
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.server_url, "https://mac.local");
+        assert_eq!(
+            loaded.servers,
+            [ServerProfile {
+                id: DEFAULT_SERVER_ID.into(),
+                name: String::new(),
+                url: "https://mac.local".into(),
+                enabled: true,
+            }]
+        );
+        assert!(loaded.stt_fallbacks.is_empty() && loaded.llm_fallbacks.is_empty());
 
         // 필드가 적은 옛 값과 모르는 필드가 든 새 값.
         store
@@ -274,6 +437,117 @@ mod tests {
         assert!(old.daily_notes && old.note_path_rule.is_empty());
         assert_eq!(old.button_single_tap, ButtonAction::Ask);
         assert_eq!(old.button_double_tap, ButtonAction::SaveConversation);
+        assert!(old.servers.is_empty() && old.stt_fallbacks.is_empty());
+    }
+
+    #[test]
+    fn legacy_server_url_migrates_idempotently_and_mirrors_on_save() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "settings",
+                &serde_json::json!({"stt": "server", "server_url": " https://mac.local:7443/ "}),
+            )
+            .unwrap();
+
+        let first = Settings::load(&store).unwrap();
+        let second = Settings::load(&store).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            first.servers,
+            [ServerProfile {
+                id: DEFAULT_SERVER_ID.into(),
+                name: String::new(),
+                url: "https://mac.local:7443".into(),
+                enabled: true,
+            }]
+        );
+        assert_eq!(first.server_url, "https://mac.local:7443");
+
+        // 1순위가 비활성이면 첫 활성 프로파일 주소를 미러링한다.
+        let multi = Settings {
+            servers: vec![
+                ServerProfile {
+                    id: "mac".into(),
+                    name: " Mac mini ".into(),
+                    url: " https://mac.local/ ".into(),
+                    enabled: false,
+                },
+                ServerProfile {
+                    id: "linux".into(),
+                    name: "Linux".into(),
+                    url: "https://linux.local///".into(),
+                    enabled: true,
+                },
+                ServerProfile {
+                    id: "bad id!".into(),
+                    name: "ignored".into(),
+                    url: "https://bad.local".into(),
+                    enabled: true,
+                },
+                ServerProfile {
+                    id: "linux".into(),
+                    name: "dup".into(),
+                    url: "https://dup.local".into(),
+                    enabled: true,
+                },
+            ],
+            ..first
+        };
+        multi.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.servers.len(), 2);
+        assert_eq!(loaded.servers[0].name, "Mac mini");
+        assert_eq!(loaded.servers[0].url, "https://mac.local");
+        assert_eq!(loaded.servers[1].url, "https://linux.local");
+        assert_eq!(loaded.server_url, "https://linux.local");
+
+        // 모두 비활성이면 첫 프로파일 주소를 미러링한다.
+        let mut all_disabled = loaded.clone();
+        for server in &mut all_disabled.servers {
+            server.enabled = false;
+        }
+        all_disabled.save(&store).unwrap();
+        assert_eq!(
+            Settings::load(&store).unwrap().server_url,
+            "https://mac.local"
+        );
+
+        // 모든 서버를 지워 저장하면 구 server_url 미러가 남아 있어도 되살아나지 않는다.
+        let cleared = Settings {
+            servers: Vec::new(),
+            ..all_disabled
+        };
+        cleared.save(&store).unwrap();
+        let after = Settings::load(&store).unwrap();
+        assert!(after.servers.is_empty());
+        assert!(after.server_url.is_empty());
+    }
+
+    #[test]
+    fn fallbacks_remove_primary_and_duplicates_preserving_order() {
+        let store = Store::open_in_memory().unwrap();
+        let settings = Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![
+                Backend::Server,
+                Backend::Cloud,
+                Backend::OnDevice,
+                Backend::Cloud,
+            ],
+            llm: Backend::OnDevice,
+            llm_fallbacks: vec![
+                Backend::OnDevice,
+                Backend::Server,
+                Backend::Cloud,
+                Backend::Server,
+            ],
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.stt_fallbacks, [Backend::Cloud, Backend::OnDevice]);
+        assert_eq!(loaded.llm_fallbacks, [Backend::Server, Backend::Cloud]);
     }
 
     #[test]

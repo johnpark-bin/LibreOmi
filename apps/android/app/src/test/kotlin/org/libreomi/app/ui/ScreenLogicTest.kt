@@ -30,9 +30,11 @@ import uniffi.libreomi.Task
 
 class ScreenLogicTest {
     private val settings = Settings(
-        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, speechLanguage = "", terms = emptyList(),
+        stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, sttFallbacks = emptyList(), llmFallbacks = emptyList(),
+        speechLanguage = "", terms = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
-        customLlmUrl = "", customLlmModel = "", serverUrl = "", onDeviceSttModel = "", onDeviceLlmModel = "",
+        customLlmUrl = "", customLlmModel = "", serverUrl = "", servers = emptyList(),
+        onDeviceSttModel = "", onDeviceLlmModel = "",
         vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,
         buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION, mcpEnabled = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,

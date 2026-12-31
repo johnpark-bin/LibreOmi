@@ -4,11 +4,48 @@ use super::Shared;
 use crate::{
     backend::{
         BackendError, BackendResult, LlmBackend, SttBackend, anthropic::Anthropic,
-        deepgram::Deepgram, gemini::Gemini, openai::OpenAi, server::Server, tinyasr,
+        deepgram::Deepgram, gemini::Gemini, http, openai::OpenAi, server::Server, tinyasr,
     },
     model::Backend,
-    settings::{CloudLlm, CloudStt, SecretKey, Settings},
+    platform::SecretStore,
+    settings::{self, CloudLlm, CloudStt, DEFAULT_SERVER_ID, SecretKey, ServerProfile, Settings},
 };
+
+/// 실행 후보 체인의 한 항목. `Backend::Server`는 활성 프로파일마다 하나씩 펼쳐진다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Candidate {
+    OnDevice,
+    Cloud,
+    Server(ServerProfile),
+}
+
+impl Candidate {
+    pub(super) fn backend(&self) -> Backend {
+        match self {
+            Self::OnDevice => Backend::OnDevice,
+            Self::Cloud => Backend::Cloud,
+            Self::Server(_) => Backend::Server,
+        }
+    }
+
+    pub(super) fn label(&self) -> String {
+        match self {
+            Self::OnDevice => "on_device".into(),
+            Self::Cloud => "cloud".into(),
+            Self::Server(profile) if !profile.name.is_empty() => {
+                format!("server({})", profile.name)
+            }
+            Self::Server(profile) => format!("server({})", profile.id),
+        }
+    }
+}
+
+/// 실시간 전사 대상(OD-4).
+pub(super) enum LiveTarget {
+    Backend(Box<dyn SttBackend>),
+    /// 1순위 활성 서버가 없지만 Fallback이 설정돼 있어 녹음 스풀링만 수행한다.
+    SpoolOnly(BackendError),
+}
 
 fn secret(shared: &Shared, key: SecretKey) -> BackendResult<String> {
     // 잠긴 화면처럼 잠시 읽지 못하는 때가 있다. 키가 없는 것과 구분한다.
@@ -20,61 +57,267 @@ fn secret(shared: &Shared, key: SecretKey) -> BackendResult<String> {
         .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))
 }
 
-pub(super) fn server(shared: &Shared, settings: &Settings) -> BackendResult<Server> {
-    let token = secret(shared, SecretKey::ServerToken)?;
-    Ok(Server::new(&settings.server_url, &token))
+/// 구 `"server_token"`을 `"server_token:default"`로 무손실 복사한다.
+/// 복사 성공 전(및 호환 유지 중)에는 원본 `"server_token"`을 지우지 않는다.
+pub(super) fn migrate_legacy_server_token(secrets: &dyn SecretStore) -> BackendResult<()> {
+    let default_key = settings::server_token_key(DEFAULT_SERVER_ID);
+    let existing = secrets
+        .get(&default_key)
+        .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))?;
+    if existing.is_some_and(|v| !v.trim().is_empty()) {
+        return Ok(());
+    }
+    let legacy = secrets
+        .get(SecretKey::ServerToken.as_str())
+        .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))?;
+    if let Some(value) = legacy.filter(|v| !v.trim().is_empty()) {
+        secrets
+            .set(&default_key, value.trim())
+            .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))?;
+    }
+    Ok(())
 }
 
-pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn SttBackend>> {
+pub(super) fn server_token(shared: &Shared, id: &str) -> BackendResult<String> {
+    let key = settings::server_token_key(id);
+    let value = shared
+        .platform
+        .secrets
+        .get(&key)
+        .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))?;
+    if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+        return Ok(value.trim().to_owned());
+    }
+    if id == DEFAULT_SERVER_ID {
+        migrate_legacy_server_token(shared.platform.secrets.as_ref())?;
+        let migrated = shared
+            .platform
+            .secrets
+            .get(&key)
+            .map_err(|e| BackendError::Retryable(format!("secret store: {e}")))?;
+        return Ok(migrated.unwrap_or_default().trim().to_owned());
+    }
+    Ok(String::new())
+}
+
+pub(super) fn server_for_profile(
+    shared: &Shared,
+    profile: &ServerProfile,
+) -> BackendResult<Server> {
+    let token = server_token(shared, &profile.id)?;
+    Ok(Server::new(&profile.url, &token))
+}
+
+pub(super) fn server(shared: &Shared, settings: &Settings) -> BackendResult<Server> {
+    let profile = settings
+        .active_servers()
+        .into_iter()
+        .next()
+        .ok_or(BackendError::NotConfigured("address"))?;
+    server_for_profile(shared, profile)
+}
+
+/// 연결 시험용: 활성 여부와 무관하게 지정된 ID의 단일 서버 프로파일만 연다.
+pub(super) fn server_by_id(
+    shared: &Shared,
+    settings: &Settings,
+    id: &str,
+) -> BackendResult<Server> {
+    let id = id.trim();
+    if !settings::is_valid_server_id(id) {
+        return Err(BackendError::Permanent("invalid server id".into()));
+    }
+    let profile = settings
+        .servers
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or(BackendError::NotConfigured("server profile"))?;
+    server_for_profile(shared, profile)
+}
+
+fn expand_candidates(
+    primary: Backend,
+    fallbacks: &[Backend],
+    settings: &Settings,
+) -> Vec<Candidate> {
+    let mut order = Vec::with_capacity(1 + fallbacks.len());
+    order.push(primary);
+    order.extend(settings::clean_fallbacks(primary, fallbacks));
+
+    let mut out = Vec::new();
+    for backend in order {
+        match backend {
+            Backend::OnDevice => out.push(Candidate::OnDevice),
+            Backend::Cloud => out.push(Candidate::Cloud),
+            Backend::Server => {
+                for profile in settings.active_servers() {
+                    out.push(Candidate::Server(profile.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn stt_candidates(settings: &Settings) -> Vec<Candidate> {
+    expand_candidates(settings.stt, &settings.stt_fallbacks, settings)
+}
+
+pub(super) fn llm_candidates(settings: &Settings) -> Vec<Candidate> {
+    expand_candidates(settings.llm, &settings.llm_fallbacks, settings)
+}
+
+/// Fallback 전환 대상 오류인지 판별한다(OA-9).
+pub(super) fn should_fallback(error: &BackendError) -> bool {
+    matches!(
+        error,
+        BackendError::Retryable(_) | BackendError::NotConfigured(_)
+    )
+}
+
+fn error_rank(error: &BackendError) -> u8 {
+    match error {
+        BackendError::Retryable(_) => 3,
+        BackendError::NotConfigured(_) => 2,
+        BackendError::Permanent(_) => 1,
+        BackendError::Cancelled => 0,
+    }
+}
+
+/// 모든 후보가 실패했을 때 대표 오류를 고른다: `Retryable > NotConfigured > Permanent`.
+pub(super) fn pick_representative(errors: Vec<BackendError>) -> BackendError {
+    errors
+        .into_iter()
+        .max_by_key(error_rank)
+        .unwrap_or(BackendError::NotConfigured("address"))
+}
+
+pub(super) fn annotate_retryable(label: &str, error: BackendError, multi: bool) -> BackendError {
+    match error {
+        BackendError::Retryable(msg) if multi => {
+            BackendError::Retryable(http::short(&format!("{label}: {msg}")))
+        }
+        other => other,
+    }
+}
+
+pub(super) fn stt_live(shared: &Shared, settings: &Settings) -> BackendResult<LiveTarget> {
+    if settings.stt == Backend::Server {
+        if let Some(profile) = settings.active_servers().into_iter().next() {
+            return Ok(LiveTarget::Backend(Box::new(server_for_profile(
+                shared, profile,
+            )?)));
+        }
+        let has_fallback =
+            !settings::clean_fallbacks(settings.stt, &settings.stt_fallbacks).is_empty();
+        if has_fallback {
+            return Ok(LiveTarget::SpoolOnly(BackendError::NotConfigured(
+                "address",
+            )));
+        }
+        return Err(BackendError::NotConfigured("address"));
+    }
+    let candidate = match settings.stt {
+        Backend::OnDevice => Candidate::OnDevice,
+        Backend::Cloud => Candidate::Cloud,
+        Backend::Server => unreachable!(),
+    };
+    Ok(LiveTarget::Backend(stt_for_candidate(
+        shared, settings, &candidate,
+    )?))
+}
+
+pub(super) fn stt_for_candidate(
+    shared: &Shared,
+    settings: &Settings,
+    candidate: &Candidate,
+) -> BackendResult<Box<dyn SttBackend>> {
     let model = &settings.cloud_stt_model;
-    Ok(match (settings.stt, settings.cloud_stt) {
-        (Backend::OnDevice, _) if tinyasr::is_tinyasr_model(&settings.on_device_stt_model) => {
+    Ok(match (candidate, settings.cloud_stt) {
+        (Candidate::OnDevice, _) if tinyasr::is_tinyasr_model(&settings.on_device_stt_model) => {
             if shared.tinyasr.dir().is_none() {
                 return Err(BackendError::NotConfigured("stt model"));
             }
             Box::new(shared.tinyasr.clone())
         }
-        (Backend::OnDevice, _) => shared
+        (Candidate::OnDevice, _) => shared
             .platform
             .on_device
             .stt(&settings.on_device_stt_model)?,
-        (Backend::Server, _) => Box::new(server(shared, settings)?),
-        (Backend::Cloud, CloudStt::Gemini) => {
+        (Candidate::Server(profile), _) => Box::new(server_for_profile(shared, profile)?),
+        (Candidate::Cloud, CloudStt::Gemini) => {
             Box::new(Gemini::new(&secret(shared, SecretKey::Gemini)?, model))
         }
-        (Backend::Cloud, CloudStt::Deepgram) => {
+        (Candidate::Cloud, CloudStt::Deepgram) => {
             Box::new(Deepgram::new(&secret(shared, SecretKey::Deepgram)?, model))
         }
     })
 }
 
-pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn LlmBackend>> {
+#[cfg(test)]
+pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn SttBackend>> {
+    let candidate = match settings.stt {
+        Backend::OnDevice => Candidate::OnDevice,
+        Backend::Cloud => Candidate::Cloud,
+        Backend::Server => {
+            let profile = settings
+                .active_servers()
+                .into_iter()
+                .next()
+                .ok_or(BackendError::NotConfigured("address"))?;
+            Candidate::Server(profile.clone())
+        }
+    };
+    stt_for_candidate(shared, settings, &candidate)
+}
+
+pub(super) fn llm_for_candidate(
+    shared: &Shared,
+    settings: &Settings,
+    candidate: &Candidate,
+) -> BackendResult<Box<dyn LlmBackend>> {
     let model = &settings.cloud_llm_model;
-    Ok(match (settings.llm, settings.cloud_llm) {
-        (Backend::OnDevice, _) => shared
+    Ok(match (candidate, settings.cloud_llm) {
+        (Candidate::OnDevice, _) => shared
             .platform
             .on_device
             .llm(&settings.on_device_llm_model)?,
-        (Backend::Server, _) => {
-            let token = secret(shared, SecretKey::ServerToken)?;
-            Box::new(OpenAi::server(&settings.server_url, &token))
+        (Candidate::Server(profile), _) => {
+            let token = server_token(shared, &profile.id)?;
+            Box::new(OpenAi::server(&profile.url, &token))
         }
-        (Backend::Cloud, CloudLlm::Gemini) => {
+        (Candidate::Cloud, CloudLlm::Gemini) => {
             Box::new(OpenAi::gemini(&secret(shared, SecretKey::Gemini)?, model))
         }
-        (Backend::Cloud, CloudLlm::OpenAi) => {
+        (Candidate::Cloud, CloudLlm::OpenAi) => {
             Box::new(OpenAi::official(&secret(shared, SecretKey::OpenAi)?, model))
         }
-        (Backend::Cloud, CloudLlm::Anthropic) => Box::new(Anthropic::new(
+        (Candidate::Cloud, CloudLlm::Anthropic) => Box::new(Anthropic::new(
             &secret(shared, SecretKey::Anthropic)?,
             model,
         )),
-        (Backend::Cloud, CloudLlm::Custom) => Box::new(OpenAi::custom(
+        (Candidate::Cloud, CloudLlm::Custom) => Box::new(OpenAi::custom(
             &settings.custom_llm_url,
             &secret(shared, SecretKey::CustomLlm)?,
             &settings.custom_llm_model,
         )),
     })
+}
+
+pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn LlmBackend>> {
+    let candidate = match settings.llm {
+        Backend::OnDevice => Candidate::OnDevice,
+        Backend::Cloud => Candidate::Cloud,
+        Backend::Server => {
+            let profile = settings
+                .active_servers()
+                .into_iter()
+                .next()
+                .ok_or(BackendError::NotConfigured("address"))?;
+            Candidate::Server(profile.clone())
+        }
+    };
+    llm_for_candidate(shared, settings, &candidate)
 }
 
 /// 직접 입력한 주소가 내놓는 모델 목록.

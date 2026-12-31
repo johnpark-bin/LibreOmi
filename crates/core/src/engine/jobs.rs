@@ -205,7 +205,7 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         return Ok(Outcome::Finish);
     };
     let path = shared.recordings.join(&recording.path);
-    let (segments, file) = if path.exists() {
+    let (segments, file, used_backend, used_server) = if path.exists() {
         let format = AudioFormat::parse(&recording.codec)
             .ok_or_else(|| BackendError::Permanent("unknown codec".into()))?;
         let file = RecordingFile {
@@ -219,26 +219,80 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
             terms: settings.terms.clone(),
         };
         // 서버는 끝난 결과를 7일 동안 돌려준다. 말이 없다던 결과를 버려야 다시 전사한다.
-        if settings.stt == Backend::Server && job.last_error.as_deref() == Some(NO_SPEECH) {
-            providers::server(shared, &settings)?.forget(&file, &shared.shutdown)?;
-        }
-        let segments = if settings.stt == Backend::Server {
-            let server = providers::server(shared, &settings)?;
-            let on_progress = |p: f32| {
-                if shared.progress.update(&job.id, p) {
-                    shared.changed(&[Topic::Jobs]);
+        let has_server =
+            settings.stt == Backend::Server || settings.stt_fallbacks.contains(&Backend::Server);
+        if has_server && job.last_error.as_deref() == Some(NO_SPEECH) {
+            for profile in settings.active_servers() {
+                match providers::server_for_profile(shared, profile)
+                    .and_then(|server| server.forget(&file, &shared.shutdown))
+                {
+                    Ok(()) => {}
+                    Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+                    Err(e) => {
+                        log::warn!(
+                            "task=transcribe.forget_retry server={} result=failed error={e}",
+                            profile.id
+                        );
+                    }
                 }
+            }
+        }
+        let candidates = providers::stt_candidates(&settings);
+        if candidates.is_empty() {
+            return Err(BackendError::NotConfigured("address"));
+        }
+        let multi = candidates.len() > 1;
+        let mut errors = Vec::new();
+        let mut chosen = None;
+        for (idx, candidate) in candidates.into_iter().enumerate() {
+            if idx > 0 {
+                shared.progress.clear_progress(&job.id);
+            }
+            let attempt = match &candidate {
+                providers::Candidate::Server(profile) => {
+                    let on_progress = |p: f32| {
+                        if shared.progress.update(&job.id, p) {
+                            shared.changed(&[Topic::Jobs]);
+                        }
+                    };
+                    providers::server_for_profile(shared, profile).and_then(|server| {
+                        server.transcribe_with_progress(
+                            &file,
+                            &options,
+                            &shared.shutdown,
+                            Some(&on_progress),
+                        )
+                    })
+                }
+                _ => providers::stt_for_candidate(shared, &settings, &candidate)
+                    .and_then(|stt| stt.transcribe(&file, &options, &shared.shutdown)),
             };
-            server.transcribe_with_progress(
-                &file,
-                &options,
-                &shared.shutdown,
-                Some(&on_progress),
-            )?
-        } else {
-            providers::stt(shared, &settings)?.transcribe(&file, &options, &shared.shutdown)?
+            match attempt {
+                Ok(segments) => {
+                    chosen = Some((segments, candidate));
+                    break;
+                }
+                Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+                Err(e) if providers::should_fallback(&e) => {
+                    let label = candidate.label();
+                    let annotated = providers::annotate_retryable(&label, e, multi);
+                    if multi {
+                        log::warn!("task=transcribe.fallback candidate={label} error={annotated}");
+                    }
+                    errors.push(annotated);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let Some((segments, candidate)) = chosen else {
+            return Err(providers::pick_representative(errors));
         };
-        if settings.stt == Backend::Cloud {
+        let used_backend = candidate.backend();
+        let used_server = match candidate {
+            providers::Candidate::Server(profile) => Some(profile),
+            _ => None,
+        };
+        if used_backend == Backend::Cloud {
             let seconds = file.duration_ms().unwrap_or(0) as f64 / 1_000.0;
             let result =
                 Usage::add_stt(&shared.store(), &providers::file_model(&settings), seconds);
@@ -251,30 +305,32 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         if recording.source == Source::Sdcard && !heard {
             return Err(BackendError::Permanent(NO_SPEECH.into()));
         }
-        (segments, Some(file))
+        (segments, Some(file), used_backend, used_server)
     } else {
         log::warn!("task=transcribe result=missing_file");
-        (Vec::new(), None)
+        (Vec::new(), None, settings.stt, None)
     };
     let (reply, done) = mpsc::channel();
-    let msg = Msg::Transcribed(recording, segments, settings.stt, reply);
+    let msg = Msg::Transcribed(recording, segments, used_backend, reply);
     tx.send(msg).map_err(|_| BackendError::Cancelled)?;
     done.recv()
         .map_err(|_| BackendError::Cancelled)?
         .map_err(|e| storage(&e))?;
-    // 저장한 뒤에 서버의 사본을 지운다. 못 지워도 서버가 7일 뒤에 지운다.
-    if settings.stt == Backend::Server
-        && let Some(file) = file
-        && let Err(e) = providers::server(shared, &settings)
+    // 저장한 뒤에 실제 전사한 서버의 사본을 지운다. 못 지워도 서버가 7일 뒤에 지운다.
+    if let (Some(profile), Some(file)) = (used_server, file)
+        && let Err(e) = providers::server_for_profile(shared, &profile)
             .and_then(|server| server.forget(&file, &shared.shutdown))
     {
-        log::warn!("task=transcribe.forget result=failed error={e}");
+        log::warn!(
+            "task=transcribe.forget server={} result=failed error={e}",
+            profile.id
+        );
     }
     Ok(Outcome::Settled)
 }
 
-fn add_tokens(shared: &Shared, settings: &Settings, usage: TokenUsage) {
-    if settings.llm != Backend::Cloud || usage == TokenUsage::default() {
+fn add_tokens(shared: &Shared, settings: &Settings, backend: Backend, usage: TokenUsage) {
+    if backend != Backend::Cloud || usage == TokenUsage::default() {
         return;
     }
     let model = providers::llm_model(settings);
@@ -300,7 +356,7 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
         input: reply.input_tokens,
         output: reply.output_tokens,
     };
-    add_tokens(shared, settings, usage);
+    add_tokens(shared, settings, settings.llm, usage);
     Ok(())
 }
 
@@ -316,18 +372,60 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let Some(conversation) = conversation else {
         return Ok(Outcome::Finish);
     };
-    let llm = providers::llm(shared, &settings)?;
-    let (usage, result) = insights::summarize(
-        llm.as_ref(),
-        &conversation.segments,
-        &topics,
-        &settings.terms,
-        conversation.created_at,
-        &TimeZone::system(),
-        &shared.shutdown,
-    );
-    add_tokens(shared, &settings, usage);
-    let insights = result?;
+    let candidates = providers::llm_candidates(&settings);
+    if candidates.is_empty() {
+        return Err(BackendError::NotConfigured("address"));
+    }
+    let multi = candidates.len() > 1;
+    let mut errors = Vec::new();
+    let mut chosen = None;
+    for candidate in candidates {
+        let backend = candidate.backend();
+        let llm = match providers::llm_for_candidate(shared, &settings, &candidate) {
+            Ok(llm) => llm,
+            Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+            Err(e) if providers::should_fallback(&e) => {
+                let label = candidate.label();
+                let annotated = providers::annotate_retryable(&label, e, multi);
+                if multi {
+                    log::warn!("task=summarize.fallback candidate={label} error={annotated}");
+                }
+                errors.push(annotated);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let (usage, result) = insights::summarize(
+            llm.as_ref(),
+            &conversation.segments,
+            &topics,
+            &settings.terms,
+            conversation.created_at,
+            &TimeZone::system(),
+            &shared.shutdown,
+        );
+        // 나눠 요약하는 도중 실패한 클라우드 요청에서 이미 돌려받은 토큰은 기존처럼 더한다.
+        add_tokens(shared, &settings, backend, usage);
+        match result {
+            Ok(insights) => {
+                chosen = Some((insights, backend));
+                break;
+            }
+            Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+            Err(e) if providers::should_fallback(&e) => {
+                let label = candidate.label();
+                let annotated = providers::annotate_retryable(&label, e, multi);
+                if multi {
+                    log::warn!("task=summarize.fallback candidate={label} error={annotated}");
+                }
+                errors.push(annotated);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let Some((insights, used_llm)) = chosen else {
+        return Err(providers::pick_representative(errors));
+    };
     let mut store = shared.store();
     store
         .transaction(|s| {
@@ -335,7 +433,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
             if !s.has_job(&job.id)? {
                 return Ok(());
             }
-            apply(s, &job.target, &insights, settings.llm, &settings)?;
+            apply(s, &job.target, &insights, used_llm, &settings)?;
             // 함께 지우지 않으면 방금 등록한 노트가 이 요약을 더 기다린다.
             s.finish_job(&job.id)
         })
@@ -465,19 +563,60 @@ pub(super) fn answer(shared: &Shared, question: &str) {
                 store.conversations("", 5, 0).map_err(|e| storage(&e))?,
             )
         };
-        let llm = providers::llm(shared, &settings)?;
-        let (usage, answer) = insights::answer(
-            llm.as_ref(),
-            question,
-            &memories,
-            &recent,
-            &settings.terms,
-            now_ms(),
-            &TimeZone::system(),
-            &shared.shutdown,
-        );
-        add_tokens(shared, &settings, usage);
-        let answer = answer?;
+        let candidates = providers::llm_candidates(&settings);
+        if candidates.is_empty() {
+            return Err(BackendError::NotConfigured("address"));
+        }
+        let multi = candidates.len() > 1;
+        let mut errors = Vec::new();
+        let mut chosen = None;
+        for candidate in candidates {
+            let backend = candidate.backend();
+            let llm = match providers::llm_for_candidate(shared, &settings, &candidate) {
+                Ok(llm) => llm,
+                Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+                Err(e) if providers::should_fallback(&e) => {
+                    let label = candidate.label();
+                    let annotated = providers::annotate_retryable(&label, e, multi);
+                    if multi {
+                        log::warn!("task=answer.fallback candidate={label} error={annotated}");
+                    }
+                    errors.push(annotated);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let (usage, answer) = insights::answer(
+                llm.as_ref(),
+                question,
+                &memories,
+                &recent,
+                &settings.terms,
+                now_ms(),
+                &TimeZone::system(),
+                &shared.shutdown,
+            );
+            add_tokens(shared, &settings, backend, usage);
+            match answer {
+                Ok(answer) => {
+                    chosen = Some(answer);
+                    break;
+                }
+                Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+                Err(e) if providers::should_fallback(&e) => {
+                    let label = candidate.label();
+                    let annotated = providers::annotate_retryable(&label, e, multi);
+                    if multi {
+                        log::warn!("task=answer.fallback candidate={label} error={annotated}");
+                    }
+                    errors.push(annotated);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let Some(answer) = chosen else {
+            return Err(providers::pick_representative(errors));
+        };
         save_chat(shared, &answer, false).map_err(|e| storage(&e))?;
         Ok(answer)
     })();

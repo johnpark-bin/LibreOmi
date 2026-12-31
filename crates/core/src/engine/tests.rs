@@ -1511,3 +1511,698 @@ fn paused_ask_does_not_leave_ask_on_start_behind() {
     rig.engine.start(Source::PhoneMic, None).unwrap();
     rig.wait_state(State::Listening);
 }
+
+fn queue_pcm_recording(rig: &Rig, id: &str, conv_id: &str, frames: usize) {
+    let name = format!("{id}.rec");
+    let rec_path = rig.dir.path().join("app/recordings").join(&name);
+    let mut writer = crate::recording::RecordingWriter::create(&rec_path).unwrap();
+    for _ in 0..frames {
+        writer.write(&[1u8; 640]).unwrap(); // 20 ms
+    }
+    writer.finish().unwrap();
+    rig.engine
+        .with_store(|s| {
+            s.save_recording(&Recording {
+                id: id.into(),
+                conversation_id: conv_id.into(),
+                path: name,
+                codec: "pcm16".into(),
+                source: Source::Omi,
+                started_at: 10_000,
+            })?;
+            s.put_job(TRANSCRIBE, id, "", now_ms())
+        })
+        .unwrap();
+    rig.engine.shared.wake();
+}
+
+fn server_profile(
+    id: &str,
+    name: &str,
+    url: &str,
+    enabled: bool,
+) -> crate::settings::ServerProfile {
+    crate::settings::ServerProfile {
+        id: id.into(),
+        name: name.into(),
+        url: url.into(),
+        enabled,
+    }
+}
+
+#[test]
+fn transcribe_falls_back_across_servers_and_deletes_only_the_winner() {
+    use crate::backend::http::fake as http;
+
+    // 1순위는 503 overloaded, 503 model_not_ready, 500을 차례로 반환한다.
+    let s1_calls = Arc::new(Mutex::new(0usize));
+    let s1_counter = s1_calls.clone();
+    let s1 = http::serve(move |req| {
+        if req.line.starts_with("GET ") {
+            return (404, String::new(), "{}".into());
+        }
+        let mut n = lock(&s1_counter);
+        let idx = *n;
+        *n += 1;
+        match idx {
+            0 => (
+                503,
+                String::new(),
+                r#"{"error":{"code":"overloaded","message":"queue full"}}"#.into(),
+            ),
+            1 => (
+                503,
+                String::new(),
+                r#"{"error":{"code":"model_not_ready","message":"loading"}}"#.into(),
+            ),
+            _ => (
+                500,
+                String::new(),
+                r#"{"error":{"code":"internal","message":"boom"}}"#.into(),
+            ),
+        }
+    });
+    let s2 = http::serve(|req| {
+        if req.line.starts_with("DELETE ") {
+            return (204, String::new(), String::new());
+        }
+        if req.line.starts_with("GET ") {
+            return http::ok(
+                r#"{"status":"done","segments":[{"text":"둘째서버","speaker_id":0,"start_at":10000,"end_at":11000}]}"#,
+            );
+        }
+        http::ok(r#"{"status":"queued"}"#)
+    });
+
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:mac", "t1").unwrap();
+    rig.engine
+        .secrets()
+        .set("server_token:linux", "t2")
+        .unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            servers: vec![
+                server_profile("mac", "Mac", &s1.url, true),
+                server_profile("linux", "Linux", &s2.url, true),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    for i in 0..3 {
+        let id = format!("rec-fb-{i}");
+        let conv_id = format!("conv-fb-{i}");
+        queue_pcm_recording(&rig, &id, &conv_id, 2);
+        rig.wait("transcribed by s2", |r| {
+            r.engine
+                .with_store(|s| s.conversation(&conv_id))
+                .unwrap()
+                .is_some()
+        });
+        let conv = rig
+            .engine
+            .with_store(|s| s.conversation(&conv_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(conv.stt_backend, Some(Backend::Server));
+        assert_eq!(conv.segments[0].text, "둘째서버");
+    }
+    rig.wait("all deletes sent", |_| {
+        s2.lines()
+            .iter()
+            .filter(|l| l.starts_with("DELETE "))
+            .count()
+            == 3
+    });
+    assert!(
+        !s1.lines().iter().any(|l| l.starts_with("DELETE ")),
+        "DELETE는 실제 처리한 2순위 서버로만 가야 한다"
+    );
+}
+
+#[test]
+fn transcribe_falls_back_from_unreachable_and_overloaded_servers_to_cloud_and_tracks_usage() {
+    use crate::{
+        backend::http::fake as http,
+        settings::{CloudStt, Usage},
+    };
+
+    let s2 = http::serve(|_| {
+        (
+            503,
+            String::new(),
+            r#"{"error":{"code":"overloaded","message":"busy"}}"#.into(),
+        )
+    });
+
+    // 1순위 연결 불가, 2순위 503 overloaded, 3순위 Cloud(키 없음 -> NotConfigured), 4순위 OnDevice 성공.
+    // 실제 처리 백엔드(OnDevice)가 기록되고 클라우드 사용량과 서버 DELETE는 남지 않아야 한다.
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:dead", "t0").unwrap();
+    rig.engine
+        .secrets()
+        .set("server_token:linux", "t2")
+        .unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::Cloud, Backend::OnDevice],
+            cloud_stt: CloudStt::Deepgram,
+            servers: vec![
+                server_profile("dead", "Dead", "http://127.0.0.1:9", true),
+                server_profile("linux", "Linux", &s2.url, true),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    queue_pcm_recording(&rig, "rec-chain", "conv-chain", 5);
+    rig.wait("fallback to on_device", |r| {
+        r.engine
+            .with_store(|s| s.conversation("conv-chain"))
+            .unwrap()
+            .is_some()
+    });
+    let conv = rig
+        .engine
+        .with_store(|s| s.conversation("conv-chain"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(conv.stt_backend, Some(Backend::OnDevice));
+    assert!(
+        Usage::load(&rig.engine.shared.store())
+            .unwrap()
+            .stt_seconds
+            .is_empty()
+    );
+    assert!(
+        !s2.lines().iter().any(|l| l.starts_with("DELETE ")),
+        "실패한 서버에는 DELETE를 보내지 않는다"
+    );
+
+    // 1순위 Retryable(503 overloaded) + Fallback NotConfigured(키 없음) -> 대표 오류는 Retryable.
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::Cloud],
+            cloud_stt: CloudStt::Deepgram,
+            servers: vec![server_profile("linux", "Linux", &s2.url, true)],
+            ..on_device()
+        })
+        .unwrap();
+    queue_pcm_recording(&rig, "rec-prio", "conv-prio", 2);
+    rig.wait("retryable error recorded", |r| {
+        r.engine
+            .with_store(|s| s.jobs())
+            .unwrap()
+            .iter()
+            .any(|j| j.target == "rec-prio" && j.last_error.is_some())
+    });
+    let job = rig
+        .engine
+        .with_store(|s| s.jobs())
+        .unwrap()
+        .into_iter()
+        .find(|j| j.target == "rec-prio")
+        .unwrap();
+    assert!(
+        !job.held,
+        "Retryable이 우선돼 보류되지 않고 재시도해야 한다: {job:?}"
+    );
+    assert!(
+        job.last_error.as_deref().unwrap().contains("busy"),
+        "오류 문구: {:?}",
+        job.last_error
+    );
+}
+
+#[test]
+fn permanent_error_stops_fallback_immediately_and_default_never_falls_back() {
+    use crate::backend::http::fake as http;
+
+    let s1 = http::serve(|_| {
+        (
+            400,
+            String::new(),
+            r#"{"error":{"code":"bad_recording","message":"bad input"}}"#.into(),
+        )
+    });
+    let s2 = http::serve(|_| {
+        http::ok(
+            r#"{"status":"done","segments":[{"text":"되면안됨","speaker_id":0,"start_at":1,"end_at":2}]}"#,
+        )
+    });
+
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:s1", "t1").unwrap();
+    rig.engine.secrets().set("server_token:s2", "t2").unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::OnDevice],
+            servers: vec![
+                server_profile("s1", "S1", &s1.url, true),
+                server_profile("s2", "S2", &s2.url, true),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    queue_pcm_recording(&rig, "rec-bad", "conv-bad", 2);
+    rig.wait("held on permanent error", |r| {
+        r.engine
+            .with_store(|s| s.jobs())
+            .unwrap()
+            .iter()
+            .any(|j| j.target == "rec-bad" && j.held)
+    });
+    assert!(
+        s2.lines().is_empty(),
+        "영구 오류는 2순위 서버로 넘어가면 안 된다"
+    );
+    assert!(
+        lock(&rig.fake.transcribed).is_empty(),
+        "온디바이스로도 넘어가면 안 된다"
+    );
+
+    // 기본값(Fallback 빈 목록)에서는 503에도 다른 백엔드로 자동 전환하지 않는다.
+    let s_over = http::serve(|_| {
+        (
+            503,
+            String::new(),
+            r#"{"error":{"code":"overloaded","message":"full"}}"#.into(),
+        )
+    });
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: Vec::new(),
+            servers: vec![server_profile("s1", "S1", &s_over.url, true)],
+            ..on_device()
+        })
+        .unwrap();
+    queue_pcm_recording(&rig, "rec-no-fb", "conv-no-fb", 2);
+    rig.wait("retry scheduled without fallback", |r| {
+        r.engine
+            .with_store(|s| s.jobs())
+            .unwrap()
+            .iter()
+            .any(|j| j.target == "rec-no-fb" && j.last_error.is_some())
+    });
+    assert!(lock(&rig.fake.transcribed).is_empty());
+    assert!(
+        rig.engine
+            .with_store(|s| s.conversation("conv-no-fb"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn summarize_and_ask_fall_back_and_record_actual_llm_backend_and_usage() {
+    use crate::{
+        backend::http::fake as http,
+        settings::{CloudLlm, Usage},
+    };
+
+    let s1 = http::serve(|_| {
+        (
+            500,
+            String::new(),
+            r#"{"error":{"code":"internal","message":"down"}}"#.into(),
+        )
+    });
+    let cloud = http::serve(|_| {
+        http::ok(
+            serde_json::json!({
+                "choices": [{"message": {"content": r#"{"title":"클라우드요약","summary":"내용","memories":[],"tasks":[]}"#}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+            })
+            .to_string(),
+        )
+    });
+
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:s1", "t1").unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            llm: Backend::Server,
+            llm_fallbacks: vec![Backend::Cloud],
+            cloud_llm: CloudLlm::Custom,
+            custom_llm_url: cloud.url.clone(),
+            custom_llm_model: "m-fb".into(),
+            servers: vec![server_profile("s1", "S1", &s1.url, true)],
+            ..on_device()
+        })
+        .unwrap();
+
+    rig.engine
+        .with_store(|s| {
+            merge_conversation(
+                s,
+                "c-llm-fb",
+                vec![segment("안녕하세요", 1_000)],
+                Source::Omi,
+                Backend::OnDevice,
+            )
+        })
+        .unwrap();
+    rig.engine.shared.wake();
+    rig.wait("summarized by cloud", |r| {
+        r.engine
+            .with_store(|s| s.conversation("c-llm-fb"))
+            .unwrap()
+            .is_some_and(|c| !c.title.is_empty())
+    });
+    let conv = rig
+        .engine
+        .with_store(|s| s.conversation("c-llm-fb"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(conv.llm_backend, Some(Backend::Cloud));
+    assert_eq!(
+        Usage::load(&rig.engine.shared.store()).unwrap().llm_tokens["m-fb"],
+        (11, 7)
+    );
+
+    // 질문(ask)도 1순위 서버 500 -> Cloud Fallback으로 답한다.
+    lock(&rig.events).clear();
+    rig.engine.ask("무슨 내용이었어?").unwrap();
+    rig.wait("answer received", |_| {
+        lock(&rig.events)
+            .iter()
+            .any(|e| matches!(e, Event::Answer { .. }))
+    });
+    assert_eq!(cloud.lines().len(), 2);
+}
+
+#[test]
+fn live_pins_to_first_active_server_and_spools_when_no_server_with_fallback() {
+    use crate::backend::http::fake as http;
+
+    let s2 = http::serve(|_| (503, String::new(), "{}".into()));
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:s1", "t1").unwrap();
+    rig.engine.secrets().set("server_token:s2", "t2").unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::OnDevice],
+            servers: vec![
+                server_profile("s1", "S1", "http://127.0.0.1:9", true),
+                server_profile("s2", "S2", &s2.url, true),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    // 1순위 서버가 죽어 있어도 실시간은 2순위 서버나 온디바이스로 넘어가지 않는다.
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    for _ in 0..5 {
+        rig.engine.mic_pcm(&[0u8; 640]);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        s2.lines().is_empty(),
+        "실시간 중에는 2순위 서버에 어떤 요청도 가지 않아야 한다: {:?}",
+        s2.lines()
+    );
+    assert!(
+        lock(&rig.fake.sink).is_none(),
+        "실시간은 온디바이스 fallback을 열지 않아야 한다"
+    );
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    // 녹음 종료 후 대기열 Fallback으로 넘어가므로 2순위 서버에는 /v1/stream이 없어야 한다.
+    rig.wait("spooled recording fell back after stop", |r| {
+        !r.conversations().is_empty()
+    });
+    assert!(
+        !s2.lines().iter().any(|l| l.contains("/v1/stream")),
+        "2순위 서버에는 실시간 /v1/stream 요청이 없어야 한다: {:?}",
+        s2.lines()
+    );
+
+    // 활성 서버가 0대 + Fallback 있음 -> 스풀링 후 대기열 Fallback으로 전사된다.
+    let before_convs = rig.conversations().len();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::OnDevice],
+            servers: vec![server_profile("s1", "S1", "http://127.0.0.1:9", false)],
+            ..on_device()
+        })
+        .unwrap();
+    lock(&rig.events).clear();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    rig.wait("transcriber failed emitted", |_| {
+        lock(&rig.events).iter().any(|e| {
+            matches!(
+                e,
+                Event::TranscriberFailed(BackendError::NotConfigured("address"))
+            )
+        })
+    });
+    assert!(
+        lock(&rig.fake.sink).is_none(),
+        "실시간 중에는 fallback을 열지 않는다"
+    );
+    for _ in 0..5 {
+        rig.engine.mic_pcm(&[1u8; 640]);
+    }
+    rig.engine.stop();
+    rig.wait_state(State::Idle);
+    rig.wait("spooled conversation transcribed by on_device", |r| {
+        r.conversations().len() > before_convs
+    });
+    assert_eq!(rig.conversations()[0].stt_backend, Some(Backend::OnDevice));
+}
+
+#[test]
+fn deleting_server_profile_removes_token_and_changing_servers_resets_ewma() {
+    use crate::backend::http::fake as http;
+
+    let info_srv = http::serve(|_| {
+        http::ok(
+            serde_json::json!({
+                "name": "disabled-srv",
+                "version": "0.2.0",
+                "protocol": 1,
+                "stt": {"model": "m", "ready": true},
+                "llm": {"model": "l", "ready": true},
+                "queue": {"queued": 1, "running": 1, "pending_audio_ms": 12000, "overloaded": false}
+            })
+            .to_string(),
+        )
+    });
+
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token", "legacy").unwrap();
+    rig.engine
+        .secrets()
+        .set("server_token:linux", "t2")
+        .unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            servers: vec![
+                server_profile("default", "Default", "http://127.0.0.1:9", true),
+                server_profile("linux", "Linux", &info_srv.url, false),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    // 비활성 프로파일도 test_server_profile로 단독 시험할 수 있다.
+    let info = rig.engine.test_server_profile("linux").unwrap();
+    assert_eq!(info.name, "disabled-srv");
+    assert_eq!(info.queue.unwrap().queued, 1);
+
+    // EWMA 표본을 쌓은 뒤 servers/fallbacks 변경 시 초기화되는지 확인.
+    let j1 = store::Job {
+        id: "j1".into(),
+        kind: TRANSCRIBE.into(),
+        target: "r1".into(),
+        payload: String::new(),
+        attempts: 0,
+        next_attempt_at: 0,
+        held: false,
+        last_error: None,
+        created_at: 0,
+    };
+    let j2 = store::Job {
+        id: "j2".into(),
+        target: "r2".into(),
+        ..j1.clone()
+    };
+    rig.engine.shared.progress.begin(&j1, Some(10_000), 0);
+    rig.engine
+        .shared
+        .progress
+        .finish(&j1, true, 5_000, Some(10_000), 1);
+    assert_eq!(
+        rig.engine
+            .shared
+            .progress
+            .snapshot(
+                std::slice::from_ref(&j2),
+                &HashMap::from([("r2".into(), 1_000)]),
+                0
+            )
+            .eta_ms,
+        Some(500)
+    );
+
+    // linux 삭제 + default 유지 -> linux 토큰 삭제, default/legacy 유지.
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::Cloud],
+            servers: vec![server_profile(
+                "default",
+                "Default",
+                "http://127.0.0.1:9",
+                true,
+            )],
+            ..on_device()
+        })
+        .unwrap();
+    assert_eq!(
+        rig.engine.secrets().get("server_token:linux").unwrap(),
+        Some(String::new())
+    );
+    assert_eq!(
+        rig.engine.secrets().get("server_token").unwrap(),
+        Some("legacy".into())
+    );
+    assert_eq!(
+        rig.engine
+            .shared
+            .progress
+            .snapshot(&[j2], &HashMap::from([("r2".into(), 1_000)]), 0)
+            .eta_ms,
+        None
+    );
+
+    // default 삭제 -> server_token:default 와 구 server_token 모두 제거.
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::OnDevice,
+            servers: Vec::new(),
+            ..on_device()
+        })
+        .unwrap();
+    assert_eq!(
+        rig.engine.secrets().get("server_token:default").unwrap(),
+        Some(String::new())
+    );
+    assert_eq!(
+        rig.engine.secrets().get("server_token").unwrap(),
+        Some(String::new())
+    );
+}
+
+#[test]
+fn legacy_token_migration_preserves_original_on_copy_failure() {
+    struct FailSetDefault(Mutex<HashMap<String, String>>);
+    impl SecretStore for FailSetDefault {
+        fn get(&self, key: &str) -> PlatformResult<Option<String>> {
+            Ok(lock(&self.0).get(key).cloned())
+        }
+        fn set(&self, key: &str, value: &str) -> PlatformResult<()> {
+            if key == "server_token:default" {
+                return Err(PlatformError::Failed("keystore locked".into()));
+            }
+            lock(&self.0).insert(key.into(), value.into());
+            Ok(())
+        }
+    }
+
+    let store = FailSetDefault(Mutex::new(HashMap::from([(
+        "server_token".into(),
+        "keep-me".into(),
+    )])));
+    assert!(providers::migrate_legacy_server_token(&store).is_err());
+    assert_eq!(store.get("server_token").unwrap(), Some("keep-me".into()));
+
+    let ok_store = Secrets::default();
+    ok_store.set("server_token", "legacy-tok").unwrap();
+    providers::migrate_legacy_server_token(&ok_store).unwrap();
+    assert_eq!(
+        ok_store.get("server_token:default").unwrap(),
+        Some("legacy-tok".into())
+    );
+    assert_eq!(
+        ok_store.get("server_token").unwrap(),
+        Some("legacy-tok".into())
+    );
+}
+
+#[test]
+fn no_speech_retry_forgets_best_effort_across_all_active_servers() {
+    use crate::backend::http::fake as http;
+
+    let s1 = http::serve(|r| match r.line.split(' ').next() {
+        Some("DELETE") => (
+            500,
+            String::new(),
+            r#"{"error":{"code":"err","message":"x"}}"#.into(),
+        ),
+        _ => http::ok(r#"{"status":"done","segments":[]}"#),
+    });
+    let mut s2_stored = true;
+    let s2 = http::serve(move |r| match r.line.split(' ').next() {
+        Some("DELETE") => {
+            s2_stored = false;
+            (204, String::new(), String::new())
+        }
+        Some("GET") if !s2_stored => (404, String::new(), "{}".into()),
+        _ => {
+            s2_stored = true;
+            http::ok(r#"{"status":"done","segments":[]}"#)
+        }
+    });
+
+    let rig = Rig::new();
+    rig.engine.secrets().set("server_token:s1", "t1").unwrap();
+    rig.engine.secrets().set("server_token:s2", "t2").unwrap();
+    rig.engine
+        .save_settings(&Settings {
+            stt: Backend::Server,
+            servers: vec![
+                server_profile("s1", "S1", &s1.url, true),
+                server_profile("s2", "S2", &s2.url, true),
+            ],
+            ..on_device()
+        })
+        .unwrap();
+
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+        ring: false,
+    };
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    let held = |r: &Rig| {
+        let jobs = r.engine.with_store(|s| s.jobs()).unwrap();
+        jobs.len() == 1 && jobs[0].held
+    };
+    rig.wait("held", held);
+    rig.engine.retry_jobs().unwrap();
+    rig.wait("s1 and s2 both got DELETE", |_| {
+        s1.lines().iter().any(|l| l.starts_with("DELETE "))
+            && s2.lines().iter().any(|l| l.starts_with("DELETE "))
+    });
+}
