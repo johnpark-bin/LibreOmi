@@ -62,6 +62,8 @@ struct App {
     tab: usize,
     selected: usize,
     popup: Option<Popup>,
+    /// `NO_COLOR` 환경 변수가 설정됐을 때 색을 끈다(속성과 기호는 유지).
+    no_color: bool,
     quit: bool,
 }
 
@@ -93,6 +95,7 @@ pub fn run(dir: &Path, embedded: bool) -> io::Result<()> {
 
 impl App {
     fn new(embedded: bool) -> Self {
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
         Self {
             embedded,
             snapshot: None,
@@ -101,6 +104,7 @@ impl App {
             tab: 0,
             selected: 0,
             popup: None,
+            no_color,
             quit: false,
         }
     }
@@ -554,6 +558,12 @@ impl App {
         if let Some(popup) = &self.popup {
             draw_popup(frame, popup, &self.message);
         }
+        if self.no_color {
+            for cell in &mut frame.buffer_mut().content {
+                cell.fg = Color::Reset;
+                cell.bg = Color::Reset;
+            }
+        }
     }
 
     fn draw_screen(&self, frame: &mut Frame, area: Rect) {
@@ -731,11 +741,18 @@ impl App {
                 Cell::from(Line::from(vec![mark(level), state.into()])),
             ])
         });
+        let state_width = if s.download.as_ref().is_some_and(|d| d.active) {
+            24
+        } else if area.width < 68 {
+            14
+        } else {
+            20
+        };
         let widths = [
             Constraint::Length(4),
             Constraint::Fill(1),
             Constraint::Length(8),
-            Constraint::Length(26),
+            Constraint::Length(state_width),
         ];
         let header = ["용도", "모델", "크기", "상태"];
         self.table(
@@ -837,41 +854,35 @@ impl App {
 
     fn draw_routing(&self, frame: &mut Frame, area: Rect, s: &Snapshot) {
         let egress = egress_summary(s.egress);
-        let notice_height = if area.width < 72 && (s.cloud_enabled || s.egress.llm_uses_acp) {
-            2
-        } else {
-            1
-        };
-        let [notice_area, list] =
-            Layout::vertical([Constraint::Length(notice_height), Constraint::Fill(1)]).areas(area);
-        let notice = if s.cloud_enabled {
-            Paragraph::new(Line::from(vec![
+        let notice_line = if s.cloud_enabled {
+            Line::from(vec![
                 mark(Level::Warn),
                 Span::styled(
                     format!("클라우드 활성: 외부 전송·비용 가능 ({egress})"),
                     color(Level::Warn),
                 ),
-            ]))
-            .wrap(Wrap { trim: true })
+            ])
         } else if s.egress.llm_uses_acp {
-            Paragraph::new(Line::from(vec![
+            Line::from(vec![
                 mark(Level::Warn),
                 Span::styled(
                     format!("ACP 활성: 요약 텍스트 외부 전송 ({egress})"),
                     color(Level::Warn),
                 ),
-            ]))
-            .wrap(Wrap { trim: true })
+            ])
         } else {
-            Paragraph::new(Line::from(vec![
+            Line::from(vec![
                 mark(Level::Off),
                 format!(
                     "로컬 전용: 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다 ({egress})"
                 )
                 .dim(),
-            ]))
-            .wrap(Wrap { trim: true })
+            ])
         };
+        let notice_height = wrapped_height(&notice_line, area.width);
+        let [notice_area, list] =
+            Layout::vertical([Constraint::Length(notice_height), Constraint::Fill(1)]).areas(area);
+        let notice = Paragraph::new(notice_line).wrap(Wrap { trim: true });
         frame.render_widget(notice, notice_area);
 
         let cfg = &s.config;
@@ -1044,6 +1055,25 @@ fn hints(keys: &[(&'static str, &'static str)]) -> Line<'static> {
         ]
     });
     spans.collect::<Vec<_>>().into()
+}
+
+/// 전각·공백 기준 낱말 줄바꿈이 차지하는 줄 수를 보수적으로 센다.
+fn wrapped_height(line: &Line<'_>, width: u16) -> u16 {
+    let limit = usize::from(width.max(1));
+    let mut lines = 1usize;
+    let mut col = 0usize;
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    for word in text.split(' ') {
+        let w = Span::raw(word).width();
+        let need = if col == 0 { w } else { 1 + w };
+        if col > 0 && col + need > limit {
+            lines += 1;
+            col = w;
+        } else {
+            col += need;
+        }
+    }
+    lines.clamp(1, 4) as u16
 }
 
 fn bar(done: f64, width: usize) -> String {
@@ -2041,6 +2071,67 @@ mod tests {
                 max_queued_jobs: Some(4),
                 max_pending_audio_minutes: None,
             })
+        );
+    }
+
+    #[test]
+    fn no_color_strips_ansi_colors_while_keeping_symbols_and_text() {
+        let mut app = app(false);
+        app.no_color = true;
+        for tab in ["1", "2", "3", "4", "5", "6"] {
+            press(&mut app, &typed(tab));
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let buf = terminal.backend().buffer();
+            for cell in buf.content() {
+                assert_eq!(cell.fg, Color::Reset, "tab {tab} fg={:?}", cell.fg);
+                assert_eq!(cell.bg, Color::Reset, "tab {tab} bg={:?}", cell.bg);
+            }
+            let text: String = buf.content().iter().map(|c| c.symbol().trim()).collect();
+            assert!(
+                text.contains("●") && text.contains("q닫기"),
+                "tab {tab}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn routing_notice_and_models_name_do_not_truncate_at_narrow_sizes() {
+        let mut app = app(false);
+        for (width, height) in [(60, 16), (80, 24), (120, 40)] {
+            // 로컬 전용 고지 끝부분까지 잘리지 않아야 한다.
+            press(&mut app, &typed("6"));
+            let routing = sized(&app, width, height);
+            assert!(
+                routing.contains("로컬전용지원)"),
+                "{width}×{height} local routing: {routing}"
+            );
+            // 클라우드 활성 고지 끝부분까지 잘리지 않아야 한다.
+            {
+                let s = app.snapshot.as_mut().unwrap();
+                s.cloud_enabled = true;
+                s.egress.stt_uses_external = true;
+                s.egress.llm_uses_external = true;
+            }
+            let cloud = sized(&app, width, height);
+            assert!(
+                cloud.contains("로컬전용지원)"),
+                "{width}×{height} cloud routing: {cloud}"
+            );
+            // 다음 해상도를 위해 복구
+            let s = app.snapshot.as_mut().unwrap();
+            s.cloud_enabled = false;
+            s.egress.stt_uses_external = false;
+            s.egress.llm_uses_external = false;
+        }
+        // 진행 중인 다운로드가 없을 때 60×16에서도 모델 이름이 잘리지 않는다.
+        app.snapshot.as_mut().unwrap().download = None;
+        app.snapshot.as_mut().unwrap().models[0].name = "Cohere Transcribe 2".into();
+        press(&mut app, &typed("2"));
+        let models = sized(&app, 60, 16);
+        assert!(
+            models.contains("CohereTranscribe2"),
+            "60×16 models: {models}"
         );
     }
 

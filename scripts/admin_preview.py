@@ -81,8 +81,15 @@ def snapshot(state):
         stt_fallbacks = ["deepgram"]
         max_queued_jobs, max_pending_audio_minutes = 1, 5
         queue = dict(queued=1, running=0, pending_audio_ms=360_000, overloaded=True)
-    cloud_enabled = any(p != "local" for p in [stt_primary, *stt_fallbacks]) or any(
-        p not in ("local", "acp") for p in [llm_primary, *llm_fallbacks]
+    stt_uses_external = any(p != "local" for p in [stt_primary, *stt_fallbacks])
+    llm_uses_external = any(p not in ("local", "acp") for p in [llm_primary, *llm_fallbacks])
+    llm_uses_acp = "acp" in [llm_primary, *llm_fallbacks] or (llm_primary == "local" and llm["model"] in ("haiku", "codex"))
+    cloud_enabled = stt_uses_external or llm_uses_external
+    egress = dict(
+        local_only_capable=True,
+        stt_uses_external=stt_uses_external,
+        llm_uses_external=llm_uses_external,
+        llm_uses_acp=llm_uses_acp,
     )
     config = dict(
         listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
@@ -99,7 +106,7 @@ def snapshot(state):
         runtime="llama-server" if has else None, active_runtime="llama.cpp-b13678" if has else None,
         stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
         download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs,
-        logs=logs if has else [], secrets=secrets, queue=queue, cloud_enabled=cloud_enabled,
+        logs=logs if has else [], secrets=secrets, queue=queue, cloud_enabled=cloud_enabled, egress=egress,
     )
 
 
@@ -136,7 +143,7 @@ class Web(BaseHTTPRequestHandler):
 def main(state="ready"):
     if state not in STATES:
         sys.exit(__doc__)
-    with tempfile.TemporaryDirectory(prefix="libreomi-preview-") as folder:
+    with tempfile.TemporaryDirectory(prefix="weft-preview-") as folder:
         # 잠금이 걸린 폴더에서는 TUI가 서버를 띄우지 않고 소켓에 붙는다.
         with open(Path(folder) / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -149,7 +156,7 @@ def main(state="ready"):
             admin = socketserver.ThreadingUnixStreamServer(str(Path(folder) / "admin.sock"), Admin)
             admin.daemon_threads = True
             threading.Thread(target=admin.serve_forever, daemon=True).start()
-            print(f"웹  http://127.0.0.1:8099/admin?state={state}\nTUI cargo run -p libreomi-server -- --dir {folder}", flush=True)
+            print(f"웹  http://127.0.0.1:8099/admin?state={state}\nTUI cargo run -p weft-server -- --dir {folder}", flush=True)
             try:
                 ThreadingHTTPServer(("127.0.0.1", 8099), Web).serve_forever()
             except KeyboardInterrupt:
