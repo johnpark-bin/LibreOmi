@@ -73,7 +73,7 @@ expect 0 "사용법" test --help
 expect 2 "사용법"
 expect 2 "알 수 없는 명령" deploy
 expect 2 "알 수 없는 옵션" build --format aab
-expect 2 "android, ios" build --platform windows
+expect 2 "android, ios, macos" build --platform windows
 expect 2 "dev, release" build --mode debug
 expect 2 "가능한 값: app, core, server" build --target api
 expect 2 "가능한 값: app, core, server" test --target all
@@ -83,7 +83,7 @@ expect 2 "값이 필요" build --mode
 expect 2 "값이 필요" build --mode --target app
 expect 2 "받지 않습니다" build --device one
 expect 2 "받지 않습니다" build --target server --platform ios
-expect 2 "받지 않습니다" test --platform android
+expect 2 "받지 않습니다" test --platform ios
 expect 2 "받지 않습니다" test --mode release
 expect 2 "받지 않습니다" run --platform ios
 expect 1 "버전이 맞지 않습니다" build

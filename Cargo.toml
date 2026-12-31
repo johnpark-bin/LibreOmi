@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/ffi", "crates/server"]
+members = ["crates/core", "crates/ffi", "crates/server", "apps/macos"]
 default-members = ["crates/core", "crates/ffi", "crates/server"]
 
 [workspace.package]

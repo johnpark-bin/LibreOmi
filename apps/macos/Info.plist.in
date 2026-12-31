@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ko</string>
+    <key>CFBundleDisplayName</key>
+    <string>Weft</string>
+    <key>CFBundleExecutable</key>
+    <string>weft-macos</string>
+    <key>CFBundleIconFile</key>
+    <string>Weft</string>
+    <key>CFBundleIdentifier</key>
+    <string>@BUNDLE_ID@</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Weft</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUILD_CODE@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.4</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Weft records microphone audio locally to transcribe and organize your conversations.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Weft captures system audio locally during meetings or lectures so both sides can be transcribed.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Weft reads selected local calendars on-device to show events alongside your recording timeline. Calendar data is never sent externally.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Weft connects directly to your Omi wearable over Bluetooth to stream audio and sync recordings.</string>
+</dict>
+</plist>
