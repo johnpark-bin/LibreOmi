@@ -48,7 +48,7 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 |----|------|------|
 | A-1 | Dart 코드는 구조 개선을 위한 리팩터링을 하지 않는다. "전부 리팩터링" 요구는 재작성 구조에 반영하고, Dart는 실기기 기준선 확보를 막는 결함과 데이터 유실만 고친다 | D-1로 Dart 코드가 삭제 대상이 됐다 |
 | A-2 | Android가 먼저다. iOS는 코어를 링크한 Swift 셸이 빌드되는 상태까지만 만든다 | 기존 [`AGENTS.md`](../AGENTS.md) §1 |
-| A-3 | GPUI 데스크톱 클라이언트는 이번 범위에서 만들지 않는다. 코어가 UI 비의존인지만 검증한다 | 요구는 "구조를 그대로 쓸 수 있을 것"이다 |
+| A-3 | GPUI 데스크톱 클라이언트는 이번 범위에서 만들지 않는다. 코어가 UI 비의존인지만 검증한다 (2026-12-31 소유자 결정으로 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-nn`이 macOS GPUI 구현을 이어받았다) | 요구는 "구조를 그대로 쓸 수 있을 것"이다 |
 | A-4 | SQLite가 원본이고 Markdown은 앱에서 vault로 가는 단방향 산출물이다. Obsidian에서 고친 내용을 앱이 다시 읽지 않는다 | 양방향 동기화는 요구에 없다 |
 | A-5 | 한국어가 1순위, 영어가 2순위 언어다. 모델 평가 음성도 이 순서로 구성한다 | 기존 로컬 모델이 영어·한국어다 |
 | A-6 | 확인함(2026-12-24, [`13`](13-model-selection.md) §5): ChatGPT Plus에는 API 크레딧이 없고 Google AI Ultra와 Claude Max·Ultra에는 월간 크레딧이 있다. 정식 API 키로 쓴다. 구독 세션을 흉내 내거나 비공식 경로로 호출하지 않는다 | RW-03에서 각 업체의 현재 공식 문서로 확인한다 |
@@ -63,7 +63,7 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 
 | ID | 질문 | 기본값 | 막히는 작업 |
 |----|------|--------|-------------|
-| Q-1 | GPUI 데스크톱 클라이언트를 실제로 만드는가 | A-3 (만들지 않음) | 없음 |
+| Q-1 | GPUI 데스크톱 클라이언트를 실제로 만드는가 | **답(2026-12-31): 만든다.** macOS 데스크톱 계획([`17-macos-desktop-plan.md`](17-macos-desktop-plan.md), `DT-nn`)이 이어받았다 | 없음 |
 | Q-2 | Markdown의 폴더 구조, 파일 이름, 메모리·태스크를 별도 노트로 둘지. [`15`](15-feature-expansion-plan.md)의 FQ-1·FQ-2가 이어받았다 | **답(2026-12-25): 기본안.** [`specs/markdown-vault.md`](specs/markdown-vault.md)가 기준이다 | 없음 |
 | Q-3 | Obsidian에서 고친 노트를 앱이 다시 쓸 때의 처리. [`15`](15-feature-expansion-plan.md)의 FQ-3이 이어받았다 | **답(2026-12-25): 기본값.** 덮어쓰지 않고 건너뛴 뒤 알린다 | 없음 |
 | Q-4 | 폰이 집 밖에서 서버에 닿는 방법 | A-8 (사용자가 주소 입력) | RW-30 |
@@ -83,11 +83,11 @@ RW-40의 동등성 점검에 넣지 않는다.
 
 | 제외 | 이유 | 다시 볼 때 |
 |------|------|------------|
-| GPUI 데스크톱 클라이언트 구현 | A-3 | Q-1에 소유자가 답할 때 |
+| GPUI 데스크톱 클라이언트 구현 | A-3 (재작성 범위 제외; 2026-12-31 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)이 이어받음) | `17`에서 진행 |
 | iOS 기능 동등성, 서명, 배포 | A-2 | Android 전환이 끝난 뒤 |
 | Obsidian에서 앱으로의 역방향 동기화 | A-4 | 요구가 생길 때 |
 | 계정, 다중 사용자, 서버의 공개 호스팅 | A-8 | 요구가 생길 때 |
-| 화자 분리, 캘린더·Notion 연동 | [`06-roadmap.md`](06-roadmap.md)의 "일정에 없는 것" 그대로 | 전환이 끝난 뒤 |
+| 화자 분리, 캘린더·Notion 연동 | [`06-roadmap.md`](06-roadmap.md)의 "일정에 없는 것" 그대로 (단 OAuth 없는 로컬 캘린더 읽기와 macOS 다화자 분리는 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)이 이어받음) | 전환이 끝난 뒤 |
 | `v*` 태그, GitHub Release, Play 게시 | [`AGENTS.md`](../AGENTS.md) §2 | 소유자가 요청할 때 |
 | Dart 코드의 구조 리팩터링 | A-1 | Q-7에 소유자가 달리 답할 때 |
 

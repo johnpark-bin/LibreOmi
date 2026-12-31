@@ -1,7 +1,7 @@
 # 03 — 구조
 
-Rust 코어를 Android 앱, iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
-[`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)에 있다.
+Rust 코어를 Android 앱, macOS 앱(GPUI, [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) 계획), iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
+[`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)와 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)에 있다.
 
 ## 1. 디렉터리와 경계
 
@@ -12,6 +12,7 @@ crates/
   server/      libreomi-server  자체 서버와 TUI (실행 파일 하나)
 apps/
   android/     Kotlin, Jetpack Compose
+  macos/       Rust, GPUI 데스크톱 앱 (DT-nn 계획, core에 직접 의존)
   ios/         Swift 셸 (RW-42)
 ```
 
@@ -21,8 +22,9 @@ apps/
 | `ffi` | `core`, UniFFI | 업무 규칙. 타입 변환과 스레드 경계만 둔다 |
 | `server` | `core`, 비동기 런타임, TUI 라이브러리 | `ffi` |
 | `apps/android` | 생성된 Kotlin 바인딩, AndroidX, 추론 런타임 | SQLite, HTTP 직접 호출 (모델 내려받기는 예외) |
+| `apps/macos` | `core`, GPUI, macOS 시스템 프레임워크(`platform/`에 `unsafe` 격리), 로컬 추론 | `ffi`(메인 앱), SQLite 직접 접근, 코어 경계 우회 네트워크 호출 |
 
-데스크톱 클라이언트(GPUI)는 `core`에 바로 기댄다. `server`가 `ffi` 없이 `core`만으로 빌드되는 것이
+데스크톱 클라이언트(`apps/macos`, GPUI)는 `core`에 바로 기댄다. `server`가 `ffi` 없이 `core`만으로 빌드되는 것이
 코어가 UI와 플랫폼에 기대지 않는다는 확인이다.
 
 ### 코어 모듈
@@ -114,7 +116,8 @@ idle ─start→ starting ─준비됨→ listening ─싱글탭→ asking ─�
 - 조각은 올 때마다 `live_segments`에 남긴다. 앱이 죽으면 다음 실행이 남은 대화를 마무리한다.
 - 2분 동안 새 조각이 없거나 더블탭(기본 매핑)이면 대화를 저장하고 듣기를 이어 간다. 1회·2회 버튼
   동작은 설정으로 바꿀 수 있고, `녹음 시작/중단` 매핑 시의 일시 중지 토글 예외와 질문 대기 정리 규칙은
-  [`specs/button-actions.md`](specs/button-actions.md)에 있다.
+  [`specs/button-actions.md`](specs/button-actions.md)에 있다. (예고: macOS 회의용 수동 시작·종료 및 대화 내부
+  일시 중지/재개 모드 `SessionMode::Manual`은 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-30`–`DT-31`에서 확장한다.)
 - 원격 전사가 끊기면 그때부터의 오디오를 녹음 파일로 남긴다. 연결이 돌아오면 파일을 닫고, 나중에
   전사한 조각을 같은 대화에 시각 순서로 합친 뒤 다시 요약한다.
 - 답변을 기다리는 동안의 오디오는 전사하지 않는다.
