@@ -82,6 +82,72 @@ fn format_duration(ms: i64) -> String {
     }
 }
 
+/// 지정한 유닉스 밀리초 시점의 OS 로컬 타임존 오프셋(분)을 반환한다.
+pub fn local_tz_offset_minutes(ms: i64) -> i32 {
+    let ts = Timestamp::from_millisecond(ms).unwrap_or_default();
+    jiff::tz::TimeZone::system().to_offset(ts).seconds() / 60
+}
+
+/// `YYYY-MM-DD HH:mm:ss` 형식의 절대 날짜·시각을 반환한다.
+pub fn format_datetime(ms: i64, offset_minutes: i32) -> String {
+    format!(
+        "{} {}",
+        format_date(ms, offset_minutes),
+        format_clock(ms, offset_minutes)
+    )
+}
+
+/// 목록 카드용 `YYYY-MM-DD HH:mm` 형식의 날짜·시각을 반환한다.
+pub fn format_list_datetime(ms: i64, offset_minutes: i32) -> String {
+    let ts = Timestamp::from_millisecond(ms).unwrap_or_default();
+    let offset = Offset::from_seconds(offset_minutes.saturating_mul(60)).unwrap_or(Offset::UTC);
+    let dt = ts.to_zoned_datetime(offset.to_time_zone());
+    dt.strftime("%Y-%m-%d %H:%M").to_string()
+}
+
+/// `HH:mm:ss` 형식의 절대 시각을 반환한다.
+pub fn format_time_hms(ms: i64, offset_minutes: i32) -> String {
+    format_clock(ms, offset_minutes)
+}
+
+/// `MM:SS` 또는 1시간 이상일 때 `H:MM:SS` 형식의 길이를 반환한다.
+pub fn format_duration_ms(ms: i64) -> String {
+    format_duration(ms)
+}
+
+/// 녹음 시작 기준 상대 시각(`+MM:SS` 또는 1시간 이상일 때 `+H:MM:SS`)을 반환한다.
+pub fn format_relative_offset(offset_ms: i64) -> String {
+    format!("+{}", format_duration(offset_ms.max(0)))
+}
+
+/// 녹음 시작–종료 범위를 반환한다. 자정을 넘겨 날짜가 다르면 종료 날짜도 함께 표기한다.
+pub fn format_recording_range(
+    start_ms: i64,
+    end_ms: i64,
+    start_offset_minutes: i32,
+    end_offset_minutes: i32,
+) -> String {
+    let end_ms = end_ms.max(start_ms);
+    let start_date = format_date(start_ms, start_offset_minutes);
+    let end_date = format_date(end_ms, end_offset_minutes);
+    let start_clock = format_clock(start_ms, start_offset_minutes);
+    let end_clock = format_clock(end_ms, end_offset_minutes);
+    if start_date == end_date {
+        format!("{start_date} {start_clock} – {end_clock}")
+    } else {
+        format!("{start_date} {start_clock} – {end_date} {end_clock}")
+    }
+}
+
+/// 전사 줄 타임스탬프를 `HH:mm:ss (+MM:SS)` 형식으로 반환한다.
+pub fn format_segment_timestamp(abs_ms: i64, rel_ms: i64, offset_minutes: i32) -> String {
+    format!(
+        "{} ({})",
+        format_clock(abs_ms, offset_minutes),
+        format_relative_offset(rel_ms)
+    )
+}
+
 fn marker_label(kind: MarkerKind, korean: bool) -> &'static str {
     match (kind, korean) {
         (MarkerKind::Bookmark, true) => "북마크",
@@ -343,5 +409,52 @@ mod tests {
             out,
             "나: 안녕하세요.\n나: 시작하겠습니다.\n김PM: 화요일 배포로 확정할까?"
         );
+    }
+
+    #[test]
+    fn timestamp_helpers_handle_timezones_midnight_and_long_durations() {
+        // 2027-01-01T00:05:09Z
+        let utc_ms = "2027-01-01T00:05:09Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        assert_eq!(format_datetime(utc_ms, 0), "2027-01-01 00:05:09");
+        assert_eq!(format_list_datetime(utc_ms, 0), "2027-01-01 00:05");
+        assert_eq!(format_datetime(utc_ms, 9 * 60), "2027-01-01 09:05:09");
+        assert_eq!(format_datetime(utc_ms, -5 * 60), "2026-12-31 19:05:09");
+
+        // 같은 날짜 범위와 자정 경계 범위
+        let same_day_end = utc_ms + 12 * 60_000 + 34_000;
+        assert_eq!(
+            format_recording_range(utc_ms, same_day_end, 0, 0),
+            "2027-01-01 00:05:09 – 00:17:43"
+        );
+        let overnight_start = "2026-12-31T23:55:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        assert_eq!(
+            format_recording_range(overnight_start, utc_ms, 0, 0),
+            "2026-12-31 23:55:00 – 2027-01-01 00:05:09"
+        );
+        // 종료가 시작보다 이르면 시작으로 고정
+        assert_eq!(
+            format_recording_range(utc_ms, utc_ms - 5_000, 0, 0),
+            "2027-01-01 00:05:09 – 00:05:09"
+        );
+
+        // 상대 시각(음수 클램프, 1시간 이상)
+        assert_eq!(format_relative_offset(-1_500), "+00:00");
+        assert_eq!(format_relative_offset(65_000), "+01:05");
+        assert_eq!(format_relative_offset(3_661_000), "+1:01:01");
+        assert_eq!(
+            format_segment_timestamp(utc_ms + 65_000, 65_000, 9 * 60),
+            "09:06:14 (+01:05)"
+        );
+        assert_eq!(format_duration_ms(3_661_000), "1:01:01");
+
+        // 로컬 타임존 오프셋 조회가 유효한 범위(-18h..=+18h) 안에 있어야 한다.
+        let tz = local_tz_offset_minutes(utc_ms);
+        assert!((-18 * 60..=18 * 60).contains(&tz));
     }
 }

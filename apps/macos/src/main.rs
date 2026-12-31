@@ -38,7 +38,11 @@ use weft_core::{
     replacements::ReplacementRule,
     settings::{CloudLlm, CloudStt, EgressPolicy, SecretKey, ServerProfile},
     store::Job,
-    transcript_format::{CopyOptions, CopyPreset},
+    transcript_format::{
+        CopyOptions, CopyPreset, format_datetime, format_duration_ms, format_list_datetime,
+        format_recording_range, format_relative_offset, format_segment_timestamp, format_time_hms,
+        local_tz_offset_minutes,
+    },
 };
 
 use crate::{
@@ -802,7 +806,8 @@ impl WeftView {
             }
             input
         });
-        let (cal_year, cal_month, cal_selected_day) = civil_from_unix_ms(now, 9 * 60);
+        let (cal_year, cal_month, cal_selected_day) =
+            civil_from_unix_ms(now, local_tz_offset_minutes(now));
 
         let allow_loopback_mcp = engine
             .as_ref()
@@ -1117,7 +1122,11 @@ impl WeftView {
             if let Ok(profiles) = s.speaker_profiles() {
                 self.speaker_profiles = profiles;
             }
-            if let Ok(buckets) = s.daily_conversation_stats(month_ago, now + 86_400_000, 9 * 60) {
+            if let Ok(buckets) = s.daily_conversation_stats(
+                month_ago,
+                now + 86_400_000,
+                local_tz_offset_minutes(now),
+            ) {
                 self.day_buckets = buckets;
             }
             Ok(())
@@ -1859,7 +1868,7 @@ impl WeftView {
                         use_corrected_text: true,
                         korean: self.lang == Lang::Ko,
                     },
-                    9 * 60,
+                    local_tz_offset_minutes(conv.created_at),
                 )
                 .unwrap_or_default()
         } else {
@@ -2437,6 +2446,16 @@ impl WeftView {
                                     } else {
                                         i18n::tr(lang, "준비됨 · 소스와 마이크를 확인하고 시작하세요", "Ready · Check input source and microphone to begin")
                                     }))
+                                    .when(self.recording && self.active_recording_started_at_ms > 0, |d| {
+                                        let started = format_datetime(
+                                            self.active_recording_started_at_ms,
+                                            local_tz_offset_minutes(self.active_recording_started_at_ms),
+                                        );
+                                        d.child(div().text_xs().text_color(p.subtle).child(match lang {
+                                            Lang::Ko => format!("시작 시각: {started}"),
+                                            Lang::En => format!("Started: {started}"),
+                                        }))
+                                    })
                                     .child(
                                         div()
                                             .flex()
@@ -2999,17 +3018,44 @@ impl WeftView {
 
         // 실시간 자막 스트림 카드 (녹음 중이거나 조각이 도착했을 때 표시)
         if self.recording || !self.live_segments.is_empty() || !self.live_partial.is_empty() {
+            let live_origin_ms = if self.active_recording_started_at_ms > 0 {
+                self.active_recording_started_at_ms
+            } else {
+                self.live_segments
+                    .first()
+                    .and_then(|s| s.start_at)
+                    .unwrap_or(0)
+            };
             let mut tr_card = ui::components::inset_group(p).p(px(16.)).gap(px(8.)).child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .child(assets::icon("icons/audio-lines.svg", 14., p.accent))
-                    .child(div().text_sm().text_color(p.text).child(i18n::tr(
-                        lang,
-                        "실시간 전사",
-                        "Live Transcript",
-                    ))),
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(assets::icon("icons/audio-lines.svg", 14., p.accent))
+                            .child(div().text_sm().text_color(p.text).child(i18n::tr(
+                                lang,
+                                "실시간 전사",
+                                "Live Transcript",
+                            ))),
+                    )
+                    .when(live_origin_ms > 0, |d| {
+                        let started = format_datetime(
+                            live_origin_ms,
+                            local_tz_offset_minutes(live_origin_ms),
+                        );
+                        d.child(div().flex_shrink_0().text_xs().text_color(p.subtle).child(
+                            match lang {
+                                Lang::Ko => format!("시작 {started}"),
+                                Lang::En => format!("Started {started}"),
+                            },
+                        ))
+                    }),
             );
             if self.live_segments.is_empty() && self.live_partial.is_empty() {
                 tr_card = tr_card.child(div().text_xs().text_color(p.muted).child(i18n::tr(
@@ -3019,8 +3065,50 @@ impl WeftView {
                 )));
             } else {
                 for seg in &self.live_segments {
-                    tr_card =
-                        tr_card.child(div().text_sm().text_color(p.text).child(seg.text.clone()));
+                    let seg_abs_ms = seg.start_at.or_else(|| {
+                        (live_origin_ms > 0).then(|| {
+                            live_origin_ms
+                                .saturating_add((seg.start.max(0.0) * 1_000.0).round() as i64)
+                        })
+                    });
+                    let ts_text = match seg_abs_ms {
+                        Some(abs_ms) if live_origin_ms > 0 => format_segment_timestamp(
+                            abs_ms,
+                            abs_ms.saturating_sub(live_origin_ms),
+                            local_tz_offset_minutes(abs_ms),
+                        ),
+                        Some(abs_ms) => format_time_hms(abs_ms, local_tz_offset_minutes(abs_ms)),
+                        None => {
+                            format_relative_offset((seg.start.max(0.0) * 1_000.0).round() as i64)
+                        }
+                    };
+                    tr_card = tr_card.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.subtle)
+                                    .child(ts_text),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(seg.text.clone()),
+                            ),
+                    );
                 }
                 if !self.live_partial.is_empty() {
                     tr_card = tr_card.child(
@@ -3080,12 +3168,14 @@ impl WeftView {
                             cx.listener(move |this, _, _, cx| this.select_conversation(&id, cx)),
                         )
                         .child(div().text_sm().text_color(p.text).child(title))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child(format_clock_ms(conv.duration_ms.max(0) as u64)),
-                        ),
+                        .child(div().text_xs().text_color(p.muted).child(format!(
+                            "{} · {}",
+                            format_list_datetime(
+                                conv.created_at,
+                                local_tz_offset_minutes(conv.created_at),
+                            ),
+                            format_duration_ms(conv.duration_ms),
+                        ))),
                 );
             }
         }
@@ -3130,6 +3220,31 @@ impl WeftView {
                             conv.title.clone()
                         }),
                 )
+                .child({
+                    let dur_ms = weft_core::model::duration_ms(&conv.segments);
+                    let end_ms = conv
+                        .segments
+                        .last()
+                        .and_then(|s| s.end_at)
+                        .unwrap_or_else(|| conv.created_at.saturating_add(dur_ms));
+                    let range_text = format_recording_range(
+                        conv.created_at,
+                        end_ms,
+                        local_tz_offset_minutes(conv.created_at),
+                        local_tz_offset_minutes(end_ms),
+                    );
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(assets::icon("icons/history.svg", 12., p.subtle))
+                        .child(format!(
+                            "{range_text} · {}",
+                            format_duration_ms(end_ms.saturating_sub(conv.created_at).max(dur_ms))
+                        ))
+                })
                 .child(
                     div()
                         .flex()
@@ -3730,7 +3845,15 @@ impl WeftView {
                         .filter(|_| !past_audio)
                         .map(|(path, _, _)| path.clone());
                     let is_seg_playing = is_playing_this && active_seg_idx == Some(idx);
-                    let ts_label = format_clock_ms((seg_display * 1_000.0) as u64);
+                    let seg_rel_ms = (seg_display.max(0.0) * 1_000.0).round() as i64;
+                    let seg_abs_ms = seg
+                        .start_at
+                        .unwrap_or_else(|| conv.created_at.saturating_add(seg_rel_ms));
+                    let ts_label = format_segment_timestamp(
+                        seg_abs_ms,
+                        seg_rel_ms,
+                        local_tz_offset_minutes(seg_abs_ms),
+                    );
                     panel = panel.child(
                         div()
                             .flex()
@@ -4032,7 +4155,9 @@ impl WeftView {
         let month = self.cal_month;
         let selected_day = self.cal_selected_day;
         let selected_iso = format!("{year:04}-{month:02}-{selected_day:02}");
-        let (today_y, today_m, today_d) = civil_from_unix_ms(now_ms(), 9 * 60);
+        let today_ms = now_ms();
+        let (today_y, today_m, today_d) =
+            civil_from_unix_ms(today_ms, local_tz_offset_minutes(today_ms));
 
         let all_events = filter_events(
             &self.local_events,
@@ -4078,7 +4203,10 @@ impl WeftView {
                         .unwrap_or(0);
                     let ev_count = all_events
                         .iter()
-                        .filter(|ev| civil_from_unix_ms(ev.start_at, 9 * 60) == (year, month, day))
+                        .filter(|ev| {
+                            civil_from_unix_ms(ev.start_at, local_tz_offset_minutes(ev.start_at))
+                                == (year, month, day)
+                        })
                         .count();
                     let is_selected = day == selected_day;
                     let is_today = (year, month, day) == (today_y, today_m, today_d);
@@ -4165,12 +4293,18 @@ impl WeftView {
         let day_convs: Vec<_> = self
             .conversations
             .iter()
-            .filter(|c| civil_from_unix_ms(c.created_at, 9 * 60) == (year, month, selected_day))
+            .filter(|c| {
+                civil_from_unix_ms(c.created_at, local_tz_offset_minutes(c.created_at))
+                    == (year, month, selected_day)
+            })
             .cloned()
             .collect();
         let day_events: Vec<_> = all_events
             .iter()
-            .filter(|ev| civil_from_unix_ms(ev.start_at, 9 * 60) == (year, month, selected_day))
+            .filter(|ev| {
+                civil_from_unix_ms(ev.start_at, local_tz_offset_minutes(ev.start_at))
+                    == (year, month, selected_day)
+            })
             .cloned()
             .collect();
 

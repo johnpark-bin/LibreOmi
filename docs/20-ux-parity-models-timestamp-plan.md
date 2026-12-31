@@ -212,15 +212,15 @@ flowchart TD
 
 #### UX-01 — macOS 녹음 시작 날짜·시각 및 상대/절대 타임스탬프 표시
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - 로컬 타임존 오프셋 조회 헬퍼(OS `localtime_r` 또는 안전한 `chrono`/`jiff`/`libc`-free `date +%z` 방식 — `unsafe_code = "deny"` 준수)로 `civil_from_unix_ms(..., 9 * 60)` 하드코딩을 제거한다.
   - `render_live`: 녹음 시작 시각(`active_recording_started_at_ms`)을 `YYYY-MM-DD HH:mm:ss`로 카드 상단에 표시하고, 각 실시간 전사 조각(`seg.start_at`)에 `HH:mm:ss (+MM:SS)`를 표시한다(`start_at` 미존재 시 안전한 fallback).
   - `render_history`: 좌측 목록 각 항목에 날짜·시작 시각(`MM-DD HH:mm` 또는 `YYYY-MM-DD HH:mm`) + 길이를, 우측 상세 헤더에 녹음 시작–종료 시각(`YYYY-MM-DD HH:mm:ss – HH:mm:ss`)을, 전사 줄에 절대 시각(`HH:mm:ss`)과 녹음 시작 기준 상대 시각(`+MM:SS`)을 함께 표시한다(원음 범위 밖 표시 규칙 유지).
   - 공통 한/영 포맷 단위 테스트 추가.
 - **완료 조건**: `UXAC-1` 충족, `weft-macos` `clippy -D warnings` 0경고·테스트 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `crates/core/src/transcript_format.rs`에 `jiff::tz::TimeZone::system()` 기반 `local_tz_offset_minutes` 및 `format_datetime`/`format_list_datetime`/`format_time_hms`/`format_duration_ms`/`format_relative_offset`/`format_recording_range`/`format_segment_timestamp` 순수 헬퍼와 타임존·자정 경계·장시간 단위 테스트 추가. `apps/macos/src/main.rs`의 하드코딩 `9 * 60` 7곳을 모두 제거하고 `Live`·`History`(목록/상세/전사 줄)에 `UXD-10` 표기 적용. `cargo test -p weft-core transcript_format` (3/3), `cargo clippy -p weft-macos --all-targets -- -D warnings` (0경고), `cargo test -p weft-macos` (31/31, i18n 회귀 포함).
+- **남은 쟁점**: 실앱 스크린샷(자정 경계·장시간·라이트/다크/영문) 확인은 `UX-07` Cycle 1에서 수행.
 
 #### UX-02 — macOS 장치·소스·게인·UI 상태 영속화 및 `Live` 입력 소스 구분(`Spacer`/구분선)
 - **선행**: `UX-01` (동일 `main.rs` 순차 권장)
@@ -337,3 +337,4 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `2ea5231` 기준 실측(`selected_mic_name` uid/name 불일치, `capture_mode`/`gain_db`/`sidebar_open`/`zoom_level` 미영속, `Live`/`History` 시작 날짜·시각 및 KST 하드코딩, macOS 고정확도 모델 제안 부재, Android `Gemma 4 E2B/E4B` 15행 하단 매몰, `SettingsScreen` 4그룹 가이드 drift) 기반 `UX-01`–`UX-10` 계획 작성 및 가이드(`docs/11`·`18`)·목차(`AGENTS.md`·`README.md`) 연결 | `docs/2027-01-01-ux-parity-models-timestamp-plan` |
 | 2027-01-01 | 결정 확정 | `UXQ-1`–`UXQ-4` 소유자 답변 반영(`UXD-9`–`UXD-12`로 승격; 서버 코드 변경 시에만 로컬·`darkshire` 재배포, `push`는 별도 요청 시) | `docs/2027-01-01-ux-confirm-decisions` |
+| 2027-01-01 | UX-01 | 코어 `transcript_format` 로컬 TZ·날짜/시각/상대/범위 포맷 헬퍼 + 단위 테스트 추가, macOS `9 * 60` 하드코딩 7곳 제거 및 `Live`/`History` `UXD-10` 타임스탬프 적용(`icons/history.svg` 사용). `weft-core` `transcript_format` 3/3, `weft-macos` clippy 0경고·31/31 통과 | `feat/2027-01-01-ux01-macos-timestamps` |
