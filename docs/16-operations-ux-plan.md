@@ -566,7 +566,7 @@ flowchart LR
 - **남은 쟁점**: —
 
 #### OP-32 · `libreomi-server` 과부하 신호 및 로컬·ACP↔클라우드 Fallback 엔진
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-30
 - **할 일**: `crates/server/src/{config,infer,queue,live,api}.rs`에 다음을 구현한다:
   - `secrets.json`(0600) 저장소(키 원문 로그·스냅샷 금지).
@@ -579,8 +579,8 @@ flowchart LR
     로컬 Fallback, `503 overloaded` 응답, 키 파일 권한(0600)·로그 무노출을 단위·통합 테스트로 검증한다.
 - **완료 조건**: OAC-8의 서버 엔진 부분. 기존 `crates/server/tests/protocol.rs` 전체 통과.
 - **검증**: `./build.sh test --target server`.
-- **검증 근거**: —
-- **남은 쟁점**: 실시간 `/v1/stream`에서 클라우드 전사가 1순위·Fallback일 때의 세부 처리(직접 스트리밍 중계 vs 발화 단위 호출)는 `OP-30` 스펙에서 확정한다.
+- **검증 근거**: `crates/server/src/{config,cloud,lib,queue,api,live,admin,web}.rs` 및 `crates/server/tests/fallback.rs` 구현(`crates/core` 무수정). `mise exec -- ./build.sh test --target server` 통과(rustfmt·clippy 경고 0, unit 37/37 + main 1/1 + `fallback.rs` 5/5 + 기존 `protocol.rs` 무수정 23/23).
+- **남은 쟁점**: TUI·웹 관리 화면 UI 배선은 `OP-34`에서 `admin::Command::{SetSttRouting,SetLlmRouting,SetOverloadLimits,SetSecret}` 및 `Snapshot::{secrets,queue,cloud_enabled}`를 연결한다. 실제 Gemini/Deepgram/OpenAI/Anthropic API 키 종단 간 호출은 소유자 실환경 확인(`OP-60`)이 필요하다.
 
 #### OP-33 · Android 처리 구성 UI — 다중 서버 관리 및 단계별 Fallback
 - **상태**: 대기
@@ -789,3 +789,4 @@ flowchart LR
 | 2026-12-31 | OP-10 | 날짜 노트 시간순·토막·이어진 주제 시각을 `HH:mm:ss`로 확장하고 `docs/specs/markdown-vault.md` 갱신, `vault/daily.rs` 테스트 기대값 갱신 및 경계 테스트 추가. `./build.sh test --target core` 통과 | `95d78b2` |
 | 2026-12-31 | OP-11 | Android `Texts.kt` 시분초 포맷터·보조 함수, `HistoryScreen`·`ConversationScreen`·`LiveScreen`(`SegmentRow`) 타임라인 UI, 한영 문자열, `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터 `ScreensTest`·시각 확인 미실행) | `ebedabe` |
 | 2026-12-31 | OP-20, OP-21 | 코어·FFI 대기열 진행률·EWMA ETA·`duration_ms` 집계(`engine/progress.rs`, `backend/server.rs`, `recording.rs`, `ffi/`)와 Android 대기열 요약 카드·개별 진행 막대·설정 줄 요약 구현 및 양 언어 문자열·테스트 추가 | `feat/2026-12-31-queue-progress` |
+| 2026-12-31 | OP-32 | `libreomi-server` `secrets.json`(0600)·`Config` 라우팅/과부하 확장·`/v1/info` `queue`·`503 overloaded`·`libreomi_core::backend` 재사용 STT/LLM/실시간 Fallback·OpenAI↔`LlmRequest` 어댑터·웹 `SetSecret` 403 경계 구현 및 통합 테스트 통과(`crates/core` 무수정) | `./build.sh test --target server` (unit 37, main 1, fallback 5, protocol 23 통과) |

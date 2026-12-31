@@ -2,7 +2,7 @@
 //! 파일 권한이 인증이므로 네트워크에는 열지 않는다.
 
 use std::{
-    fs,
+    fmt, fs,
     io::{self, BufRead, BufReader, Write},
     net::SocketAddr,
     os::unix::{
@@ -19,14 +19,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BUILD, Service, VERSION, acp,
-    config::Config,
+    config::{
+        Config, LlmProvider, SecretKey, SecretsStatus, SttProvider, dedup_chain, normalize_optional,
+    },
     infer::RoleStatus,
     logs,
     models::{self, CATALOG, Progress, Role},
-    queue::Status,
+    queue::{QueueStats, Status},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Status,
@@ -42,6 +44,101 @@ pub enum Command {
     IssueToken(String),
     RevokeToken(String),
     RemoveJob(String),
+    /// 전사 1순위·Fallback과 클라우드 모델명을 설정한다.
+    SetSttRouting {
+        primary: SttProvider,
+        fallbacks: Vec<SttProvider>,
+        gemini_model: Option<String>,
+        deepgram_model: Option<String>,
+    },
+    /// 요약(LLM) 1순위·Fallback과 클라우드/ACP 모델명을 설정한다.
+    SetLlmRouting {
+        primary: LlmProvider,
+        fallbacks: Vec<LlmProvider>,
+        openai_model: Option<String>,
+        gemini_model: Option<String>,
+        anthropic_model: Option<String>,
+        custom_url: Option<String>,
+        custom_model: Option<String>,
+        acp_model: Option<String>,
+    },
+    /// 파일 전사 과부하 상한을 설정한다. `None`이나 `Some(0)`은 무제한이다.
+    SetOverloadLimits {
+        max_queued_jobs: Option<u32>,
+        max_pending_audio_minutes: Option<u32>,
+    },
+    /// 클라우드 API 키를 저장하거나 지운다(빈 값). TUI(`admin.sock`) 전용.
+    SetSecret {
+        key: SecretKey,
+        value: Option<String>,
+    },
+}
+
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SetSecret { key, value } => {
+                let configured = value
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|v| !v.is_empty());
+                f.debug_struct("SetSecret")
+                    .field("key", key)
+                    .field("configured", &configured)
+                    .finish()
+            }
+            Self::Status => f.write_str("Status"),
+            Self::Listen(addr) => f.debug_tuple("Listen").field(addr).finish(),
+            Self::Users(users) => f.debug_tuple("Users").field(users).finish(),
+            Self::Web(on) => f.debug_tuple("Web").field(on).finish(),
+            Self::Download(id) => f.debug_tuple("Download").field(id).finish(),
+            Self::CancelDownload => f.write_str("CancelDownload"),
+            Self::ToggleModel(id) => f.debug_tuple("ToggleModel").field(id).finish(),
+            Self::IssueToken(name) => f.debug_tuple("IssueToken").field(name).finish(),
+            Self::RevokeToken(hash) => f.debug_tuple("RevokeToken").field(hash).finish(),
+            Self::RemoveJob(id) => f.debug_tuple("RemoveJob").field(id).finish(),
+            Self::SetSttRouting {
+                primary,
+                fallbacks,
+                gemini_model,
+                deepgram_model,
+            } => f
+                .debug_struct("SetSttRouting")
+                .field("primary", primary)
+                .field("fallbacks", fallbacks)
+                .field("gemini_model", gemini_model)
+                .field("deepgram_model", deepgram_model)
+                .finish(),
+            Self::SetLlmRouting {
+                primary,
+                fallbacks,
+                openai_model,
+                gemini_model,
+                anthropic_model,
+                custom_url,
+                custom_model,
+                acp_model,
+            } => f
+                .debug_struct("SetLlmRouting")
+                .field("primary", primary)
+                .field("fallbacks", fallbacks)
+                .field("openai_model", openai_model)
+                .field("gemini_model", gemini_model)
+                .field("anthropic_model", anthropic_model)
+                .field("custom_url", custom_url)
+                .field("custom_model", custom_model)
+                .field("acp_model", acp_model)
+                .finish(),
+            Self::SetOverloadLimits {
+                max_queued_jobs,
+                max_pending_audio_minutes,
+            } => f
+                .debug_struct("SetOverloadLimits")
+                .field("max_queued_jobs", max_queued_jobs)
+                .field("max_pending_audio_minutes", max_pending_audio_minutes)
+                .finish(),
+        }
+    }
 }
 
 /// 두 관리 화면이 같은 기호와 색으로 보일 단계. 뜻은 docs/14-server-ui-guide.md §2에 있다.
@@ -123,6 +220,15 @@ pub struct Snapshot {
     pub last_seen: Vec<Option<i64>>,
     pub jobs: Vec<JobRow>,
     pub logs: Vec<String>,
+    /// 공급자별 API 키 설정 여부(`configured: bool`만). 키 원문은 절대 싣지 않는다.
+    #[serde(default)]
+    pub secrets: SecretsStatus,
+    /// 파일 전사 대기열 상태와 과부하 여부.
+    #[serde(default)]
+    pub queue: QueueStats,
+    /// STT 또는 LLM 경로에 클라우드 공급자가 포함됐는지 여부(고지 표시용).
+    #[serde(default)]
+    pub cloud_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,10 +258,12 @@ impl Service {
         let dir = &self.store.dir;
         let last_seen = self.last_seen.lock().unwrap();
         let listen_error = self.listen_error.lock().unwrap().clone();
-        let stt = self.infer.status(Role::Stt);
-        let llm = self.infer.status(Role::Llm);
+        let stt = self.role_status(Role::Stt);
+        let llm = self.role_status(Role::Llm);
         let roles = [("전사", &stt), ("요약", &llm)];
         let preferred_runtime = config.runtime.as_deref();
+        let queue = self.queue.stats(&config);
+        let cloud_enabled = config.has_cloud();
         Snapshot {
             version: VERSION.into(),
             build: BUILD.into(),
@@ -198,6 +306,9 @@ impl Service {
                 })
                 .collect(),
             logs: logs::recent(),
+            secrets: self.store.secrets_status(),
+            queue,
+            cloud_enabled,
             config,
         }
     }
@@ -221,6 +332,61 @@ impl Service {
             Command::IssueToken(name) => self.store.issue_token(&name).map(|t| token = Some(t)),
             Command::RevokeToken(hash) => self.store.revoke_token(&hash),
             Command::RemoveJob(id) => self.queue.remove(&id),
+            Command::SetSttRouting {
+                primary,
+                fallbacks,
+                gemini_model,
+                deepgram_model,
+            } => {
+                let mut chain = dedup_chain(primary, &fallbacks);
+                chain.remove(0);
+                self.store.update(|c| {
+                    c.stt_primary = primary;
+                    c.stt_fallbacks = chain;
+                    c.gemini_stt_model = normalize_optional(gemini_model);
+                    c.deepgram_model = normalize_optional(deepgram_model);
+                })
+            }
+            Command::SetLlmRouting {
+                primary,
+                fallbacks,
+                openai_model,
+                gemini_model,
+                anthropic_model,
+                custom_url,
+                custom_model,
+                acp_model,
+            } => {
+                let custom_url = normalize_optional(custom_url);
+                if let Some(url) = &custom_url
+                    && !(url.starts_with("http://") || url.starts_with("https://"))
+                {
+                    Err(io::Error::other(
+                        "Custom LLM 주소는 http:// 또는 https://로 시작해야 합니다",
+                    ))
+                } else {
+                    let mut chain = dedup_chain(primary, &fallbacks);
+                    chain.remove(0);
+                    self.store.update(|c| {
+                        c.llm_primary = primary;
+                        c.llm_fallbacks = chain;
+                        c.openai_model = normalize_optional(openai_model);
+                        c.gemini_llm_model = normalize_optional(gemini_model);
+                        c.anthropic_model = normalize_optional(anthropic_model);
+                        c.custom_llm_url = custom_url;
+                        c.custom_llm_model = normalize_optional(custom_model);
+                        c.acp_model = normalize_optional(acp_model);
+                    })
+                }
+            }
+            Command::SetOverloadLimits {
+                max_queued_jobs,
+                max_pending_audio_minutes,
+            } => self.store.update(|c| {
+                c.max_queued_jobs = max_queued_jobs.filter(|&n| n > 0);
+                c.max_pending_audio_minutes = max_pending_audio_minutes.filter(|&m| m > 0);
+            }),
+            Command::SetSecret { key, value } => self.store.set_secret(key, value.as_deref()),
         };
         Reply {
             snapshot: Some(self.snapshot()),
@@ -387,5 +553,16 @@ mod tests {
         }
         let closed = of(&config, Some("사용 중"), &ready, &ready);
         assert_eq!(closed.level, Level::Error);
+    }
+
+    #[test]
+    fn command_debug_redacts_secret_values() {
+        let cmd = Command::SetSecret {
+            key: SecretKey::Openai,
+            value: Some("sk-do-not-print".into()),
+        };
+        let dbg = format!("{cmd:?}");
+        assert!(!dbg.contains("sk-do-not-print"));
+        assert!(dbg.contains("configured: true"));
     }
 }

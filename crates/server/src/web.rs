@@ -83,10 +83,10 @@ async fn command(
     headers: HeaderMap,
     Json(command): Json<Command>,
 ) -> Result<Json<Reply>, StatusCode> {
-    // 누가 어디로 들어오는지는 이 컴퓨터에서만 바꾼다. 원격에서 권한을 넓히거나 스스로 막히지 않는다.
+    // 누가 어디로 들어오는지와 클라우드 API 키는 이 컴퓨터에서만 바꾼다. 원격에서 권한을 넓히거나 스스로 막히지 않는다.
     let local_only = matches!(
         command,
-        Command::Listen(_) | Command::Users(_) | Command::Web(_)
+        Command::Listen(_) | Command::Users(_) | Command::Web(_) | Command::SetSecret { .. }
     );
     if local_only || !headers.contains_key("x-libreomi-admin") {
         return Err(StatusCode::FORBIDDEN);

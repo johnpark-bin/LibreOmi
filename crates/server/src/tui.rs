@@ -985,6 +985,9 @@ mod tests {
                 error: None,
             }],
             logs: (0..100).map(|i| format!("줄 {i}")).collect(),
+            secrets: Default::default(),
+            queue: Default::default(),
+            cloud_enabled: false,
         }
     }
 
