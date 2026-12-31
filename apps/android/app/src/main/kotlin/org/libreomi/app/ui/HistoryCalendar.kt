@@ -303,7 +303,7 @@ fun HistoryCalendarView(
     val weekdayLabels = remember(firstDay, locale) {
         (0..6).map { firstDay.plus(it.toLong()).getDisplayName(TextStyle.SHORT, locale) }
     }
-    val today = remember { LocalDate.now() }
+    val today = rememberOnResume { LocalDate.now() }
     val dayHeader = remember(selectedDate, locale) {
         selectedDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
     }
@@ -319,29 +319,27 @@ fun HistoryCalendarView(
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        IconAction(R.drawable.ic_chevron_left, R.string.calendar_prev) {
-                            onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.minusMonths(1) else selectedDate.minusWeeks(1))
+                    IconAction(R.drawable.ic_chevron_left, R.string.calendar_prev) {
+                        onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.minusMonths(1) else selectedDate.minusWeeks(1))
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        CappedText {
+                            Text(
+                                spanTitle,
+                                style = if (span == CalendarSpan.MONTH) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                     CappedText {
-                        Text(
-                            spanTitle,
-                            style = if (span == CalendarSpan.MONTH) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                        )
-                    }
-                    Row(
-                        Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
-                    ) {
                         TextAction(R.string.calendar_today) { onSelectDate(today) }
-                        IconAction(R.drawable.ic_chevron_right, R.string.calendar_next) {
-                            onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.plusMonths(1) else selectedDate.plusWeeks(1))
-                        }
+                    }
+                    IconAction(R.drawable.ic_chevron_right, R.string.calendar_next) {
+                        onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.plusMonths(1) else selectedDate.plusWeeks(1))
                     }
                 }
                 val segColors = SegmentedButtonDefaults.colors(
