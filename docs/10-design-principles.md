@@ -5,7 +5,7 @@
 
 ## 1. 대상과 주요 부하
 
-대상은 Android 폰(arm64)이고 자체 서버는 Apple Silicon Mac에서 돈다. iOS는 빌드만 유지한다. 데스크톱
+대상은 Android 폰(arm64)이고 자체 서버는 Apple Silicon Mac과 Linux에서 돈다. iOS는 빌드만 유지한다. 데스크톱
 클라이언트는 만들지 않지만 코어가 그대로 얹힐 수 있어야 한다.
 
 | 부하 | 성격 | 처리 위치 |

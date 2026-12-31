@@ -19,7 +19,7 @@ Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코�
 | 구현 | 위치 | 상태 |
 |------|------|------|
 | Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중 |
-| 자체 서버 | `crates/server` | Apple Silicon Mac에서 도는 선택 기능. 폰과 이어 확인했습니다 |
+| 자체 서버 | `crates/server` | Apple Silicon Mac·Linux에서 도는 선택 기능. 폰과 이어 확인했습니다 |
 | iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
 
 남은 일과 소유자가 정할 것은 [`SUMMARY.ko.md`](SUMMARY.ko.md)에, 작업별 상태는 문서 지도의 "계획"에 있습니다.
@@ -41,7 +41,7 @@ Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코�
   고정돼 있습니다.
 - **Android SDK와 NDK**: 설치는 [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) §1.
 - **Android 폰**(8.0 이상, 12 이상 권장)과 **Omi 기기**: 에뮬레이터로는 실제 BLE를 확인할 수 없습니다.
-- 선택: 자체 서버는 Apple Silicon Mac, iOS 빌드는 Xcode가 필요합니다.
+- 선택: 자체 서버는 Apple Silicon Mac 또는 Linux, iOS 빌드는 Xcode가 필요합니다.
 
 ## 빠른 시작
 
@@ -86,6 +86,7 @@ mise trust && mise install
 | [`SUMMARY.ko.md`](SUMMARY.ko.md) | 지금의 결정, 남은 일, 소유자가 할 일 |
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
+| [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정 계획과 작업 상태(OP-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|

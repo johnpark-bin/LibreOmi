@@ -85,7 +85,8 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
 
 1. 이슈나 스펙의 수용 기준을 충족했고 PR에 적었다. 재작성
    작업(RW-nn)은 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md), 기능 확장 작업(FX-nn)은
-   [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)가 기준이고, 두
+   [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md), 운영·UX 개선 작업(OP-nn)은
+   [`16-operations-ux-plan.md`](16-operations-ux-plan.md)가 기준이고, 세
    문서에 있는 작업은 그 문서의 상태와 검증 근거까지 고쳐야 끝난다.
 2. `./build.sh test`가 통과했다.
 3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
@@ -119,8 +120,9 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
 4. 소유자가 기기 스모크 체크리스트를 실행하고 결과를 PR에 붙인다.
 
 재작성 작업(RW-nn)은 이슈 본문 대신 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)의 작업
-항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장 작업(FX-nn)도
-[`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)의 작업 항목과 §9를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
+항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장 작업(FX-nn)과 운영·UX 개선 작업(OP-nn)도
+[`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)와
+[`16-operations-ux-plan.md`](16-operations-ux-plan.md)의 작업 항목과 §9를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
 `adb logcat` 수집은 에이전트가 하고, 손으로 해야 하는 조작만 소유자가 한다.
 
 ## 5. 기기 스모크 체크리스트 (PR에 복사)
