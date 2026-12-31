@@ -44,6 +44,7 @@ mod tests {
             42,
             EgressPolicy::PrivateOnly,
             "mic_and_system",
+            crate::i18n::Lang::En,
             QueueCounts {
                 active: 1,
                 queued: 0,

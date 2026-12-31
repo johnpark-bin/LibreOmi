@@ -239,25 +239,25 @@ flowchart TD
 
 #### PL-02 — macOS `i18n.rs` 완전 한/영 전환 및 English 모드 시각 검증
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/macos/src/main.rs`에 하드코딩된 한국어 UI 리터럴(현재 467건/431고유)을 `apps/macos/src/i18n.rs` 키(또는 한/영 헬퍼)로 전환한다.
   - `i18n::tests::korean_and_english_strings_have_full_parity_and_no_blanks` 유지·확장.
   - 앱 언어를 `English`로 전환한 실스크린샷(`Live`, `History`, `Settings` 대표 탭)으로 한국어 잔존 0건을 확인한다.
 - **완료 조건**: PAC-2 충족, `weft-macos` `clippy -D warnings` 0경고 및 테스트 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `main.rs` 463건(고유 427건) 전량 `i18n::tr`/`match lang` 전환, `tinyasr_catalog.rs` 40팩 영문 필드 추가, `menus.rs`·`menubar.rs`·`state.rs`(`EngineErrorNotice`)·`window.rs`·`TextInput::set_placeholder` 실시간 전환, 정적 회귀 방지 테스트(`no_untranslated_korean_literals_in_macos_ui_sources`) 추가. `weft-macos` `clippy -D warnings` 0경고, 28/28 통과. 격리 `HOME` 실스크린샷(`Live`, `History`, `Settings`)에서 한국어 혼재 0건 확인.
+- **남은 쟁점**: 빈 DB + English OS 환경에서 `Live` 모델 미설치 배너가 기본값으로 Korean 모델을 안내하는 세부 UX는 Cycle 1(`PL-07`)에서 검수.
 
 #### PL-03 — macOS `DQ-4`/`DQ-8` 설정 배선, Light/Dark 테마 및 `WeftWidget.appex` 심층 점검
 - **선행**: 없음 (`PL-02`와 `apps/macos/src/main.rs` 수정 충돌 주의 — 순차 진행 권장)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `DQ-4`(글로벌 단축키 설정 토글, 기본 꺼짐)와 `DQ-8`(화상회의 앱 마이크 활성화 감지 배너 설정 토글, 기본 꺼짐)의 설정 저장·UI 배선 여부를 확인하고 누락 시 보완한다.
   - macOS 시스템 라이트/다크 모드 전환 시 Catppuccin **Latte(Light)**와 **Mocha(Dark)** 전 화면 실스크린샷 대비·가독성 점검(사이드바·세그먼트·토글·입력란·플레이어 바).
   - `WeftWidget.appex`의 `chronod` 캐시 동작(`isApple? false` 로그) 원인을 점검하고, `widget_state.json` 갱신 시 타임라인 리로드 연동 가능성 및 로컬 서명 제약·대안을 검증·문서화한다.
 - **완료 조건**: PAC-3(macOS 부분), PAC-6 충족.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `SettingsTab::General`에 `DQ-4`(`macos_global_shortcuts_enabled`, 기본 false)·`DQ-8`(`macos_meeting_detection_banner_enabled`, 기본 false) 토글 저장 및 정직한 동작 범위 설명, `WeftWidget` 상태 안내 행 추가. `menubar.rs`·`WeftWidget.swift`에 `app_language` 선택 필드 전달 추가(`swiftc -typecheck` 통과). `state.rs` `shared_models_dir()`에 `XDG_DATA_HOME` `is_absolute()` 검사 추가. `chronod` 로그 실측: 정상 동작 3rd-party 위젯(`com.steipete.codexbar.widget`)은 `Developer ID`/`Apple Root CA`/`TeamIdentifier` 보유, 로컬 Ad-hoc `org.weft.app.widget`은 `pluginkit` 등록되나 `purging instead because we shouldn't cache it ... isApple? false`로 제외됨(`DQ-6`·`PA-4`). `clippy -D warnings` 0경고, `weft-macos` 29/29 통과, `./build.sh build --platform macos --mode release` 및 `codesign --verify --deep --strict` 통과. `-NSRequiresAquaSystemAppearance YES`(Latte) 및 Mocha 실스크린샷 확인.
+- **남은 쟁점**: 전역 단축키 리스너(Accessibility)와 CoreAudio 화상회의 마이크 점유 모니터 런타임은 후속 범위(`docs/18`·UI에 명시). 전 화면 다수 탭 실스크린샷은 Cycle 1(`PL-07`) 입력본에서 독립 검수.
 
 #### PL-04 — Android 컴파일 경고 정리, 원음 재생 바 보완 및 원음 보관·만료 경로 점검
 - **선행**: 없음
@@ -273,14 +273,14 @@ flowchart TD
 
 #### PL-05 — Server TUI/Web 시각·접근성·공용 모델 디렉터리 전수 점검
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `scripts/admin_preview.py`로 Web 관리 화면(`admin.html`, `admin.js`)을 `360px` / `800px` / `1280px` × Catppuccin **Latte(Light) / Mocha(Dark)** × 글자 200% × `state=ready|empty|busy|broken`에서 점검하고 깨짐·대비·키보드 포커스 이슈를 수정한다.
   - TUI(`crates/server/src/tui.rs`) `60×16`/`80×24`/`120×40` 및 `NO_COLOR` 환경에서 6개 탭(상태·모델·토큰·대기열·로그·경로)의 줄 맞춤·힌트·경고 표시를 점검한다.
   - `weft-server`의 공용 모델 디렉터리(`WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`) 탐색과 `Weft.app`과의 상호 운용성을 실확인한다.
 - **완료 조건**: PAC-3(Server 부분), PAC-5 충족, `./build.sh test --target server` 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `agent-browser` 288조합 DOM 감사(360/800/1280 × Light/Dark × 100%/200% × 4상태 × 6뷰): `360px·200%` 하단 탭 줄바꿈(`flex-wrap`) 및 `main` 하단 여백(`8rem`) 수정, `button.solid` Material 하드코딩 색 → `var(--error)`/`var(--on-accent)`, `admin_preview.py` `egress` 계산 추가·`weft-server` 현행화. `tui.rs` `NO_COLOR` 셀 색 제거, `draw_routing()` 동적 줄바꿈(`wrapped_height`), `draw_models()` 상태 열 너비 조정 및 테스트 보강. `models.rs` `shared_models_dir_with` 우선순위·심볼릭 링크 단위 테스트 추가 및 라이브 `~/.local/share/weft/models` 읽기 전용 확인. `clippy -D warnings` 0경고, `weft-server` 83/83 통과.
+- **남은 쟁점**: `admin.js` 프로그래밍 입력 시 `input` 이벤트 미발화 참고, `docs/14`에 레거시 모델 폴더 심볼릭 링크 책임 경계 보완(`PL-06`).
 
 #### PL-06 — 문서·가이드라인·매뉴얼 정합성 최종 대조
 - **선행**: `PL-01`–`PL-05`
@@ -355,3 +355,6 @@ flowchart TD
 | 2027-01-01 | PL-01 | `.recovery_session.meta` 기반 크래시 복구 원음 자동 연결·sweep 보호·실패 정리·복구 배너 보관 정책 반영 및 `vault.rs` clippy 수정. `clippy -D warnings` 0경고, `weft-core` 332/332(1 ignored), `weft-macos` 27/27, `afplay -v 0` rc=0 | `fix/2027-01-01-pl01-recovery-e2e` |
 | 2027-01-01 | PL-04 | Android 경고 0건, 원음 없음 `NoticeCard`+`보관 설정` 바로가기, `AudioRetentionSection` 최상위 분리, `AudioRetention.kt` 만료 정리·Pin 보호 추가. 단위 122건 통과(`ThemeTest` 2/2, `AudioRetentionTest` 3/3), `lintDebug` 오류 0건, dev APK 통과 | `fix/2027-01-01-pl04-android` |
 | 2027-01-01 | 코어 원음 보완 | `transcribed()` 내 `retained_audio:{id}` 저장 트랜잭션 통합, 스필 `.rec`→재생 가능 `.wav` 원자적 변환 보관, `retained_audio_path` `"rec"` 폴백 추가. `clippy -D warnings` 0경고, `weft-core` 332/332(1 ignored) | `fix/2027-01-01-core-retained-wav` |
+| 2027-01-01 | PL-05 | 서버 Web 288조합 DOM 감사(360px·200% 탭/여백·토큰·`admin_preview.py` `egress`), TUI `NO_COLOR`·동적 줄바꿈·상태 열 너비, 공용 모델 경로 테스트 보강. `clippy -D warnings` 0경고, `weft-server` 83/83 | `fix/2027-01-01-pl05-server` |
+| 2027-01-01 | PL-02 | macOS `main.rs` 463건 등 전체 한/영 i18n 전환, `TextInput::set_placeholder` 실시간 갱신, 미번역 한글 회귀 테스트 추가, English 실스크린샷 0건 확인. `clippy -D warnings` 0경고, `weft-macos` 28/28 | `feat/2027-01-01-pl02-macos-i18n` |
+| 2027-01-01 | PL-03 | `DQ-4`/`DQ-8` 토글·`WeftWidget` `chronod` 제약 안내 배선, `WidgetSnapshot.app_language` 연동, `state.rs` `XDG_DATA_HOME` 절대경로 검사, Latte/Mocha 실스크린샷·릴리스 번들 서명 검증. `weft-macos` 29/29, `swiftc`·`codesign` 통과 | `feat/2027-01-01-pl03-macos-settings-widget` |

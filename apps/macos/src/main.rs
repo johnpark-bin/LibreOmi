@@ -374,6 +374,8 @@ struct WeftView {
     mcp: weft_core::mcp::Mcp,
     mcp_last_token: Option<String>,
     allow_loopback_mcp: bool,
+    global_shortcuts_enabled: bool,
+    meeting_detection_banner_enabled: bool,
     live_partial: String,
     live_segments: Vec<weft_core::model::Segment>,
     status_item: Option<StatusBarItem>,
@@ -791,6 +793,22 @@ impl WeftView {
             .as_ref()
             .and_then(|e| e.settings().ok())
             .is_some_and(|s| s.allow_loopback_mcp_in_device_only);
+        let global_shortcuts_enabled = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<bool>("macos_global_shortcuts_enabled"))
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(false);
+        let meeting_detection_banner_enabled = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<bool>("macos_meeting_detection_banner_enabled"))
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(false);
         let mcp = weft_core::mcp::Mcp::new(
             state::app_data_dir().join(weft_core::store::FILE_NAME),
             Arc::new(KeychainSecrets::default()),
@@ -801,6 +819,8 @@ impl WeftView {
             mcp,
             mcp_last_token: None,
             allow_loopback_mcp,
+            global_shortcuts_enabled,
+            meeting_detection_banner_enabled,
             live_partial: String::new(),
             live_segments: Vec::new(),
             status_item,
@@ -1844,6 +1864,7 @@ impl WeftView {
             self.metrics.recorded_ms / 1_000,
             self.egress_policy,
             source_id(self.capture_mode),
+            self.lang,
             QueueCounts {
                 active: 0,
                 queued,
@@ -4602,6 +4623,119 @@ impl WeftView {
                     .child(div().text_xs().text_color(p.subtle).child(
                         i18n::tr(lang, "마이크·시스템 소리·Omi BLE·가져온 파일 모두에 적용됩니다. 보관 중인 원음은 기록 상세에서 구간 타임스탬프(▶ MM:SS)를 눌러 바로 들을 수 있고, 고정(Pin)한 대화는 만료 삭제에서 제외됩니다.", "Applies to mic, system audio, Omi BLE, and imported files. Click ▶ MM:SS in conversation details to play retained audio. Pinned conversations are exempt from expiry."),
                     ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::section_label(
+                        i18n::tr(lang, "데스크톱 동작 · 위젯", "Desktop Behavior · Widgets"),
+                        p,
+                    ))
+                    .child(
+                        ui::components::inset_group(p)
+                            .child(ui::components::setting_row(
+                                i18n::tr(lang, "글로벌 단축키 (기본 꺼짐)", "Global Shortcuts (Off by default)"),
+                                i18n::tr(
+                                    lang,
+                                    "앱이 포커스되어 있을 때는 ⇧⌘R/P/M/C가 항상 동작합니다. 전역 단축키 리스너는 손쉬운 사용 권한이 필요한 후속 도우미로 연결 예정이며, 현재는 기본값(꺼짐) 선택 상태를 저장합니다.",
+                                    "In-app shortcuts (⇧⌘R/P/M/C) always work while focused. System-wide global listeners require a future Accessibility helper; this toggle currently stores your preference (off by default).",
+                                ),
+                                ui::components::toggle_switch(
+                                    self.global_shortcuts_enabled,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let next = !this.global_shortcuts_enabled;
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.with_store(|s| {
+                                                s.put("macos_global_shortcuts_enabled", &next)
+                                            });
+                                        }
+                                        this.global_shortcuts_enabled = next;
+                                        this.status_toast = Some(
+                                            if next {
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "글로벌 단축키 설정을 켰습니다(전역 리스너는 추후 연결)",
+                                                    "Global shortcuts preference enabled (listener pending)",
+                                                )
+                                            } else {
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "글로벌 단축키 설정을 껐습니다",
+                                                    "Global shortcuts preference disabled",
+                                                )
+                                            }
+                                            .into(),
+                                        );
+                                        cx.notify();
+                                    }),
+                                ),
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                i18n::tr(
+                                    lang,
+                                    "화상회의 마이크 감지 배너 (기본 꺼짐)",
+                                    "Video Call Mic Detection Banner (Off by default)",
+                                ),
+                                i18n::tr(
+                                    lang,
+                                    "켜도 자동으로 녹음하지 않고 알림 배너만 띄우는 정책입니다. 실시간 마이크 점유 감지는 후속 CoreAudio 모니터로 연결 예정이며, 현재는 선택 상태를 저장합니다.",
+                                    "Never auto-records; only shows a reminder banner when enabled. Live mic-occupancy monitoring requires a future CoreAudio monitor; this toggle currently stores your preference.",
+                                ),
+                                ui::components::toggle_switch(
+                                    self.meeting_detection_banner_enabled,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let next = !this.meeting_detection_banner_enabled;
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.with_store(|s| {
+                                                s.put(
+                                                    "macos_meeting_detection_banner_enabled",
+                                                    &next,
+                                                )
+                                            });
+                                        }
+                                        this.meeting_detection_banner_enabled = next;
+                                        this.status_toast = Some(
+                                            if next {
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "화상회의 감지 배너 설정을 켰습니다(자동 녹음 안 함)",
+                                                    "Video call banner preference enabled (never auto-records)",
+                                                )
+                                            } else {
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "화상회의 감지 배너 설정을 껐습니다",
+                                                    "Video call banner preference disabled",
+                                                )
+                                            }
+                                            .into(),
+                                        );
+                                        cx.notify();
+                                    }),
+                                ),
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                i18n::tr(lang, "메뉴 막대 · WidgetKit 위젯", "Menu Bar · WidgetKit"),
+                                i18n::tr(
+                                    lang,
+                                    "메뉴 막대 위젯은 바로 동작합니다. 바탕화면 WeftWidget.appex는 pluginkit에 등록되지만 로컬 Ad-hoc 서명 빌드는 macOS chronod(isApple: false)가 캐시에서 제외하므로, Apple Development 서명 팀으로 빌드해야 갤러리에 표시됩니다.",
+                                    "The menu bar widget is active now. WeftWidget.appex registers with pluginkit, but macOS chronod excludes ad-hoc signed extensions (isApple: false) from the gallery until signed with an Apple Development team.",
+                                ),
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(999.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(i18n::tr(lang, "메뉴 막대 활성", "Menu bar active")),
+                                p,
+                            )),
+                    )
             }
             SettingsTab::Processing => {
                 // 1) 보안 · 전송 정책

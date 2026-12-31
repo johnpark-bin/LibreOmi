@@ -72,16 +72,29 @@ pub fn app_data_dir() -> PathBuf {
 /// `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`.
 /// macOS `Weft.app`과 `weft-server` 등 로컬 도구가 중복 다운로드 없이 모델을 공유한다.
 pub fn shared_models_dir() -> PathBuf {
-    if let Some(override_dir) = std::env::var_os("WEFT_MODELS_DIR").filter(|v| !v.is_empty()) {
-        return PathBuf::from(override_dir);
+    shared_models_dir_with(
+        std::env::var_os("WEFT_MODELS_DIR").as_deref(),
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+    .unwrap_or_else(|| app_data_dir().join("models"))
+}
+
+pub(crate) fn shared_models_dir_with(
+    override_dir: Option<&std::ffi::OsStr>,
+    xdg_data_home: Option<&std::ffi::OsStr>,
+    home_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
     }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(xdg).join("weft").join("models");
+    if let Some(xdg) = xdg_data_home.filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(xdg);
+        if p.is_absolute() {
+            return Some(p.join("weft").join("models"));
+        }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".local/share/weft/models");
-    }
-    app_data_dir().join("models")
+    home_dir.map(|h| h.join(".local/share/weft/models"))
 }
 
 /// 기존 앱 전용 모델(`Weft/models/*`)을 공용 경로로 심볼릭 링크/이동 없이 안전하게 이어받는다(Unix 심볼릭 링크).
@@ -190,5 +203,28 @@ mod tests {
     fn shared_models_dir_resolves_to_weft_models() {
         let dir = shared_models_dir();
         assert!(dir.ends_with("models"));
+    }
+
+    #[test]
+    fn shared_models_dir_ignores_relative_xdg_data_home() {
+        use std::ffi::OsStr;
+        let home = Some(PathBuf::from("/Users/test"));
+        assert_eq!(
+            shared_models_dir_with(
+                Some(OsStr::new("/custom/models")),
+                Some(OsStr::new("/xdg")),
+                home.clone(),
+            ),
+            Some(PathBuf::from("/custom/models"))
+        );
+        assert_eq!(
+            shared_models_dir_with(None, Some(OsStr::new("/xdg")), home.clone()),
+            Some(PathBuf::from("/xdg/weft/models"))
+        );
+        assert_eq!(
+            shared_models_dir_with(None, Some(OsStr::new("relative/xdg")), home),
+            Some(PathBuf::from("/Users/test/.local/share/weft/models"))
+        );
+        assert_eq!(shared_models_dir_with(None, None, None), None);
     }
 }

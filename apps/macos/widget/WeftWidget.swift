@@ -82,6 +82,7 @@ struct WeftWidgetState: Codable, Equatable {
     let elapsedSeconds: Int
     let egressPolicy: String
     let inputSource: String
+    let appLanguage: String?
     let queue: QueueCounts
 
     enum CodingKeys: String, CodingKey {
@@ -90,7 +91,37 @@ struct WeftWidgetState: Codable, Equatable {
         case elapsedSeconds = "elapsed_seconds"
         case egressPolicy = "egress_policy"
         case inputSource = "input_source"
+        case appLanguage = "app_language"
         case queue
+    }
+
+    init(
+        recording: Bool,
+        paused: Bool,
+        elapsedSeconds: Int,
+        egressPolicy: String,
+        inputSource: String,
+        appLanguage: String? = nil,
+        queue: QueueCounts
+    ) {
+        self.recording = recording
+        self.paused = paused
+        self.elapsedSeconds = elapsedSeconds
+        self.egressPolicy = egressPolicy
+        self.inputSource = inputSource
+        self.appLanguage = appLanguage
+        self.queue = queue
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        recording = try c.decode(Bool.self, forKey: .recording)
+        paused = try c.decode(Bool.self, forKey: .paused)
+        elapsedSeconds = try c.decode(Int.self, forKey: .elapsedSeconds)
+        egressPolicy = try c.decode(String.self, forKey: .egressPolicy)
+        inputSource = try c.decode(String.self, forKey: .inputSource)
+        appLanguage = try c.decodeIfPresent(String.self, forKey: .appLanguage)
+        queue = try c.decode(QueueCounts.self, forKey: .queue)
     }
 
     static let idle = WeftWidgetState(
@@ -149,12 +180,16 @@ enum WeftWidgetStateLoader {
 // MARK: - 표시 문자열 매핑
 
 private enum WeftWidgetText {
-    private static var isKorean: Bool {
-        Locale.current.language.languageCode?.identifier == "ko"
+    private static func isKorean(for appLanguage: String? = nil) -> Bool {
+        if let code = appLanguage?.lowercased(), !code.isEmpty {
+            if code.hasPrefix("ko") { return true }
+            if code.hasPrefix("en") { return false }
+        }
+        return Locale.current.language.languageCode?.identifier == "ko"
     }
 
-    static func localized(ko: String, en: String) -> String {
-        isKorean ? ko : en
+    static func localized(ko: String, en: String, appLanguage: String? = nil) -> String {
+        isKorean(for: appLanguage) ? ko : en
     }
 
     static var widgetDisplayName: String {
@@ -170,46 +205,46 @@ private enum WeftWidgetText {
 
     static func recordingLabel(for state: WeftWidgetState) -> String {
         if state.recording && state.paused {
-            return localized(ko: "일시 중지", en: "Paused")
+            return localized(ko: "일시 중지", en: "Paused", appLanguage: state.appLanguage)
         }
         if state.recording {
-            return localized(ko: "녹음 중", en: "Recording")
+            return localized(ko: "녹음 중", en: "Recording", appLanguage: state.appLanguage)
         }
-        return localized(ko: "대기 중", en: "Idle")
+        return localized(ko: "대기 중", en: "Idle", appLanguage: state.appLanguage)
     }
 
     static func toggleActionLabel(for state: WeftWidgetState) -> String {
         state.recording
-            ? localized(ko: "녹음 종료", en: "Stop")
-            : localized(ko: "녹음 시작", en: "Record")
+            ? localized(ko: "녹음 종료", en: "Stop", appLanguage: state.appLanguage)
+            : localized(ko: "녹음 시작", en: "Record", appLanguage: state.appLanguage)
     }
 
-    static func egressLabel(for rawValue: String) -> String {
+    static func egressLabel(for rawValue: String, appLanguage: String? = nil) -> String {
         switch rawValue {
         case "standard":
-            return localized(ko: "표준", en: "Standard")
+            return localized(ko: "표준", en: "Standard", appLanguage: appLanguage)
         case "private_only":
-            return localized(ko: "사설망·로컬 전용", en: "Private/Local")
+            return localized(ko: "사설망·로컬 전용", en: "Private/Local", appLanguage: appLanguage)
         case "device_only":
-            return localized(ko: "기기 내 완결", en: "Device Only")
+            return localized(ko: "기기 내 완결", en: "Device Only", appLanguage: appLanguage)
         default:
             // 알 수 없는 정책 값을 표준(외부 허용)으로 오인 표시하지 않는다.
-            return localized(ko: "정책 확인 필요", en: "Policy Unknown")
+            return localized(ko: "정책 확인 필요", en: "Policy Unknown", appLanguage: appLanguage)
         }
     }
 
-    static func inputSourceLabel(for rawValue: String) -> String {
+    static func inputSourceLabel(for rawValue: String, appLanguage: String? = nil) -> String {
         switch rawValue {
         case "mic":
-            return localized(ko: "마이크", en: "Mic")
+            return localized(ko: "마이크", en: "Mic", appLanguage: appLanguage)
         case "system":
-            return localized(ko: "시스템 소리", en: "System")
+            return localized(ko: "시스템 소리", en: "System", appLanguage: appLanguage)
         case "mic_and_system":
-            return localized(ko: "마이크+시스템", en: "Mic + System")
+            return localized(ko: "마이크+시스템", en: "Mic + System", appLanguage: appLanguage)
         case "omi_ble":
-            return localized(ko: "Omi", en: "Omi")
+            return localized(ko: "Omi", en: "Omi", appLanguage: appLanguage)
         default:
-            return localized(ko: "입력 확인", en: "Input")
+            return localized(ko: "입력 확인", en: "Input", appLanguage: appLanguage)
         }
     }
 
@@ -224,14 +259,15 @@ private enum WeftWidgetText {
         return String(format: "%02d:%02d", minutes, seconds)
     }
 
-    static var queueTitle: String {
-        localized(ko: "대기열", en: "Queue")
+    static func queueTitle(appLanguage: String? = nil) -> String {
+        localized(ko: "대기열", en: "Queue", appLanguage: appLanguage)
     }
 
-    static func queueSummary(_ queue: WeftWidgetState.QueueCounts) -> String {
+    static func queueSummary(_ queue: WeftWidgetState.QueueCounts, appLanguage: String? = nil) -> String {
         localized(
             ko: "진행 \(queue.active) · 대기 \(queue.queued) · 보류 \(queue.held)",
-            en: "Active \(queue.active) · Queued \(queue.queued) · Held \(queue.held)"
+            en: "Active \(queue.active) · Queued \(queue.queued) · Held \(queue.held)",
+            appLanguage: appLanguage
         )
     }
 }
@@ -354,7 +390,7 @@ private struct SmallWidgetView: View {
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
                     .foregroundStyle(p.text)
             } else {
-                Text(WeftWidgetText.inputSourceLabel(for: state.inputSource))
+                Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
                     .font(.caption)
                     .foregroundStyle(p.subtext)
                     .lineLimit(1)
@@ -362,7 +398,7 @@ private struct SmallWidgetView: View {
 
             Spacer(minLength: 0)
 
-            EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p))
+            EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
 
             Link(destination: WeftWidgetConstants.toggleRecordingURL) {
                 HStack(spacing: 4) {
@@ -400,7 +436,7 @@ private struct MediumWidgetView: View {
                             .font(.headline)
                             .foregroundStyle(p.text)
                             .lineLimit(1)
-                        Text(WeftWidgetText.inputSourceLabel(for: state.inputSource))
+                        Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
                             .font(.caption)
                             .foregroundStyle(p.subtext)
                             .lineLimit(1)
@@ -432,12 +468,12 @@ private struct MediumWidgetView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
-                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p))
+                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
 
                 Link(destination: WeftWidgetConstants.openQueueURL) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Label(WeftWidgetText.queueTitle, systemImage: "tray.full")
+                            Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(p.text)
                             Spacer()
@@ -446,12 +482,12 @@ private struct MediumWidgetView: View {
                                 .foregroundStyle(p.subtext)
                         }
                         HStack(spacing: 8) {
-                            QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act"), count: state.queue.active, tint: p.mauve, sub: p.subtext)
-                            QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q"), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
-                            QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold"), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
+                            QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
+                            QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
+                            QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
                         }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(WeftWidgetText.queueSummary(state.queue))
+                        .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -471,9 +507,10 @@ private struct EgressBadge: View {
     let policy: String
     let symbolName: String
     let color: Color
+    let appLanguage: String?
 
     var body: some View {
-        Label(WeftWidgetText.egressLabel(for: policy), systemImage: symbolName)
+        Label(WeftWidgetText.egressLabel(for: policy, appLanguage: appLanguage), systemImage: symbolName)
             .font(.caption2.weight(.medium))
             .lineLimit(1)
             .padding(.horizontal, 7)
