@@ -1055,12 +1055,19 @@ fn default_retention_keeps_audio_and_deduplicates_exact_segments() {
     rig.wait("saved", |r| r.conversations().len() == 1);
     rig.wait_jobs_done();
     assert_eq!(rig.recording_files(), 1);
-    assert!(
-        rig.engine
-            .retained_audio_path(&conv_id)
-            .unwrap()
-            .is_some_and(|p| p.is_file())
+    let kept = rig
+        .engine
+        .retained_audio_path(&conv_id)
+        .unwrap()
+        .expect("retained audio path must exist");
+    assert!(kept.is_file());
+    assert_eq!(
+        kept.extension().and_then(|e| e.to_str()),
+        Some("wav"),
+        "spilled .rec must be converted to playable .wav when retained"
     );
+    let header = fs::read(&kept).unwrap();
+    assert!(header.starts_with(b"RIFF") && &header[8..12] == b"WAVE");
     rig.engine.delete_conversation(&conv_id).unwrap();
     assert_eq!(rig.recording_files(), 0);
 
