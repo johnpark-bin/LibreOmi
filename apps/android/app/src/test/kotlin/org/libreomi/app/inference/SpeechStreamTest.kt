@@ -10,7 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.libreomi.SttSinkHandleInterface
+import uniffi.weft.SttSinkHandleInterface
 
 private const val T0 = 1_700_000_000_000L
 

@@ -17,7 +17,7 @@ import org.junit.Test
 import org.libreomi.app.R
 import org.libreomi.app.widget.WidgetState.Button
 import org.libreomi.app.widget.WidgetState.Phase
-import uniffi.libreomi.Source
+import uniffi.weft.Source
 
 /** 홈 화면이 하는 것처럼 위젯을 그려 본다. 그림은 캐시 폴더의 `widget/`에 남아 눈으로도 볼 수 있다. */
 class StatusWidgetTest {

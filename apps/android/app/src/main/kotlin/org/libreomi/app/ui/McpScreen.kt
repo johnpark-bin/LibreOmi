@@ -27,7 +27,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.libreomi.app.R
-import uniffi.libreomi.McpFailure
+import uniffi.weft.McpFailure
 
 /** 다른 기기의 AI 클라이언트가 기록을 읽게 한다. */
 @Composable

@@ -1,6 +1,6 @@
 <resources>
     <!-- 공통 -->
-    <string name="app_name">LibreOmi</string>
+    <string name="app_name">Weft</string>
     <string name="locale_tag">en</string>
     <string name="common_back">Back</string>
     <string name="common_cancel">Cancel</string>
@@ -80,15 +80,15 @@
     <string name="failure_no_stt_vad_model">The TinyASR voice detection file (Silero VAD) is not downloaded.</string>
     <string name="failure_no_tinylid_model">TinyLID is required for automatic detection with two or more TinyASR language packs.</string>
     <string name="failure_no_llm_model">The on-device summary model is not downloaded.</string>
-    <string name="failure_no_folder">LibreOmi can no longer reach the notes folder. Pick it again.</string>
+    <string name="failure_no_folder">Weft can no longer reach the notes folder. Pick it again.</string>
     <string name="failure_path_rule">The note path rule is not valid. Set it again.</string>
     <string name="error_storage">Couldn\'t read or write the data on this phone.</string>
     <string name="error_busy">A recording is already running.</string>
-    <string name="error_codec">This device sends audio in a format LibreOmi can\'t transcribe.</string>
+    <string name="error_codec">This device sends audio in a format Weft can\'t transcribe.</string>
     <string name="error_nothing_pending">There is nothing to sync.</string>
-    <string name="error_bad_backup">This is not a LibreOmi backup file.</string>
+    <string name="error_bad_backup">This is not a Weft backup file.</string>
     <string name="error_secret">Couldn\'t use Android\'s secure key storage. The key was not saved.</string>
-    <string name="error_stopped">LibreOmi is shutting down. Open it again.</string>
+    <string name="error_stopped">Weft is shutting down. Open it again.</string>
 
     <!-- 권한 -->
     <string name="permission_bluetooth_denied">Bluetooth permission is needed to find and connect to your Omi.</string>
@@ -159,7 +159,7 @@
     <string name="device_none_hint">Find and connect one on the Live tab</string>
     <string name="device_forget">Forget</string>
     <string name="device_forget_title">Forget this device?</string>
-    <string name="device_forget_body">LibreOmi disconnects and stops reconnecting to it. Your conversations stay.</string>
+    <string name="device_forget_body">Weft disconnects and stops reconnecting to it. Your conversations stay.</string>
     <string name="device_error_bluetooth_off">Bluetooth is off. Turn it on and try again.</string>
     <string name="device_error_mtu">The Bluetooth link is too narrow for audio. Move closer and connect again.</string>
     <string name="device_error_not_omi">This device is not an Omi.</string>
@@ -572,7 +572,7 @@
     <string name="notes_path_example">Example: %1$s</string>
     <string name="notes_path_sample_title">Weekly plan</string>
     <string name="notes_path_reset">Use default</string>
-    <string name="notes_path_hint">Use {year}, {month}, {day}, {time}, {title}, and {source}. A slash makes a subfolder. When you change a path, LibreOmi moves the notes it wrote and leaves the ones you edited.</string>
+    <string name="notes_path_hint">Use {year}, {month}, {day}, {time}, {title}, and {source}. A slash makes a subfolder. When you change a path, Weft moves the notes it wrote and leaves the ones you edited.</string>
     <string name="path_absolute">Start with a folder or file name, not a slash.</string>
     <string name="path_empty_part">A folder or file name is missing.</string>
     <string name="path_bad_part">“%1$s” can\'t start or end with a dot or a space.</string>
@@ -615,7 +615,7 @@
     <string name="queue_overloaded_reason">The server queue was overloaded. Waiting to try again.</string>
     <string name="queue_model_not_ready_reason">The server model was not ready. Waiting to try again.</string>
     <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
-    <string name="queue_daily_markers">The LibreOmi markers in this daily note are missing or damaged, so it was not overwritten. Restore both marker lines, or move the file elsewhere and export all again.</string>
+    <string name="queue_daily_markers">The Weft markers in this daily note are missing or damaged, so it was not overwritten. Restore both marker lines, or move the file elsewhere and export all again.</string>
     <string name="queue_daily_not_moved">This daily note was updated where it was. It has your own text or the new place is taken, so it was not moved. To move it, move the file yourself.</string>
     <string name="queue_no_speech">No speech was found in this recording. The device copy is already cleared, so the recording is kept here. Try again, choose another transcription method, or delete it.</string>
     <string name="queue_retry_all">Try all again</string>
@@ -634,7 +634,7 @@
     <string name="backup_exported">Backup saved</string>
     <string name="backup_write_failed">Couldn\'t write the file. It may be incomplete.</string>
     <string name="backup_import">Import backup</string>
-    <string name="backup_import_hint">Reads a JSON file exported from LibreOmi</string>
+    <string name="backup_import_hint">Reads a JSON file exported from Weft</string>
     <string name="backup_reading">Reading the file…</string>
     <string name="backup_read_failed">Couldn\'t read the file.</string>
     <string name="backup_conversations">Conversations: %1$d</string>
@@ -667,7 +667,7 @@
     <string name="settings_exact">Exact reminders</string>
     <string name="settings_exact_hint">Alerts at the exact minute</string>
     <string name="settings_exact_needs">Needs the Alarms &amp; reminders permission</string>
-    <string name="settings_exact_body">Without the Alarms &amp; reminders permission, reminders may arrive a few minutes late. Turn it on for LibreOmi on the next screen.</string>
+    <string name="settings_exact_body">Without the Alarms &amp; reminders permission, reminders may arrive a few minutes late. Turn it on for Weft on the next screen.</string>
     <string name="settings_exact_denied">Reminders stay approximate until the permission is on.</string>
     <string name="settings_thinking">Question progress</string>
     <string name="settings_thinking_hint">Shows a notification while an answer is being prepared</string>
@@ -677,7 +677,7 @@
     <string name="settings_language_system">Follow the phone</string>
     <string name="settings_about">About</string>
     <string name="settings_version">Version</string>
-    <string name="about_title">About LibreOmi</string>
+    <string name="about_title">About Weft</string>
     <string name="about_body">Turns what your Omi hears into transcripts, summaries and tasks.</string>
     <string name="about_build">Build</string>
     <string name="about_app_id">App ID</string>
@@ -701,64 +701,64 @@
 
     <!-- 배터리 -->
     <string name="battery_title">Battery optimization</string>
-    <string name="battery_exempt">LibreOmi is exempt</string>
+    <string name="battery_exempt">Weft is exempt</string>
     <string name="battery_active">Active, so recording may stop with the screen off</string>
     <string name="battery_request_hint">Tap to ask Android for an exemption</string>
-    <string name="battery_exempted">LibreOmi is now exempt from battery optimization.</string>
+    <string name="battery_exempted">Weft is now exempt from battery optimization.</string>
     <string name="battery_still_on">Battery optimization is still on.</string>
     <string name="battery_declined">You can change this later in Settings.</string>
     <string name="battery_guidance_action">How to</string>
     <string name="battery_prompt_title">Keep recording with the screen off?</string>
-    <string name="battery_prompt_body">Android can suspend LibreOmi while the screen is off and cut a recording short. An exemption from battery optimization prevents that.</string>
-    <string name="battery_about">Some phone makers stop background apps even while they are recording. These steps keep LibreOmi running.</string>
+    <string name="battery_prompt_body">Android can suspend Weft while the screen is off and cut a recording short. An exemption from battery optimization prevents that.</string>
+    <string name="battery_about">Some phone makers stop background apps even while they are recording. These steps keep Weft running.</string>
     <string name="battery_steps">Steps for this phone</string>
     <string name="battery_more">Full guide</string>
     <string name="battery_copy">Copy link</string>
     <string name="battery_copied">Link copied</string>
     <string-array name="battery_steps_samsung">
         <item>Open Settings > Battery > Background usage limits.</item>
-        <item>Remove LibreOmi from “Sleeping apps” and “Deep sleeping apps”.</item>
-        <item>Add LibreOmi to “Never sleeping apps”.</item>
+        <item>Remove Weft from “Sleeping apps” and “Deep sleeping apps”.</item>
+        <item>Add Weft to “Never sleeping apps”.</item>
     </string-array>
     <string-array name="battery_steps_xiaomi">
-        <item>Open Settings > Apps > Manage apps > LibreOmi.</item>
+        <item>Open Settings > Apps > Manage apps > Weft.</item>
         <item>Set “Battery saver” to “No restrictions” and turn on “Autostart”.</item>
-        <item>In Recents, pull LibreOmi down and tap the lock icon.</item>
+        <item>In Recents, pull Weft down and tap the lock icon.</item>
     </string-array>
     <string-array name="battery_steps_huawei">
         <item>Open Settings > Battery > App launch.</item>
-        <item>Turn off “Manage automatically” for LibreOmi.</item>
+        <item>Turn off “Manage automatically” for Weft.</item>
         <item>Turn on “Auto-launch”, “Secondary launch” and “Run in background”.</item>
     </string-array>
     <string-array name="battery_steps_oneplus">
-        <item>Open Settings > Battery > Battery optimization > LibreOmi.</item>
+        <item>Open Settings > Battery > Battery optimization > Weft.</item>
         <item>Choose “Don\'t optimize”.</item>
         <item>In Settings > Battery, turn off “Advanced optimization” or “Deep optimization”.</item>
     </string-array>
     <string-array name="battery_steps_oppo">
-        <item>Open Settings > Battery > App battery management > LibreOmi.</item>
+        <item>Open Settings > Battery > App battery management > Weft.</item>
         <item>Turn off “Sleep in background” and allow background running.</item>
         <item>Turn on “Auto-start” in Phone Manager or Security.</item>
     </string-array>
     <string-array name="battery_steps_realme">
-        <item>Open Settings > Battery > App battery management > LibreOmi.</item>
+        <item>Open Settings > Battery > App battery management > Weft.</item>
         <item>Allow “Auto-launch” and background running.</item>
-        <item>In Recents, tap the lock icon on LibreOmi.</item>
+        <item>In Recents, tap the lock icon on Weft.</item>
     </string-array>
     <string-array name="battery_steps_vivo">
         <item>Open Settings > Battery > High background power consumption.</item>
-        <item>Allow LibreOmi to run in the background.</item>
-        <item>Turn on “Auto-start” for LibreOmi in iManager.</item>
+        <item>Allow Weft to run in the background.</item>
+        <item>Turn on “Auto-start” for Weft in iManager.</item>
     </string-array>
     <string-array name="battery_steps_google">
-        <item>Open Settings > Apps > LibreOmi > App battery usage.</item>
+        <item>Open Settings > Apps > Weft > App battery usage.</item>
         <item>Choose “Unrestricted”.</item>
         <item>Adaptive Battery can stay on.</item>
     </string-array>
     <string-array name="battery_steps_other">
-        <item>Open Settings > Apps > LibreOmi > Battery.</item>
+        <item>Open Settings > Apps > Weft > Battery.</item>
         <item>Choose “Unrestricted”.</item>
-        <item>If your phone has a task manager, lock LibreOmi there.</item>
+        <item>If your phone has a task manager, lock Weft there.</item>
     </string-array>
 
     <!-- 고지 -->
@@ -790,14 +790,14 @@
     <string name="mcp_replace_body">The current token stops working right away. Update every assistant that uses it.</string>
     <string name="mcp_revoke_title">Revoke the token?</string>
     <string name="mcp_revoke_body">Connected assistants lose access right away.</string>
-    <string name="mcp_reach">Stays open while this is on, even when you are not recording, and opens again after a restart. A notification shows the whole time. If it stops answering, exempt LibreOmi from battery optimization.</string>
+    <string name="mcp_reach">Stays open while this is on, even when you are not recording, and opens again after a restart. A notification shows the whole time. If it stops answering, exempt Weft from battery optimization.</string>
 
     <string name="privacy_title">Privacy and permissions</string>
     <string name="privacy_hint">What is collected, where it goes, permission status</string>
-    <string name="privacy_collects">What LibreOmi collects</string>
+    <string name="privacy_collects">What Weft collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address(es) you entered in priority order. libreomi-server is local-only by default, but if you configure cloud transcription, a cloud LLM, or an agent (Claude Code, Codex, Antigravity) with your keys on that server, audio or transcripts may be sent on to that company.\n\nFallback paths: off by default (no automatic switching). If you add a cloud service as a fallback path, audio or transcripts are sent to that company and costs may apply only when earlier paths fail, are overloaded, or are not ready.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">Weft has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address(es) you entered in priority order. weft-server is local-only by default, but if you configure cloud transcription, a cloud LLM, or an agent (Claude Code, Codex, Antigravity) with your keys on that server, audio or transcripts may be sent on to that company.\n\nFallback paths: off by default (no automatic switching). If you add a cloud service as a fallback path, audio or transcripts are sent to that company and costs may apply only when earlier paths fail, are overloaded, or are not ready.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>
@@ -810,7 +810,7 @@
     <string name="privacy_bluetooth">Bluetooth</string>
     <string name="privacy_bluetooth_body">Finds and connects to your Omi. It is never used to work out your location.</string>
     <string name="privacy_bluetooth_legacy">Bluetooth (location permission)</string>
-    <string name="privacy_bluetooth_legacy_body">Finds and connects to your Omi. Android 11 and older require location permission for this. LibreOmi does not read your location.</string>
+    <string name="privacy_bluetooth_legacy_body">Finds and connects to your Omi. Android 11 and older require location permission for this. Weft does not read your location.</string>
     <string name="privacy_microphone_body">Used only while you record with the phone.</string>
     <string name="privacy_notifications_body">Shows that recording is running, and tells you about answers and reminders.</string>
     <string name="privacy_service">Running in the background</string>
@@ -858,7 +858,7 @@
     <!-- 홈 화면 위젯. 자리가 좁아 짧게 적는다 -->
     <string name="widget_description">Turn recording on or off and see your Omi</string>
     <string name="widget_turn_off">Turn off recording</string>
-    <string name="widget_open">Open LibreOmi</string>
+    <string name="widget_open">Open Weft</string>
     <string name="widget_waiting">Waiting for Omi</string>
     <string name="widget_off">Recording is off</string>
     <string name="widget_problem">Can\'t record</string>

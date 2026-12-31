@@ -2,8 +2,8 @@ package org.libreomi.app.inference
 
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
-import uniffi.libreomi.SttSinkHandleInterface
-import uniffi.libreomi.SttStream
+import uniffi.weft.SttSinkHandleInterface
+import uniffi.weft.SttStream
 
 /** 스트림 하나가 쓰는 네이티브 객체. 한 스레드에서만 부른다. */
 internal interface SpeechEngine : AutoCloseable {

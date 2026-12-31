@@ -92,18 +92,18 @@ expect 1 "Rust 버전이 맞지 않습니다" test --target core
 # Rust 대상.
 tools="$bin"
 expect 0 "Rust 검사" test --target core
-called "cargo fmt --check -p libreomi-core -p libreomi-ffi"
-called "cargo clippy --locked --all-targets -p libreomi-core -p libreomi-ffi -- -D warnings"
-called "cargo test --locked -p libreomi-core -p libreomi-ffi"
+called "cargo fmt --check -p weft-core -p weft-ffi"
+called "cargo clippy --locked --all-targets -p weft-core -p weft-ffi -- -D warnings"
+called "cargo test --locked -p weft-core -p weft-ffi"
 not_called "gradlew"
 for step in fmt clippy test; do
     CARGO_FAIL=$step expect 1 "실패했습니다" test --target server
 done
-expect 0 "target/release/libreomi-server" build --target server --mode release
-called "cargo build --locked --release -p libreomi-server"
+expect 0 "target/release/weft-server" build --target server --mode release
+called "cargo build --locked --release -p weft-server"
 expect 1 "Android NDK가 없습니다" build --target core
 mkdir -p "$sdk/ndk/$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
-expect 0 "liblibreomi.so" build --target core
+expect 0 "libweft.so" build --target core
 called "cargo ndk -t arm64-v8a"
 
 # 앱. 대상 없는 test는 전부 돌리고, 하나라도 실패하면 실패한다.
@@ -111,15 +111,15 @@ rmdir "$sdk/platforms/android-37.2"
 expect 1 "platforms;android-37.2" test --target app
 mkdir -p "$sdk/platforms/android-37.2"
 expect 0 "Android 앱 검사" test --target app
-called "cargo build --locked -p libreomi-ffi --lib"
+called "cargo build --locked -p weft-ffi --lib"
 called ":app:testDebugUnitTest :app:lintDebug"
 not_called "cargo test"
 GRADLE_EXIT=1 expect 1 "테스트나 린트가 실패했습니다" test
 expect 0 "Rust 검사" test
 called "gradlew"
-called "cargo test --locked -p libreomi-core -p libreomi-ffi -p libreomi-server"
+called "cargo test --locked -p weft-core -p weft-ffi -p weft-server"
 expect 0 "$debug_apk" build
-called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked -p libreomi-ffi"
+called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked -p weft-ffi"
 called ":app:assembleDebug"
 expect 0 "apk/release/app-release-unsigned.apk" build --mode release
 called "cargo ndk -t arm64-v8a -P 26 -o target/jniLibs build --locked --release"
@@ -129,16 +129,45 @@ chmod +x "$bin/uname"
 expect 1 "macOS에서만" build --platform ios
 rm "$bin/uname"
 
+# iOS 환경변수(WEFT_IOS_SDK 우선, LIBREOMI_IOS_SDK 폴백).
+printf '#!/bin/sh\necho Darwin\n' >"$bin/uname"
+cat >"$bin/xcodebuild" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-version" ]; then echo "Xcode 16.0"; exit 0; fi
+echo "xcodebuild $*" >>"$CALLS"
+exit 1
+EOF
+printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$*" in *uniffi-bindgen*) mkdir -p apps/ios/Generated; touch apps/ios/Generated/weftFFI.modulemap ;; esac\n' >"$bin/cargo"
+chmod +x "$bin/uname" "$bin/xcodebuild" "$bin/cargo"
+: >"$CALLS"
+got=0
+env -u JAVA_HOME PATH="$tools:$system_path" ANDROID_HOME="$sdk" WEFT_IOS_SDK=iphonesimulator LIBREOMI_IOS_SDK=iphoneos \
+    "${BASH_UNDER_TEST:-/bin/bash}" ./build.sh build --platform ios >"$work/out" 2>&1 || got=$?
+[ "$got" = 1 ] || fail "WEFT_IOS_SDK -> 종료 코드 $got, 기대 1"
+called "xcodebuild -quiet -project apps/ios/Weft.xcodeproj -target Weft -configuration Debug -sdk iphonesimulator"
+called "target/aarch64-apple-ios-sim/debug/libweft.a"
+passed=$((passed + 1))
+: >"$CALLS"
+got=0
+env -u JAVA_HOME -u WEFT_IOS_SDK PATH="$tools:$system_path" ANDROID_HOME="$sdk" LIBREOMI_IOS_SDK=iphonesimulator \
+    "${BASH_UNDER_TEST:-/bin/bash}" ./build.sh build --platform ios >"$work/out" 2>&1 || got=$?
+[ "$got" = 1 ] || fail "LIBREOMI_IOS_SDK fallback -> 종료 코드 $got, 기대 1"
+called "xcodebuild -quiet -project apps/ios/Weft.xcodeproj -target Weft -configuration Debug -sdk iphonesimulator"
+passed=$((passed + 1))
+rm "$bin/uname" "$bin/xcodebuild"
+printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$1" in "$CARGO_FAIL") exit 1 ;; esac\n' >"$bin/cargo"
+chmod +x "$bin/cargo"
+
 # 설치와 실행. 앱을 지우지 않고 본 프로필에만 설치한다.
 expect 0 "설치" install
 called "adb -s one install -r --user 0 $debug_apk"
 not_called "am start"
-expect 0 "org.libreomi.app.next/org.libreomi.app.MainActivity" run
-called "am start -n org.libreomi.app.next/org.libreomi.app.MainActivity"
+expect 0 "org.weft.app.next/org.libreomi.app.MainActivity" run
+called "am start -n org.weft.app.next/org.libreomi.app.MainActivity"
 expect 1 "서명 설정이 없어" install --mode release
 not_called "install -r"
 # 앞선 빌드의 unsigned 파일이 남아 있어도 새 것을 고른다.
-RELEASE_APK=app-release.apk expect 0 "실행: org.libreomi.app/.MainActivity" run --mode release
+RELEASE_APK=app-release.apk expect 0 "실행: org.weft.app/org.libreomi.app.MainActivity" run --mode release
 called "install -r --user 0 $release_apk"
 DEVICES="" expect 1 "연결된 Android 기기가 없습니다" install
 not_called "gradlew"

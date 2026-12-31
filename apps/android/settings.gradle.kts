@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "libreomi"
+rootProject.name = "weft"
 include(":app")

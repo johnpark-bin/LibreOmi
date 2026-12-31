@@ -62,12 +62,12 @@ import org.libreomi.app.device.StorageWarning
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.device.storageWarning
 import org.libreomi.app.session.SessionProblem
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Link
-import uniffi.libreomi.Segment
-import uniffi.libreomi.SessionSnapshot
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.FailureKind
+import uniffi.weft.Link
+import uniffi.weft.Segment
+import uniffi.weft.SessionSnapshot
+import uniffi.weft.Source
+import uniffi.weft.State
 
 @Composable
 fun LiveScreen() {

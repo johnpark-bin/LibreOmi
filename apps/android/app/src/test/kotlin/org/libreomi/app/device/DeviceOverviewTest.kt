@@ -8,8 +8,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import uniffi.libreomi.DeviceStatus
-import uniffi.libreomi.DeviceStorage
+import uniffi.weft.DeviceStatus
+import uniffi.weft.DeviceStorage
 
 class DeviceOverviewTest {
     private val states = MutableStateFlow(DeviceState(id = "a"))

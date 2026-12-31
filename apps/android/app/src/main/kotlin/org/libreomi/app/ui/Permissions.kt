@@ -31,7 +31,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import org.libreomi.app.platform.isBatteryUnrestricted
-import uniffi.libreomi.Source
+import uniffi.weft.Source
 
 /** 기능이 처음 필요할 때 요청하는 권한 묶음. */
 enum class Need(@param:StringRes val denied: Int) {

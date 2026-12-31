@@ -30,12 +30,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import org.libreomi.app.R
-import uniffi.libreomi.ActiveJob
-import uniffi.libreomi.Job
-import uniffi.libreomi.QueueProgress
-import uniffi.libreomi.Source
-import uniffi.libreomi.Topic
-import uniffi.libreomi.WaitingRecording
+import uniffi.weft.ActiveJob
+import uniffi.weft.Job
+import uniffi.weft.QueueProgress
+import uniffi.weft.Source
+import uniffi.weft.Topic
+import uniffi.weft.WaitingRecording
 
 @Composable
 fun rememberJobs(): LoadModel<List<Job>> {

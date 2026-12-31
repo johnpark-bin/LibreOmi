@@ -36,11 +36,11 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.DeviceStorage
-import uniffi.libreomi.Settings
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.ButtonAction
+import uniffi.weft.DeviceStorage
+import uniffi.weft.Settings
+import uniffi.weft.Source
+import uniffi.weft.State
 
 @Composable
 fun DeviceScreen() {

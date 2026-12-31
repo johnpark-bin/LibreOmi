@@ -3,8 +3,8 @@ package org.libreomi.app.device
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
-import uniffi.libreomi.DeviceStatus
-import uniffi.libreomi.DeviceStorage
+import uniffi.weft.DeviceStatus
+import uniffi.weft.DeviceStorage
 
 /** 화면, 알림, 위젯이 함께 보는 기기의 상태. 끊긴 동안에는 마지막으로 읽은 값이다. */
 data class DeviceOverview(

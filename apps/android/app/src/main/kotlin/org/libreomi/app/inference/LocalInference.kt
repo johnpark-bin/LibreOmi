@@ -9,14 +9,14 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineScope
-import uniffi.libreomi.CancelHandle
-import uniffi.libreomi.InferenceFailure
-import uniffi.libreomi.LocalLlmReply
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.OnDevice
-import uniffi.libreomi.SttSinkHandle
-import uniffi.libreomi.SttSinkHandleInterface
-import uniffi.libreomi.SttStream
+import uniffi.weft.CancelHandle
+import uniffi.weft.InferenceFailure
+import uniffi.weft.LocalLlmReply
+import uniffi.weft.LocalLlmRequest
+import uniffi.weft.OnDevice
+import uniffi.weft.SttSinkHandle
+import uniffi.weft.SttSinkHandleInterface
+import uniffi.weft.SttStream
 
 /** 전사는 sherpa-onnx, LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
 class LocalInference internal constructor(

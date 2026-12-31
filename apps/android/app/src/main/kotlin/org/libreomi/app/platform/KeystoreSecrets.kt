@@ -10,8 +10,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import uniffi.libreomi.PlatformFailure
-import uniffi.libreomi.SecretStore
+import uniffi.weft.PlatformFailure
+import uniffi.weft.SecretStore
 
 /** Keystore의 키로 암호화한 값만 앱 전용 파일에 둔다. 키는 기기 밖으로 나가지 않는다. */
 class KeystoreSecrets(context: Context) : SecretStore {

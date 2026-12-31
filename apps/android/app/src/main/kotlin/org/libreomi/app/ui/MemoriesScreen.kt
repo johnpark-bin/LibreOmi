@@ -24,8 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import org.libreomi.app.R
-import uniffi.libreomi.Core
-import uniffi.libreomi.Topic
+import uniffi.weft.Core
+import uniffi.weft.Topic
 
 @Composable
 fun MemoriesScreen() {

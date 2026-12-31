@@ -31,14 +31,14 @@ import java.time.Duration
 import java.util.Locale
 import kotlinx.coroutines.flow.combine
 import org.libreomi.app.R
-import uniffi.libreomi.Conversation
-import uniffi.libreomi.Core
-import uniffi.libreomi.LlmPrice
-import uniffi.libreomi.Memory
-import uniffi.libreomi.Settings
-import uniffi.libreomi.Task
-import uniffi.libreomi.Topic
-import uniffi.libreomi.UsageReport
+import uniffi.weft.Conversation
+import uniffi.weft.Core
+import uniffi.weft.LlmPrice
+import uniffi.weft.Memory
+import uniffi.weft.Settings
+import uniffi.weft.Task
+import uniffi.weft.Topic
+import uniffi.weft.UsageReport
 
 data class Totals(
     val conversations: Int,

@@ -33,7 +33,7 @@
    돌리고 하나라도 실패하면 1로 끝난다. `Cargo.lock`은 `--locked`로 지킨다.
 5. `app`의 `build`는 코어를 같은 모드로 교차 컴파일한 뒤 APK를 만들고, `test`는 호스트용 코어로 JVM 테스트와 Android
    린트를 돌린다.
-6. dev의 application id는 `org.libreomi.app.next`, release는 `org.libreomi.app`이다. release는 서명
+6. dev의 application id는 `org.weft.app.next`, release는 `org.weft.app`이다. Kotlin 네임스페이스는 최소 변경을 위해 `org.libreomi.app`을 유지하며, `run`의 컴포넌트는 `<applicationId>/org.libreomi.app.MainActivity`를 쓴다. release는 서명
    설정([`08`](../08-dev-workflow.md) §7.2)이 있어야 `install`과 `run`이 된다. 없으면 서명 없는 APK를 만들고 설치는
    1로 끝난다.
 7. `run`과 `install`은 항상 다시 빌드한다. 바뀌지 않은 것은 Cargo와 Gradle이 건너뛴다. 설치는 앱 데이터를 보존하는

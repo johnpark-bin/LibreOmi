@@ -15,14 +15,16 @@ val keyProperties = Properties().apply {
     rootProject.file("key.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
 }
 
-fun signingValue(env: String, property: String): String? =
-    (System.getenv(env) ?: keyProperties.getProperty(property))?.trim()?.ifEmpty { null }
+fun signingValue(env: String, legacyEnv: String, property: String): String? =
+    (System.getenv(env)?.ifBlank { null }
+        ?: System.getenv(legacyEnv)?.ifBlank { null }
+        ?: keyProperties.getProperty(property))?.trim()?.ifEmpty { null }
 
 // 상대 경로는 key.properties가 있는 폴더가 기준이다.
-val keystore = signingValue("LIBREOMI_KEYSTORE_PATH", "storeFile")?.let(rootProject::file)
-val keystorePassword = signingValue("LIBREOMI_KEYSTORE_PASSWORD", "storePassword")
-val signingAlias = signingValue("LIBREOMI_KEYSTORE_ALIAS", "keyAlias")
-val signingPassword = signingValue("LIBREOMI_KEY_PASSWORD", "keyPassword")
+val keystore = signingValue("WEFT_KEYSTORE_PATH", "LIBREOMI_KEYSTORE_PATH", "storeFile")?.let(rootProject::file)
+val keystorePassword = signingValue("WEFT_KEYSTORE_PASSWORD", "LIBREOMI_KEYSTORE_PASSWORD", "storePassword")
+val signingAlias = signingValue("WEFT_KEYSTORE_ALIAS", "LIBREOMI_KEYSTORE_ALIAS", "keyAlias")
+val signingPassword = signingValue("WEFT_KEY_PASSWORD", "LIBREOMI_KEY_PASSWORD", "keyPassword")
 val missingSigning = listOfNotNull(
     if (keystore?.exists() == true) null else "keystore file",
     if (keystorePassword == null) "store password" else null,
@@ -30,7 +32,7 @@ val missingSigning = listOfNotNull(
     if (signingPassword == null) "key password" else null,
 )
 if (missingSigning.isNotEmpty()) {
-    logger.warn("LibreOmi: release는 서명하지 않습니다. 없는 것: ${missingSigning.joinToString()}")
+    logger.warn("Weft: release는 서명하지 않습니다. 없는 것: ${missingSigning.joinToString()}")
 }
 
 fun git(vararg args: String): String = providers.exec {
@@ -49,7 +51,7 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
     defaultConfig {
-        applicationId = "org.libreomi.app"
+        applicationId = "org.weft.app"
         // 근거는 docs/04-android-platform-notes.md §2.
         minSdk = 26
         targetSdk = 35
@@ -103,9 +105,9 @@ android {
         it.systemProperty("libreomi.fixtures", repo.resolve("crates/core/tests/golden").path)
         // 실제 모델을 호스트에서 돌릴 때만 준다 (NativeInferenceTest).
         // litertlm의 클래스가 Java 25용이라 실행할 JVM도 따로 받는다.
-        System.getenv("LIBREOMI_NATIVE_LIBS")?.let { dir ->
+        (System.getenv("WEFT_NATIVE_LIBS")?.ifBlank { null } ?: System.getenv("LIBREOMI_NATIVE_LIBS"))?.let { dir ->
             it.jvmArgs("-Djava.library.path=$dir")
-            it.setExecutable(System.getenv("LIBREOMI_NATIVE_JAVA"))
+            it.setExecutable(System.getenv("WEFT_NATIVE_JAVA")?.ifBlank { null } ?: System.getenv("LIBREOMI_NATIVE_JAVA"))
         }
     }
 }
@@ -127,7 +129,7 @@ abstract class GenerateBindings @Inject constructor(private val exec: ExecOperat
         exec.exec {
             workingDir(workspace)
             commandLine(
-                "cargo", "run", "--quiet", "--locked", "-p", "libreomi-ffi", "--features", "bindgen",
+                "cargo", "run", "--quiet", "--locked", "-p", "weft-ffi", "--features", "bindgen",
                 "--bin", "uniffi-bindgen", "--", "generate", "--no-format", "--language", "kotlin",
                 "--out-dir", output.get().asFile.path, library.get().asFile.path,
             )
@@ -135,7 +137,7 @@ abstract class GenerateBindings @Inject constructor(private val exec: ExecOperat
     }
 }
 
-val hostLibrary = if (System.getProperty("os.name").startsWith("Mac")) "liblibreomi.dylib" else "liblibreomi.so"
+val hostLibrary = if (System.getProperty("os.name").startsWith("Mac")) "libweft.dylib" else "libweft.so"
 val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
     library = repo.resolve("target/debug/$hostLibrary")
     workspace = repo

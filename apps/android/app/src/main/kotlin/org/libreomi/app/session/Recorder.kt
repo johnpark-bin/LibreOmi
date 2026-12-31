@@ -28,16 +28,16 @@ import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
-import uniffi.libreomi.Core
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.Event
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Haptic
-import uniffi.libreomi.SessionSnapshot
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
-import uniffi.libreomi.Topic
+import uniffi.weft.Core
+import uniffi.weft.CoreException
+import uniffi.weft.Event
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Haptic
+import uniffi.weft.SessionSnapshot
+import uniffi.weft.Source
+import uniffi.weft.State
+import uniffi.weft.Topic
 
 /** 녹음이 기기에서 쓰는 것. */
 interface Wearable {

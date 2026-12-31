@@ -34,12 +34,12 @@ import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.device.DeviceInfo
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
-import uniffi.libreomi.Backend
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.Haptic
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.Haptic
+import uniffi.weft.SecretKey
+import uniffi.weft.Source
+import uniffi.weft.State
 
 /**
  * 진짜 서비스와 코어, 흉내 낸 기기로 자동 시작과 일시 중지를 본다. 설정을 바꾸고 녹음을 남기므로

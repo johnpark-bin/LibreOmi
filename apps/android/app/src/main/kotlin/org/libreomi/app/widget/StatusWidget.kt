@@ -29,8 +29,8 @@ import org.libreomi.app.ui.Routes
 import org.libreomi.app.ui.duration
 import org.libreomi.app.ui.label
 import org.libreomi.app.ui.withLanguage
-import uniffi.libreomi.Source
-import uniffi.libreomi.Topic
+import uniffi.weft.Source
+import uniffi.weft.Topic
 
 /** 홈 화면 위젯. 상태가 바뀌면 앱이 밀어 넣는다. */
 class StatusWidgets(

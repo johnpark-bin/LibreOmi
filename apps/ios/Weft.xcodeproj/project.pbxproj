@@ -5,16 +5,16 @@
 	};
 	objectVersion = 77;
 	objects = {
-		A00000000000000000000001 /* LibreOmi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LibreOmi.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		A00000000000000000000002 /* LibreOmi */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LibreOmi; sourceTree = "<group>"; };
-		A00000000000000000000003 /* libreomi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = libreomi.swift; path = Generated/libreomi.swift; sourceTree = "<group>"; };
-		A00000000000000000000004 /* libreomi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003 /* libreomi.swift */; };
+		A00000000000000000000001 /* Weft.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Weft.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000002 /* Weft */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Weft; sourceTree = "<group>"; };
+		A00000000000000000000003 /* weft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = weft.swift; path = Generated/weft.swift; sourceTree = "<group>"; };
+		A00000000000000000000004 /* weft.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003 /* weft.swift */; };
 		A00000000000000000000005 = {
 			isa = PBXGroup;
 			children = (
-				A00000000000000000000002 /* LibreOmi */,
-				A00000000000000000000003 /* libreomi.swift */,
-				A00000000000000000000001 /* LibreOmi.app */,
+				A00000000000000000000002 /* Weft */,
+				A00000000000000000000003 /* weft.swift */,
+				A00000000000000000000001 /* Weft.app */,
 			);
 			sourceTree = "<group>";
 		};
@@ -22,26 +22,34 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A00000000000000000000004 /* libreomi.swift in Sources */,
+				A00000000000000000000004 /* weft.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A00000000000000000000007 /* LibreOmi */ = {
+		A0000000000000000000000F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000007 /* Weft */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A0000000000000000000000A;
 			buildPhases = (
 				A00000000000000000000006 /* Sources */,
+				A0000000000000000000000F /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A00000000000000000000002 /* LibreOmi */,
+				A00000000000000000000002 /* Weft */,
 			);
-			name = LibreOmi;
-			productName = LibreOmi;
-			productReference = A00000000000000000000001 /* LibreOmi.app */;
+			name = Weft;
+			productName = Weft;
+			productReference = A00000000000000000000001 /* Weft.app */;
 			productType = "com.apple.product-type.application";
 		};
 		A00000000000000000000008 /* Project object */ = {
@@ -55,7 +63,7 @@
 			);
 			mainGroup = A00000000000000000000005;
 			targets = (
-				A00000000000000000000007 /* LibreOmi */,
+				A00000000000000000000007 /* Weft */,
 			);
 		};
 		A00000000000000000000009 = {
@@ -102,15 +110,17 @@
 		A0000000000000000000000D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Weft;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/liblibreomi.a";
-				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/liblibreomi.a";
+				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/libweft.a";
+				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/libweft.a";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "$(RUST_LIBRARY)";
-				PRODUCT_BUNDLE_IDENTIFIER = org.libreomi.app.next;
-				PRODUCT_NAME = LibreOmi;
+				PRODUCT_BUNDLE_IDENTIFIER = org.weft.app;
+				PRODUCT_NAME = Weft;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Generated";
 				TARGETED_DEVICE_FAMILY = 1;
@@ -120,15 +130,17 @@
 		A0000000000000000000000E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Weft;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/liblibreomi.a";
-				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/liblibreomi.a";
+				"RUST_LIBRARY[sdk=iphoneos*]" = "$(SRCROOT)/../../target/aarch64-apple-ios/$(RUST_PROFILE)/libweft.a";
+				"RUST_LIBRARY[sdk=iphonesimulator*]" = "$(SRCROOT)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)/libweft.a";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "$(RUST_LIBRARY)";
-				PRODUCT_BUNDLE_IDENTIFIER = org.libreomi.app.next;
-				PRODUCT_NAME = LibreOmi;
+				PRODUCT_BUNDLE_IDENTIFIER = org.weft.app;
+				PRODUCT_NAME = Weft;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Generated";
 				TARGETED_DEVICE_FAMILY = 1;

@@ -114,10 +114,10 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 
 상태 표시줄의 알림은 `ic_mic`를 쓴다. 런처 아이콘은 이 규칙을 따르지 않는다.
 
-런처 아이콘은 Omi의 여덟 점 고리에서 노란 점 하나가 웃으며 뛰쳐나오는 그림이다. 공식 앱의 검은 아이콘과 헷갈리지
-않게 보라 배경을 쓴다. `ic_launcher_foreground.xml`을 고치면 테마 아이콘용 `ic_launcher_monochrome.xml`도 함께
-고치고, 그림은 가운데 지름 66dp 원 안에 둔다. (예고: [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-04`
-Weft 리브랜딩 시 [`assets/app-icon/`](../assets/app-icon/README.md)의 Liquid Glass 날실·씨실 Weft 아이콘으로 교체한다.)
+런처 아이콘은 [`assets/app-icon/`](../assets/app-icon/README.md)의 Weft Liquid Glass 아이콘(딥 인디고 →
+트와일라잇 코발트 배경 `#162044` → `#293F7A`, 반투명 프로스트 유리 날실 3기둥 사이로 앰버-코랄 씨실 파형이
+교차)을 쓴다. `ic_launcher_foreground.xml`을 고치면 테마 아이콘용 `ic_launcher_monochrome.xml`도 함께
+고치고, 그림은 가운데 지름 66dp 원 안에 둔다.
 
 ## 8. 부품, 상태, 문구
 
@@ -168,7 +168,7 @@ Weft 리브랜딩 시 [`assets/app-icon/`](../assets/app-icon/README.md)의 Liqu
 | 실시간과 기록의 상단 막대 | 질문하기 |
 | 실시간, 설정 | 기기 설정 → SD 카드 동기화, 오디오 시험, Omi 버튼 설정. 끊겨 있으면 마지막으로 읽은 값과 때 |
 | 실시간의 밀린 녹음 줄, 기기 설정의 저장소 줄 | SD 카드 동기화 |
-| 설정 | 처리 구성(다중 자체 서버 우선순위·Fallback), 온디바이스 모델(TinyASR·언어팩 관리), Omi 버튼(미연결 시에도 변경 가능), 처리 대기열(전체 진행률·ETA·단계별 요약), Markdown 노트, AI 도구 연결, 백업, 통계와 단가, 배터리 안내, LibreOmi 정보(버전, 빌드 커밋과 날짜, 앱 ID, 휴대폰, 라이선스 및 모델 고지) |
+| 설정 | 처리 구성(다중 자체 서버 우선순위·Fallback), 온디바이스 모델(TinyASR·언어팩 관리), Omi 버튼(미연결 시에도 변경 가능), 처리 대기열(전체 진행률·ETA·단계별 요약), Markdown 노트, AI 도구 연결, 백업, 통계와 단가, 배터리 안내, Weft 정보(버전, 빌드 커밋과 날짜, 앱 ID, 휴대폰, 라이선스 및 모델 고지) |
 
 ### 언어
 
@@ -199,8 +199,8 @@ Weft 리브랜딩 시 [`assets/app-icon/`](../assets/app-icon/README.md)의 Liqu
 release에는 들어가지 않는다. `seed`는 **앱의 기록을 모두 지우고** 지어낸 자료를 넣으므로 에뮬레이터에서만 쓴다.
 
 ```bash
-adb shell am start -n org.libreomi.app.next/org.libreomi.app.demo.DemoActivity --ez seed true
-adb shell am start -n org.libreomi.app.next/org.libreomi.app.demo.DemoActivity --ez fail true   # 대역이 실패한다
+adb shell am start -n org.weft.app.next/org.libreomi.app.demo.DemoActivity --ez seed true
+adb shell am start -n org.weft.app.next/org.libreomi.app.demo.DemoActivity --ez fail true   # 대역이 실패한다
 adb shell settings put system font_scale 2.0                # 끝나면 1.0
 adb shell cmd uimode night yes                              # 끝나면 no
 adb shell settings put global animator_duration_scale 0     # 끝나면 1

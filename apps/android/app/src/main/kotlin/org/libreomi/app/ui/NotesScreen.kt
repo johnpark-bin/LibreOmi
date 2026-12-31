@@ -27,12 +27,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
-import uniffi.libreomi.Job
-import uniffi.libreomi.PathRuleException
-import uniffi.libreomi.PathRuleKind
-import uniffi.libreomi.Settings
-import uniffi.libreomi.defaultPathRule
-import uniffi.libreomi.previewPathRule
+import uniffi.weft.Job
+import uniffi.weft.PathRuleException
+import uniffi.weft.PathRuleKind
+import uniffi.weft.Settings
+import uniffi.weft.defaultPathRule
+import uniffi.weft.previewPathRule
 
 private const val NOTE = "note"
 

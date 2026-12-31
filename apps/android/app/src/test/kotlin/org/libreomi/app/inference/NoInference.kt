@@ -1,12 +1,12 @@
 package org.libreomi.app.inference
 
-import uniffi.libreomi.CancelHandle
-import uniffi.libreomi.InferenceFailure
-import uniffi.libreomi.LocalLlmReply
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.OnDevice
-import uniffi.libreomi.SttSinkHandle
-import uniffi.libreomi.SttStream
+import uniffi.weft.CancelHandle
+import uniffi.weft.InferenceFailure
+import uniffi.weft.LocalLlmReply
+import uniffi.weft.LocalLlmRequest
+import uniffi.weft.OnDevice
+import uniffi.weft.SttSinkHandle
+import uniffi.weft.SttStream
 
 /** 받은 모델이 없는 앱. */
 object NoInference : OnDevice {

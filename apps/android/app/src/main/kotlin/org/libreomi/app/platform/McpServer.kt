@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.libreomi.app.AppData
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.McpFailure
+import uniffi.weft.CoreException
+import uniffi.weft.McpFailure
 
 /** [url]이 있으면 열려 있다. 켰는데 없으면 [failure]가 이유이고, 그것도 없으면 Tailscale 주소가 없다. */
 data class McpState(val url: String? = null, val hasToken: Boolean = false, val failure: McpFailure? = null)

@@ -10,16 +10,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import uniffi.libreomi.LocalLlmMessage
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.SttSinkHandleInterface
+import uniffi.weft.LocalLlmMessage
+import uniffi.weft.LocalLlmRequest
+import uniffi.weft.SttSinkHandleInterface
 
 /**
- * 실제 모델을 호스트에서 돌린다. `LIBREOMI_MODELS`가 없으면 건너뛴다. 준비는 docs/manual/build.md에 있다.
+ * 실제 모델을 호스트에서 돌린다. `WEFT_MODELS`(구 `LIBREOMI_MODELS`)가 없으면 건너뛴다. 준비는 docs/manual/build.md에 있다.
  * 폰에서의 확인은 androidTest의 `InferenceDeviceTest`가 한다.
  */
 class NativeInferenceTest {
-    private val root = System.getenv("LIBREOMI_MODELS")?.let(::File)
+    private fun env(name: String, legacy: String): String? =
+        System.getenv(name)?.ifBlank { null } ?: System.getenv(legacy)?.ifBlank { null }
+
+    private val root = env("WEFT_MODELS", "LIBREOMI_MODELS")?.let(::File)
     private val inference by lazy {
         LocalInference(root!!, { Long.MAX_VALUE }, CoroutineScope(Dispatchers.Default))
     }
@@ -31,7 +34,7 @@ class NativeInferenceTest {
     @Test
     fun `녹음을 전사한다`() {
         need(ModelKind.STT)
-        val wav = System.getenv("LIBREOMI_WAV")
+        val wav = env("WEFT_WAV", "LIBREOMI_WAV")
         assumeTrue("음성 없음", wav != null)
         // 16 kHz 모노 PCM16 WAV. 헤더는 44바이트다.
         val pcm = File(wav!!).readBytes().drop(44).toByteArray()
@@ -51,7 +54,7 @@ class NativeInferenceTest {
             }
         }
         val began = System.nanoTime()
-        val stream = inference.openStt("", System.getenv("LIBREOMI_LANG").orEmpty(), sink)
+        val stream = inference.openStt("", env("WEFT_LANG", "LIBREOMI_LANG").orEmpty(), sink)
         for (from in pcm.indices step 3_200) {
             stream.feed(pcm.copyOfRange(from, minOf(from + 3_200, pcm.size)), from / 32L)
         }

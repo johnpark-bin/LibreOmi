@@ -10,15 +10,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.CoreInterface
-import uniffi.libreomi.DeviceStorage
-import uniffi.libreomi.Event
-import uniffi.libreomi.SdFailure
-import uniffi.libreomi.SdPending
-import uniffi.libreomi.deviceStorage
-import uniffi.libreomi.sdClearCommand
-import uniffi.libreomi.sdPending
+import uniffi.weft.CoreException
+import uniffi.weft.CoreInterface
+import uniffi.weft.DeviceStorage
+import uniffi.weft.Event
+import uniffi.weft.SdFailure
+import uniffi.weft.SdPending
+import uniffi.weft.deviceStorage
+import uniffi.weft.sdClearCommand
+import uniffi.weft.sdPending
 
 /** 연결된 기기의 저장소 서비스. */
 interface SdPort {

@@ -43,8 +43,8 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import org.libreomi.app.R
-import uniffi.libreomi.Task
-import uniffi.libreomi.Topic
+import uniffi.weft.Task
+import uniffi.weft.Topic
 
 /** 기한이 있는 것을 가까운 것부터, 나머지는 새것부터. */
 fun pendingOrder(tasks: List<Task>): List<Task> =

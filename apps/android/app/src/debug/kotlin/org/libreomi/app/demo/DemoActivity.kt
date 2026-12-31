@@ -6,7 +6,7 @@ import org.libreomi.app.App
 import org.libreomi.app.AppGraph
 import org.libreomi.app.MainActivity
 import org.libreomi.app.ui.Services
-import uniffi.libreomi.ImportMode
+import uniffi.weft.ImportMode
 
 /**
  * 기기, 세션, 모델만 대역으로 바꾼 앱. 데이터와 설정은 진짜 코어를 쓴다. 디버그 빌드에만 있다.

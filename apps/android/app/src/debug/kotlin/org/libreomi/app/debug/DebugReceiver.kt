@@ -9,13 +9,13 @@ import kotlinx.coroutines.launch
 import org.libreomi.app.App
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.isBatteryUnrestricted
-import uniffi.libreomi.Backend
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.Source
+import uniffi.weft.Backend
+import uniffi.weft.SecretKey
+import uniffi.weft.Source
 
 /**
  * 화면 없이 플랫폼 계층을 움직인다. 쓰는 법은 docs/09-device-verification.md §11에 있다.
- * `adb shell am broadcast -n org.libreomi.app.next/org.libreomi.app.debug.DebugReceiver --es do <이름> --ei n <수>`
+ * `adb shell am broadcast -n org.weft.app.next/org.libreomi.app.debug.DebugReceiver --es do <이름> --ei n <수>`
  */
 class DebugReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

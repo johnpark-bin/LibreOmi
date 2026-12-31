@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# LibreOmi 공통 빌드 진입점. 동작 계약은 docs/specs/build-entrypoint.md에 있다.
+# Weft 공통 빌드 진입점. 동작 계약은 docs/specs/build-entrypoint.md에 있다.
 # macOS 기본 bash 3.2에서도 돌아야 하므로 연관 배열, mapfile, 빈 배열 전개를 쓰지 않는다.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo_root"
 
-app_id="org.libreomi.app"
+app_id="org.weft.app"
+# Android Kotlin 네임스페이스는 최소 변경 원칙에 따라 org.libreomi.app을 유지한다.
+app_ns="org.libreomi.app"
 
 die() {
     echo "오류: $1" >&2
@@ -46,9 +48,9 @@ SDK와 시스템 도구는 설치하지 않는다.
 산출물
   app android   apps/android/app/build/outputs/apk/{debug,release}/ (arm64)
                 (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
-  app ios       apps/ios/build/{Debug,Release}-iphoneos/LibreOmi.app (서명 없음, 설치 불가)
-  core          target/jniLibs/arm64-v8a/liblibreomi.so
-  server        target/{debug,release}/libreomi-server
+  app ios       apps/ios/build/{Debug,Release}-iphoneos/Weft.app (서명 없음, 설치 불가)
+  core          target/jniLibs/arm64-v8a/libweft.so
+  server        target/{debug,release}/weft-server
 정리는 cargo clean과 apps/android의 ./gradlew clean을 쓴다.
 
 예시
@@ -189,9 +191,9 @@ build_rust() {
     if [ "$mode" = release ]; then profile=release; flag=--release; fi
     if [ "$target" = server ]; then
         # shellcheck disable=SC2086 # 빈 플래그는 인자로 넘기지 않는다.
-        with_tools cargo build --locked $flag -p libreomi-server
+        with_tools cargo build --locked $flag -p weft-server
         echo "==> 산출물"
-        echo "target/$profile/libreomi-server"
+        echo "target/$profile/weft-server"
         return
     fi
     ndk="$(android_sdk)/ndk/$(ndk_version)"
@@ -199,9 +201,9 @@ build_rust() {
     with_tools cargo ndk --version >/dev/null 2>&1 || die "cargo-ndk가 필요합니다. 해결: mise trust && mise install"
     # shellcheck disable=SC2086
     ANDROID_NDK_HOME="$ndk" with_tools cargo ndk -t arm64-v8a -P 26 -o target/jniLibs \
-        build --locked $flag -p libreomi-ffi
+        build --locked $flag -p weft-ffi
     echo "==> 산출물"
-    echo target/jniLibs/arm64-v8a/liblibreomi.so
+    echo target/jniLibs/arm64-v8a/libweft.so
 }
 
 # --- 앱 -----------------------------------------------------------------------
@@ -214,7 +216,7 @@ require_app() {
 
 gradle_app() {
     # Kotlin 바인딩은 호스트용 코어에서 만들고 JVM 테스트도 이것을 부른다.
-    with_tools cargo build --locked -p libreomi-ffi --lib
+    with_tools cargo build --locked -p weft-ffi --lib
     ANDROID_HOME="$(android_sdk)" with_tools apps/android/gradlew -p apps/android --console=plain "$@"
 }
 
@@ -228,30 +230,30 @@ app_apk() {
     echo "$dir/$name"
 }
 
-# 서명 없이 iOS 셸을 만든다. 시뮬레이터에서 볼 때는 LIBREOMI_IOS_SDK=iphonesimulator를 준다.
+# 서명 없이 iOS 셸을 만든다. 시뮬레이터에서 볼 때는 WEFT_IOS_SDK=iphonesimulator를 준다(구 LIBREOMI_IOS_SDK 폴백).
 build_ios() {
-    local sdk="${LIBREOMI_IOS_SDK:-iphoneos}" triple=aarch64-apple-ios profile=debug configuration=Debug flag="" out
+    local sdk="${WEFT_IOS_SDK:-${LIBREOMI_IOS_SDK:-iphoneos}}" triple=aarch64-apple-ios profile=debug configuration=Debug flag="" out
     [ "$(uname -s)" = Darwin ] || die "ios 빌드는 macOS에서만 됩니다. 감지: $(uname -s)"
     xcodebuild -version >/dev/null 2>&1 || die "Xcode가 필요합니다. 해결: docs/04-android-platform-notes.md §11"
     require_rust
     [ "$sdk" = iphoneos ] || triple=aarch64-apple-ios-sim
     if [ "$mode" = release ]; then profile=release; configuration=Release; flag=--release; fi
     # shellcheck disable=SC2086
-    IPHONEOS_DEPLOYMENT_TARGET=17.0 with_tools cargo build --locked $flag -p libreomi-ffi --lib --target "$triple"
+    IPHONEOS_DEPLOYMENT_TARGET=17.0 with_tools cargo build --locked $flag -p weft-ffi --lib --target "$triple"
     out=apps/ios/Generated
-    with_tools cargo run --locked --quiet -p libreomi-ffi --features bindgen --bin uniffi-bindgen -- \
-        generate --library "target/$triple/$profile/liblibreomi.a" --language swift --out-dir "$out"
-    mv "$out/libreomiFFI.modulemap" "$out/module.modulemap"
+    with_tools cargo run --locked --quiet -p weft-ffi --features bindgen --bin uniffi-bindgen -- \
+        generate --library "target/$triple/$profile/libweft.a" --language swift --out-dir "$out"
+    mv "$out/weftFFI.modulemap" "$out/module.modulemap"
     # Xcode 프로젝트의 상대 경로와 섞이지 않게 산출물 폴더는 절대 경로로 준다.
-    xcodebuild -quiet -project apps/ios/LibreOmi.xcodeproj -target LibreOmi -configuration "$configuration" \
+    xcodebuild -quiet -project apps/ios/Weft.xcodeproj -target Weft -configuration "$configuration" \
         -sdk "$sdk" SYMROOT="$repo_root/apps/ios/build" OBJROOT="$repo_root/apps/ios/build/obj" \
         CODE_SIGNING_ALLOWED=NO build
     # dylib로 링크되면 이 Mac의 경로를 찾다가 폰에서 뜨지 않는다.
-    if otool -L "apps/ios/build/$configuration-$sdk/LibreOmi.app/LibreOmi"* | grep -q 'liblibreomi.dylib'; then
+    if otool -L "apps/ios/build/$configuration-$sdk/Weft.app/Weft"* | grep -q 'libweft.dylib'; then
         die "코어가 정적으로 링크되지 않았습니다."
     fi
     echo "==> 산출물"
-    echo "apps/ios/build/$configuration-$sdk/LibreOmi.app"
+    echo "apps/ios/build/$configuration-$sdk/Weft.app"
 }
 
 do_build() {
@@ -324,8 +326,8 @@ do_install() {
 }
 
 do_run() {
-    local output component="$app_id/.MainActivity"
-    [ "$mode" = release ] || component="$app_id.next/$app_id.MainActivity"
+    local output component="$app_id/$app_ns.MainActivity"
+    [ "$mode" = release ] || component="$app_id.next/$app_ns.MainActivity"
     do_install
     echo "==> 실행: $component"
     # am start도 실패를 종료 코드로 알리지 않을 때가 있다.
@@ -339,11 +341,11 @@ do_run() {
 
 do_test() {
     case "$target" in
-        core) test_rust -p libreomi-core -p libreomi-ffi ;;
-        server) test_rust -p libreomi-server ;;
+        core) test_rust -p weft-core -p weft-ffi ;;
+        server) test_rust -p weft-server ;;
         app) test_app ;;
         all)
-            test_rust -p libreomi-core -p libreomi-ffi -p libreomi-server
+            test_rust -p weft-core -p weft-ffi -p weft-server
             test_app
             ;;
     esac

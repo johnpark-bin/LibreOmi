@@ -119,7 +119,7 @@ import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.platform.McpServer
 import org.libreomi.app.platform.SafVault
 import org.libreomi.app.session.SessionController
-import uniffi.libreomi.CoreException
+import uniffi.weft.CoreException
 
 /** 화면이 쓰는 앱의 부분. 디버그 대역과 시험은 이것만 바꿔 끼운다. */
 class Services(

@@ -10,8 +10,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.libreomi.app.platform.AndroidLog
-import uniffi.libreomi.captureLine
-import uniffi.libreomi.captureLinkLine
+import uniffi.weft.captureLine
+import uniffi.weft.captureLinkLine
 
 /** 개발자 설정이 켜져 있으면 연결마다 받은 알림을 앱 전용 폴더에 남긴다. 실패해도 연결은 이어진다. */
 class BleCapture(private val dir: File, scope: CoroutineScope) {

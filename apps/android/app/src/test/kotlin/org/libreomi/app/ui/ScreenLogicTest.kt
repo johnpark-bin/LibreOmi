@@ -34,25 +34,25 @@ import org.libreomi.app.inference.tinyAsrPackIdsForLanguage
 import org.libreomi.app.inference.tinyAsrPackLabel
 import org.libreomi.app.inference.tinyAsrPackMatchesQuery
 import org.libreomi.app.inference.tinyAsrStatus
-import uniffi.libreomi.ActiveJob
-import uniffi.libreomi.Backend
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.CloudLlm
-import uniffi.libreomi.CloudStt
-import uniffi.libreomi.Conversation
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Job
-import uniffi.libreomi.Memory
-import uniffi.libreomi.QueueProgress
-import uniffi.libreomi.ReplacementRule
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.Segment
-import uniffi.libreomi.ServerProfile
-import uniffi.libreomi.Settings
-import uniffi.libreomi.StageProgress
-import uniffi.libreomi.Task
+import uniffi.weft.ActiveJob
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CloudLlm
+import uniffi.weft.CloudStt
+import uniffi.weft.Conversation
+import uniffi.weft.CoreException
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Job
+import uniffi.weft.Memory
+import uniffi.weft.QueueProgress
+import uniffi.weft.ReplacementRule
+import uniffi.weft.SecretKey
+import uniffi.weft.Segment
+import uniffi.weft.ServerProfile
+import uniffi.weft.Settings
+import uniffi.weft.StageProgress
+import uniffi.weft.Task
 
 class ScreenLogicTest {
     private val settings = Settings(

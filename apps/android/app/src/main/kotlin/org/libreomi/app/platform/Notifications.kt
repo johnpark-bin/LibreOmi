@@ -15,9 +15,9 @@ import org.libreomi.app.AppData
 import org.libreomi.app.R
 import org.libreomi.app.device.BatteryAlert
 import org.libreomi.app.session.RecordingSwitch
-import uniffi.libreomi.Notice
-import uniffi.libreomi.Source
-import uniffi.libreomi.Task
+import uniffi.weft.Notice
+import uniffi.weft.Source
+import uniffi.weft.Task
 
 /** 앱이 내는 알림 전부. 알림 권한이 없으면 시스템이 버린다. */
 class Notifications(private val context: Context, private val data: AppData) {

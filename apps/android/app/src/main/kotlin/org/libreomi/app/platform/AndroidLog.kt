@@ -1,8 +1,8 @@
 package org.libreomi.app.platform
 
 import android.util.Log
-import uniffi.libreomi.LogLevel
-import uniffi.libreomi.LogSink
+import uniffi.weft.LogLevel
+import uniffi.weft.LogSink
 
 /** 코어의 로그를 logcat으로 넘긴다: `adb logcat -s LibreOmi`. */
 object AndroidLog : LogSink {

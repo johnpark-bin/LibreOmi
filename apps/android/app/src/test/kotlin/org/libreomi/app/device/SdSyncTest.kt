@@ -16,14 +16,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.libreomi.app.inference.NoInference
-import uniffi.libreomi.Core
-import uniffi.libreomi.DeviceStorage
-import uniffi.libreomi.Event
-import uniffi.libreomi.EventListener
-import uniffi.libreomi.LogLevel
-import uniffi.libreomi.LogSink
-import uniffi.libreomi.SecretStore
-import uniffi.libreomi.VaultFolder
+import uniffi.weft.Core
+import uniffi.weft.DeviceStorage
+import uniffi.weft.Event
+import uniffi.weft.EventListener
+import uniffi.weft.LogLevel
+import uniffi.weft.LogSink
+import uniffi.weft.SecretStore
+import uniffi.weft.VaultFolder
 
 /** 실제 코어와 흉내 낸 기기로 전송 하나를 끝까지 한다. */
 class SdSyncTest {
