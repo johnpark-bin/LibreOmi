@@ -55,10 +55,13 @@ import org.libreomi.app.demo.DemoDevice
 import org.libreomi.app.demo.DemoSession
 import org.libreomi.app.demo.demoBackup
 import org.libreomi.app.platform.McpService
+import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ImportMode
+import uniffi.libreomi.QueueProgress
 import uniffi.libreomi.SdPending
 import uniffi.libreomi.SecretKey
+import uniffi.libreomi.StageProgress
 
 /**
  * 진짜 코어와 저장소, 대역 기기로 주요 흐름을 움직인다. 앱의 기록을 지어낸 자료로 바꾸므로
@@ -429,6 +432,102 @@ class ScreensTest {
         tap("Delete")
         compose.waitUntil(10_000) { core.recordings().isEmpty() }
         waitFor(hasText("Nothing is waiting"))
+    }
+
+    @Test
+    fun queueSummaryTextFormatsBothLanguagesAndSeparatesHeld() {
+        val en = app.withLanguage("en").resources
+        val ko = app.withLanguage("ko").resources
+        val empty = QueueProgress(
+            0u, 0u, 0u, 0u, null, null,
+            StageProgress(0u, 0u, 0u, 0u), StageProgress(0u, 0u, 0u, 0u), StageProgress(0u, 0u, 0u, 0u),
+            emptyList(),
+        )
+        assertEquals("Nothing is waiting", queueSummaryText(en, empty))
+        assertEquals("대기 중인 작업이 없습니다", queueSummaryText(ko, empty))
+
+        val noSamples = empty.copy(
+            active = 1u, queued = 19u, held = 2u, progress = 0.0f,
+            transcribe = StageProgress(0u, 1u, 19u, 2u),
+            activeJobs = listOf(ActiveJob("a", "transcribe", "r", 0L, null, 60_000L)),
+        )
+        assertEquals("Processing (0/20) · Stopped: 2", queueSummaryText(en, noSamples))
+        assertEquals("처리 중 (0/20) · 보류 2건", queueSummaryText(ko, noSamples))
+
+        val withEta = noSamples.copy(completed = 7u, queued = 12u, progress = 0.35f, etaMs = 240_000L)
+        assertEquals("Processing 35% (7/20) · About 4m 0s left · Stopped: 2", queueSummaryText(en, withEta))
+        assertEquals("처리 중 35% (7/20) · 약 4분 0초 남음 · 보류 2건", queueSummaryText(ko, withEta))
+
+        val heldOnly = empty.copy(held = 2u, transcribe = StageProgress(0u, 0u, 0u, 2u))
+        assertEquals("Stopped items: 2", queueSummaryText(en, heldOnly))
+        assertEquals("멈춘 작업 2개", queueSummaryText(ko, heldOnly))
+    }
+
+    @Test
+    fun aLargeQueueShowsProgressCardAndRecordingDuration() {
+        val core = app.graph.core
+        val previous = data.settings.value
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val worker = kotlin.concurrent.thread(isDaemon = true) {
+            while (!done.get() && !server.isClosed) {
+                try {
+                    server.accept().use { socket ->
+                        val reader = socket.getInputStream().bufferedReader()
+                        val requestLine = reader.readLine() ?: return@use
+                        while (!reader.readLine().isNullOrEmpty()) {
+                            // 헤더를 비운다.
+                        }
+                        val (code, body) = when {
+                            requestLine.startsWith("DELETE ") -> "204 No Content" to ""
+                            done.get() -> "200 OK" to """{"status":"done","segments":[{"text":"ok","speaker_id":0,"start_at":0,"end_at":1000}]}"""
+                            else -> "200 OK" to """{"status":"running","progress":0.5}"""
+                        }
+                        val bytes = body.toByteArray()
+                        val out = socket.getOutputStream()
+                        out.write("HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(bytes)
+                        out.flush()
+                    }
+                } catch (_: java.io.IOException) {
+                    // 서버를 닫는 중이다.
+                }
+            }
+        }
+        try {
+            core.recordings().forEach { core.deleteRecording(it.id) }
+            runBlocking {
+                data.io { setSecret(SecretKey.SERVER_TOKEN, "tok") }
+                data.updateSettings { copy(stt = Backend.SERVER, serverUrl = "http://127.0.0.1:${server.localPort}") }
+            }
+            val block = ByteArray(440).also { it[0] = 80 }
+            repeat(2) {
+                core.sdStart(SdPending(20u, 0u, 88_000u, 11u, false))
+                repeat(200) { core.onSdPacket(block) }
+                core.onSdPacket(byteArrayOf(100))
+                val target = it + 1
+                compose.waitUntil(10_000) { core.recordings().size >= target }
+                core.sdCleared(true)
+            }
+            open()
+            tab("Settings")
+            waitFor(hasText("Processing queue"))
+            compose.onNodeWithText("Processing queue").performScrollTo().performClick()
+            waitFor(hasText("Processing… 50%"))
+            waitFor(hasText("Estimating time left…"))
+            waitFor(hasText("Transcribe 2 · Summarize 0 · Notes 0"))
+            waitFor(hasText("25% · 0 / 2 done"))
+            waitFor(hasText("(estimated) · SD card · ", substring = true))
+        } finally {
+            done.set(true)
+            server.close()
+            worker.join(1_000)
+            core.recordings().forEach { core.deleteRecording(it.id) }
+            runBlocking {
+                data.io { setSecret(SecretKey.SERVER_TOKEN, "") }
+                data.updateSettings { previous }
+            }
+        }
     }
 
     @Test

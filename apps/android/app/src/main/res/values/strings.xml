@@ -477,6 +477,16 @@
     <string name="queue_summarize">Summarize a conversation</string>
     <string name="queue_note">Write a note</string>
     <string name="queue_waiting">Waiting its turn</string>
+    <string name="queue_processing">Processing…</string>
+    <string name="queue_processing_percent">Processing… %1$d%%</string>
+    <string name="queue_progress_ratio">%1$d / %2$d done</string>
+    <string name="queue_progress_with_percent">%1$d%% · %2$d / %3$d done</string>
+    <string name="queue_eta_calculating">Estimating time left…</string>
+    <string name="queue_stage_counts">Transcribe %1$d · Summarize %2$d · Notes %3$d</string>
+    <string name="queue_held_badge">Stopped: %1$d</string>
+    <string name="queue_summary_progress">Processing %1$d%% (%2$d/%3$d)</string>
+    <string name="queue_summary_count">Processing (%1$d/%2$d)</string>
+    <string name="queue_summary_waiting">Waiting (%1$d/%2$d)</string>
     <string name="queue_next">Next try: %1$s (failures: %2$d)</string>
     <string name="queue_held">Stopped</string>
     <string name="queue_held_count">Stopped items: %1$d</string>

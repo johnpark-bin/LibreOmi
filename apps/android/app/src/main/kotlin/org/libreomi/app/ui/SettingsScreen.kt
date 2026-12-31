@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -20,7 +21,8 @@ import uniffi.libreomi.Settings
 fun SettingsScreen() {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
-    val jobs = rememberJobs().valueOrNull().orEmpty()
+    val queueProgress = rememberQueueProgress().valueOrNull()
+    val resources = LocalResources.current
     fun save(change: Settings.() -> Settings) {
         ui.act.run { ui.data.updateSettings(change) }
     }
@@ -34,14 +36,9 @@ fun SettingsScreen() {
             }
             Line(stringResource(R.string.processing_title), stages, R.drawable.ic_sliders_horizontal, onClick = { ui.go(Routes.PROCESSING) })
             Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), R.drawable.ic_box, onClick = { ui.go(Routes.MODELS) })
-            val held = jobs.count { it.held }
             Line(
                 stringResource(R.string.queue_title),
-                when {
-                    held > 0 -> stringResource(R.string.queue_held_count, held)
-                    jobs.isNotEmpty() -> stringResource(R.string.queue_waiting_count, jobs.size)
-                    else -> stringResource(R.string.queue_empty)
-                },
+                queueProgress?.let { queueSummaryText(resources, it) } ?: stringResource(R.string.queue_empty),
                 icon = R.drawable.ic_hourglass,
                 onClick = { ui.go(Routes.QUEUE) },
             )

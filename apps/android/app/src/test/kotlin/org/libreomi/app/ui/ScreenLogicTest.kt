@@ -10,6 +10,7 @@ import org.junit.Test
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
+import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
@@ -19,9 +20,11 @@ import uniffi.libreomi.Failure
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Job
 import uniffi.libreomi.Memory
+import uniffi.libreomi.QueueProgress
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.Segment
 import uniffi.libreomi.Settings
+import uniffi.libreomi.StageProgress
 import uniffi.libreomi.Task
 
 class ScreenLogicTest {
@@ -155,6 +158,60 @@ class ScreenLogicTest {
     fun stoppedJobsComeFirst() {
         val jobs = listOf(job("late", null, next = 9), job("soon", null, next = 1), job("held", "x", true, 99))
         assertEquals(listOf("held", "soon", "late"), queueOrder(jobs).map { it.id })
+    }
+
+    @Test
+    fun activeJobsComeAfterHeldAndBeforeWaiting() {
+        val jobs = listOf(
+            job("waiting", null, next = 1),
+            job("active_last_try", null, held = true, next = 99),
+            job("held", "x", held = true, next = 50),
+        )
+        assertEquals(
+            listOf("held", "active_last_try", "waiting"),
+            queueOrder(jobs, setOf("active_last_try")).map { it.id },
+        )
+    }
+
+    private fun stage(completed: UInt = 0u, active: UInt = 0u, queued: UInt = 0u, held: UInt = 0u) =
+        StageProgress(completed, active, queued, held)
+
+    @Test
+    fun queueProgressHidesDeterminateBarWithoutSignalsAndExcludesHeld() {
+        val noSignal = QueueProgress(
+            completed = 0u, active = 1u, queued = 19u, held = 2u,
+            progress = 0.0f, etaMs = null,
+            transcribe = stage(active = 1u, queued = 19u, held = 2u),
+            summarize = stage(), note = stage(),
+            activeJobs = listOf(ActiveJob("a1", "transcribe", "r1", 1_000L, null, 60_000L)),
+        )
+        assertEquals(20, noSignal.batchTotal())
+        assertEquals(true, noSignal.hasActiveBatch())
+        assertNull(noSignal.determinateProgress())
+
+        val withActiveProgress = noSignal.copy(
+            progress = 0.025f,
+            activeJobs = listOf(ActiveJob("a1", "transcribe", "r1", 1_000L, 0.5f, 60_000L)),
+        )
+        assertEquals(0.025f, withActiveProgress.determinateProgress())
+        assertEquals(2, queueProgressPercent(0.025f))
+        assertEquals(99, queueProgressPercent(0.999f))
+        assertEquals(100, queueProgressPercent(1.2f))
+
+        val withCompleted = noSignal.copy(completed = 7u, active = 1u, queued = 12u, progress = 0.35f)
+        assertEquals(20, withCompleted.batchTotal())
+        assertEquals(0.35f, withCompleted.determinateProgress())
+
+        val onlyHeld = QueueProgress(
+            completed = 0u, active = 0u, queued = 0u, held = 3u,
+            progress = null, etaMs = null,
+            transcribe = stage(held = 3u), summarize = stage(), note = stage(),
+            activeJobs = emptyList(),
+        )
+        assertEquals(false, onlyHeld.hasActiveBatch())
+        assertNull(onlyHeld.determinateProgress())
+        assertEquals(1_000L, queueEtaDisplayMs(250L))
+        assertEquals(0L, queueEtaDisplayMs(0L))
     }
 
     @Test
