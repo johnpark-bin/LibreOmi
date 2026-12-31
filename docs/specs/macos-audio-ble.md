@@ -7,7 +7,9 @@ macOS 장비 자체 녹음(`MicOnly`, `SystemOnly`, `MicAndSystem`)과 코어 DS
 ## 범위
 
 - `crates/core/src/audio.rs`: `MicDsp` (Gain `-12..+24 dB`, 소프트 리미터, 선택적 AGC, RMS/Peak/클리핑 미터), `suppress_crosstalk`
-- `apps/macos/src/platform/{audio_input,system_audio,ble}.rs` (실기기 통합 예정)
+- `apps/macos/src/platform/{audio_input,audio_capture,system_audio,ble}.rs`
+  - `system_audio.rs`: `ProcessTapHandle` + `ProcessTapCaptureHandle`(비공개 Aggregate Device + IOProc Block으로 f32 PCM → 16 kHz mono i16 스트리밍)
+  - `ble.rs`: `WeftBleDelegate`(`CBCentralManagerDelegate`/`CBPeripheralDelegate`) + `OmiCentralManager`(스캔·연결·`OMI_SERVICE` 특성 구독·배터리/오디오 패킷 콜백)
 - BLE GATT 상수·패킷 파싱·링/SD 상태 머신은 [`../05-omi-ble-protocol.md`](../05-omi-ble-protocol.md)와 `crates/core/src/{protocol,ring,sdcard,device}.rs`만 사용한다.
 
 ## 동작 계약

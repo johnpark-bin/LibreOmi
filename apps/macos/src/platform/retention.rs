@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! 원본 오디오 선택 보관·만료 자동 파기 정책(DT-34, DQ-3).
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::UNIX_EPOCH};
 
 use weft_core::settings::AudioRetention;
 
@@ -25,6 +25,57 @@ pub fn delete_audio_immediately(path: &Path) -> Result<bool, String> {
     }
     fs::remove_file(path).map_err(|e| format!("audio delete: {e}"))?;
     Ok(true)
+}
+
+/// 지정한 대화 ID와 일치하는 로컬 보관 오디오 파일 경로를 찾는다.
+pub fn find_retained_audio(dir: &Path, conversation_id: &str) -> Option<std::path::PathBuf> {
+    for ext in ["opus", "wav", "m4a", "caf", "flac", "mp3"] {
+        let p = dir.join(format!("{conversation_id}.{ext}"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn is_audio_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("opus" | "wav" | "m4a" | "caf" | "flac" | "mp3" | "ogg" | "aac")
+    )
+}
+
+/// 보관 정책에 따라 만료된 오디오 파일을 일괄 삭제하고 삭제한 파일 수를 돌려준다.
+pub fn sweep_expired_recordings(dir: &Path, policy: AudioRetention, now_ms: i64) -> usize {
+    if matches!(policy, AudioRetention::KeepUntilDeleted) {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || !is_audio_ext(&path) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(now_ms);
+        if is_expired(policy, modified_ms, now_ms) && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -66,12 +117,36 @@ mod tests {
         ));
 
         let dir = std::env::temp_dir().join(format!("weft-ret-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
-        let file = dir.join("rec.opus");
+        let file = dir.join("conv-1.opus");
         fs::write(&file, b"audio").unwrap();
+        assert_eq!(find_retained_audio(&dir, "conv-1"), Some(file.clone()));
+        assert_eq!(find_retained_audio(&dir, "conv-2"), None);
         assert!(delete_audio_immediately(&file).unwrap());
         assert!(!file.exists());
         assert!(!delete_audio_immediately(&file).unwrap());
+
+        // 만료 일괄 정리 테스트
+        let old_audio = dir.join("old.wav");
+        let note = dir.join("keep.txt");
+        fs::write(&old_audio, b"wav").unwrap();
+        fs::write(&note, b"txt").unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        assert_eq!(
+            sweep_expired_recordings(&dir, AudioRetention::KeepUntilDeleted, now + 100 * DAY_MS),
+            0
+        );
+        assert!(old_audio.exists());
+        assert_eq!(
+            sweep_expired_recordings(&dir, AudioRetention::Keep7Days, now + 8 * DAY_MS),
+            1
+        );
+        assert!(!old_audio.exists());
+        assert!(note.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }
