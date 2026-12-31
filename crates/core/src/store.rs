@@ -8,7 +8,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::model::*;
 
 /// 앱 전용 폴더 안의 이름.
-pub const FILE_NAME: &str = "libreomi.db";
+pub const FILE_NAME: &str = "weft.db";
+/// 리브랜딩 이전 DB 파일 이름. `weft.db`가 없으면 자동 이행한다.
+pub const LEGACY_FILE_NAME: &str = "libreomi.db";
 
 /// 순서대로 적용한다. 이미 배포한 항목은 고치지 않고 뒤에 덧붙인다.
 const MIGRATIONS: &[&str] = &[
@@ -212,8 +214,50 @@ pub struct Store {
     pub(crate) conn: Connection,
 }
 
+/// 대상이 `weft.db`이고 아직 없으며 같은 폴더에 구 `libreomi.db`가 있으면
+/// 사이드카(`-wal`, `-shm`)와 함께 안전하게 이름을 옮긴다. 실패 시 이미 옮긴 파일을 되돌린다.
+fn migrate_legacy_db_file(target: &Path) -> Result<()> {
+    if target.exists() || target.file_name().and_then(|n| n.to_str()) != Some(FILE_NAME) {
+        return Ok(());
+    }
+    let Some(dir) = target.parent() else {
+        return Ok(());
+    };
+    let legacy = dir.join(LEGACY_FILE_NAME);
+    if !legacy.exists() {
+        return Ok(());
+    }
+    let pairs = [
+        (legacy.clone(), target.to_path_buf()),
+        (
+            dir.join(format!("{LEGACY_FILE_NAME}-wal")),
+            dir.join(format!("{FILE_NAME}-wal")),
+        ),
+        (
+            dir.join(format!("{LEGACY_FILE_NAME}-shm")),
+            dir.join(format!("{FILE_NAME}-shm")),
+        ),
+    ];
+    let mut moved = Vec::new();
+    for (src, dst) in pairs {
+        if src.exists() && !dst.exists() {
+            if let Err(err) = std::fs::rename(&src, &dst) {
+                for (orig, cur) in moved.into_iter().rev() {
+                    let _ = std::fs::rename(cur, orig);
+                }
+                return Err(StoreError::from(rusqlite::Error::ToSqlConversionFailure(
+                    Box::new(err),
+                )));
+            }
+            moved.push((src, dst));
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        migrate_legacy_db_file(path)?;
         Self::init(Connection::open(path)?)
     }
 
@@ -1724,7 +1768,7 @@ mod tests {
     }
 
     /// 하루 종일 녹음한 1년치에서 검색을 잰다: 대화 1만 건, 대화마다 조각 100개.
-    /// `cargo test --release -p libreomi-core --lib search_speed -- --ignored --nocapture`
+    /// `cargo test --release -p weft-core --lib search_speed -- --ignored --nocapture`
     #[test]
     #[ignore = "측정용이다. 통과와 실패를 가리지 않는다"]
     fn search_speed() {
@@ -1772,5 +1816,60 @@ mod tests {
         let at = std::time::Instant::now();
         s.conversations("냉장고", 20, 0).unwrap();
         println!("앱의 기존 검색: {}ms", at.elapsed().as_millis());
+    }
+
+    /// 리브랜딩 이전 `libreomi.db`가 있으면 `weft.db`로 원자적 이행하고 기존 데이터를 보존한다.
+    #[test]
+    fn migrates_legacy_db_file_without_data_loss() {
+        let dir = std::env::temp_dir().join(format!("weft-migrate-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join(LEGACY_FILE_NAME);
+        let next = dir.join(FILE_NAME);
+        {
+            let old = Store::open(&legacy).unwrap();
+            let conv = Conversation {
+                title: "이전 기록".into(),
+                ..conversation("legacy-1", 1_700_000_000_000)
+            };
+            old.save_conversation(&conv).unwrap();
+        }
+        assert!(legacy.exists() && !next.exists());
+        let migrated = Store::open(&next).unwrap();
+        assert!(next.exists() && !legacy.exists());
+        assert_eq!(
+            migrated.conversation("legacy-1").unwrap().unwrap().title,
+            "이전 기록"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `weft.db`가 이미 있으면 구 `libreomi.db`로 덮어쓰지 않는다.
+    #[test]
+    fn keeps_existing_weft_db_when_legacy_also_exists() {
+        let dir = std::env::temp_dir().join(format!("weft-keep-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join(LEGACY_FILE_NAME);
+        let next = dir.join(FILE_NAME);
+        {
+            let cur = Store::open(&next).unwrap();
+            let conv = Conversation {
+                title: "새 DB".into(),
+                ..conversation("new", 1_700_000_001_000)
+            };
+            cur.save_conversation(&conv).unwrap();
+        }
+        {
+            let old = Store::open(&legacy).unwrap();
+            let conv = Conversation {
+                title: "구 DB".into(),
+                ..conversation("old", 1_700_000_000_000)
+            };
+            old.save_conversation(&conv).unwrap();
+        }
+        let reopened = Store::open(&next).unwrap();
+        assert!(reopened.conversation("new").unwrap().is_some());
+        assert!(reopened.conversation("old").unwrap().is_none());
+        assert!(legacy.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,15 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tempfile::NamedTempFile;
+use weft_core::{
     audio::pcm_to_bytes,
     backend::{AudioFormat, BackendError, Cancel, SttOptions},
     model::Segment,
     recording::RecordingFile,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use tempfile::NamedTempFile;
 
 use crate::{
     cloud::CloudFactory,

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>LibreOmi 서버</title>
+<title>Weft 서버</title>
 <style>
   /* 기준: docs/14-server-ui-guide.md §6. 색은 앱의 Theme.kt와 같다. */
   :root {
@@ -161,7 +161,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
 </svg>
 <a class="skip" href="#main">내용으로 건너뛰기</a>
-<nav aria-label="관리 화면"><p class="brand">LibreOmi 서버</p>
+<nav aria-label="관리 화면"><p class="brand">Weft 서버</p>
   <ul>
     <li><a href="#status"><svg class="icon" aria-hidden="true"><use href="#i-chart-column"/></svg>상태</a></li>
     <li><a href="#models"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>모델</a></li>
@@ -179,7 +179,7 @@
     <div id="roles" class="roles"></div>
     <h2>지금</h2><dl id="numbers" class="numbers"></dl>
     <h2>접속</h2><dl id="facts" class="group facts"></dl>
-    <p class="soft note">여는 주소, 사용자, 웹 관리 화면, 클라우드 API 키는 이 컴퓨터의 터미널에서 <code>libreomi-server</code>로만 바꿀 수 있습니다.</p>
+    <p class="soft note">여는 주소, 사용자, 웹 관리 화면, 클라우드 API 키는 이 컴퓨터의 터미널에서 <code>weft-server</code>로만 바꿀 수 있습니다.</p>
   </section>
   <section data-view="models" hidden><h1 tabindex="-1">모델</h1><div id="models"></div></section>
   <section data-view="tokens" hidden><h1 tabindex="-1">토큰</h1>
@@ -268,7 +268,7 @@
 
     <h2>클라우드 API 키 (읽기 전용)</h2>
     <ul id="secrets" class="group"></ul>
-    <p class="soft note">API 키 입력·교체·삭제는 이 컴퓨터의 터미널(<code>libreomi-server</code>)에서만 할 수 있습니다.</p>
+    <p class="soft note">API 키 입력·교체·삭제는 이 컴퓨터의 터미널(<code>weft-server</code>)에서만 할 수 있습니다.</p>
   </section>
 </main>
 <dialog id="dialog" aria-labelledby="title" aria-describedby="text"><h2 id="title"></h2><p id="text"></p><code id="secret" hidden></code>

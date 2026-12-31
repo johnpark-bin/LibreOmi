@@ -13,15 +13,15 @@ use axum::{
     body::Bytes,
     extract::ws::{Message, WebSocket},
 };
-use libreomi_core::{
-    audio::{OpusDecoder, bytes_to_pcm, pcm_to_bytes},
-    backend::{AudioFormat, BackendError, Cancel, LiveTranscriber, SttEvent, SttOptions},
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, interval, timeout},
+};
+use weft_core::{
+    audio::{OpusDecoder, bytes_to_pcm, pcm_to_bytes},
+    backend::{AudioFormat, BackendError, Cancel, LiveTranscriber, SttEvent, SttOptions},
 };
 
 use crate::{

@@ -1308,65 +1308,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
-name = "libreomi-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "httparse",
- "jiff",
- "log",
- "opus",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "subtle",
- "tempfile",
- "thiserror 2.0.24",
- "tinyasr",
- "tungstenite 0.30.0",
- "ureq",
- "uuid",
-]
-
-[[package]]
-name = "libreomi-ffi"
-version = "0.1.0"
-dependencies = [
- "libreomi-core",
- "log",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "uniffi",
-]
-
-[[package]]
-name = "libreomi-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "earshot",
- "futures-util",
- "jiff",
- "libreomi-core",
- "log",
- "opus",
- "ratatui",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "subtle",
- "tempfile",
- "tokio",
- "tungstenite 0.30.0",
- "ureq",
- "uuid",
-]
-
-[[package]]
 name = "libsqlite3-sys"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3255,6 +3196,65 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "998d2c24ec099a87daf9467808859f9d82b61f1d9c9701251aea037f514eae0e"
 dependencies = [
  "nom",
+]
+
+[[package]]
+name = "weft-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "httparse",
+ "jiff",
+ "log",
+ "opus",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tinyasr",
+ "tungstenite 0.30.0",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "weft-ffi"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "uniffi",
+ "weft-core",
+]
+
+[[package]]
+name = "weft-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "earshot",
+ "futures-util",
+ "jiff",
+ "log",
+ "opus",
+ "ratatui",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tungstenite 0.30.0",
+ "ureq",
+ "uuid",
+ "weft-core",
 ]
 
 [[package]]

@@ -18,7 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use serde_json::{Value, json};
+use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
+use weft_core::{
     backend::{
         AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, LlmBackend, LlmReply,
         LlmRequest, SttBackend, SttEvent, SttOptions, SttSink, openai::OpenAi,
@@ -26,7 +28,7 @@ use libreomi_core::{
     model::Segment,
     recording::RecordingFile,
 };
-use libreomi_server::{
+use weft_server::{
     MAX_UPLOAD, Service,
     admin::{Command, request},
     api,
@@ -36,8 +38,6 @@ use libreomi_server::{
     logs,
     models::Role,
 };
-use serde_json::{Value, json};
-use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
 
 const ID_1: &str = "11111111-2222-4333-8444-555555555501";
 const ID_2: &str = "11111111-2222-4333-8444-555555555502";

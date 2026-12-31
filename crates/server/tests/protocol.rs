@@ -14,7 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_server::{
+use serde_json::{Value, json};
+use speech::fake_speech;
+use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
+use weft_server::{
     MAX_UPLOAD, Service,
     admin::{Command, request},
     api,
@@ -22,9 +25,6 @@ use libreomi_server::{
     infer::{InferError, Inference, RoleStatus},
     models::Role,
 };
-use serde_json::{Value, json};
-use speech::fake_speech;
-use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
 
 const ID: &str = "11111111-2222-4333-8444-555555555555";
 const AT: i64 = 1_790_000_000_000;
@@ -320,8 +320,27 @@ fn every_path_needs_a_token_and_the_right_version() {
 
     let (status, info) = s.call("GET", "/v1/info", b"");
     assert_eq!((status, &info["protocol"]), (200, &json!(1)));
+    assert_eq!(info["name"], json!("weft-server"));
     assert_eq!(info["stt"], json!({"model": "fake", "ready": true}));
     assert_eq!(info["llm"], json!({"model": "fake", "ready": true}));
+
+    // 새 헤더(`x-weft-protocol`)와 구 헤더(`x-libreomi-protocol`)를 모두 수락한다.
+    let (weft_status, _) = call(
+        s.addr,
+        "GET",
+        "/v1/info",
+        &[("authorization", &auth), ("x-weft-protocol", "1")],
+        ureq::SendBody::none(),
+    );
+    assert_eq!(weft_status, 200);
+    let (bad_weft_status, _) = call(
+        s.addr,
+        "GET",
+        "/v1/info",
+        &[("authorization", &auth), ("x-weft-protocol", "2")],
+        ureq::SendBody::none(),
+    );
+    assert_eq!(bad_weft_status, 426);
 
     let hash = s.service.store.authorize(&s.token).unwrap();
     s.service.store.revoke_token(&hash).unwrap();
@@ -868,7 +887,7 @@ fn web_admin_is_off_by_default_and_only_for_listed_users() {
 mod core_client {
     use std::sync::mpsc;
 
-    use libreomi_core::{
+    use weft_core::{
         backend::{
             AudioFormat, BackendError, Cancel, LlmBackend, LlmMessage, LlmRequest, SttBackend,
             SttEvent, SttOptions, openai::OpenAi, server::Server as Client,

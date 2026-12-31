@@ -579,7 +579,7 @@ impl App {
             None => &waiting,
         };
         let title = Line::from(vec![
-            " LibreOmi 서버  ".fg(ACCENT).bold(),
+            " Weft 서버  ".fg(ACCENT).bold(),
             mark(health.level),
             Span::styled(health.text.as_str(), color(health.level)),
         ]);
@@ -1109,7 +1109,7 @@ fn draw_popup(frame: &mut Frame, popup: &Popup, error: &str) {
                 build => build.to_owned(),
             };
             let mut lines = vec![
-                "LibreOmi 서버".bold().into(),
+                "Weft 서버".bold().into(),
                 Line::from("녹음을 이 컴퓨터에서 전사하고 요약합니다").dim(),
                 Line::default(),
                 pair("버전", vec![version.clone().fg(ACCENT)]),

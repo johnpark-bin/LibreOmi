@@ -433,7 +433,7 @@ pub fn render(
         .topics
         .iter()
         .map(|t| format!("\n  - topic/{}", topic_tag(t)));
-    front.push(format!("tags:\n  - libreomi{}", tags.collect::<String>()));
+    front.push(format!("tags:\n  - weft{}", tags.collect::<String>()));
     let mut blocks = vec![format!("---\n{}\n---", front.join("\n"))];
 
     let title = escape(&c.title);
@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(
             note,
             "---\nid: \"a\"\ncreated: 2026-06-21T09:00:00\nduration: \"00:01:05\"\nsource: omi\n\
-             backend:\n  - stt/on_device\n  - llm/cloud\ntags:\n  - libreomi\n---\n\n\
+             backend:\n  - stt/on_device\n  - llm/cloud\ntags:\n  - weft\n---\n\n\
              # 주간 회의\n\n## 요약\n\n요약 한 줄\n\n\
              ## 할 일\n\n- [ ] 보고서 📅 2026-06-22\n    - 표 포함\n- [x] 예약\n\n\
              ## 메모리\n\n- 차를 좋아함\n\n\
@@ -748,7 +748,7 @@ mod tests {
         assert!(
             note.contains(
                 "topics:\n  - \"부엌 공사\"\n  - \"yes: \\\"no\\\"\"\n\
-                 tags:\n  - libreomi\n  - topic/부엌-공사\n  - topic/yes-no\n---"
+                 tags:\n  - weft\n  - topic/부엌-공사\n  - topic/yes-no\n---"
             ),
             "{note}"
         );
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(
             render(&c, &[], &[], &seoul(), NoteLanguage::Korean),
             "---\nid: \"a\"\ncreated: 2026-06-21T09:00:00\nduration: \"00:00:00\"\n\
-             tags:\n  - libreomi\n---\n"
+             tags:\n  - weft\n---\n"
         );
         assert_eq!(format!("{}.md", base_path(&c, &seoul())), path("Untitled"));
     }

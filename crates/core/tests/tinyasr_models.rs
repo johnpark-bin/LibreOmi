@@ -1,6 +1,6 @@
 //! 실제 TinyASR 모델 파일 통합 테스트.
 //! 실행 예:
-//!   TINYASR_MODELS_DIR=/path/to/models cargo test -p libreomi-core --test tinyasr_models -- --ignored --nocapture
+//!   TINYASR_MODELS_DIR=/path/to/models cargo test -p weft-core --test tinyasr_models -- --ignored --nocapture
 //! 평가 음성과 모델 파일은 저장소에 커밋하지 않는다.
 
 use std::{
@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use libreomi_core::{
+use weft_core::{
     audio::{SAMPLE_RATE, parse_wav},
     backend::{AudioFormat, Cancel, SttBackend, SttEvent, SttOptions, tinyasr::TinyAsr},
     recording::{RecordingFile, RecordingWriter},

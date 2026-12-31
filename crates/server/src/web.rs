@@ -88,7 +88,9 @@ async fn command(
         command,
         Command::Listen(_) | Command::Users(_) | Command::Web(_) | Command::SetSecret { .. }
     );
-    if local_only || !headers.contains_key("x-libreomi-admin") {
+    let has_admin_header =
+        headers.contains_key("x-weft-admin") || headers.contains_key("x-libreomi-admin");
+    if local_only || !has_admin_header {
         return Err(StatusCode::FORBIDDEN);
     }
     if command != Command::Status {

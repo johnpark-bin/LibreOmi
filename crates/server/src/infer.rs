@@ -13,12 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use weft_core::{
     audio::{pcm_to_bytes, wav_header},
     backend::http,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{
     acp::{self, Agent, AgentError},

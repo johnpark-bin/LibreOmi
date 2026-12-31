@@ -6,19 +6,17 @@ use std::{
     sync::Arc,
 };
 
-use libreomi_server::{
-    BUILD, MAX_UPLOAD, Service, VERSION, config::Store, infer::Llama, logs, tui,
-};
+use weft_server::{BUILD, MAX_UPLOAD, Service, VERSION, config::Store, infer::Llama, logs, tui};
 
 #[cfg(target_os = "macos")]
-const DEFAULT_DIR_HELP: &str = "~/Library/Application Support/libreomi-server";
+const DEFAULT_DIR_HELP: &str = "~/Library/Application Support/weft-server";
 #[cfg(not(target_os = "macos"))]
-const DEFAULT_DIR_HELP: &str = "~/.local/share/libreomi-server";
+const DEFAULT_DIR_HELP: &str = "~/.local/share/weft-server";
 
 fn usage() -> String {
     format!(
         "\
-사용법: libreomi-server [serve] [--dir <폴더>]
+사용법: weft-server [serve] [--dir <폴더>]
 
   (명령 없음)     관리 화면. 서비스가 떠 있으면 거기에 붙고, 없으면 서버를 함께 띄운다
   serve           화면 없이 서버만 띄운다 (launchd/systemd용). 로그는 stderr에 쓴다
@@ -36,20 +34,29 @@ fn default_dir_from(
     xdg_data_home: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
+    let pick = |base: PathBuf| {
+        let next = base.join("weft-server");
+        let legacy = base.join("libreomi-server");
+        if !next.exists() && legacy.exists() {
+            legacy
+        } else {
+            next
+        }
+    };
     #[cfg(target_os = "macos")]
     {
         let _ = xdg_data_home;
-        home.map(|h| h.join("Library/Application Support/libreomi-server"))
+        home.map(|h| pick(h.join("Library/Application Support")))
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(xdg) = xdg_data_home {
             let path = PathBuf::from(xdg);
             if path.is_absolute() {
-                return Some(path.join("libreomi-server"));
+                return Some(pick(path));
             }
         }
-        home.map(|h| h.join(".local/share/libreomi-server"))
+        home.map(|h| pick(h.join(".local/share")))
     }
 }
 
@@ -69,7 +76,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             Some("-V" | "--version") => {
-                println!("libreomi-server {VERSION} ({BUILD})");
+                println!("weft-server {VERSION} ({BUILD})");
                 return ExitCode::SUCCESS;
             }
             _ => return usage_error(),
@@ -137,7 +144,7 @@ mod tests {
             assert_eq!(
                 default_dir_from(Some(OsString::from("/data")), home),
                 Some(PathBuf::from(
-                    "/home/alice/Library/Application Support/libreomi-server"
+                    "/home/alice/Library/Application Support/weft-server"
                 ))
             );
         }
@@ -145,16 +152,36 @@ mod tests {
         {
             assert_eq!(
                 default_dir_from(Some(OsString::from("/data/xdg")), home.clone()),
-                Some(PathBuf::from("/data/xdg/libreomi-server"))
+                Some(PathBuf::from("/data/xdg/weft-server"))
             );
             assert_eq!(
                 default_dir_from(Some(OsString::from("relative/path")), home.clone()),
-                Some(PathBuf::from("/home/alice/.local/share/libreomi-server"))
+                Some(PathBuf::from("/home/alice/.local/share/weft-server"))
             );
             assert_eq!(
                 default_dir_from(None, home),
-                Some(PathBuf::from("/home/alice/.local/share/libreomi-server"))
+                Some(PathBuf::from("/home/alice/.local/share/weft-server"))
             );
         }
+    }
+
+    #[test]
+    fn default_dir_falls_back_to_legacy_dir_when_new_missing() {
+        let base = std::env::temp_dir().join(format!("weft-srv-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        #[cfg(target_os = "macos")]
+        let container = base.join("Library/Application Support");
+        #[cfg(not(target_os = "macos"))]
+        let container = base.join(".local/share");
+        let legacy = container.join("libreomi-server");
+        let next = container.join("weft-server");
+        std::fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(
+            default_dir_from(None, Some(base.clone())),
+            Some(legacy.clone())
+        );
+        std::fs::create_dir_all(&next).unwrap();
+        assert_eq!(default_dir_from(None, Some(base.clone())), Some(next));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

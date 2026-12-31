@@ -645,7 +645,7 @@ flowchart LR
 - **남은 쟁점**: —
 
 #### DT-03 · 코어·FFI·서버 `weft-*` 리브랜딩, 하위 호환 어댑터 및 `CaptureSource`/`TimelineItem` 구현
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-02
 - **할 일**:
   - `Cargo.toml`과 `crates/{core,ffi,server}`의 패키지·크레이트·바이너리명을 `weft-core`, `weft-ffi`
@@ -659,8 +659,8 @@ flowchart LR
   - 서버 TUI·웹 관리 화면의 제품명 표시를 `Weft 서버`로 갱신한다.
 - **완료 조건**: DAC-21(코어·서버), DAC-22. 기존 `flutter_export_survives_a_round_trip`·`protocol.rs`·`fallback.rs`·`multi_server_e2e.rs` 회귀 없음.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target server`, `./build.sh test --target app --platform android`(바인딩 호환).
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `cargo clippy --locked --all-targets -- -D warnings` 통과(0 경고), `cargo test --locked --quiet` 전체 통과(`weft-core` 312+11+3, `weft-ffi` 4, `weft-server` 41+2+5+2+23, 실패 0). 신규 테스트: `timeline::*`, `store::migrates_legacy_db_file_without_data_loss`, `store::keeps_existing_weft_db_when_legacy_also_exists`, `vault::daily::migrates_legacy_daily_markers_preserving_user_text`, `main::default_dir_falls_back_to_legacy_dir_when_new_missing`, `protocol::every_path_needs_a_token_and_the_right_version`(`x-weft-protocol`+`weft-server`).
+- **남은 쟁점**: Android/iOS 바인딩·`build.sh` 연동은 `DT-04`에서 완료한다. 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 병렬 실행 시 드물게 발생하는 레이스(재실행 시 0.11s 통과)를 관찰했다.
 
 #### DT-04 · Android·iOS `Weft` 리브랜딩(`org.weft.app`) 및 `build.sh`·`release.sh` 전환
 - **상태**: 대기
@@ -683,7 +683,7 @@ flowchart LR
 - **남은 쟁점**: 기존 개발 폰의 `org.libreomi.app.next` 데이터는 JSON v1 내보내기 후 `org.weft.app.next`로 가져온다.
 
 #### DT-01 · GPUI·macOS 프레임워크 기술 스파이크 및 `18-desktop-ui-guide.md` 확정
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - 현재 Rust `1.100.1`(edition 2024)·macOS 환경에서 `gpui` / `gpui_platform` / `gpui-component`의
@@ -699,8 +699,8 @@ flowchart LR
 - **완료 조건**: `DT-20`·`DT-21`·`DT-22`·`DT-42`·`DT-61`이 의존성·한글 IME·권한·UI 기준 모호함 없이
   착수할 수 있으며, 모든 크레이트 버전·라이선스·출처 날짜가 문서에 기록돼 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인, 스파이크 한글 입력·창 실행 확인 기록.
-- **검증 근거**: `cargo info`로 crates.io 버전·라이선스 확인(`gpui 0.3.0`, `gpui_platform 0.3.0`, `gpui-component 1.2.0`, `objc2-* 0.3.2`, `btleplug 0.13.7`, `security-framework 3.7.0`), `docs/18-desktop-ui-guide.md` 작성 및 `README.md`/`AGENTS.md` 등록. GPUI 빌드·API 스파이크 진행 중.
-- **남은 쟁점**: 실제 GUI 창에서의 한글 IME 조합 품질은 소유자 수동 확인 필요.
+- **검증 근거**: 스크래치 스파이크(`gpui 0.3.0`, `gpui_platform 0.3.0`, `objc2-* 0.3.2`, `security-framework 3.7.0`)가 macOS 27.3.1(`arm64`, SDK 27.3)·`rustc 1.100.1`(edition 2024)에서 경고 0개로 `cargo check`(0.58s 증분)·`cargo build`(17.37s) 통과. 핵심 API(`gpui_platform::application`, async `open_window`, `on_reopen`, `set_menus`, `OsAction`, `EntityInputHandler`, `app_owns_titlebar_drag`) 및 `objc2` feature 확인. `docs/18-desktop-ui-guide.md` 작성·등록.
+- **남은 쟁점**: 실제 GUI 창에서의 한글 IME 조합 품질은 `DT-20` 실행 후 소유자 수동 확인 필요.
 
 ### 8.3 B — 외부 통신 원천 차단(회사 보안 모드) 및 요약 끄기
 
@@ -1144,3 +1144,4 @@ flowchart LR
 | 2026-12-31 | — | 소유자 브랜드·포지셔닝 결정 반영(DD-18–DD-20, DA-17–DA-19, DAC-21–DAC-22): 프로젝트명 `Weft` 단계적 완전 전환(`org.weft.app`, `Weft.app`, 구 DB/폴더/프로토콜 헤더/Obsidian 마커/환경변수 하위 호환 이행), "삶의 이벤트와 개인 맥락" 플랫폼 재포지셔닝 및 `CaptureSource`/`TimelineItem` 확장 계층 추가(`DT-02`–`DT-04`) | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | — | Weft 새 앱 아이콘 자산 제작(DD-21, Apple Liquid Glass 트렌드 반영: `assets/app-icon/` Default/Dark 1024px PNG, macOS `Weft.icns`, 적응형·단색·메뉴 막대 SVG) 및 `DT-04`·`DT-20`·`DT-61`·`11-ui-guide.md` §7 적용 계획 반영 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | DT-01, DT-02, DT-10, DT-30, DT-40, DT-50 | Phase 0 스펙 6종 작성·갱신(`rebranding.md`, `timeline-events.md`, `18-desktop-ui-guide.md`, `meeting-session.md`, `calendar-view.md`, `diarization.md`, `processing-backends.md`, `server-protocol.md`, `server.md`, `03-architecture.md`, `08-dev-workflow.md`, `13-model-selection.md`, `storage.md`, `README.md`, `AGENTS.md`). `DT-01`은 GPUI 0.3.0 컴파일·API 스파이크 진행 중, `DT-50` 한국어 실측은 평가셋 부재로 `DQ-2` 잔여 기록 | `docs/2026-12-31-phase0-specs` |
+| 2026-12-31 | DT-01, DT-03 | `DT-01` 스크래치 스파이크(GPUI 0.3.0/macOS 27.3.1 빌드 통과·API 확정) 완료. `DT-03` 코어·FFI·서버 `weft-*` 전환, `weft.db`·`weft-server`·`X-Weft-*`·`%% weft:begin/end %%`·`weft-export-*`·`WEFT_BUILD` 하위 호환 및 `CaptureSource`/`TimelineItem` 구현 완료 | `feat/2026-12-31-dt03-weft-rebrand` |

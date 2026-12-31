@@ -20,8 +20,14 @@ use super::{
 };
 use crate::{model::Segment, recording::RecordingFile};
 
-pub const PROTOCOL_HEADER: (&str, &str) = ("x-libreomi-protocol", "1");
+pub const PROTOCOL_HEADER: (&str, &str) = ("x-weft-protocol", "1");
+pub const LEGACY_PROTOCOL_HEADER: (&str, &str) = ("x-libreomi-protocol", "1");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 새 서버명(`weft-server`)과 구 서버명(`libreomi-server`)을 모두 유효 서버로 인정한다.
+pub fn is_supported_server_name(name: &str) -> bool {
+    matches!(name, "weft-server" | "libreomi-server")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ModelStatus {
@@ -93,7 +99,7 @@ impl Server {
         cancellable(cancel, move || {
             let json = read_json(request.call())?;
             serde_json::from_value(json)
-                .map_err(|_| BackendError::Permanent("not a LibreOmi server".into()))
+                .map_err(|_| BackendError::Permanent("not a Weft server".into()))
         })
     }
 
@@ -420,7 +426,7 @@ mod tests {
         let sent = fake.request(1);
         assert_eq!(sent.body, std::fs::read(&recording.path).unwrap());
         assert_eq!(sent.header("authorization"), Some("Bearer t"));
-        assert_eq!(sent.header("x-libreomi-protocol"), Some("1"));
+        assert_eq!(sent.header("x-weft-protocol"), Some("1"));
     }
 
     #[test]
@@ -675,7 +681,7 @@ mod tests {
         let request = fake.requests.recv().unwrap();
         assert_eq!(request.uri().path(), "/v1/stream");
         assert_eq!(request.headers()["authorization"], "Bearer t");
-        assert_eq!(request.headers()["x-libreomi-protocol"], "1");
+        assert_eq!(request.headers()["x-weft-protocol"], "1");
     }
 
     #[test]

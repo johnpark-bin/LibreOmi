@@ -1272,7 +1272,7 @@ fn daily_note_conflicts_are_held_with_a_fixed_reason() {
     settings.daily_path_rule = "Days/{year}-{month}-{day}".into();
     rig.engine.save_settings(&settings).unwrap();
     held("daily note was updated but not moved to the new path");
-    fs::write(&daily, text.replace("%% libreomi:end %%", "")).unwrap();
+    fs::write(&daily, text.replace("%% weft:end %%", "")).unwrap();
     rig.engine.retry_jobs().unwrap();
     held("daily note has no usable markers");
     fs::write(&daily, text.replace("제목", "고친 제목")).unwrap();

@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, io::ErrorKind};
 
-use libreomi_core::{
+use weft_core::{
     backend::BackendError,
     backup::BackupError,
     engine::EngineError,
@@ -12,7 +12,7 @@ use libreomi_core::{
     sdcard::{Pending, SdError},
     store::{Recording, StoreError},
 };
-pub use libreomi_core::{
+pub use weft_core::{
     backend::server::{ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},

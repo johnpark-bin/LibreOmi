@@ -19,7 +19,8 @@ static LOGGER: Logger = Logger {
 impl Log for Logger {
     /// HTTP 라이브러리의 로그에는 헤더나 주소가 들어갈 수 있어 우리 것만 남긴다.
     fn enabled(&self, metadata: &Metadata) -> bool {
-        metadata.target().starts_with("libreomi")
+        let target = metadata.target();
+        target.starts_with("weft") || target.starts_with("libreomi")
     }
 
     fn log(&self, record: &Record) {

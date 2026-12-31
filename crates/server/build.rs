@@ -1,4 +1,4 @@
-//! 어느 커밋으로 만들었는지를 `LIBREOMI_BUILD`에 넣는다. git이 없으면 빈 글이다.
+//! 어느 커밋으로 만들었는지를 `WEFT_BUILD`에 넣는다. git이 없으면 빈 글이다.
 
 use std::{path::Path, process::Command};
 
@@ -20,10 +20,7 @@ fn main() {
     let build = commit
         .zip(date)
         .map(|(commit, date)| format!("{commit}, {date}"));
-    println!(
-        "cargo::rustc-env=LIBREOMI_BUILD={}",
-        build.unwrap_or_default()
-    );
+    println!("cargo::rustc-env=WEFT_BUILD={}", build.unwrap_or_default());
 
     // 커밋하거나 옮겨 가면 이 파일이 바뀐다. 없는 파일을 적으면 늘 다시 빌드하므로 확인한다.
     println!("cargo::rerun-if-changed=..");

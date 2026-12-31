@@ -8,8 +8,10 @@ use jiff::{civil::Date, tz::TimeZone};
 use super::*;
 use crate::model::topic_key;
 
-const BEGIN: &str = "%% libreomi:begin %%";
-const END: &str = "%% libreomi:end %%";
+const BEGIN: &str = "%% weft:begin %%";
+const END: &str = "%% weft:end %%";
+const LEGACY_BEGIN: &str = "%% libreomi:begin %%";
+const LEGACY_END: &str = "%% libreomi:end %%";
 /// `vault_notes`와 대기열에서 대화 ID와 나란히 쓴다. 대화 ID는 UUID라 겹치지 않는다.
 const PREFIX: &str = "day:";
 
@@ -135,7 +137,7 @@ pub fn write_day(
             (path.clone(), new_file(date, &body), true)
         }
         Some(bytes) => {
-            let Some((text, block)) = parse(bytes) else {
+            let Some((text, block, legacy)) = parse_any(bytes) else {
                 return Ok(NoteOutcome::NoMarkers);
             };
             let current = content_hash(&text[block.clone()]);
@@ -151,13 +153,20 @@ pub fn write_day(
                 && free(&path)?
                 && folder.read(&path)?.is_none();
             let to = if movable { &path } else { &from };
-            let next = if current == hash {
+            let next = if current == hash && !legacy {
                 text.to_owned()
+            } else if legacy {
+                // 구 마커 파일은 사용자 글을 보존하면서 마커 줄만 새 이름으로 바꾼다.
+                let (head, tail) = (&text[..block.start], &text[block.end..]);
+                let head = head.replacen(LEGACY_BEGIN, BEGIN, 1);
+                let tail = tail.replacen(LEGACY_END, END, 1);
+                let head = head.replace("- libreomi/daily", "- weft/daily");
+                format!("{head}\n{body}\n\n{tail}")
             } else {
                 let (head, tail) = (&text[..block.start], &text[block.end..]);
                 format!("{head}\n{body}\n\n{tail}")
             };
-            (to.clone(), next, current != hash || movable)
+            (to.clone(), next, current != hash || movable || legacy)
         }
     };
 
@@ -201,23 +210,38 @@ fn day_end(date: Date, tz: &TimeZone) -> i64 {
 }
 
 fn new_file(date: Date, body: &str) -> String {
-    format!("---\ndate: {date}\ntags:\n  - libreomi/daily\n---\n\n{BEGIN}\n\n{body}\n\n{END}\n")
+    format!("---\ndate: {date}\ntags:\n  - weft/daily\n---\n\n{BEGIN}\n\n{body}\n\n{END}\n")
 }
 
-/// 표식 두 줄 사이. 시작과 끝이 하나씩 차례로 있어야 한다.
-fn parse(bytes: &[u8]) -> Option<(&str, Range<usize>)> {
-    let text = std::str::from_utf8(bytes).ok()?;
+/// 지정한 시작/끝 표식 두 줄 사이. 시작과 끝이 하나씩 차례로 있어야 한다.
+fn parse_with<'a>(text: &'a str, begin: &str, end_mark: &str) -> Option<(&'a str, Range<usize>)> {
     let (mut start, mut end, mut at) = (None, None, 0);
     for line in text.split_inclusive('\n') {
-        match line.trim() {
-            BEGIN if start.is_none() && end.is_none() => start = Some(at + line.len()),
-            END if start.is_some() && end.is_none() => end = Some(at),
-            BEGIN | END => return None,
-            _ => {}
+        let trimmed = line.trim();
+        if trimmed == begin && start.is_none() && end.is_none() {
+            start = Some(at + line.len());
+        } else if trimmed == end_mark && start.is_some() && end.is_none() {
+            end = Some(at);
+        } else if trimmed == begin || trimmed == end_mark {
+            return None;
         }
         at += line.len();
     }
     Some((text, start?..end?))
+}
+
+/// 새 마커(`%% weft:* %%`)를 먼저 찾고, 없으면 구 마커(`%% libreomi:* %%`)를 인식한다.
+fn parse_any(bytes: &[u8]) -> Option<(&str, Range<usize>, bool)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if let Some((t, r)) = parse_with(text, BEGIN, END) {
+        return Some((t, r, false));
+    }
+    parse_with(text, LEGACY_BEGIN, LEGACY_END).map(|(t, r)| (t, r, true))
+}
+
+/// 표식 두 줄 사이. 시작과 끝이 하나씩 차례로 있어야 한다.
+fn parse(bytes: &[u8]) -> Option<(&str, Range<usize>)> {
+    parse_any(bytes).map(|(t, r, _)| (t, r))
 }
 
 /// 동기화 도구가 줄 끝을 바꾼 것은 고친 것이 아니다.
@@ -460,14 +484,14 @@ mod tests {
         let a = "[[2026-06-21 0900 여행 이야기|여행 이야기]]";
         let c = "[[2026-06-21 2300 숙소 비교|숙소: 비교]]";
         let expected = format!(
-            "---\ndate: 2026-06-21\ntags:\n  - libreomi/daily\n---\n\n%% libreomi:begin %%\n\n\
+            "---\ndate: 2026-06-21\ntags:\n  - weft/daily\n---\n\n%% weft:begin %%\n\n\
              # 2026-06-21 (일)\n\n## 시간순\n\n\
              - 09:00:00–09:40:00 {a} #topic/겨울-여행 #topic/책\n    - 요약 한 줄\n\
              - 12:00:00–12:40:00 [[2026-06-21 1200 Untitled|제목 없음]]\n    - 아직 요약이 없습니다.\n\
              - 23:00:00–00:30:00 {c} · SD 카드 #topic/겨울-여행\n    - 요약 한 줄\n\n\
              ## 이어진 주제\n\n### 겨울 여행\n\n- 09:00:00 {a}\n- 23:00:00 {c}\n\n\
              ## 할 일\n\n- \\[ \\] 예약하기 📅 2026-06-22 ({a})\n\n\
-             ## 메모리\n\n- 역 근처가 좋다 ({a})\n\n%% libreomi:end %%\n"
+             ## 메모리\n\n- 역 근처가 좋다 ({a})\n\n%% weft:end %%\n"
         );
         assert_eq!(dir.text(PATH), expected);
         let writes = dir.writes.load(Ordering::Relaxed);
@@ -531,7 +555,7 @@ mod tests {
 
     #[test]
     fn hostile_text_cannot_leave_its_line() {
-        let marker = "%% libreomi:end %%";
+        let marker = "%% weft:end %%";
         let mut c = at("a", &format!("a]] | `b` {marker} \\"), 0, &["x]] #y"]);
         c.summary = format!("첫 줄\n{marker}\n## 가짜\n- [ ] 일");
         let s = store(&[c]);
@@ -543,8 +567,8 @@ mod tests {
         note(&s, &dir, "a");
         assert_eq!(write(&s, &dir), NoteOutcome::Written);
         let text = dir.text(PATH);
-        assert!(text.contains("|a b libreomi:end]] #topic/x-y\n"), "{text}");
-        let summary = "    - 첫 줄 %\\% libreomi:end %\\% \\#\\# 가짜 - \\[ \\] 일\n";
+        assert!(text.contains("|a b weft:end]] #topic/x-y\n"), "{text}");
+        let summary = "    - 첫 줄 %\\% weft:end %\\% \\#\\# 가짜 - \\[ \\] 일\n";
         assert!(text.contains(summary), "{text}");
         assert_eq!(text.lines().filter(|l| l.trim() == marker).count(), 1);
         s.lock().unwrap().set_task_completed(marker, true).unwrap();
@@ -559,7 +583,7 @@ mod tests {
         let mine = dir
             .text(PATH)
             .replace("date: 2026-06-21", "date: 2026-06-21\nmood: 좋음")
-            .replace("%% libreomi:begin", "앞에 쓴 글\n\n%% libreomi:begin")
+            .replace("%% weft:begin", "앞에 쓴 글\n\n%% weft:begin")
             + "\n뒤에 쓴 글";
         // 편집기가 줄 끝을 바꿔도 고친 것이 아니다.
         put(&dir, &mine.replace('\n', "\r\n"));
@@ -569,8 +593,8 @@ mod tests {
         save(&s, &at("late", "늦은 녹음", 2, &[]));
         assert_eq!(write(&s, &dir), NoteOutcome::Written);
         let text = dir.text(PATH);
-        assert!(text.contains("mood: 좋음") && text.contains("앞에 쓴 글\n\n%% libreomi:begin"));
-        assert!(text.contains("늦은 녹음") && text.ends_with("%% libreomi:end %%\n\n뒤에 쓴 글"));
+        assert!(text.contains("mood: 좋음") && text.contains("앞에 쓴 글\n\n%% weft:begin"));
+        assert!(text.contains("늦은 녹음") && text.ends_with("%% weft:end %%\n\n뒤에 쓴 글"));
 
         // 구간 안을 고쳤으면 덮어쓰지 않는다. 비우면 다시 채운다.
         let edited = text.replace("늦은 녹음", "내가 고친 말");
@@ -578,10 +602,30 @@ mod tests {
         save(&s, &at("b", "셋째", 3, &[]));
         assert_eq!(write(&s, &dir), NoteOutcome::ExternallyModified);
         assert_eq!(dir.text(PATH), edited);
-        put(&dir, "위\n%% libreomi:begin %%\n%% libreomi:end %%\n아래");
+        put(&dir, "위\n%% weft:begin %%\n%% weft:end %%\n아래");
         assert_eq!(write(&s, &dir), NoteOutcome::Written);
         let text = dir.text(PATH);
         assert!(text.starts_with("위\n%%") && text.ends_with("%%\n아래") && text.contains("셋째"));
+    }
+
+    #[test]
+    fn migrates_legacy_daily_markers_preserving_user_text() {
+        let s = store(&[at("a", "회의", 0, &[])]);
+        let dir = Dir::new();
+        let legacy = "---\ndate: 2026-06-21\ntags:\n  - libreomi/daily\n---\n\n앞글\n\n%% libreomi:begin %%\n%% libreomi:end %%\n\n뒷글\n";
+        put(&dir, legacy);
+        assert_eq!(write(&s, &dir), NoteOutcome::Written);
+        let text = dir.text(PATH);
+        assert!(text.contains("- weft/daily"), "{text}");
+        assert!(text.contains("앞글") && text.contains("뒷글"), "{text}");
+        assert!(
+            text.contains("%% weft:begin %%") && text.contains("%% weft:end %%"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("libreomi:begin") && !text.contains("libreomi:end"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -29,13 +29,13 @@ use serde_json::{Value, json};
 use cloud::{CloudFactory, RealCloud};
 use config::{LlmProvider, Store, SttProvider};
 use infer::{InferError, Inference, RoleStatus};
-use libreomi_core::backend::Cancel;
 use models::{Downloads, Role};
 use queue::Queue;
+use weft_core::backend::Cancel;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `커밋, 날짜`. git 없이 빌드하면 비어 있다(`build.rs`).
-pub const BUILD: &str = env!("LIBREOMI_BUILD");
+pub const BUILD: &str = env!("WEFT_BUILD");
 
 /// 본문 상한. docs/specs/server-protocol.md의 2 GiB.
 pub const MAX_UPLOAD: u64 = 2 * 1024 * 1024 * 1024;

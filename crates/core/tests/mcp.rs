@@ -8,13 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use serde_json::{Value, json};
+use weft_core::{
     mcp::{Mcp, McpError},
     model::{Conversation, Segment},
     platform::{PlatformResult, SecretStore},
     store::Store,
 };
-use serde_json::{Value, json};
 
 const MODERN: &str = "2026-07-28";
 const SECRET_WORDS: &str = "아무에게도 말하지 않은 전사";
@@ -47,7 +47,7 @@ struct Server {
 
 fn server() -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let database = dir.path().join("libreomi.db");
+    let database = dir.path().join("weft.db");
     Store::open(&database)
         .unwrap()
         .save_conversation(&Conversation {
@@ -188,7 +188,7 @@ fn an_earlier_client_opens_with_a_handshake() {
     let (status, head, body) = open("2025-06-18");
     assert_eq!(status, 200);
     assert_eq!(body["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(body["result"]["serverInfo"]["name"], "LibreOmi");
+    assert_eq!(body["result"]["serverInfo"]["name"], "Weft");
     // 세션이 없으므로 세션 ID도 주지 않는다.
     assert!(!head.contains("session"), "{head}");
     let (_, _, body) = open("2024-11-05");
@@ -452,10 +452,7 @@ fn other_networks_are_refused_and_failures_are_reported() {
     let taken = other.mcp.start(s.address).unwrap_err();
     assert!(matches!(taken, McpError::Io(e) if e.kind() == ErrorKind::AddrInUse));
     assert_eq!(other.mcp.status().unwrap().address, None);
-    let missing = Mcp::new(
-        "/nonexistent/libreomi.db".into(),
-        Arc::new(Secrets::default()),
-    );
+    let missing = Mcp::new("/nonexistent/weft.db".into(), Arc::new(Secrets::default()));
     let result = missing.start("127.0.0.1:0".parse().unwrap());
     assert!(matches!(result, Err(McpError::Store(_))));
 }

@@ -11,10 +11,10 @@ use std::{
     sync::Mutex,
 };
 
-use libreomi_core::model::new_id;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use weft_core::model::new_id;
 
 use crate::{acp, now_ms, write_atomic};
 

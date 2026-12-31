@@ -1,13 +1,13 @@
 //! 클라우드 백엔드 어댑터와 OpenAI JSON ↔ `LlmRequest` 변환.
-//! `libreomi_core::backend`의 클라이언트를 그대로 재사용하고 중복 HTTP 클라이언트를 만들지 않는다.
+//! `weft_core::backend`의 클라이언트를 그대로 재사용하고 중복 HTTP 클라이언트를 만들지 않는다.
 
 use std::time::Duration;
 
-use libreomi_core::backend::{
+use serde_json::{Value, json};
+use weft_core::backend::{
     BackendError, LlmBackend, LlmMessage, LlmReply, LlmRequest, SttBackend, anthropic::Anthropic,
     deepgram::Deepgram, gemini::Gemini, openai::OpenAi,
 };
-use serde_json::{Value, json};
 
 use crate::{
     acp::{self, AgentError},
@@ -19,7 +19,7 @@ const DEFAULT_MAX_TOKENS: u32 = 4_096;
 const ACP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// 테스트에서 대역 클라우드 백엔드를 꽂을 수 있게 하는 팩토리.
-/// 운영에서는 [`RealCloud`]가 `libreomi_core::backend` 클라이언트를 직접 생성한다.
+/// 운영에서는 [`RealCloud`]가 `weft_core::backend` 클라이언트를 직접 생성한다.
 pub trait CloudFactory: Send + Sync {
     fn stt(
         &self,

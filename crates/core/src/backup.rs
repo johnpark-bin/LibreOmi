@@ -40,7 +40,7 @@ pub struct BackupCounts {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
-    #[error("this file is not a LibreOmi export: {0}")]
+    #[error("this file is not a Weft export: {0}")]
     Format(String),
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -350,12 +350,12 @@ fn write_row(
     Ok(())
 }
 
-/// 예: `libreomi-export-20260908-1432.json` (기기 시간대).
+/// 예: `weft-export-20260908-1432.json` (기기 시간대).
 pub fn file_name(now: i64) -> String {
     let at = jiff::Timestamp::from_millisecond(now)
         .unwrap_or_default()
         .to_zoned_datetime(jiff::tz::TimeZone::system());
-    format!("libreomi-export-{}.json", at.strftime("%Y%m%d-%H%M"))
+    format!("weft-export-{}.json", at.strftime("%Y%m%d-%H%M"))
 }
 
 #[cfg(test)]
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn file_names_sort_by_time() {
         let name = file_name(1_788_848_000_000);
-        assert!(name.starts_with("libreomi-export-2026"), "{name}");
-        assert_eq!(name.len(), "libreomi-export-20260908-1432.json".len());
+        assert!(name.starts_with("weft-export-2026"), "{name}");
+        assert_eq!(name.len(), "weft-export-20260908-1432.json".len());
     }
 }
