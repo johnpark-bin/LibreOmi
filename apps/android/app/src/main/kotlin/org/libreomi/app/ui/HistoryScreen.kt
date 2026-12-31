@@ -32,7 +32,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -325,7 +324,6 @@ private fun ConversationCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val resources = LocalResources.current
     AppCard {
         Row(
             Modifier.combinedClickable(
@@ -351,13 +349,14 @@ private fun ConversationCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Hint(
+                Text(
                     listOfNotNull(
-                        Clock(resources).historyRange(conversation.createdAt, conversation.durationMs),
-                        resources.duration(conversation.durationMs),
+                        TimeFormats.formatHistoryItemMeta(conversation.createdAt, conversation.durationMs),
                         conversation.source?.let { stringResource(it.label()) },
                         if (conversation.fragment) stringResource(R.string.fragment_label) else null,
                     ).joinToString(" · "),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             }
         }

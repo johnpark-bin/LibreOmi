@@ -120,6 +120,10 @@
     <string name="live_down_hint">Recording continues. The audio is kept and transcribed later.</string>
     <string name="live_listening">Listening</string>
     <string name="live_listening_hint">Saves by itself after 2 minutes of silence.</string>
+    <string name="live_started_at">Started %1$s</string>
+    <string name="live_source_omi_section">Omi wearable</string>
+    <string name="live_source_phone_section">Phone microphone</string>
+    <string name="live_copy_all">Copy all</string>
     <string name="paused_title">Recording is off</string>
     <string name="paused_hint">It stays off until you turn it on, even when Omi reconnects. Omi can still record by itself while away from your phone.</string>
     <string name="paused_turn_on">Turn on recording</string>
@@ -726,12 +730,18 @@
     <string name="backup_failed">Something went wrong</string>
 
     <!-- 설정 -->
-    <string name="settings_device">Device</string>
-    <string name="settings_processing">Processing</string>
-    <string name="settings_processing_desc">Choose where audio is transcribed and summarized, plus on-device models and privacy mode.</string>
-    <string name="settings_data_desc">Obsidian Markdown sync, Tailscale read-only MCP, JSON backup, and usage stats.</string>
+    <string name="settings_group_processing_ai">Processing · AI</string>
+    <string name="settings_group_processing_ai_desc">Choose where speech is transcribed and summarized, manage local models, and check the queue.</string>
+    <string name="settings_group_audio_device">Audio · Device</string>
+    <string name="settings_group_audio_device_desc">Manage your Omi wearable, button actions, microphone test, and background battery settings.</string>
+    <string name="settings_group_editing_automation">Editing · Automation</string>
+    <string name="settings_group_editing_automation_desc">Configure Markdown note sync, correction dictionary, AI assistant access, and notifications.</string>
+    <string name="settings_group_data_app">Data · App</string>
+    <string name="settings_group_data_app_desc">Back up or restore JSON data, view usage costs, and manage language, privacy, and app info.</string>
+    <string name="settings_developer_summary_on">BLE session capture on</string>
+    <string name="settings_developer_summary_off">BLE session capture off</string>
+    <string name="settings_developer_hint">Diagnostics for BLE testing and troubleshooting.</string>
     <string name="settings_processing_mixed">Transcription: %1$s, summaries: %2$s</string>
-    <string name="settings_data">Data</string>
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_blocked">Notifications are off</string>
     <string name="settings_battery">Omi battery</string>
@@ -746,7 +756,6 @@
     <string name="settings_thinking">Question progress</string>
     <string name="settings_thinking_hint">Shows a notification while an answer is being prepared</string>
     <string name="settings_background">Background recording</string>
-    <string name="settings_general">General</string>
     <string name="settings_language">App language</string>
     <string name="settings_language_system">Follow the phone</string>
     <string name="settings_about">About</string>
@@ -877,7 +886,7 @@
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>
-    <string name="privacy_control_body">Export everything as a JSON file, or import one, in Settings > Data. Clearing the app\'s data or uninstalling removes everything in the app. Notes in your folder and exported files stay until you delete them.</string>
+    <string name="privacy_control_body">Export everything as a JSON file, or import one, in Settings > Data · App. Clearing the app\'s data or uninstalling removes everything in the app. Notes in your folder and exported files stay until you delete them.</string>
     <string name="privacy_permissions">Permissions</string>
     <string name="privacy_granted">Allowed</string>
     <string name="privacy_not_granted">Not allowed</string>

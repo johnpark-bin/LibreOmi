@@ -1069,4 +1069,79 @@ class ScreenLogicTest {
         assertEquals(true, tinyReadySummary.llmReady)
         assertEquals(false, tinyReadySummary.llmRecommended)
     }
+
+    @Test
+    fun timeFormatsCoverSameDayMidnightLongDurationAndTimezones() {
+        val utc = ZoneOffset.UTC
+        val ny = ZoneId.of("America/New_York")
+
+        // 같은 날 범위 · 길이 0 · 음수 길이
+        val startUtc = LocalDateTime.of(2026, 12, 31, 14, 5, 12).toInstant(utc).toEpochMilli()
+        assertEquals("2026-12-31 14:05:12", TimeFormats.formatStartDateTime(startUtc, utc))
+        assertEquals("2026-12-31 14:05 · 13:28", TimeFormats.formatHistoryItemMeta(startUtc, 808_000L, utc))
+        assertEquals("2026-12-31 14:05 · 00:00", TimeFormats.formatHistoryItemMeta(startUtc, -5_000L, utc))
+        assertEquals("2026-12-31 14:05:12 – 14:18:40", TimeFormats.formatConversationHeaderRange(startUtc, 808_000L, utc))
+        assertEquals("2026-12-31 14:05:12", TimeFormats.formatConversationHeaderRange(startUtc, 0L, utc))
+        assertEquals("14:05:45 (+00:33)", TimeFormats.formatSegmentTimestamp(startUtc + 33_000L, startUtc, utc))
+        assertEquals("14:05:07 (+00:00)", TimeFormats.formatSegmentTimestamp(startUtc - 5_000L, startUtc, utc))
+
+        // 자정 넘김: 종료 시각에 전체 날짜 포함
+        val nightUtc = LocalDateTime.of(2026, 12, 31, 23, 55, 10).toInstant(utc).toEpochMilli()
+        assertEquals(
+            "2026-12-31 23:55:10 – 2027-01-01 00:12:05",
+            TimeFormats.formatConversationHeaderRange(nightUtc, 1_015_000L, utc),
+        )
+
+        // 1시간 이상: H:MM:SS 및 +H:MM:SS
+        val longMs = 3_909_000L // 1h 5m 9s
+        assertEquals("1:05:09", TimeFormats.formatDurationCompact(longMs))
+        assertEquals("2026-12-31 14:05 · 1:05:09", TimeFormats.formatHistoryItemMeta(startUtc, longMs, utc))
+        assertEquals("15:10:21 (+1:05:09)", TimeFormats.formatSegmentTimestamp(startUtc + longMs, startUtc, utc))
+
+        // 비-KST 타임존(America/New_York EST -05:00) 및 자정 넘김 차이
+        assertEquals("2026-12-31 09:05:12", TimeFormats.formatStartDateTime(startUtc, ny))
+        assertEquals("2026-12-31 09:05 · 13:28", TimeFormats.formatHistoryItemMeta(startUtc, 808_000L, ny))
+        assertEquals(
+            "2026-12-31 18:55:10 – 19:12:05",
+            TimeFormats.formatConversationHeaderRange(nightUtc, 1_015_000L, ny),
+        )
+        assertEquals("19:00:10 (+05:00)", TimeFormats.formatSegmentTimestamp(nightUtc + 300_000L, nightUtc, ny))
+
+        // 실시간 시작 시각 추정 및 전체 복사 포맷
+        val seg1 = Segment("Hello", 0, 4.0, 6.0, false, startUtc + 4_000L, startUtc + 6_000L, null, false)
+        val segBlank = Segment("   ", 0, 6.0, 7.0, false, startUtc + 6_000L, startUtc + 7_000L, null, false)
+        val seg2 = Segment("World", 1, 70.0, 72.0, false, null, null, null, false)
+        assertEquals(startUtc, TimeFormats.resolveLiveStartMs(startUtc + 10_000L, listOf(seg1)))
+        assertEquals(startUtc - 2_000L, TimeFormats.resolveLiveStartMs(startUtc - 2_000L, listOf(seg1)))
+        val copied = TimeFormats.formatLiveTranscriptForCopy(
+            startedAtMs = startUtc,
+            segments = listOf(seg1, segBlank, seg2),
+            speakerLabel = { "Speaker ${it + 1}" },
+            zone = utc,
+        )
+        assertEquals(
+            "2026-12-31 14:05:12\n\n[14:05:16 (+00:04)] Speaker 1: Hello\n[14:06:22 (+01:10)] Speaker 2: World",
+            copied,
+        )
+    }
+
+    @Test
+    fun settingsGroupsMatchFourGroupsAndPreserveEveryEntryWithoutDuplicates() {
+        assertEquals(
+            listOf(
+                SettingsGroup.PROCESSING_AI,
+                SettingsGroup.AUDIO_DEVICE,
+                SettingsGroup.EDITING_AUTOMATION,
+                SettingsGroup.DATA_APP,
+            ),
+            SETTINGS_GROUP_ENTRIES.keys.toList(),
+        )
+        val allGrouped = SETTINGS_GROUP_ENTRIES.values.flatten() + DEVELOPER_SETTINGS_ENTRIES
+        assertEquals(allGrouped.size, allGrouped.toSet().size)
+        assertEquals(SettingsEntryKey.entries.toSet(), allGrouped.toSet())
+        assertEquals(listOf(SettingsEntryKey.DEVELOPER_BLE_CAPTURE), DEVELOPER_SETTINGS_ENTRIES)
+
+        val aboutText = formatAboutDetails("Weft", listOf("Version" to "0.1.0 (1)", "Build" to "abc12345"))
+        assertEquals("Weft\nVersion: 0.1.0 (1)\nBuild: abc12345", aboutText)
+    }
 }

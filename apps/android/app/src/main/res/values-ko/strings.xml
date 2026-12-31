@@ -120,6 +120,10 @@
     <string name="live_down_hint">녹음은 계속됩니다. 오디오를 보관했다가 나중에 전사합니다.</string>
     <string name="live_listening">듣는 중</string>
     <string name="live_listening_hint">2분 동안 말이 없으면 자동으로 저장합니다.</string>
+    <string name="live_started_at">시작 %1$s</string>
+    <string name="live_source_omi_section">Omi 웨어러블</string>
+    <string name="live_source_phone_section">휴대폰 마이크</string>
+    <string name="live_copy_all">전체 복사</string>
     <string name="paused_title">녹음이 꺼져 있습니다</string>
     <string name="paused_hint">켤 때까지 Omi가 다시 연결돼도 녹음하지 않습니다. Omi는 휴대폰과 떨어져 있는 동안 스스로 녹음할 수 있습니다.</string>
     <string name="paused_turn_on">녹음 켜기</string>
@@ -726,12 +730,18 @@
     <string name="backup_failed">완료하지 못했습니다</string>
 
     <!-- 설정 -->
-    <string name="settings_device">기기</string>
-    <string name="settings_processing">처리</string>
-    <string name="settings_processing_desc">음성을 글자로 바꾸고 요약할 위치(기기·자체 서버·클라우드), 모델, 전송 보안 모드를 설정합니다.</string>
-    <string name="settings_data_desc">Obsidian Markdown 내보내기, Tailscale 읽기 전용 MCP, JSON 백업 및 통계를 관리합니다.</string>
+    <string name="settings_group_processing_ai">처리 · AI</string>
+    <string name="settings_group_processing_ai_desc">전사·요약 처리 위치와 전송 정책, 온디바이스 모델, 대기열을 관리합니다.</string>
+    <string name="settings_group_audio_device">오디오 · 기기</string>
+    <string name="settings_group_audio_device_desc">Omi 연결·버튼 설정, 오디오 시험, 백그라운드 배터리 구성을 관리합니다.</string>
+    <string name="settings_group_editing_automation">편집 · 자동화</string>
+    <string name="settings_group_editing_automation_desc">Markdown 노트, 교정 사전, AI 도구 연결, 알림을 설정합니다.</string>
+    <string name="settings_group_data_app">데이터 · 앱</string>
+    <string name="settings_group_data_app_desc">JSON 백업·복원, 통계·단가, 앱 언어, 개인정보와 앱 정보를 관리합니다.</string>
+    <string name="settings_developer_summary_on">블루투스 세션 캡처 켜짐</string>
+    <string name="settings_developer_summary_off">블루투스 세션 캡처 꺼짐</string>
+    <string name="settings_developer_hint">BLE 시험·문제 진단용 옵션을 접거나 펼칩니다.</string>
     <string name="settings_processing_mixed">전사 %1$s, 요약 %2$s</string>
-    <string name="settings_data">데이터</string>
     <string name="settings_notifications">알림</string>
     <string name="settings_notifications_blocked">알림이 꺼져 있습니다</string>
     <string name="settings_battery">Omi 배터리</string>
@@ -746,7 +756,6 @@
     <string name="settings_thinking">질문 처리 상황</string>
     <string name="settings_thinking_hint">답변을 준비하는 동안 알림을 보입니다</string>
     <string name="settings_background">백그라운드 녹음</string>
-    <string name="settings_general">일반</string>
     <string name="settings_language">앱 언어</string>
     <string name="settings_language_system">휴대폰 설정 따르기</string>
     <string name="settings_about">정보</string>
@@ -757,7 +766,7 @@
     <string name="about_app_id">앱 ID</string>
     <string name="about_android">Android</string>
     <string name="about_phone">휴대폰</string>
-    <string name="about_copy">모두 복사</string>
+    <string name="about_copy">전체 복사</string>
     <string name="about_copied">버전 정보를 복사했습니다</string>
     <string name="about_licenses">라이선스 및 모델 고지</string>
     <string name="about_license_tinyasr_title">Telegram TinyASR</string>
@@ -877,7 +886,7 @@
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
-    <string name="privacy_control_body">설정 > 데이터에서 모두 JSON 파일로 내보내거나 다시 가져올 수 있습니다. 앱 데이터를 지우거나 앱을 삭제하면 앱 안의 모든 것이 사라집니다. 노트 폴더와 내보낸 파일은 직접 지울 때까지 남습니다.</string>
+    <string name="privacy_control_body">설정 > 데이터 · 앱에서 모두 JSON 파일로 내보내거나 다시 가져올 수 있습니다. 앱 데이터를 지우거나 앱을 삭제하면 앱 안의 모든 것이 사라집니다. 노트 폴더와 내보낸 파일은 직접 지울 때까지 남습니다.</string>
     <string name="privacy_permissions">권한</string>
     <string name="privacy_granted">허용됨</string>
     <string name="privacy_not_granted">허용되지 않음</string>

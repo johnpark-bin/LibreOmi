@@ -35,6 +35,10 @@ import kotlinx.coroutines.launch
 import org.libreomi.app.BuildConfig
 import org.libreomi.app.R
 
+/** 버전 메타데이터를 `전체 복사`용 평문으로 만든다. */
+internal fun formatAboutDetails(appName: String, rows: List<Pair<String, String>>): String =
+    rows.joinToString("\n", "$appName\n") { (title, value) -> "$title: $value" }
+
 /** 어느 빌드인지 알려 준다. 문제를 알릴 때 통째로 복사한다. */
 @Composable
 fun AboutScreen() {
@@ -71,7 +75,7 @@ fun AboutScreen() {
         }
         SideButton(R.string.about_copy, Modifier.fillMaxWidth()) {
             scope.launch {
-                val text = rows.joinToString("\n", "$name\n") { (title, value) -> "$title: $value" }
+                val text = formatAboutDetails(name, rows)
                 clipboard.setClipEntry(ClipData.newPlainText(name, text).toClipEntry())
                 // Android 13부터는 시스템이 복사했다고 알린다.
                 if (Build.VERSION.SDK_INT < 33) act.show(R.string.about_copied)

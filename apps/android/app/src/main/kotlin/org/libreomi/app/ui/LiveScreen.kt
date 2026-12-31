@@ -1,5 +1,6 @@
 package org.libreomi.app.ui
 
+import android.content.ClipData
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,15 +38,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +59,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceOverview
@@ -83,6 +90,10 @@ fun LiveScreen() {
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val gaps = rememberGaps()
     val session = snapshot?.takeIf { it.state != State.IDLE }
+    val observedStartMs = rememberSaveable(session?.conversationId) { System.currentTimeMillis() }
+    val recordingStartMs = remember(session?.conversationId, session?.segments?.firstOrNull()?.startAt, observedStartMs) {
+        session?.let { TimeFormats.resolveLiveStartMs(observedStartMs, it.segments) }
+    }
 
     Screen(
         stringResource(R.string.app_name),
@@ -110,20 +121,20 @@ fun LiveScreen() {
             val connected = device.link == DeviceLink.CONNECTED
             val tall = LocalConfiguration.current.screenHeightDp >= 480
             val pinStatus = session != null || (connected && tall)
-            if (pinStatus) StatusCard(session, paused)
+            if (pinStatus) StatusCard(session, paused, recordingStartMs)
             if (settings.egressPolicy != EgressPolicy.STANDARD) {
                 EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) }
             }
             if (connected && tall) BacklogCard(overview)
             LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                if (connected && !pinStatus) item("status") { StatusCard(null, paused) }
+                if (connected && !pinStatus) item("status") { StatusCard(null, paused, null) }
                 if (connected && !tall) item("backlog") { BacklogCard(overview) }
                 problem?.let { item("problem") { ProblemCard(it) } }
                 // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
                 if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
                 overview.storageWarning?.let { item("storage") { StorageWarningCard(it, overview) } }
-                if (session != null) {
-                    session(session)
+                if (session != null && recordingStartMs != null) {
+                    session(session, recordingStartMs)
                 } else {
                     idle(device, overview, scan, paused)
                 }
@@ -288,6 +299,7 @@ private fun LazyListScope.idle(device: DeviceState, overview: DeviceOverview, sc
             }
         }
     }
+    item("omi_heading") { Heading(R.string.live_source_omi_section) }
     item("omi") { OmiCard(device, overview, scan) }
     if (device.link != DeviceLink.CONNECTED) {
         items(scan.found, key = { "found-${it.id}" }) { found ->
@@ -300,6 +312,14 @@ private fun LazyListScope.idle(device: DeviceState, overview: DeviceOverview, sc
                     trailing = { TextAction(R.string.device_connect, enabled = !device.busy, onClick = connect) },
                 )
             }
+        }
+    }
+    item("source_divider") {
+        Column {
+            Spacer(Modifier.height(Space.s))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(Space.xs))
+            Heading(R.string.live_source_phone_section)
         }
     }
     item("phone") { PhoneMicCard() }
@@ -318,10 +338,13 @@ private fun OmiCard(device: DeviceState, overview: DeviceOverview, scan: ScanSta
     )
     AppCard {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text(
-                device.name.ifBlank { stringResource(R.string.device_omi) },
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(R.drawable.ic_bluetooth, null, Modifier.size(Sizes.iconSmall), MaterialTheme.colorScheme.primary)
+                Text(
+                    device.name.ifBlank { stringResource(R.string.device_omi) },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
             Hint(
                 stringResource(
                     when (device.link) {
@@ -384,7 +407,10 @@ private fun PausedCard() {
 private fun PhoneMicCard() = AppCard {
     val start = rememberStartListening(Source.PHONE_MIC)
     Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Text(stringResource(R.string.source_phone), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(R.drawable.ic_smartphone, null, Modifier.size(Sizes.iconSmall), MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.source_phone), style = MaterialTheme.typography.titleMedium)
+        }
         Hint(stringResource(R.string.live_phone_hint))
         SideButton(R.string.live_phone_start, onClick = start)
     }
@@ -392,7 +418,7 @@ private fun PhoneMicCard() = AppCard {
 
 // --- 듣는 중 ------------------------------------------------------------------
 
-private fun LazyListScope.session(session: SessionSnapshot) {
+private fun LazyListScope.session(session: SessionSnapshot, startedAtMs: Long) {
     if (session.segments.isEmpty() && session.partial.isEmpty()) {
         item("waiting") {
             Column(
@@ -407,12 +433,43 @@ private fun LazyListScope.session(session: SessionSnapshot) {
         return
     }
     item("count") {
-        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        val ui = LocalUi.current
+        val resources = LocalResources.current
+        val clipboard = LocalClipboard.current
+        val scope = rememberCoroutineScope()
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Heading(R.string.live_current)
-            Hint(stringResource(R.string.live_segments, session.segments.size), Modifier.padding(top = Space.s))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Hint(stringResource(R.string.live_segments, session.segments.size))
+                if (session.segments.isNotEmpty()) {
+                    TextAction(R.string.live_copy_all) {
+                        val content = TimeFormats.formatLiveTranscriptForCopy(
+                            startedAtMs = startedAtMs,
+                            segments = session.segments,
+                            speakerLabel = { speakerId ->
+                                resources.getString(R.string.speaker, speakerId.toInt() + 1)
+                            },
+                        )
+                        scope.launch {
+                            clipboard.setClipEntry(ClipData.newPlainText(session.conversationId, content).toClipEntry())
+                            ui.act.show(R.string.conversation_copied)
+                        }
+                    }
+                }
+            }
         }
     }
-    items(session.segments.size) { SegmentRow(session.segments[it]) }
+    items(session.segments.size) { index ->
+        val segment = session.segments[index]
+        val timestamp = segmentTimestampMs(startedAtMs, segment)?.let {
+            TimeFormats.formatSegmentTimestamp(it, startedAtMs)
+        }
+        SegmentRow(segment, timestamp = timestamp)
+    }
     if (session.partial.isNotEmpty()) {
         item("partial") {
             val label = stringResource(R.string.live_partial, session.partial)
@@ -428,7 +485,7 @@ private fun LazyListScope.session(session: SessionSnapshot) {
 
 /** 듣고 있는지, 무엇이 듣는지. 화면에서 가장 먼저 읽혀야 한다. */
 @Composable
-private fun StatusCard(session: SessionSnapshot?, paused: Boolean) {
+private fun StatusCard(session: SessionSnapshot?, paused: Boolean, startedAtMs: Long?) {
     val scheme = MaterialTheme.colorScheme
     val preparing = session?.state == State.STARTING || session?.state == State.STOPPING
     val (title, hint) = when {
@@ -468,6 +525,13 @@ private fun StatusCard(session: SessionSnapshot?, paused: Boolean) {
                         val source = if (session.source == Source.PHONE_MIC) R.drawable.ic_smartphone else R.drawable.ic_bluetooth
                         AppIcon(source, null, Modifier.size(Sizes.iconSmall), content)
                         Text(stringResource(session.source.label()), color = content, style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (startedAtMs != null) {
+                        Text(
+                            stringResource(R.string.live_started_at, TimeFormats.formatStartDateTime(startedAtMs)),
+                            color = content,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        )
                     }
                 }
                 // 잘 듣고 있고 전사문이 나오면 자리를 전사문에 내준다.

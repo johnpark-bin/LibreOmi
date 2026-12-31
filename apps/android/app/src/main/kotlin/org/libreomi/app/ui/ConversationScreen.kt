@@ -210,7 +210,6 @@ private fun Details(
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val resources = LocalResources.current
-    val clock = Clock(resources)
     val durationMs = conversationDurationMs(conversation)
     var player by remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
     var isPlaying by remember(audioPath) { mutableStateOf(false) }
@@ -276,9 +275,13 @@ private fun Details(
                     Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                val at = clock.fullRange(conversation.createdAt, durationMs)
+                val at = TimeFormats.formatConversationHeaderRange(conversation.createdAt, durationMs)
                 val estimated = conversation.source == Source.SDCARD
-                Hint(if (estimated) stringResource(R.string.date_estimated, at) else at)
+                Text(
+                    if (estimated) stringResource(R.string.date_estimated, at) else at,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
                 if (estimated) Hint(stringResource(R.string.conversation_time_estimated))
                 Hint(
                     listOfNotNull(
@@ -381,7 +384,7 @@ private fun Details(
                 is ConversationTimelineItem.MarkerItem -> {
                     MarkerRow(
                         marker = item.marker,
-                        timestamp = clock.timeWithSeconds(item.marker.atMs),
+                        timestamp = TimeFormats.formatSegmentTimestamp(item.marker.atMs, conversation.createdAt),
                         onEdit = { editingMarkerId = item.marker.id },
                         onDelete = { deletingMarkerId = item.marker.id },
                     )
@@ -389,7 +392,7 @@ private fun Details(
                 is ConversationTimelineItem.SegmentItem -> {
                     val index = item.index
                     val segment = item.segment
-                    val timestamp = item.atMs?.let(clock::timeWithSeconds)
+                    val timestamp = item.atMs?.let { TimeFormats.formatSegmentTimestamp(it, conversation.createdAt) }
                     val speakerLabel = resolveSpeakerName(segment.speakerId, conversation.speakerNames) {
                         resources.getString(R.string.speaker, it)
                     }
