@@ -90,7 +90,7 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
    [`16-operations-ux-plan.md`](16-operations-ux-plan.md), macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 작업(DT-nn)은
    [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)가 기준이고, 네
    문서에 있는 작업은 그 문서의 상태와 검증 근거까지 고쳐야 끝난다.
-2. `./build.sh test`가 통과했고, 화면이나 조작 흐름을 바꿨으면 [`11-ui-guide.md`](11-ui-guide.md) §9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, 또는 데스크톱 UI 가이드(`18-desktop-ui-guide.md`, `DT-01` 작성 예정)를 확인했다.
+2. `./build.sh test`가 통과했고, 화면이나 조작 흐름을 바꿨으면 [`11-ui-guide.md`](11-ui-guide.md) §9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, 또는 [`18-desktop-ui-guide.md`](18-desktop-ui-guide.md) §6을 확인했다.
 3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
 4. 의존성 버전을 범위로 열어 두지 않았다. Rust는 `Cargo.lock`, Gradle은 정확한 버전으로 고정한다.
 5. §7.1의 개발 버전 기준을 확인했다.
@@ -232,7 +232,7 @@ Play에는 배포하지 않는다(소유자 결정, 2026-12-25). GitHub Release�
   내려받을 때만 네트워크를 쓴다.
 - 사용자가 예비 처리 경로(Fallback)에 클라우드 업체를 직접 추가하면, 앞선 경로가 실패·과부하·미준비일 때
   오디오나 전사문이 그 업체로 전송되고 비용이 발생할 수 있다. 기본값은 Fallback 없음이다.
-- `libreomi-server`는 기본이 로컬 전용이지만, 사용자가 클라우드 전사·LLM(또는 ACP)과 API 키를 직접 설정하면
+- `weft-server`(구 `libreomi-server`)는 기본이 로컬 전용이지만, 사용자가 클라우드 전사·LLM(또는 ACP)과 API 키를 직접 설정하면
   서버가 해당 업체로 오디오나 전사문을 보낼 수 있다. 관리 화면과 개인정보 화면에서 그 사실을 알린다.
 - 사용자가 적은 이름과 용어를 요약하는 곳으로, Deepgram과 Gemini로 전사하면 그곳으로도 보낸다.
 - 전사를 기다리는 오디오는 앱 전용 폴더에 두고 전사한 뒤 지운다.

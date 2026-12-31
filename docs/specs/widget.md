@@ -52,7 +52,7 @@
 `Weft.app/Contents/PlugIns/WeftWidget.appex`에 번들링한다(DQ-6).
 
 - **지원 크기.** `.systemSmall`(녹음 상태·경과 시간 또는 입력 소스·전송 정책 배지·녹음 토글), `.systemMedium`(Small 정보 + 대기열 진행/대기/보류 건수 및 대기열 열기 링크).
-- **공유 스냅샷.** App Group `group.org.weft.app` 컨테이너의 `widget_state.json`에서 아래 비민감 필드만 읽는다(`apps/macos/src/platform/menubar.rs` `WidgetSnapshot`과 동일 스키마). 파일이 없거나 손상되면 대기 상태(`.idle`)로 표시하고, 30분 주기 갱신을 안전망으로 둔다.
+- **공유 스냅샷.** App Group `group.org.weft.app` 컨테이너(또는 로컬 개발 서명 폴백 `~/Library/Application Support/Weft/widget_state.json`)에서 아래 비민감 필드만 읽는다(`apps/macos/src/platform/menubar.rs` `WidgetSnapshot`과 동일 스키마). 파일이 없거나 손상되면 대기 상태(`.idle`)로 표시하고, 녹음 중 1분·대기 중 15분 주기 갱신을 안전망으로 둔다.
 
   ```json
   {
@@ -61,13 +61,16 @@
     "elapsed_seconds": 0,
     "egress_policy": "standard",
     "input_source": "mic",
+    "app_language": "ko",
     "queue": { "active": 0, "queued": 0, "held": 0 }
   }
   ```
 
+  `app_language`(`"ko"`/`"en"`, 생략 시 OS 로케일 폴백)는 앱 내 언어 전환을 위젯 문구에도 반영한다.
+
 - **개인정보 불변식.** 전사 원문, 대화 제목, 요약, 캘린더 일정은 스냅샷 모델·UI 어디에도 포함하지 않는다. 알 수 없는 `egress_policy` 값은 `standard`로 폴백하지 않고 `"정책 확인 필요"`로 표시한다.
 - **URL 액션.** `Link(destination:)`(및 Small `.widgetURL`)로 `weft://action/toggle-recording`(녹음 시작/종료 토글)과 `weft://open/queue`(대기열 화면 열기)를 메인 앱으로 전달한다.
-- **서명 및 현재 상태.** 로컬 Apple Developer 서명 팀이 없으면 메뉴 막대 위젯만 포함된 Ad-hoc `Weft.app`을 유지한다. 메인 앱의 App Group 원자적 쓰기·`WidgetCenter.shared.reloadAllTimelines()` 호출·`build.sh --platform macos` 선택적 `.appex` 번들링은 별도 작업에서 연결한다.
+- **서명 및 현재 상태(실측 2027-01-01).** `./build.sh build --platform macos --mode release`가 `WeftWidget.appex`를 자동 번들링·서명하고 `widget_bridge.rs`가 `widget_state.json`을 원자적으로 갱신하며, `pluginkit -m -v -i org.weft.app.widget` 등록까지 확인됐다. 다만 macOS 27 `chronod`는 `TeamIdentifier`·Apple 루트 서명이 없는 로컬 Ad-hoc 확장을 `purging instead because we shouldn't cache it ... isApple? false`로 캐시에서 제외한다(`DQ-6`·`PA-4`). 로컬 Ad-hoc 환경에서는 메뉴 막대 위젯을 기본 경로로 사용하고, 알림 센터·바탕화면 위젯 갤러리 노출에는 `Apple Development` / `Developer ID` 서명 팀 빌드가 필요하다. `WidgetCenter.shared.reloadAllTimelines()` 직접 호출은 서명 팀 확보 후 연결한다.
 
 ## 미결 사항
 

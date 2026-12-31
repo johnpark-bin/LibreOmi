@@ -41,7 +41,11 @@ Rust·GPUI 기반 macOS 앱(`apps/macos`, `Weft.app`)의 빌드, 실행, 보안 
 상단 메뉴 `Weft → Weft에 관하여`, `도움말 → Weft 정보`, 또는 `설정 → Weft 정보`에서 버전,
 빌드 코드, 빌드 커밋, 빌드 일자, 번들 ID, macOS 버전, 아키텍처를 확인하고 `전체 복사`할 수 있다.
 
-## 문제 해결
+## 문제 해결 및 참고
 
 - **시스템 오디오·마이크 권한**: 시스템 설정 → 개인정보 보호 및 보안에서 `Weft` 권한을 확인한다.
 - **기존 `LibreOmi` 데이터 이행**: `weft.db`가 없는 폴더에 `libreomi.db`가 있으면 첫 실행 시 자동 이행한다.
+- **앱 표시 언어**: `설정 → 일반 · 오디오 보관`에서 `시스템 기본 (OS)` / `English` / `한국어`를 바꾸면 메뉴 막대·본문·입력 안내·위젯 스냅샷(`app_language`)이 즉시 전환된다.
+- **비정상 종료 복구**: 녹음 중 앱이 종료되면 `.recovery_session.meta`와 `.recovery_session.pcm`으로 재시작 시 동일 대화에 원음을 자동 연결하거나 `실시간` 화면 상단 복구 배너에 표시한다.
+- **데스크톱 위젯(`WeftWidget.appex`)**: 로컬 Ad-hoc 서명 빌드는 `pluginkit`에 등록되지만 macOS 27 `chronod`가 캐시에서 제외(`isApple? false`)한다. 메뉴 막대 위젯을 바로 사용하거나, `WEFT_SIGNING_TEAM`·`WEFT_SIGNING_IDENTITY`로 서명해 빌드한다.
+- **글로벌 단축키·화상회의 감지 배너**: `설정 → 일반 · 오디오 보관`에서 기본 꺼짐 선호 상태를 저장할 수 있으며, 전역 리스너와 CoreAudio 마이크 점유 모니터는 후속 런타임에서 연결한다.
