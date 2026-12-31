@@ -81,6 +81,7 @@ object Routes {
     const val PROCESSING = "processing"
     const val REPLACEMENTS = "replacements"
     const val MODELS = "models"
+    const val MODELS_FILTERED = "models/{filter}"
     const val NOTES = "notes"
     const val MCP = "mcp"
     const val QUEUE = "queue"
@@ -90,6 +91,11 @@ object Routes {
     const val ABOUT = "about"
 
     fun conversation(id: String) = "conversation/$id"
+
+    fun models(filter: ModelFilter = ModelFilter.ALL): String = when (filter) {
+        ModelFilter.ALL -> MODELS
+        ModelFilter.STT, ModelFilter.LLM -> "models/${filter.routeArg}"
+    }
 }
 
 private enum class Tab(val route: String, @param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
@@ -188,6 +194,9 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.PROCESSING) { ProcessingScreen() }
                 composable(Routes.REPLACEMENTS) { ReplacementsScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }
+                composable(Routes.MODELS_FILTERED) {
+                    ModelsScreen(initialFilter = ModelFilter.fromRouteArg(it.arguments?.getString("filter")))
+                }
                 composable(Routes.NOTES) { NotesScreen() }
                 composable(Routes.MCP) { McpScreen() }
                 composable(Routes.QUEUE) { QueueScreen() }

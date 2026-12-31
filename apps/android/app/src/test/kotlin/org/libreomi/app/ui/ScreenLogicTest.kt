@@ -1002,4 +1002,71 @@ class ScreenLogicTest {
 
         assertEquals(listOf("READ_CALENDAR"), Need.CALENDAR.permissions(33).map { it.substringAfterLast('.') })
     }
+
+    @Test
+    fun modelFilterGemmaVisibilityAndSummaryFollowCatalogAndRecommendation() {
+        assertEquals(ModelFilter.ALL, ModelFilter.fromRouteArg(null))
+        assertEquals(ModelFilter.ALL, ModelFilter.fromRouteArg(""))
+        assertEquals(ModelFilter.ALL, ModelFilter.fromRouteArg("unknown"))
+        assertEquals(ModelFilter.STT, ModelFilter.fromRouteArg("stt"))
+        assertEquals(ModelFilter.LLM, ModelFilter.fromRouteArg("LLM"))
+        assertEquals("models", Routes.models(ModelFilter.ALL))
+        assertEquals("models/stt", Routes.models(ModelFilter.STT))
+        assertEquals("models/llm", Routes.models(ModelFilter.LLM))
+
+        val catalogModels = CATALOG.map { it.info }
+        val sttOnly = filterPlatformModels(catalogModels, ModelFilter.STT)
+        val llmOnly = filterPlatformModels(catalogModels, ModelFilter.LLM)
+        val allFiltered = filterPlatformModels(catalogModels, ModelFilter.ALL)
+        assertEquals(listOf(NEMOTRON_MODEL_ID), sttOnly.map { it.id })
+        assertEquals(listOf("gemma-4-e2b", "gemma-4-e4b"), llmOnly.map { it.id })
+        assertEquals("gemma-4-e2b", allFiltered.first().id)
+        assertEquals("gemma-4-e2b", featuredLlmModel(catalogModels)?.id)
+        assertEquals("gemma-4-e2b", effectiveOnDeviceLlmId(catalogModels, ""))
+        assertEquals("gemma-4-e4b", effectiveOnDeviceLlmId(catalogModels, "gemma-4-e4b"))
+
+        // 카탈로그의 GPU/CPU 메모리 정보가 ModelInfo에 그대로 노출된다.
+        val e2b = llmOnly.first { it.id == "gemma-4-e2b" }
+        val e4b = llmOnly.first { it.id == "gemma-4-e4b" }
+        assertEquals(true, e2b.recommended)
+        assertEquals(false, e4b.recommended)
+        assertEquals(676_000_000L, e2b.memoryBytes)
+        assertEquals(1_733_000_000L, e2b.cpuMemoryBytes)
+        assertEquals(710_000_000L, e4b.memoryBytes)
+        assertEquals(3_283_000_000L, e4b.cpuMemoryBytes)
+
+        // 기본 권장 STT는 TinyASR(OQ-8), 권장 LLM은 Gemma 4 E2B로 요약된다.
+        val emptySummary = buildModelOverviewSummary(
+            models = catalogModels,
+            states = emptyMap(),
+            hasTinyAsr = true,
+            speechLanguage = "",
+            selectedSttId = NEMOTRON_MODEL_ID,
+            selectedLlmId = "",
+        )
+        assertEquals("Nemotron 3.5 ASR Streaming 0.6B", emptySummary.sttName)
+        assertEquals(false, emptySummary.sttReady)
+        assertEquals("Gemma 4 E2B", emptySummary.llmName)
+        assertEquals(false, emptySummary.llmReady)
+        assertEquals(true, emptySummary.llmRecommended)
+
+        val tinyReadySummary = buildModelOverviewSummary(
+            models = catalogModels,
+            states = mapOf(
+                TINYASR_KO_ID to ModelState.Ready,
+                TINYASR_VAD_ID to ModelState.Ready,
+                "gemma-4-e4b" to ModelState.Ready,
+            ),
+            hasTinyAsr = true,
+            speechLanguage = "ko",
+            selectedSttId = TINYASR_MODEL_ID,
+            selectedLlmId = "",
+        )
+        assertEquals("TinyASR", tinyReadySummary.sttName)
+        assertEquals(true, tinyReadySummary.sttReady)
+        assertEquals(1, tinyReadySummary.sttPackCount)
+        assertEquals("Gemma 4 E4B", tinyReadySummary.llmName)
+        assertEquals(true, tinyReadySummary.llmReady)
+        assertEquals(false, tinyReadySummary.llmRecommended)
+    }
 }

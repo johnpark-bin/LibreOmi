@@ -31,7 +31,7 @@ class CatalogModel(
     /** LLM을 CPU로 돌릴 때 비어 있어야 하는 메모리. */
     val cpuMemoryBytes: Long = memoryBytes,
 ) {
-    val info get() = ModelInfo(id, kind, name, downloadBytes, recommended)
+    val info get() = ModelInfo(id, kind, name, downloadBytes, recommended, memoryBytes, cpuMemoryBytes)
     val downloadBytes get() = files.sumOf { it.bytes }
     val installs get() = files.flatMap { it.installs.entries }.associate { it.toPair() }
 

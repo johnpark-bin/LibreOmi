@@ -469,7 +469,24 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
             }
         }
         if (Backend.ON_DEVICE in settings.llmCandidates()) {
-            pick(R.string.models_llm, ModelKind.LLM, settings.onDeviceLlmModel) { save { copy(onDeviceLlmModel = it) } }
+            val selectedLlm = models.models.chosen(ModelKind.LLM, settings.onDeviceLlmModel)
+            pick(R.string.models_llm, ModelKind.LLM, settings.onDeviceLlmModel) { chosenId ->
+                val ready = states[chosenId] == ModelState.Ready
+                save { copy(onDeviceLlmModel = chosenId) }
+                if (!ready) {
+                    ui.act.show(text(R.string.models_llm_not_downloaded_snack), R.string.models_download) {
+                        ui.go(Routes.models(ModelFilter.LLM))
+                    }
+                }
+            }
+            if (selectedLlm != null && states[selectedLlm.id] != ModelState.Ready) {
+                Line(
+                    stringResource(R.string.models_open_llm_download),
+                    stringResource(R.string.models_open_llm_download_hint, selectedLlm.name),
+                    icon = R.drawable.ic_download,
+                    onClick = { ui.go(Routes.models(ModelFilter.LLM)) },
+                )
+            }
         }
         Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), onClick = { ui.go(Routes.MODELS) })
     }

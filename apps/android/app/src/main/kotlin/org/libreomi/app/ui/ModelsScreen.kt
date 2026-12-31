@@ -1,6 +1,8 @@
 package org.libreomi.app.ui
 
+import android.content.res.Resources
 import android.net.ConnectivityManager
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,11 +27,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
@@ -43,13 +49,94 @@ import org.libreomi.app.inference.tinyAsrPackLabel
 import org.libreomi.app.inference.tinyAsrPackMatchesQuery
 import org.libreomi.app.inference.tinyAsrStatus
 
+/** 모델 목록 상단 필터. */
+enum class ModelFilter(val routeArg: String, @param:StringRes val labelRes: Int) {
+    ALL("all", R.string.models_filter_all),
+    STT("stt", R.string.models_filter_stt),
+    LLM("llm", R.string.models_filter_llm),
+    ;
+
+    companion object {
+        fun fromRouteArg(arg: String?): ModelFilter =
+            entries.find { it.routeArg.equals(arg?.trim(), ignoreCase = true) } ?: ALL
+    }
+}
+
+/** 상단 한 줄 요약에 들어갈 STT/LLM 설치·권장 상태. */
+data class ModelOverviewSummary(
+    val sttName: String?,
+    val sttReady: Boolean,
+    val sttPackCount: Int,
+    val llmName: String?,
+    val llmReady: Boolean,
+    val llmRecommended: Boolean,
+)
+
+/** 필터에 맞춰 플랫폼 모델 목록을 추리고 권장 모델을 먼저 배치한다. */
+fun filterPlatformModels(models: List<ModelInfo>, filter: ModelFilter): List<ModelInfo> = when (filter) {
+    ModelFilter.ALL -> models
+    ModelFilter.STT -> models.filter { it.kind == ModelKind.STT }
+    ModelFilter.LLM -> models.filter { it.kind == ModelKind.LLM }
+}.sortedByDescending { it.recommended }
+
+/** 권장 요약 LLM(없으면 첫 LLM). `전체` 화면 상단 바로가기 카드에 쓴다. */
+fun featuredLlmModel(models: List<ModelInfo>): ModelInfo? =
+    models.chosen(ModelKind.LLM, "")
+
+/** 현재 `onDeviceLlmModel` 설정이 가리키는 실효 LLM ID. */
+fun effectiveOnDeviceLlmId(models: List<ModelInfo>, id: String): String =
+    models.chosen(ModelKind.LLM, id)?.id ?: id
+
+/** 모델 화면 상단 요약 데이터. 전사 기본 권장값은 `TinyASR`을 유지한다(OQ-8). */
+fun buildModelOverviewSummary(
+    models: List<ModelInfo>,
+    states: Map<String, ModelState>,
+    hasTinyAsr: Boolean,
+    speechLanguage: String,
+    selectedSttId: String,
+    selectedLlmId: String,
+): ModelOverviewSummary {
+    val tinyStatus = tinyAsrStatus(speechLanguage, states)
+    val packCount = readyTinyAsrPackCount(states)
+    val sttModel = models.find { it.kind == ModelKind.STT && it.id == selectedSttId }
+    val (sttName, sttReady) = when {
+        hasTinyAsr && isTinyAsrModelId(selectedSttId) -> "TinyASR" to (tinyStatus == TinyAsrStatus.READY)
+        sttModel != null -> sttModel.name to (states[sttModel.id] == ModelState.Ready)
+        hasTinyAsr -> "TinyASR" to (tinyStatus == TinyAsrStatus.READY)
+        else -> null to false
+    }
+    val chosenLlm = models.chosen(ModelKind.LLM, selectedLlmId)
+    val readyLlm = models.firstOrNull { it.kind == ModelKind.LLM && states[it.id] == ModelState.Ready }
+    val llmTarget = when {
+        chosenLlm != null && states[chosenLlm.id] == ModelState.Ready -> chosenLlm
+        readyLlm != null -> readyLlm
+        else -> chosenLlm
+    }
+    return ModelOverviewSummary(
+        sttName = sttName,
+        sttReady = sttReady,
+        sttPackCount = if (hasTinyAsr && (isTinyAsrModelId(selectedSttId) || sttModel == null)) packCount else 0,
+        llmName = llmTarget?.name,
+        llmReady = llmTarget != null && states[llmTarget.id] == ModelState.Ready,
+        llmRecommended = llmTarget?.recommended == true,
+    )
+}
+
+/** 1GB 이상이면 소수 1자리 GB, 미만이면 MB로 표시한다. */
+fun Resources.memoryAmount(bytes: Long): String = if (bytes >= 1_000_000_000L) {
+    getString(R.string.size_gb, bytes / 1_000_000_000.0)
+} else {
+    megabytes(bytes)
+}
+
 @Composable
-fun ModelsScreen() {
+fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
     val ui = LocalUi.current
     val manager = ui.services.models
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val states by manager.states.collectAsStateWithLifecycle()
     val orphans by manager.orphans.collectAsStateWithLifecycle()
+    var filter by rememberSaveable(initialFilter) { mutableStateOf(initialFilter) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var downloading by rememberSaveable { mutableStateOf<String?>(null) }
     var packQuery by rememberSaveable { mutableStateOf("") }
@@ -73,16 +160,57 @@ fun ModelsScreen() {
     }
 
     val selectedSttId = effectiveOnDeviceSttId(manager.models, settings.onDeviceSttModel)
+    val selectedLlmId = effectiveOnDeviceLlmId(manager.models, settings.onDeviceLlmModel)
     fun selectStt(id: String) = ui.act.run { ui.data.updateSettings { copy(onDeviceSttModel = id) } }
+    fun selectLlm(id: String) = ui.act.run { ui.data.updateSettings { copy(onDeviceLlmModel = id) } }
     val tinyAsrState = remember(settings.speechLanguage, states) {
         tinyAsrStatus(settings.speechLanguage, states)
     }
+    val sttModels = remember(manager.models) { filterPlatformModels(manager.models, ModelFilter.STT) }
+    val llmModels = remember(manager.models) { filterPlatformModels(manager.models, ModelFilter.LLM) }
+    val featuredLlm = remember(manager.models) { featuredLlmModel(manager.models) }
+    val overview = remember(manager.models, states, hasTinyAsr, settings.speechLanguage, selectedSttId, selectedLlmId) {
+        buildModelOverviewSummary(manager.models, states, hasTinyAsr, settings.speechLanguage, selectedSttId, selectedLlmId)
+    }
 
     CardScreen(stringResource(R.string.models_title)) {
+        ModelFilterBar(filter) { filter = it }
+        ModelOverviewLine(overview)
         Hint(stringResource(R.string.models_about))
 
-        val sttModels = manager.models.filter { it.kind == ModelKind.STT }
-        if (hasTinyAsr || sttModels.isNotEmpty()) {
+        // 긴 TinyASR 언어팩 목록을 내리지 않아도 로컬 요약 모델(Gemma 4)을 첫 화면에서 바로 찾게 한다.
+        if (filter == ModelFilter.ALL && featuredLlm != null) {
+            FeaturedLlmCard(
+                model = featuredLlm,
+                state = states[featuredLlm.id] ?: ModelState.Missing,
+                selected = selectedLlmId == featuredLlm.id,
+                onViewAll = { filter = ModelFilter.LLM },
+            )
+        }
+
+        if (filter == ModelFilter.LLM) {
+            if (llmModels.isEmpty()) {
+                Placeholder(
+                    R.drawable.ic_box,
+                    stringResource(R.string.models_none),
+                    stringResource(R.string.models_none_hint),
+                )
+            } else {
+                Heading(R.string.models_llm)
+                for (model in llmModels) {
+                    ModelCard(
+                        model = model,
+                        state = states[model.id] ?: ModelState.Missing,
+                        selected = selectedLlmId == model.id,
+                        onSelect = { selectLlm(model.id) },
+                        onDownload = { downloading = model.id },
+                        onDelete = { deleting = model.id },
+                    )
+                }
+            }
+        }
+
+        if (filter != ModelFilter.LLM && (hasTinyAsr || sttModels.isNotEmpty())) {
             Heading(R.string.models_stt)
             if (hasTinyAsr) {
                 TinyAsrOverviewCard(
@@ -101,7 +229,7 @@ fun ModelsScreen() {
                     TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
                         manager.tinyAsrPacks.find { it.id == id }
                     }.sortedWith(
-                        compareByDescending<org.libreomi.app.inference.ModelInfo> {
+                        compareByDescending<ModelInfo> {
                             isPackActive(states[it.id])
                         }.thenByDescending { it.id in TINYASR_PRIMARY_PACK_IDS }
                             .thenBy { it.id },
@@ -197,22 +325,21 @@ fun ModelsScreen() {
             }
         }
 
-        val llmModels = manager.models.filter { it.kind == ModelKind.LLM }
-        if (llmModels.isNotEmpty()) {
+        if (filter == ModelFilter.ALL && llmModels.isNotEmpty()) {
             Heading(R.string.models_llm)
             for (model in llmModels) {
                 ModelCard(
                     model = model,
                     state = states[model.id] ?: ModelState.Missing,
-                    selected = null,
-                    onSelect = null,
+                    selected = selectedLlmId == model.id,
+                    onSelect = { selectLlm(model.id) },
                     onDownload = { downloading = model.id },
                     onDelete = { deleting = model.id },
                 )
             }
         }
 
-        if (orphans.isNotEmpty()) {
+        if (filter == ModelFilter.ALL && orphans.isNotEmpty()) {
             Heading(R.string.models_orphans)
             Hint(stringResource(R.string.models_orphans_hint))
             for ((id, bytes) in orphans) {
@@ -280,6 +407,106 @@ fun ModelsScreen() {
 }
 
 @Composable
+private fun ModelFilterBar(filter: ModelFilter, onSelect: (ModelFilter) -> Unit) = CappedText {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        ModelFilter.entries.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = filter == option,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, ModelFilter.entries.size),
+                icon = {},
+            ) {
+                Text(stringResource(option.labelRes), textAlign = TextAlign.Center, maxLines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelOverviewLine(overview: ModelOverviewSummary) {
+    val sttText = when {
+        overview.sttName == null -> stringResource(R.string.models_summary_none)
+        overview.sttReady && overview.sttPackCount > 0 ->
+            stringResource(R.string.models_summary_stt_ready, overview.sttName, overview.sttPackCount)
+        overview.sttReady ->
+            stringResource(R.string.models_summary_stt_ready_single, overview.sttName)
+        else -> stringResource(R.string.models_summary_missing, overview.sttName)
+    }
+    val llmText = when {
+        overview.llmName == null -> stringResource(R.string.models_summary_none)
+        overview.llmReady -> stringResource(R.string.models_summary_llm_ready, overview.llmName)
+        overview.llmRecommended -> stringResource(R.string.models_summary_llm_recommended, overview.llmName)
+        else -> stringResource(R.string.models_summary_missing, overview.llmName)
+    }
+    Hint(stringResource(R.string.models_summary_line, sttText, llmText))
+}
+
+@Composable
+private fun RecommendedBadge() {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+    ) {
+        Text(
+            stringResource(R.string.models_recommended),
+            Modifier.padding(horizontal = Space.s, vertical = Space.hair),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
+private fun FeaturedLlmCard(
+    model: ModelInfo,
+    state: ModelState,
+    selected: Boolean,
+    onViewAll: () -> Unit,
+) {
+    val resources = LocalResources.current
+    val memoryHint = llmMemoryHint(resources, model)
+    AppCard(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.models_llm_quick_title),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                if (model.recommended) RecommendedBadge()
+            }
+            Hint(
+                listOfNotNull(
+                    model.name,
+                    stringResource(R.string.models_download_size, resources.memoryAmount(model.downloadBytes)),
+                    memoryHint,
+                ).joinToString(" · "),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Hint(
+                stringResource(R.string.models_llm_quick_hint),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            if (state == ModelState.Ready) {
+                Hint(
+                    stringResource(
+                        if (selected) R.string.models_selected_for_llm else R.string.models_ready,
+                    ),
+                    color = MaterialTheme.colorScheme.ok,
+                )
+            }
+            SideButton(R.string.models_llm_view_all, onClick = onViewAll)
+        }
+    }
+}
+
+@Composable
 private fun TinyAsrOverviewCard(
     status: TinyAsrStatus,
     packCount: Int,
@@ -300,7 +527,18 @@ private fun TinyAsrOverviewCard(
     }
     AppCard {
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
-            Text(stringResource(R.string.models_tinyasr_name), style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.models_tinyasr_name),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                RecommendedBadge()
+            }
             Hint(stringResource(R.string.models_tinyasr_badge))
             Hint(stringResource(R.string.models_tinyasr_specs))
             Hint(statusText, color = statusColor)
@@ -329,6 +567,16 @@ private fun CohereNanoPendingCard() {
 private fun isPackActive(state: ModelState?): Boolean = when (state) {
     ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
     else -> false
+}
+
+private fun llmMemoryHint(resources: Resources, model: ModelInfo): String? = when {
+    model.memoryBytes <= 0L -> null
+    model.cpuMemoryBytes > model.memoryBytes -> resources.getString(
+        R.string.models_llm_memory_gpu_cpu,
+        resources.memoryAmount(model.memoryBytes),
+        resources.memoryAmount(model.cpuMemoryBytes),
+    )
+    else -> resources.getString(R.string.models_llm_memory_single, resources.memoryAmount(model.memoryBytes))
 }
 
 @Composable
@@ -363,16 +611,26 @@ private fun ModelCard(
     val manager = LocalUi.current.services.models
     val resources = LocalResources.current
     val isLegacyNemotron = model.id == NEMOTRON_MODEL_ID
+    val isLlm = model.kind == ModelKind.LLM
+    val selectedLabel = if (isLlm) R.string.models_selected_for_llm else R.string.models_selected_for_stt
+    val useLabel = if (isLlm) R.string.models_use_for_llm else R.string.models_use_for_stt
     AppCard {
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
-            Text(model.name, style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(model.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (model.recommended && !isLegacyNemotron) RecommendedBadge()
+            }
             Hint(
                 if (isLegacyNemotron) {
                     stringResource(R.string.models_nemotron_badge)
                 } else {
                     listOfNotNull(
-                        if (model.recommended) stringResource(R.string.models_recommended) else null,
-                        stringResource(R.string.models_download_size, resources.megabytes(model.downloadBytes)),
+                        stringResource(R.string.models_download_size, resources.memoryAmount(model.downloadBytes)),
+                        if (isLlm) llmMemoryHint(resources, model) else null,
                     ).joinToString(" · ")
                 },
             )
@@ -380,10 +638,17 @@ private fun ModelCard(
                 Hint(stringResource(R.string.models_nemotron_specs))
                 Hint(stringResource(R.string.models_nemotron_legacy_note))
             }
+            if (isLlm) {
+                Hint(stringResource(R.string.models_llm_purpose))
+                when (model.id) {
+                    "gemma-4-e2b" -> Hint(stringResource(R.string.models_gemma_e2b_note))
+                    "gemma-4-e4b" -> Hint(stringResource(R.string.models_gemma_e4b_note))
+                }
+            }
             if (selected == true) {
-                Hint(stringResource(R.string.models_selected_for_stt), color = MaterialTheme.colorScheme.ok)
+                Hint(stringResource(selectedLabel), color = MaterialTheme.colorScheme.ok)
             } else if (selected == false && onSelect != null) {
-                SideButton(R.string.models_use_for_stt, onClick = onSelect)
+                SideButton(useLabel, onClick = onSelect)
             }
             ModelStateControls(model, state, manager, onDownload, onDelete)
         }
