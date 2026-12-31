@@ -771,6 +771,34 @@ impl WeftView {
                         format_clock_ms(self.metrics.transcribed_ms),
                         format_clock_ms(self.metrics.backlog_ms()),
                     )))
+                    .child({
+                        let level_opt = self
+                            .live_audio_stats
+                            .lock()
+                            .ok()
+                            .and_then(|st| st.last_level);
+                        let (db, clipped) = level_opt
+                            .map(|l| (l.rms_dbfs, l.clipped))
+                            .unwrap_or((-96.0, false));
+                        let pct = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_xs().text_color(p.muted).child(format!(
+                                "입력 레벨: {db:.1} dBFS{}",
+                                if clipped { " [클리핑]" } else { "" }
+                            )))
+                            .child(
+                                div().w_full().h(px(6.)).rounded(px(3.)).bg(p.bg).child(
+                                    div()
+                                        .h(px(6.))
+                                        .w(px(280. * pct))
+                                        .rounded(px(3.))
+                                        .bg(if clipped { p.danger } else { p.ok }),
+                                ),
+                            )
+                    })
                     .child(div().text_xs().text_color(p.muted).child(format!(
                         "화면 공유 숨김: {} · 요약: {}",
                         if self.hide_screen_share {
@@ -895,7 +923,91 @@ impl WeftView {
                                     }),
                                 )
                                 .child("본문만 복사"),
-                        ),
+                        )
+                        .when(conv.segments.len() >= 2, |d| {
+                            let cid = conv.id.clone();
+                            let mid_at = conv.segments[conv.segments.len() / 2]
+                                .start_at
+                                .unwrap_or(conv.created_at);
+                            d.child(
+                                div()
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine
+                                                && let Ok(Some(new_id)) =
+                                                    engine.split_conversation(&cid, mid_at)
+                                            {
+                                                this.refresh_data(cx);
+                                                this.status_toast =
+                                                    Some(format!("대화를 분할했습니다 ({new_id})"));
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child("중간 분할"),
+                            )
+                        })
+                        .child({
+                            let cid = conv.id.clone();
+                            div()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border)
+                                .text_xs()
+                                .text_color(p.text)
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine {
+                                            let mut total = 0usize;
+                                            for sp in 1..10 {
+                                                total +=
+                                                    engine.merge_speakers(&cid, sp, 0).unwrap_or(0);
+                                            }
+                                            this.select_conversation(&cid, cx);
+                                            this.status_toast =
+                                                Some(format!("화자 병합 완료 ({total}개 조각)"));
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .child("화자 병합")
+                        })
+                        .child({
+                            let cid = conv.id.clone();
+                            div()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.danger)
+                                .text_xs()
+                                .text_color(p.danger)
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.delete_conversation(&cid);
+                                            this.selected_conversation = None;
+                                            this.selected_markers.clear();
+                                            this.refresh_data(cx);
+                                            this.status_toast = Some("대화를 삭제했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .child("대화 삭제")
+                        }),
                 )
                 .child(
                     div()
@@ -1955,6 +2067,34 @@ impl WeftView {
                             }),
                         )
                         .child("폴더 선택…"),
+                )
+                .child(
+                    div()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.border)
+                        .text_xs()
+                        .text_color(p.text)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.daily_notes = !s.daily_notes;
+                                    let _ = engine.save_settings(&s);
+                                    this.refresh_data(cx);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .child(if self.daily_notes {
+                            "날짜 노트: 켜짐 (클릭하여 끄기)"
+                        } else {
+                            "날짜 노트: 꺼짐 (클릭하여 켜기)"
+                        }),
                 ),
             SettingsTab::Backup => div()
                 .flex()
@@ -2268,8 +2408,12 @@ impl Render for WeftView {
                             ),
                     );
                 for mem in &self.memories {
+                    let mid = mem.id.clone();
                     col = col.child(
                         div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
                             .p(px(10.))
                             .rounded(px(8.))
                             .border_1()
@@ -2277,7 +2421,24 @@ impl Render for WeftView {
                             .bg(p.surface)
                             .text_sm()
                             .text_color(p.text)
-                            .child(mem.content.clone()),
+                            .child(mem.content.clone())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.danger)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let _ =
+                                                    engine.with_store(|s| s.delete_memory(&mid));
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child("삭제"),
+                            ),
                     );
                 }
                 col.into_any_element()
@@ -2333,9 +2494,13 @@ impl Render for WeftView {
                     );
                 for task in &self.tasks {
                     let id = task.id.clone();
+                    let del_id = task.id.clone();
                     let done = task.is_completed;
                     col = col.child(
                         div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
                             .p(px(10.))
                             .rounded(px(8.))
                             .border_1()
@@ -2343,22 +2508,44 @@ impl Render for WeftView {
                             .bg(p.surface)
                             .text_sm()
                             .text_color(if done { p.muted } else { p.text })
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(engine) = &this.engine {
-                                        let _ =
-                                            engine.with_store(|s| s.set_task_completed(&id, !done));
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let _ = engine.with_store(|s| {
+                                                    s.set_task_completed(&id, !done)
+                                                });
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(format!(
+                                        "{} {}",
+                                        if done { "[x]" } else { "[ ]" },
+                                        task.title
+                                    )),
                             )
-                            .child(format!(
-                                "{} {}",
-                                if done { "[x]" } else { "[ ]" },
-                                task.title
-                            )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.danger)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let _ =
+                                                    engine.with_store(|s| s.delete_task(&del_id));
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child("삭제"),
+                            ),
                     );
                 }
                 col.into_any_element()
