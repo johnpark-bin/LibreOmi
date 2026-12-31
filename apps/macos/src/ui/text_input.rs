@@ -223,6 +223,14 @@ impl TextInput {
         cx.notify();
     }
 
+    pub fn set_placeholder(&mut self, placeholder: impl Into<String>, cx: &mut Context<Self>) {
+        let next = placeholder.into();
+        if self.placeholder != next {
+            self.placeholder = next;
+            cx.notify();
+        }
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buffer.clear();
         cx.notify();

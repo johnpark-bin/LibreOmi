@@ -12,12 +12,49 @@ use weft_core::{
     platform::OnDevice,
 };
 
-use crate::platform::{keychain::KeychainSecrets, vault::LocalVault};
+use crate::{
+    i18n::{self, Lang},
+    platform::{keychain::KeychainSecrets, vault::LocalVault},
+};
+
+/// 코어 엔진 백그라운드 오류 알림(표시 시점의 언어 설정에 맞춰 번역한다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineErrorNotice {
+    Start(String),
+    Transcriber(String),
+    Answer(String),
+    Storage,
+}
+
+impl EngineErrorNotice {
+    pub fn format(&self, lang: Lang) -> String {
+        match self {
+            Self::Start(err) => match lang {
+                Lang::Ko => format!("녹음 시작 실패: {err}"),
+                Lang::En => format!("Failed to start recording: {err}"),
+            },
+            Self::Transcriber(err) => match lang {
+                Lang::Ko => format!("전사 오류(오디오는 계속 녹음됨): {err}"),
+                Lang::En => format!("Transcription error (audio still recording): {err}"),
+            },
+            Self::Answer(err) => match lang {
+                Lang::Ko => format!("질문 응답 실패: {err}"),
+                Lang::En => format!("Failed to answer question: {err}"),
+            },
+            Self::Storage => i18n::tr(
+                lang,
+                "로컬 저장소에 기록하지 못했습니다",
+                "Failed to write to local storage",
+            )
+            .to_owned(),
+        }
+    }
+}
 
 /// 코어 엔진 백그라운드 이벤트를 UI 스레드로 전달하는 공유 피드.
 #[derive(Debug, Default)]
 pub struct EngineEventFeed {
-    pub last_error: Option<String>,
+    pub last_error: Option<EngineErrorNotice>,
     pub data_changed: bool,
     pub notice: Option<String>,
 }
@@ -107,16 +144,16 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
             if let Ok(mut f) = feed_cb.lock() {
                 match event {
                     Event::StartFailed(err) => {
-                        f.last_error = Some(format!("녹음 시작 실패: {err}"));
+                        f.last_error = Some(EngineErrorNotice::Start(err.to_string()));
                     }
                     Event::TranscriberFailed(err) => {
-                        f.last_error = Some(format!("전사 오류(오디오는 계속 녹음됨): {err}"));
+                        f.last_error = Some(EngineErrorNotice::Transcriber(err.to_string()));
                     }
                     Event::AnswerFailed(err) => {
-                        f.last_error = Some(format!("질문 응답 실패: {err}"));
+                        f.last_error = Some(EngineErrorNotice::Answer(err.to_string()));
                     }
                     Event::StorageFailed => {
-                        f.last_error = Some("로컬 저장소에 기록하지 못했습니다".into());
+                        f.last_error = Some(EngineErrorNotice::Storage);
                     }
                     Event::Changed(_) => {
                         f.data_changed = true;
