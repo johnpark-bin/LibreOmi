@@ -122,8 +122,10 @@ idle ─start→ starting ─준비됨→ listening ─싱글탭→ asking ─�
 - 조각은 올 때마다 `live_segments`에 남긴다. 앱이 죽으면 다음 실행이 남은 대화를 마무리한다.
 - 2분 동안 새 조각이 없거나 더블탭(기본 매핑)이면 대화를 저장하고 듣기를 이어 간다. 1회·2회 버튼
   동작은 설정으로 바꿀 수 있고, `녹음 시작/중단` 매핑 시의 일시 중지 토글 예외와 질문 대기 정리 규칙은
-  [`specs/button-actions.md`](specs/button-actions.md)에 있다. (예고: macOS 회의용 수동 시작·종료 및 대화 내부
-  일시 중지/재개 모드 `SessionMode::Manual`은 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-30`–`DT-31`에서 확장한다.)
+  [`specs/button-actions.md`](specs/button-actions.md)에 있다.
+- 회의·강의용 `SessionMode::Manual`([`specs/meeting-session.md`](specs/meeting-session.md))에서는 사용자가
+  시작과 종료를 직접 제어하며 2분 침묵 자동 분할을 하지 않는다. `listening` ↔ `paused` 대화 내부 일시
+  중지/재개 시 같은 대화 ID를 유지하고, 장시간 무음 시 `Effect::IdleRecordingReminder`를 한 번 방출한다.
 - 원격 전사가 끊기면 그때부터의 오디오를 녹음 파일로 남긴다. 연결이 돌아오면 파일을 닫고, 나중에
   전사한 조각을 같은 대화에 시각 순서로 합친 뒤 다시 요약한다.
 - 답변을 기다리는 동안의 오디오는 전사하지 않는다.

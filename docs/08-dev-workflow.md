@@ -242,4 +242,12 @@ Play에는 배포하지 않는다(소유자 결정, 2026-12-25). GitHub Release�
   녹음하지 않을 때도 포그라운드 서비스와 알림으로 열어 둔다.
 - `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다. 기기 간 이전에서도
   `res/xml/data_extraction_rules.xml`로 모두 뺀다.
-- 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다. (예고: 3단계 전송 정책 차단 모드, 선택적 로컬 캘린더 읽기(`EventKit`/`READ_CALENDAR`, OAuth 없음·외부 미전송), macOS 시스템 오디오·Omi BLE·2차 음성 프로필 로컬 전용 고지는 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-10`·`DT-40`·`DT-60` 구현 시 본문에 반영한다.)
+- 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다.
+- **3단계 전송 정책(`EgressPolicy`)**: `표준` 외에 `사설망·로컬 전용`(외부 클라우드 및 서버의 클라우드·ACP Fallback을
+  프로토콜 헤더 `X-Weft-Local-Only: 1`로 차단, 미보장 서버는 Fail-Closed)과 `기기 내 완결`(모든 원격 전송 차단,
+  모델 다운로드·loopback MCP는 별도 opt-in)을 제공한다. `요약 끄기(전사 전용)`로 로컬 LLM 없이도 오프라인 전사를 쓸 수 있다.
+- **선택적 로컬 캘린더 읽기(`EventKit`/`READ_CALENDAR`)**: OAuth 없이 기기에 이미 설정된 로컬 캘린더 중 사용자가
+  선택한 캘린더만 메모리에서 읽기 전용으로 표시한다. SQLite·백업·LLM 요약·외부 API로 자동 복제/전송하지 않으며,
+  권한을 거부해도 Weft 대화 캘린더 뷰는 정상 동작한다.
+- **macOS 시스템 오디오·Omi BLE·2차 음성 프로필**: 시스템 오디오는 Core Audio Process Tap으로 수집하며
+  전송 정책을 따른다. 2차 화자 음성 프로필은 임베딩 벡터만 로컬 SQLite에 두고 백업·외부 전송에서 제외한다.

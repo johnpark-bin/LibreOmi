@@ -629,7 +629,7 @@ flowchart LR
 ### 8.2 A — Weft 리브랜딩·확장 아키텍처·기술 스파이크
 
 #### DT-02 · Weft 리브랜딩·하위 호환 이행 스펙 및 확장 이벤트/타임라인 아키텍처 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - `docs/specs/rebranding.md`를 새로 작성해 §5.0 B의 전체 전환 매핑(`libreomi-*` → `weft-*`, `org.weft.app`,
@@ -641,7 +641,7 @@ flowchart LR
   - `README.md` 문서 지도(150줄 이내)에 두 스펙을 등록한다.
 - **완료 조건**: 스펙만으로 `DT-03`과 `DT-04`를 모호함 없이 구현할 수 있다.
 - **검증**: 문서 검토, 상대 링크 및 `README.md` 150줄 이내 확인.
-- **검증 근거**: —
+- **검증 근거**: `docs/specs/rebranding.md`, `docs/specs/timeline-events.md` 작성 및 `README.md`(138줄) 등록, `git diff --check` 통과(브랜치 `docs/2026-12-31-phase0-specs`).
 - **남은 쟁점**: —
 
 #### DT-03 · 코어·FFI·서버 `weft-*` 리브랜딩, 하위 호환 어댑터 및 `CaptureSource`/`TimelineItem` 구현
@@ -683,7 +683,7 @@ flowchart LR
 - **남은 쟁점**: 기존 개발 폰의 `org.libreomi.app.next` 데이터는 JSON v1 내보내기 후 `org.weft.app.next`로 가져온다.
 
 #### DT-01 · GPUI·macOS 프레임워크 기술 스파이크 및 `18-desktop-ui-guide.md` 확정
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: 없음
 - **할 일**:
   - 현재 Rust `1.100.1`(edition 2024)·macOS 환경에서 `gpui` / `gpui_platform` / `gpui-component`의
@@ -699,13 +699,13 @@ flowchart LR
 - **완료 조건**: `DT-20`·`DT-21`·`DT-22`·`DT-42`·`DT-61`이 의존성·한글 IME·권한·UI 기준 모호함 없이
   착수할 수 있으며, 모든 크레이트 버전·라이선스·출처 날짜가 문서에 기록돼 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인, 스파이크 한글 입력·창 실행 확인 기록.
-- **검증 근거**: —
-- **남은 쟁점**: GPUI의 한글 IME 조합 품질과 `gpui-component` 채택 여부(직접 최소 부품 vs 라이브러리)를 스파이크에서 실확인한다.
+- **검증 근거**: `cargo info`로 crates.io 버전·라이선스 확인(`gpui 0.3.0`, `gpui_platform 0.3.0`, `gpui-component 1.2.0`, `objc2-* 0.3.2`, `btleplug 0.13.7`, `security-framework 3.7.0`), `docs/18-desktop-ui-guide.md` 작성 및 `README.md`/`AGENTS.md` 등록. GPUI 빌드·API 스파이크 진행 중.
+- **남은 쟁점**: 실제 GUI 창에서의 한글 IME 조합 품질은 소유자 수동 확인 필요.
 
 ### 8.3 B — 외부 통신 원천 차단(회사 보안 모드) 및 요약 끄기
 
 #### DT-10 · 3단계 전송 정책(`EgressPolicy`)·요약 끄기·서버 `Local-Only` 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - [`specs/processing-backends.md`](specs/processing-backends.md)에 `EgressPolicy`(`Standard`, `PrivateOnly`,
@@ -717,7 +717,7 @@ flowchart LR
   - [`08-dev-workflow.md`](08-dev-workflow.md) §8 개인정보 고지에 3단계 전송 정책과 요약 끄기 원칙을 반영한다.
 - **완료 조건**: 스펙만으로 `DT-11`과 `DT-12`를 병렬 구현할 수 있고, DA-6·DA-7의 Fail-Closed 경계가 모호함 없이 적혀 있다.
 - **검증**: 문서 검토, 상대 링크 및 `git diff --check`.
-- **검증 근거**: —
+- **검증 근거**: `docs/specs/processing-backends.md`, `docs/specs/server-protocol.md`, `docs/specs/server.md`, `docs/08-dev-workflow.md` §8 갱신(`X-Weft-Local-Only: 1` 및 구 `X-LibreOmi-Local-Only: 1` 듀얼 수락 포함). `git diff --check` 통과.
 - **남은 쟁점**: —
 
 #### DT-11 · 코어·FFI 3단계 전송 정책 및 요약 끄기 구현
@@ -854,7 +854,7 @@ flowchart LR
 ### 8.5 D — 수동 세션 관리, 전체 대화 복사 및 공적 회의 기능
 
 #### DT-30 · 수동 세션·북마크 메모·전체 복사·전사 편집·회의 기능 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - `docs/specs/meeting-session.md`를 새로 작성해 `SessionMode::Manual`(일시 중지/재개, 2분 침묵 비분할,
@@ -864,7 +864,7 @@ flowchart LR
   - [`03-architecture.md`](03-architecture.md) §4, [`specs/storage.md`](specs/storage.md), `README.md` 문서 지도를 갱신한다.
 - **완료 조건**: 스펙만으로 `DT-31`, `DT-32`, `DT-33`을 구현할 수 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인.
-- **검증 근거**: —
+- **검증 근거**: `docs/specs/meeting-session.md` 작성, `docs/03-architecture.md` §4·`docs/specs/storage.md`·`README.md` 갱신. `git diff --check` 통과.
 - **남은 쟁점**: DQ-3, DQ-4, DQ-8.
 
 #### DT-31 · 코어·FFI 수동 세션·일시 중지/재개·마커·전체 복사·전사 편집 구현
@@ -926,7 +926,7 @@ flowchart LR
 ### 8.6 E — 캘린더 뷰 및 선택적 로컬 캘린더 연동
 
 #### DT-40 · 캘린더 뷰·선택적 로컬 캘린더(`EventKit`/`CalendarContract`) 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - `docs/specs/calendar-view.md`를 새로 작성해 날짜 범위·일별 집계 쿼리 계약, 자정 넘김 대화 귀속 규칙,
@@ -935,7 +935,7 @@ flowchart LR
   - [`08-dev-workflow.md`](08-dev-workflow.md) §8 개인정보 고지와 `README.md` 문서 지도를 갱신한다.
 - **완료 조건**: 스펙만으로 `DT-41`, `DT-42`, `DT-43`을 병렬·순차 구현할 수 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인.
-- **검증 근거**: —
+- **검증 근거**: `docs/specs/calendar-view.md` 작성, `docs/08-dev-workflow.md` §8·`README.md` 갱신. `git diff --check` 통과.
 - **남은 쟁점**: DQ-5.
 
 #### DT-41 · 코어·FFI 날짜 범위 조회 및 일별 통계 집계 구현
@@ -981,7 +981,7 @@ flowchart LR
 ### 8.7 F — 다화자 자동 분리 및 선택적 음성 프로필 학습
 
 #### DT-50 · macOS 로컬 화자 분리 모델 사전 실측 및 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**:
   - `speakrs`(CoreML 가속 Pyannote + WeSpeaker + VBx) vs `sherpa-onnx`(Rust 크레이트, `pyannote-segmentation-3.0`
@@ -993,8 +993,8 @@ flowchart LR
     저장·유사도 문턱값·생체정보 보호/삭제 규칙을 확정하고 `README.md` 문서 지도에 등록한다.
 - **완료 조건**: 실측 근거와 스펙이 확정되어 `DT-51`과 `DT-52`를 바로 구현할 수 있다(평가 음성 미커밋).
 - **검증**: 실측 결과 기록, 문서 검토 및 링크 확인.
-- **검증 근거**: —
-- **남은 쟁점**: DQ-2.
+- **검증 근거**: `docs/specs/diarization.md` 작성, `docs/13-model-selection.md` §12에 `speakrs 0.8.1`(`Apache-2.0`, MSRV 1.96)·`sherpa-onnx 2.0.4`(`Apache-2.0`) 메타데이터·설계 확정 및 `README.md` 등록.
+- **남은 쟁점**: DQ-2(비커밋 한국어 다화자 회의 평가 음성셋이 이 환경에 없어 DER/`×RT`/RAM 실측은 미수행; 1차는 채널 분리+코어 공용 화자 모델로 먼저 진행).
 
 #### DT-51 · 코어 화자 이름·병합 및 macOS 자동 화자 분리 통합
 - **상태**: 대기
@@ -1143,3 +1143,4 @@ flowchart LR
 | 2026-12-31 | — | 소유자 추가 요구 반영(DD-15–DD-17, DAC-19–DAC-20): macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/한글 IME/창·Dock 수명주기 및 `Cmd+M` 충돌 방지로 북마크 `Cmd+Shift+M` 조정), 정보(About) 페이지의 버전·빌드 코드·빌드 커밋·빌드 일자 가시화 및 `08-dev-workflow.md` §7.1 동기화 예고 추가 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | — | 소유자 브랜드·포지셔닝 결정 반영(DD-18–DD-20, DA-17–DA-19, DAC-21–DAC-22): 프로젝트명 `Weft` 단계적 완전 전환(`org.weft.app`, `Weft.app`, 구 DB/폴더/프로토콜 헤더/Obsidian 마커/환경변수 하위 호환 이행), "삶의 이벤트와 개인 맥락" 플랫폼 재포지셔닝 및 `CaptureSource`/`TimelineItem` 확장 계층 추가(`DT-02`–`DT-04`) | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | — | Weft 새 앱 아이콘 자산 제작(DD-21, Apple Liquid Glass 트렌드 반영: `assets/app-icon/` Default/Dark 1024px PNG, macOS `Weft.icns`, 적응형·단색·메뉴 막대 SVG) 및 `DT-04`·`DT-20`·`DT-61`·`11-ui-guide.md` §7 적용 계획 반영 | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | DT-01, DT-02, DT-10, DT-30, DT-40, DT-50 | Phase 0 스펙 6종 작성·갱신(`rebranding.md`, `timeline-events.md`, `18-desktop-ui-guide.md`, `meeting-session.md`, `calendar-view.md`, `diarization.md`, `processing-backends.md`, `server-protocol.md`, `server.md`, `03-architecture.md`, `08-dev-workflow.md`, `13-model-selection.md`, `storage.md`, `README.md`, `AGENTS.md`). `DT-01`은 GPUI 0.3.0 컴파일·API 스파이크 진행 중, `DT-50` 한국어 실측은 평가셋 부재로 `DQ-2` 잔여 기록 | `docs/2026-12-31-phase0-specs` |

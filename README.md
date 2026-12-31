@@ -97,8 +97,9 @@ mise trust && mise install
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|
-| [`storage`](docs/specs/storage.md) | 저장소, 작업 대기열, 내보내기 JSON |
-| [`processing-backends`](docs/specs/processing-backends.md) | 전사·LLM 백엔드, 온디바이스 모델 |
+| [`storage`](docs/specs/storage.md), [`rebranding`](docs/specs/rebranding.md), [`timeline-events`](docs/specs/timeline-events.md) | 저장소·대기열·JSON v1, Weft 리브랜딩 이행, 수집원·타임라인 |
+| [`processing-backends`](docs/specs/processing-backends.md) | 전사·LLM 백엔드, 전송 정책, 온디바이스 모델 |
+| [`meeting-session`](docs/specs/meeting-session.md), [`calendar-view`](docs/specs/calendar-view.md), [`diarization`](docs/specs/diarization.md) | 수동 회의·마커·전체 복사, 캘린더·로컬 연동, 화자 분리 |
 | [`markdown-vault`](docs/specs/markdown-vault.md) | 대화 노트, 날짜 노트, 경로 틀 |
 | [`device-status`](docs/specs/device-status.md), [`widget`](docs/specs/widget.md), [`button-actions`](docs/specs/button-actions.md) | 기기 상태의 값과 표시, 홈 화면 위젯, Omi 버튼 동작 매핑 |
 | [`replacements`](docs/specs/replacements.md) | 전사 교정 사전, 원본 보존, 요약 제안, TinyASR 바이어싱 |
@@ -112,7 +113,7 @@ mise trust && mise install
 | [`AGENTS.md`](AGENTS.md), [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) | 작업 규칙, 브랜치·커밋·병합·릴리스 |
 | [`docs/03-architecture.md`](docs/03-architecture.md) | 코어, 바인딩, 앱, 서버의 구조와 경계 |
 | [`docs/10-design-principles.md`](docs/10-design-principles.md) | 실행 구조, 기술 선택, 검증 계층 |
-| [`docs/11-ui-guide.md`](docs/11-ui-guide.md), [`14-server-ui-guide.md`](docs/14-server-ui-guide.md) | 앱 화면, 서버 화면의 기준 |
+| [`docs/11-ui-guide.md`](docs/11-ui-guide.md), [`14-server-ui-guide.md`](docs/14-server-ui-guide.md), [`18-desktop-ui-guide.md`](docs/18-desktop-ui-guide.md) | 앱, 서버, macOS 데스크톱 화면 기준 |
 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) | SDK 준비, 권한, 포그라운드 서비스, iOS 빌드 |
 | [`docs/05-omi-ble-protocol.md`](docs/05-omi-ble-protocol.md) | Omi BLE GATT 레퍼런스 |
 | [`docs/09-device-verification.md`](docs/09-device-verification.md) | 실기기 검증 런북 |

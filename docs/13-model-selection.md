@@ -626,3 +626,15 @@ macOS `say`(`Yuna`/`Samantha`/`Kyoko`/`Tingting`)와 `ffmpeg` 핑크 노이즈·
 | 모델 라이선스 고지 | 앱이 모델을 재배포하지 않고 배포처에서 받게 하더라도 고지 화면에 이름과 라이선스를 넣는다. OpenMDW는 재배포할 때 계약서와 출처 고지를 함께 두도록 요구한다 |
 | 크레딧으로 낸 Gemini 사용량의 데이터 취급 | 약관은 활성 결제 계정이 있는 프로젝트를 유료 서비스로 본다. 크레딧은 따로 언급하지 않는다 |
 | 조사하지 못한 후보 | ONNX Runtime GenAI, Cohere·Microsoft·Alibaba의 전사 API |
+
+## 12. macOS 데스크톱 로컬 화자 분리 후보 (`DT-50`, 2026-12-31 확인)
+
+Android `sherpa-onnx` AAR 버전 금지(`AGENTS.md` §2)와 분리해 `apps/macos` 전용 Rust 크레이트 후보를 조사했다.
+
+| 후보 | crates.io 버전 | Rust MSRV | 라이선스 | 특징 및 판정 |
+|------|----------------|-----------|----------|--------------|
+| `speakrs` | `0.8.1` | `1.96` | `Apache-2.0` | Rust 네이티브 화자 분리, pyannote 급, CPU/CoreML/CUDA 지원. **1순위 실측·채택 후보** |
+| `sherpa-onnx` (Rust) | `2.0.4` | 미표기 | `Apache-2.0` | pyannote-segmentation + WeSpeaker/3D-Speaker ONNX 래퍼. 대안 후보 |
+
+- **실측 미완료(남은 쟁점 `DQ-2`)**: 현재 개발 환경에 비커밋 한국어 다화자 회의 평가 음성셋이 없어 DER·`×RT`·메모리 실측은 미수행 상태다. 1차 구현은 채널 분리(`MicAndSystem`: 마이크 = 나, 시스템 = 상대방) + 공용 화자 이름/병합 모델(`DT-51`)로 먼저 완결하고, 평가셋 확보 후 실측 수치를 이 표에 채운다.
+- macOS 고정확도 오프라인 STT 후보(`whisper-rs` `0.16.0`, `Unlicense`, whisper.cpp Metal 바인딩)도 `DT-24` 실측 후보로 기록한다.

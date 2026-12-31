@@ -255,3 +255,4 @@ Antigravity CLI 1.6.3):
 - VAD 임계값은 합성음과 macOS의 `say` 음성으로만 확인했다. Omi 녹음으로 맞춰야 한다.
 - 대안 전사 모델 Whisper는 `llama-server`로 돌지 않아 목록에 없다. 기본 모델이 합격선에 못 미치면
   whisper.cpp 서버를 추가한다.
+- `DT-10`/`DT-12`: `GET /v1/info`의 `egress` 상태 노출과 `X-Weft-Local-Only: 1`(구 `X-LibreOmi-Local-Only: 1`) 요청 시 클라우드·ACP 호출 차단(`403 local_only_required` 또는 `503 model_not_ready`), TUI·웹 `경로` 탭 외부 전송/로컬 전용 지원 상태 표시는 [`server-protocol.md`](server-protocol.md) 계약을 따른다.

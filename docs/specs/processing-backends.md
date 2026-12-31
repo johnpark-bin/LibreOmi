@@ -234,4 +234,28 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 - Gemini Live는 조각의 시각을 주지 않아 자막이 온 때로 어림한다.
 - 온디바이스의 메모리 기준값(전사 900 MB, LLM은 공개 수치)과 1분 유지는 폰에서 재고 고친다.
 - 측정에 따라 기본 모델이 바뀔 수 있다(RW-03, RW-24).
-- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-10`–`DT-11`): 3단계 전송 차단 정책(`EgressPolicy`: `Standard`/`PrivateOnly`/`DeviceOnly`)과 요약 끄기(`Disabled`, 전사 전용) 계약은 `DT-10`에서 본문에 반영한다.
+
+## 3단계 전송 정책(`EgressPolicy`) 및 요약 끄기 (`DT-10`, `DT-11`)
+
+- **`EgressPolicy` (`Settings.egress_policy`, 기본값 `Standard`)**
+
+| 정책 | 온디바이스 | 자체 서버(로컬 추론만) | 자체 서버(클라우드·ACP) | 외부 클라우드(STT/LLM) | 모델 다운로드·MCP |
+|------|------------|------------------------|-------------------------|------------------------|-------------------|
+| `Standard` | 허용 | 허용 | 허용(서버 설정 따름) | 허용(사용자 설정 따름) | 허용 |
+| `PrivateOnly` | 허용 | **허용** (`X-Weft-Local-Only: 1` 필수) | **원천 차단** | **원천 차단** | 모델 다운로드·MCP 허용 |
+| `DeviceOnly` | 허용 | **원천 차단** | **원천 차단** | **원천 차단** | 기본 차단(모델 다운로드 일시 해제·loopback MCP 선택 허용) |
+
+- **Fail-Closed 전송 가드.**
+  - UI 비활성화만으로 막지 않고 `crates/core/src/engine/providers.rs`의 후보 선택·실행 경계와
+    `crates/core/src/backend/server.rs` 클라이언트 경계에서 정책을 강제한다.
+  - 허용되지 않는 후보는 체인에서 제외하고, 남은 후보가 없으면 `BackendError::BlockedByPolicy(reason)`를
+    반환한다(무한 재시도하지 않고 정책 차단 사유로 보류하며, 사용자가 정책·설정을 바꾸면 즉시 해제한다).
+  - `PrivateOnly`에서 `Backend::Server`는 모든 요청에 `X-Weft-Local-Only: 1` 헤더를 붙이며,
+    `GET /v1/info`의 `egress.local_only_capable`이 `true`가 아니면(필드 없음·구 버전 서버 포함)
+    전송 전에 `BlockedByPolicy`로 차단한다.
+  - `DeviceOnly`에서는 모든 원격 STT/LLM/자체 서버 HTTP·WebSocket 연결 시도가 **0회**여야 한다.
+- **요약 끄기(`Backend::Disabled`, 전사 전용).**
+  - `Settings.llm`에 `Backend::Disabled`를 허용한다(기본값은 기존 유지).
+  - `Disabled`이면 대화 마무리·늦은 전사 합치기 시 `summarize` 작업을 대기열에 넣지 않는다(보류 경고 0건).
+  - 전사문·시분초 타임라인·화자 분리·교정 사전·Markdown 노트 쓰기(`note`)는 요약 없이 정상 완료된다.
+  - `Backend::Disabled`는 `stt`에는 허용되지 않으며(저장/검증 시 무시 또는 오류), `llm_fallbacks`에서도 제외한다.
