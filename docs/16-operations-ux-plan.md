@@ -476,7 +476,7 @@ flowchart LR
 ### 8.2 A — 대화 기록 타임라인 시분초
 
 #### OP-10 · Markdown 날짜 노트 시분초 타임라인 확장
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**: [`specs/markdown-vault.md`](specs/markdown-vault.md)의 날짜 노트 시간순·토막·이어진 주제 시각
   계약을 `HH:mm:ss`로 갱신한다. `crates/core/src/vault/daily.rs`의 시각 포맷을 `%H:%M:%S`로 바꾸고,
@@ -484,11 +484,11 @@ flowchart LR
 - **완료 조건**: OAC-2. `vault.rs`·`path_rule.rs` 기존 테스트는 수정 없이 통과하고 `vault/daily.rs`의
   갱신 사유가 커밋 본문에 적혀 있다.
 - **검증**: `./build.sh test --target core`.
-- **검증 근거**: —
+- **검증 근거**: 커밋 `95d78b2`. `./build.sh test --target core` 통과(`libreomi-core` 단위 249 passed, 0 failed, 1 ignored; 통합 `mcp` 11 passed 등 전체 통과). `vault.rs`·`path_rule.rs` 기존 테스트 수정 없이 통과, `vault/daily.rs` 신규 경계 테스트(`seconds_are_kept_for_zero_duration_midnight_and_shared_topics`) 통과.
 - **남은 쟁점**: —
 
 #### OP-11 · Android 기록 목록·대화 상세 시분초 타임라인 UI
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-10 (앱과 날짜 노트의 시각 표기 규칙을 맞춘다)
 - **할 일**: `Texts.kt`에 대화 목록·상세 헤더·전사 조각용 시분초 포맷터를 추가한다(기존 `Clock.past`·`Clock.due`
   유지). `HistoryScreen.kt` 카드에 날짜와 시작–종료 시분초 범위를, `ConversationScreen.kt` 헤더에 시작–종료
@@ -497,8 +497,8 @@ flowchart LR
   경우를 추가하고 [`11-ui-guide.md`](11-ui-guide.md) §9를 확인한다.
 - **완료 조건**: OAC-1. 두 언어·글자 200%·가로 화면에서 시각 문자열이 잘리거나 겹치지 않는다.
 - **검증**: `./build.sh test --target app`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: 커밋 `ebedabe`. `./build.sh test --target app` 통과(유닛 테스트·Android 린트 포함, `BUILD SUCCESSFUL`). `compileDebugAndroidTestKotlin` 컴파일 통과(`ScreensTest.kt` 컴파일 확인).
+- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 시각 확인 미실행(코디네이터 통합 검증 시 수행 필요).
 
 ### 8.3 B — 처리 대기열 진행률·ETA·Progress UI
 
@@ -786,3 +786,5 @@ flowchart LR
 | 2026-12-31 | OP-40 | `docs/specs/button-actions.md` 작성, `05-omi-ble-protocol.md`·`03-architecture.md` §2·§4·`README.md` 문서 지도 갱신 | 이 작업을 담은 커밋 |
 | 2026-12-31 | OP-30 | 다중 자체 서버·Fallback·프로토콜 v1 과부하 확장(`queue`, `503 overloaded`, `/v1/stream` 내부 클라우드 전환)·`libreomi-server` `secrets.json`(0600)·OpenAI↔`LlmRequest` 어댑터·개인정보 고지 문안 스펙 확정(OP-50 예고 문구 유지) | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | OP-50 | M4 Pro 합성 음성 1차 비교(`Telegram TinyASR` vs `Cohere Transcribe 2 Nano Q8_0`), TinyASR 6개 파일 해시 검증, `Word.join`·한글 `terms`·1.3 GB 저장소 벤더링 기준 확인 및 `processing-backends.md` 이원화 계약 확정 | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | OP-10 | 날짜 노트 시간순·토막·이어진 주제 시각을 `HH:mm:ss`로 확장하고 `docs/specs/markdown-vault.md` 갱신, `vault/daily.rs` 테스트 기대값 갱신 및 경계 테스트 추가. `./build.sh test --target core` 통과 | `95d78b2` |
+| 2026-12-31 | OP-11 | Android `Texts.kt` 시분초 포맷터·보조 함수, `HistoryScreen`·`ConversationScreen`·`LiveScreen`(`SegmentRow`) 타임라인 UI, 한영 문자열, `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터 `ScreensTest`·시각 확인 미실행) | `ebedabe` |

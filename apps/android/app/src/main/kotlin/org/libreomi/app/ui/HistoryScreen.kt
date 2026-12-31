@@ -274,7 +274,7 @@ private fun ConversationCard(
                 }
                 Hint(
                     listOfNotNull(
-                        Clock(resources).past(conversation.createdAt),
+                        Clock(resources).historyRange(conversation.createdAt, conversation.durationMs),
                         resources.duration(conversation.durationMs),
                         conversation.source?.let { stringResource(it.label()) },
                         if (conversation.fragment) stringResource(R.string.fragment_label) else null,

@@ -1,7 +1,9 @@
 package org.libreomi.app.ui
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -254,5 +256,36 @@ class ScreenLogicTest {
         assertEquals("$0.00", money(0.0))
         assertEquals("< $0.01", money(0.004))
         assertEquals("$1.24", money(1.236))
+    }
+
+    @Test
+    fun timelineRangesKeepSecondsHandleZeroAndMidnightCrossing() {
+        val zone = ZoneOffset.UTC
+        val start = LocalDateTime.of(2026, 12, 31, 14, 5, 12).toInstant(zone).toEpochMilli()
+        assertEquals("14:05:12", formatTimeSeconds(start, zone))
+        assertEquals("14:05:12–14:18:40", formatTimeRange(start, 808_000L, zone))
+        assertEquals("14:05:12", formatTimeRange(start, 0L, zone))
+        assertEquals("14:05:12", formatTimeRange(start, -5_000L, zone))
+
+        val night = LocalDateTime.of(2026, 12, 31, 23, 55, 10).toInstant(zone).toEpochMilli()
+        assertEquals("23:55:10–00:12:05", formatTimeRange(night, 1_015_000L, zone))
+    }
+
+    @Test
+    fun segmentTimestampsAndDurationFallBackCleanlyWhenStartAtIsMissing() {
+        val created = 1_700_000_000_000L
+        val withStartAt = Segment("a", 0, 1.5, 4.0, false, created + 5_200L, created + 8_900L)
+        val missingStartAt = Segment("b", 1, 12.6, 20.4, false, null, null)
+        val nonFinite = Segment("c", 0, Double.NaN, 2.0, false, null, null)
+
+        assertEquals(created + 5_200L, segmentTimestampMs(created, withStartAt))
+        assertEquals(created + 12_600L, segmentTimestampMs(created, missingStartAt))
+        assertNull(segmentTimestampMs(created, nonFinite))
+
+        fun conversation(vararg segments: Segment) =
+            Conversation("c", created, "", "", segments.toList(), null, null, null, emptyList(), false)
+        assertEquals(0L, conversationDurationMs(conversation()))
+        assertEquals(8_900L, conversationDurationMs(conversation(withStartAt)))
+        assertEquals(7_800L, conversationDurationMs(conversation(missingStartAt)))
     }
 }

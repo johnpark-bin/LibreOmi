@@ -111,7 +111,8 @@ fun ConversationScreen(id: String) {
 @Composable
 private fun Details(conversation: Conversation, jobs: List<Job>) {
     val resources = LocalResources.current
-    val end = conversation.segments.maxOfOrNull { it.end } ?: 0.0
+    val clock = Clock(resources)
+    val durationMs = conversationDurationMs(conversation)
     var remembering by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -125,13 +126,13 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
                     Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                val at = Clock(resources).full(conversation.createdAt)
+                val at = clock.fullRange(conversation.createdAt, durationMs)
                 val estimated = conversation.source == Source.SDCARD
                 Hint(if (estimated) stringResource(R.string.date_estimated, at) else at)
                 if (estimated) Hint(stringResource(R.string.conversation_time_estimated))
                 Hint(
                     listOfNotNull(
-                        resources.duration((end * 1000).toLong()),
+                        resources.duration(durationMs),
                         conversation.source?.let { stringResource(it.label()) },
                     ).joinToString(" · "),
                 )
@@ -154,8 +155,9 @@ private fun Details(conversation: Conversation, jobs: List<Job>) {
         if (conversation.segments.isEmpty()) item { Hint(stringResource(R.string.conversation_no_transcript)) }
         items(conversation.segments.size) { index ->
             val segment = conversation.segments[index]
+            val timestamp = segmentTimestampMs(conversation.createdAt, segment)?.let(clock::timeWithSeconds)
             SelectionContainer {
-                SegmentRow(segment) {
+                SegmentRow(segment, timestamp = timestamp) {
                     IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) { remembering = segment.text }
                 }
             }
