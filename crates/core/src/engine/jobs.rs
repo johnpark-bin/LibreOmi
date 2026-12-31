@@ -20,6 +20,7 @@ use crate::{
     model::{Backend, Memory, Source, Task, is_short, new_id},
     platform::PlatformError,
     recording::RecordingFile,
+    replacements,
     settings::{Settings, Usage},
     store::{self, Job, Store, StoreError},
     vault::{self, NoteLanguage, NoteOutcome, VaultError},
@@ -355,6 +356,8 @@ fn transcribe(
         if recording.source == Source::Sdcard && !heard {
             return Err(BackendError::Permanent(NO_SPEECH.into()));
         }
+        let mut segments = segments;
+        replacements::apply_to_segments(&mut segments, &settings.replacements);
         (segments, Some(file), used_backend, used_server)
     } else {
         log::warn!("task=transcribe result=missing_file");
@@ -450,6 +453,7 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
             &conversation.segments,
             &topics,
             &settings.terms,
+            &settings.replacements,
             conversation.created_at,
             &TimeZone::system(),
             &shared.shutdown,
@@ -512,6 +516,12 @@ fn apply(
     }
     store.update_insights(id, &insights.title, &insights.summary, llm)?;
     store.set_topics(id, &insights.topics)?;
+    let suggestions_key = replacements::suggestions_key(id);
+    if insights.corrections.is_empty() {
+        store.delete(&suggestions_key)?;
+    } else {
+        store.put(&suggestions_key, &insights.corrections)?;
+    }
     // 앞선 요약에서 나온 것이 있어도 뜻이 있는 대화다.
     let kept = !store.memories_from(id)?.is_empty() || !store.tasks_from(id)?.is_empty();
     store.judge_fragment(id, insights.fragment && !kept)?;

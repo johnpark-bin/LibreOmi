@@ -21,6 +21,7 @@ import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.CancelHandle
 import uniffi.libreomi.Core
 import uniffi.libreomi.CoreException
+import uniffi.libreomi.CorrectionSuggestion
 import uniffi.libreomi.Event
 import uniffi.libreomi.EventListener
 import uniffi.libreomi.FailureKind
@@ -33,6 +34,7 @@ import uniffi.libreomi.McpFailure
 import uniffi.libreomi.OnDevice
 import uniffi.libreomi.PathRuleException
 import uniffi.libreomi.PathRuleKind
+import uniffi.libreomi.ReplacementRule
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.SecretStore
 import uniffi.libreomi.ServerProfile
@@ -305,6 +307,69 @@ class CoreBindingTest {
 
             core.setServerToken("linux-1", "")
             assertFalse(core.hasServerToken("linux-1"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `전사 교정 규칙과 제안 수락 무시가 바인딩을 왕복한다`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/chat/completions") { ex ->
+            val body = """{"choices":[{"message":{"content":"{\"title\":\"교정\",\"summary\":\"요약\",\"memories\":[],\"tasks\":[],\"topics\":[],\"fragment\":false,\"corrections\":[{\"from\":\"조각\",\"to\":\"Piece\"},{\"from\":\"버릴것\",\"to\":\"Drop\"}]}"}}]}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/v1"
+            core.saveSettings(
+                core.settings().copy(
+                    llm = Backend.CLOUD,
+                    cloudLlm = uniffi.libreomi.CloudLlm.CUSTOM,
+                    customLlmUrl = url,
+                    customLlmModel = "fake",
+                    replacements = listOf(ReplacementRule(from = " 조각 ", to = " Chunk ", ignoreCase = true)),
+                ),
+            )
+            assertEquals(
+                listOf(ReplacementRule(from = "조각", to = "Chunk", ignoreCase = true)),
+                core.settings().replacements,
+            )
+
+            // 규칙 없이 세션을 먼저 녹음하고 저장한 뒤 재적용·제안 왕복을 본다.
+            core.saveSettings(core.settings().copy(replacements = emptyList()))
+            core.start(Source.PHONE_MIC, null)
+            waitFor("listening") { core.session().state == State.LISTENING }
+            core.onMicPcm(ByteArray(32_000))
+            waitFor("segment") { core.session().segments.isNotEmpty() }
+            core.stop()
+            waitFor("saved") { core.conversations("교정", 10u, 0u).isNotEmpty() }
+            val id = core.conversations("교정", 10u, 0u).single().id
+            waitFor("suggestions") { core.correctionSuggestions(id).size == 2 }
+            assertEquals(
+                listOf(
+                    CorrectionSuggestion(from = "조각", to = "Piece"),
+                    CorrectionSuggestion(from = "버릴것", to = "Drop"),
+                ),
+                core.correctionSuggestions(id),
+            )
+
+            core.dismissCorrectionSuggestion(id, "버릴것")
+            assertEquals(listOf(CorrectionSuggestion(from = "조각", to = "Piece")), core.correctionSuggestions(id))
+
+            val accepted = core.acceptCorrectionSuggestion(id, "조각", "Piece")
+            assertEquals(1u, accepted)
+            assertTrue(core.correctionSuggestions(id).isEmpty())
+            val seg = core.conversation(id)!!.segments.first()
+            assertEquals("Piece", seg.text)
+            assertEquals("조각", seg.rawText)
+
+            core.saveSettings(core.settings().copy(replacements = listOf(ReplacementRule("Piece", "Part", true))))
+            assertEquals(1u, core.applyReplacementsToConversation(id))
+            val seg2 = core.conversation(id)!!.segments.first()
+            assertEquals("Part", seg2.text)
+            assertEquals("조각", seg2.rawText)
         } finally {
             server.stop(0)
         }

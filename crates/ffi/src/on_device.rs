@@ -137,6 +137,7 @@ impl SttSinkHandle {
             is_user: false,
             start_at: Some(start_at),
             end_at: Some(end_at),
+            raw_text: None,
         }));
     }
 

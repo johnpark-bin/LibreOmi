@@ -432,6 +432,7 @@ mod tests {
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
             tinyasr: TinyAsr::new(tinyasr_dir),
+            replacements: Mutex::new(Arc::new(Vec::new())),
         }
     }
 

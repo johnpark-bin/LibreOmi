@@ -503,6 +503,10 @@ impl Store {
             .execute("DELETE FROM jobs WHERE target = ?1", [id])?;
         self.conn
             .execute("DELETE FROM live_segments WHERE conversation_id = ?1", [id])?;
+        self.conn.execute(
+            "DELETE FROM kv WHERE key = ?1",
+            [crate::replacements::suggestions_key(id)],
+        )?;
         self.conn
             .execute("DELETE FROM conversations WHERE id = ?1", [id])?;
         Ok(())
@@ -1048,6 +1052,11 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     fn rows<T>(
         &self,
         sql: &str,
@@ -1164,6 +1173,7 @@ mod tests {
                 is_user: true,
                 start_at: Some(created_at),
                 end_at: Some(created_at + 1_500),
+                raw_text: None,
             }],
             source: Some(Source::Omi),
             stt_backend: Some(Backend::Cloud),

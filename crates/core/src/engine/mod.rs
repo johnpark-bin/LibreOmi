@@ -36,6 +36,7 @@ use crate::{
     platform::{OnDevice, SecretStore, VaultFolder},
     protocol::{ButtonEvent, Codec, parse_audio, parse_button, parse_storage_list},
     recording::DurationCache,
+    replacements::{self, CorrectionSuggestion, ReplacementRule},
     ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
     session::{Effect, Haptic, Link, Notice, SILENCE_MS, Session, State},
@@ -165,6 +166,7 @@ pub(crate) struct Shared {
     wake: (Mutex<u64>, Condvar),
     shutdown: Cancel,
     tinyasr: TinyAsr,
+    replacements: Mutex<Arc<Vec<ReplacementRule>>>,
 }
 
 pub struct Engine {
@@ -204,6 +206,16 @@ impl Shared {
         *lock(&self.wake.0) += 1;
         self.wake.1.notify_all();
     }
+
+    pub(crate) fn replacements(&self) -> Arc<Vec<ReplacementRule>> {
+        lock(&self.replacements).clone()
+    }
+
+    pub(crate) fn set_replacements(&self, rules: &[ReplacementRule]) {
+        *lock(&self.replacements) = Arc::new(rules.to_vec());
+        self.tinyasr
+            .set_replacement_hints(replacements::replacement_hints(rules));
+    }
 }
 
 /// 진행 중인 대화가 어디서 왔는지. 앱이 죽은 뒤 되살릴 때 쓴다.
@@ -222,8 +234,10 @@ impl Engine {
         recover(&mut store, &recordings)?;
         // 구 단일 server_url + server_token을 읽은 직후 토큰을 무손실 복사한다.
         let mut tinyasr_threads = 0;
+        let mut initial_replacements = Vec::new();
         if let Ok(settings) = Settings::load(&store) {
             tinyasr_threads = settings.tinyasr_threads;
+            initial_replacements = settings.replacements.clone();
             if settings.servers.iter().any(|s| s.id == DEFAULT_SERVER_ID)
                 && let Err(e) = providers::migrate_legacy_server_token(platform.secrets.as_ref())
             {
@@ -242,8 +256,12 @@ impl Engine {
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
             tinyasr: TinyAsr::default(),
+            replacements: Mutex::new(Arc::new(initial_replacements.clone())),
         });
         shared.tinyasr.set_threads(tinyasr_threads);
+        shared
+            .tinyasr
+            .set_replacement_hints(replacements::replacement_hints(&initial_replacements));
         let (tx, rx) = mpsc::channel();
         let mut threads = Vec::new();
         for kind in [TRANSCRIBE, SUMMARIZE, NOTE] {
@@ -448,6 +466,120 @@ impl Engine {
         Ok(())
     }
 
+    /// 기존 대화의 전사 조각에 현재 교정 규칙을 다시 적용한다. 바뀐 조각 수를 돌려준다.
+    pub fn apply_replacements_to_conversation(&self, id: &str) -> Result<usize, EngineError> {
+        let (changed, queued_note) = self.shared.store().transaction(|s| {
+            let settings = Settings::load(s)?;
+            let Some(mut conversation) = s.conversation(id)? else {
+                return Ok((0, false));
+            };
+            let changed =
+                replacements::apply_to_segments(&mut conversation.segments, &settings.replacements);
+            let mut queued_note = false;
+            if changed > 0 {
+                s.save_conversation(&conversation)?;
+                if !settings.vault_folder.is_empty() {
+                    s.put_job(NOTE, id, "", now_ms())?;
+                    queued_note = true;
+                }
+            }
+            Ok((changed, queued_note))
+        })?;
+        if changed > 0 {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued_note {
+                self.jobs_changed();
+            }
+        }
+        Ok(changed)
+    }
+
+    /// 요약이 제안한 전사 교정 후보 목록.
+    pub fn correction_suggestions(&self, id: &str) -> store::Result<Vec<CorrectionSuggestion>> {
+        Ok(self
+            .shared
+            .store()
+            .get(&replacements::suggestions_key(id))?
+            .unwrap_or_default())
+    }
+
+    /// 교정 제안을 규칙에 추가 저장하고 해당 대화에 즉시 재적용한 뒤 제안을 제거한다.
+    pub fn accept_correction_suggestion(
+        &self,
+        id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<usize, EngineError> {
+        let from_trimmed = from.trim();
+        let to_trimmed = to.trim();
+        let (saved_rules, changed) = self.shared.store().transaction(|s| {
+            let old = Settings::load(s)?;
+            let mut next = old.clone();
+            if !from_trimmed.is_empty() && !to_trimmed.is_empty() {
+                next.replacements.push(ReplacementRule {
+                    from: from_trimmed.to_owned(),
+                    to: to_trimmed.to_owned(),
+                    ignore_case: true,
+                });
+            }
+            let saved = next.normalized(Some(&old));
+            next.save(s)?;
+
+            let mut changed = 0;
+            if let Some(mut conversation) = s.conversation(id)? {
+                changed = replacements::apply_to_segments(
+                    &mut conversation.segments,
+                    &saved.replacements,
+                );
+                if changed > 0 {
+                    s.save_conversation(&conversation)?;
+                    if !saved.vault_folder.is_empty() {
+                        s.put_job(NOTE, id, "", now_ms())?;
+                    }
+                }
+            }
+
+            let key = replacements::suggestions_key(id);
+            let target = from_trimmed.to_lowercase();
+            if let Some(mut suggestions) = s.get::<Vec<CorrectionSuggestion>>(&key)? {
+                suggestions.retain(|item| item.from.trim().to_lowercase() != target);
+                if suggestions.is_empty() {
+                    s.delete(&key)?;
+                } else {
+                    s.put(&key, &suggestions)?;
+                }
+            }
+            Ok((saved.replacements, changed))
+        })?;
+        self.shared.set_replacements(&saved_rules);
+        self.shared.changed(&[Topic::Conversations]);
+        self.jobs_changed();
+        Ok(changed)
+    }
+
+    /// 교정 제안만 제거하고 규칙에는 추가하지 않는다.
+    pub fn dismiss_correction_suggestion(&self, id: &str, from: &str) -> store::Result<()> {
+        let key = replacements::suggestions_key(id);
+        let target = from.trim().to_lowercase();
+        let removed = self.shared.store().transaction(|s| {
+            let Some(mut suggestions) = s.get::<Vec<CorrectionSuggestion>>(&key)? else {
+                return Ok(false);
+            };
+            let before = suggestions.len();
+            suggestions.retain(|item| item.from.trim().to_lowercase() != target);
+            if suggestions.is_empty() {
+                s.delete(&key)?;
+            } else if suggestions.len() != before {
+                s.put(&key, &suggestions)?;
+            }
+            Ok(suggestions.len() != before)
+        })?;
+        if removed {
+            self.shared.changed(&[Topic::Conversations]);
+        }
+        Ok(())
+    }
+
     pub fn export(&self) -> Result<String, BackupError> {
         backup::export(&self.shared.store(), now_ms())
     }
@@ -573,6 +705,7 @@ impl Engine {
             self.shared.progress.reset_stt_rate();
         }
         self.shared.tinyasr.set_threads(saved.tinyasr_threads);
+        self.shared.set_replacements(&saved.replacements);
         let llm_key = |s: &Settings| {
             (
                 s.llm,
@@ -1256,14 +1389,18 @@ impl Core {
 
     fn stt_event(&mut self, event: SttEvent, now: i64) {
         match event {
-            SttEvent::Segment(segment) => {
+            SttEvent::Segment(mut segment) => {
                 self.partial.clear();
                 if let Some(end) = segment.end_at {
                     self.audio.transcribed_until(end);
                 }
+                let rules = self.shared.replacements();
+                replacements::apply_to_segments(std::slice::from_mut(&mut segment), &rules);
                 self.session.segment(segment, now);
             }
             SttEvent::Partial(text) => {
+                let rules = self.shared.replacements();
+                let text = replacements::apply_replacements(&text, &rules);
                 self.session.partial(&text);
                 self.partial = text;
                 self.publish();

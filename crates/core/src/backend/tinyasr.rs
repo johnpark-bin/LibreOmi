@@ -16,7 +16,10 @@ use super::{
     AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttBackend, SttEvent,
     SttOptions, SttSink,
 };
-use crate::{audio::SAMPLE_RATE, model::Segment, recording::RecordingFile};
+use crate::{
+    audio::SAMPLE_RATE, model::Segment, recording::RecordingFile,
+    replacements::merge_tinyasr_bias_terms,
+};
 
 /// 설정 `on_device_stt_model`에서 코어 내장 Telegram TinyASR을 고를 때 쓰는 모델 ID.
 pub const MODEL_ID: &str = "tinyasr";
@@ -237,23 +240,17 @@ fn i16_to_f32(samples: &[i16], out: &mut Vec<f32>) {
     out.extend(samples.iter().map(|&s| f32::from(s) / 32_768.0));
 }
 
-fn apply_terms_session(session: &mut tinyasr::Session<'_>, terms: &[String]) {
-    let refs: Vec<&str> = terms
-        .iter()
-        .map(String::as_str)
-        .filter(|t| !t.trim().is_empty())
-        .collect();
+fn apply_terms_session(session: &mut tinyasr::Session<'_>, terms: &[String], hints: &[String]) {
+    let merged = merge_tinyasr_bias_terms(terms, hints);
+    let refs: Vec<&str> = merged.iter().map(String::as_str).collect();
     if !refs.is_empty() {
         session.set_context_phrases(&refs, tinyasr::DEFAULT_CONTEXT_SCORE);
     }
 }
 
-fn apply_terms_file(tx: &mut tinyasr::Transcription<'_>, terms: &[String]) {
-    let refs: Vec<&str> = terms
-        .iter()
-        .map(String::as_str)
-        .filter(|t| !t.trim().is_empty())
-        .collect();
+fn apply_terms_file(tx: &mut tinyasr::Transcription<'_>, terms: &[String], hints: &[String]) {
+    let merged = merge_tinyasr_bias_terms(terms, hints);
+    let refs: Vec<&str> = merged.iter().map(String::as_str).collect();
     if !refs.is_empty() {
         tx.set_context_phrases(&refs, tinyasr::DEFAULT_CONTEXT_SCORE);
     }
@@ -278,6 +275,7 @@ fn words_to_segment(words: &[tinyasr::Word], map_ms: impl Fn(i64, bool) -> i64) 
         end: f64::from(end_s),
         start_at: Some(start_at),
         end_at: Some(end_at),
+        raw_text: None,
     })
 }
 
@@ -290,6 +288,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct CacheState {
     dir: Option<PathBuf>,
     threads: u8,
+    replacement_hints: Vec<String>,
     generation: u64,
     models: HashMap<String, Arc<tinyasr::Models>>,
     lid: Option<Arc<tinyasr::lid::Model>>,
@@ -360,6 +359,7 @@ impl TinyAsr {
                 state: Mutex::new(CacheState {
                     dir,
                     threads: 0,
+                    replacement_hints: Vec::new(),
                     generation: 0,
                     models: HashMap::new(),
                     lid: None,
@@ -381,6 +381,21 @@ impl TinyAsr {
 
     pub fn threads(&self) -> u8 {
         lock(&self.inner.state).threads
+    }
+
+    pub fn replacement_hints(&self) -> Vec<String> {
+        lock(&self.inner.state).replacement_hints.clone()
+    }
+
+    /// 교정 사전의 `from` 오인식어를 TinyASR 바이어싱 힌트로 갱신한다.
+    /// 세션/전사 시작 시점마다 적용하므로 모델 캐시는 비우지 않는다.
+    pub fn set_replacement_hints(&self, hints: Vec<String>) {
+        let cleaned = hints
+            .into_iter()
+            .map(|h| h.trim().to_owned())
+            .filter(|h| !h.is_empty())
+            .collect();
+        lock(&self.inner.state).replacement_hints = cleaned;
     }
 
     /// TinyASR 추론 스레드 설정을 바꾼다(`0`=자동 최대 4, `1..=8`). 바뀌면 캐시 모델을 내려 즉시 반영한다.
@@ -623,9 +638,10 @@ impl SttBackend for TinyAsr {
         let (commands, rx) = mpsc::channel();
         let backend = self.clone();
         let terms = options.terms.clone();
+        let hints = self.replacement_hints();
         thread::Builder::new()
             .name("tinyasr-live".into())
-            .spawn(move || live_loop(backend, lease, init, terms, sink, &rx))
+            .spawn(move || live_loop(backend, lease, init, terms, hints, sink, &rx))
             .map_err(|_| BackendError::Retryable("tinyasr: cannot start live thread".into()))?;
         Ok(Box::new(LiveHandle { commands }))
     }
@@ -678,7 +694,8 @@ impl TinyAsr {
         cancel.check()?;
         let mut tx = tinyasr::Transcription::new(&models, &lang, tinyasr::DEFAULT_BEAM)
             .map_err(|e| BackendError::Permanent(format!("tinyasr: {e}")))?;
-        apply_terms_file(&mut tx, &options.terms);
+        let hints = self.replacement_hints();
+        apply_terms_file(&mut tx, &options.terms, &hints);
 
         let mut pcm = recording
             .pcm()
@@ -839,6 +856,7 @@ fn live_loop(
     lease: ModelLease,
     init: LiveInit,
     terms: Vec<String>,
+    hints: Vec<String>,
     sink: SttSink,
     rx: &Receiver<LiveCmd>,
 ) {
@@ -846,7 +864,16 @@ fn live_loop(
     let mut anchors = Anchors::new();
     match init {
         LiveInit::Ready { models, pack } => {
-            run_session(&models, &pack.lang, &terms, &[], &mut anchors, &sink, rx);
+            run_session(
+                &models,
+                &pack.lang,
+                &terms,
+                &hints,
+                &[],
+                &mut anchors,
+                &sink,
+                rx,
+            );
         }
         LiveInit::Detect {
             lid,
@@ -883,13 +910,16 @@ fn live_loop(
                             }
                         };
                         if finishing {
-                            emit_one_shot(&models, &pack.lang, &terms, &buffer, &anchors, &sink);
+                            emit_one_shot(
+                                &models, &pack.lang, &terms, &hints, &buffer, &anchors, &sink,
+                            );
                             return;
                         }
                         run_session(
                             &models,
                             &pack.lang,
                             &terms,
+                            &hints,
                             &buffer,
                             &mut anchors,
                             &sink,
@@ -935,6 +965,7 @@ fn emit_one_shot(
     models: &tinyasr::Models,
     lang: &str,
     terms: &[String],
+    hints: &[String],
     buffer: &[f32],
     anchors: &Anchors,
     sink: &SttSink,
@@ -948,16 +979,18 @@ fn emit_one_shot(
             return;
         }
     };
-    apply_terms_session(&mut session, terms);
+    apply_terms_session(&mut session, terms, hints);
     emit_events(session.push(buffer), anchors, sink);
     emit_events(session.finish(), anchors, sink);
     sink(SttEvent::Finished);
 }
 
+#[expect(clippy::too_many_arguments, reason = "실시간 세션 실행 인자")]
 fn run_session(
     models: &tinyasr::Models,
     lang: &str,
     terms: &[String],
+    hints: &[String],
     prefill: &[f32],
     anchors: &mut Anchors,
     sink: &SttSink,
@@ -972,7 +1005,7 @@ fn run_session(
             return;
         }
     };
-    apply_terms_session(&mut session, terms);
+    apply_terms_session(&mut session, terms, hints);
     if !prefill.is_empty() {
         emit_events(session.push(prefill), anchors, sink);
     }
@@ -1284,6 +1317,21 @@ mod tests {
         backend.set_threads(4);
         assert_eq!(backend.threads(), 4);
         assert_eq!(lock(&backend.inner.state).generation, 2);
+        backend.shutdown();
+    }
+
+    #[test]
+    fn set_replacement_hints_trims_without_bumping_generation() {
+        let backend = TinyAsr::with_idle_timeout(None, DEFAULT_IDLE_TIMEOUT);
+        assert!(backend.replacement_hints().is_empty());
+        backend.set_replacement_hints(vec![
+            " 리버오미 ".into(),
+            "".into(),
+            "  ".into(),
+            "오미".into(),
+        ]);
+        assert_eq!(backend.replacement_hints(), ["리버오미", "오미"]);
+        assert_eq!(lock(&backend.inner.state).generation, 0);
         backend.shutdown();
     }
 }

@@ -21,6 +21,7 @@ pub use libreomi_core::{
         Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
     },
     path_rule::{PathRuleError, PathRuleKind},
+    replacements::{CorrectionSuggestion, ReplacementRule},
     session::{Haptic, Link, Notice, State},
     settings::{ButtonAction, CloudLlm, CloudStt, LlmPrice, SecretKey, ServerProfile, Settings},
     store::Job,
@@ -162,6 +163,20 @@ pub struct Segment {
     pub is_user: bool,
     pub start_at: Option<i64>,
     pub end_at: Option<i64>,
+    pub raw_text: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplacementRule {
+    pub from: String,
+    pub to: String,
+    pub ignore_case: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct CorrectionSuggestion {
+    pub from: String,
+    pub to: String,
 }
 
 #[uniffi::remote(Record)]
@@ -297,6 +312,7 @@ pub struct Settings {
     pub llm_fallbacks: Vec<Backend>,
     pub speech_language: String,
     pub terms: Vec<String>,
+    pub replacements: Vec<ReplacementRule>,
     pub cloud_stt: CloudStt,
     pub cloud_llm: CloudLlm,
     pub cloud_stt_model: String,
