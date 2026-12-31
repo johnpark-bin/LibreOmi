@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn legacy_libreomi_tag_note_is_adopted_without_warning_or_rewrite() {
         let c = conversation("leg", "Legacy");
-        let (s, dir) = (store(&[c.clone()]), Dir::new());
+        let (s, dir) = (store(std::slice::from_ref(&c)), Dir::new());
         let note_path = path("Legacy");
         // 실제 설정(daily_notes 포함)으로 생성된 노트를 구 LibreOmi 태그로 바꾼 뒤 DB 기록을 비워
         // org.libreomi.app.next → org.weft.app.next 이관 상황을 재현한다.
