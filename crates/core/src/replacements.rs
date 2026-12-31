@@ -199,6 +199,10 @@ pub fn apply_to_segments(segments: &mut [Segment], rules: &[ReplacementRule]) ->
     }
     let mut changed = 0;
     for segment in segments {
+        // 사용자가 직접 편집·마스킹한 조각은 자동 교정이 덮어쓰지 않는다.
+        if segment.user_edited {
+            continue;
+        }
         let next = apply_replacements(&segment.text, rules);
         if next != segment.text {
             if segment.raw_text.is_none() {
@@ -233,6 +237,7 @@ mod tests {
             start_at: Some(1_000),
             end_at: Some(2_000),
             raw_text: raw_text.map(str::to_owned),
+            user_edited: false,
         }
     }
 

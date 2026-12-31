@@ -641,12 +641,14 @@ mod tests {
                 start_at: Some(AT),
                 end_at: Some(AT + 65_000),
                 raw_text: None,
+                user_edited: false,
             }],
             source: Some(Source::Omi),
             stt_backend: Some(Backend::OnDevice),
             llm_backend: Some(Backend::Cloud),
             topics: vec![],
             fragment: false,
+            speaker_names: Default::default(),
         }
     }
 

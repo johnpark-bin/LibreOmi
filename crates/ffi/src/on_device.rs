@@ -138,6 +138,7 @@ impl SttSinkHandle {
             start_at: Some(start_at),
             end_at: Some(end_at),
             raw_text: None,
+            user_edited: false,
         }));
     }
 

@@ -549,6 +549,7 @@ fn words_to_segment(words: &[tinyasr::Word], map_ms: impl Fn(i64, bool) -> i64) 
         start_at: Some(start_at),
         end_at: Some(end_at),
         raw_text: None,
+        user_edited: false,
     })
 }
 

@@ -40,6 +40,20 @@ pub enum EgressPolicy {
     DeviceOnly,
 }
 
+/// 원본 오디오 보관 정책(DQ-3). 기본값은 전사 완료 후 즉시 삭제.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRetention {
+    #[default]
+    DeleteAfterTranscribe,
+    Keep7Days,
+    Keep30Days,
+    KeepUntilDeleted,
+}
+
+/// 기본 장시간 무음 알림 시간(15분).
+pub const DEFAULT_IDLE_REMINDER_MS: i64 = 15 * 60_000;
+
 /// Omi 물리 버튼(1회·2회 누르기)에 연결할 동작.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -176,6 +190,12 @@ pub struct Settings {
     pub allow_model_download_in_device_only: bool,
     /// `DeviceOnly` 모드에서 loopback MCP 수신을 허용한다(기본 꺼짐).
     pub allow_loopback_mcp_in_device_only: bool,
+    /// 캘린더 뷰에서 함께 표시할 로컬 캘린더 ID 목록(기본 빈 목록).
+    pub visible_calendar_ids: Vec<String>,
+    /// 수동 회의 세션에서 무음 알림까지의 시간(ms). 0이면 끔.
+    pub session_idle_reminder_ms: i64,
+    /// 원본 오디오 보관 정책(기본 즉시 삭제).
+    pub audio_retention: AudioRetention,
     /// 전사 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
     pub stt_fallbacks: Vec<Backend>,
     /// LLM 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
@@ -242,6 +262,9 @@ impl Default for Settings {
             egress_policy: EgressPolicy::Standard,
             allow_model_download_in_device_only: false,
             allow_loopback_mcp_in_device_only: false,
+            visible_calendar_ids: Vec::new(),
+            session_idle_reminder_ms: DEFAULT_IDLE_REMINDER_MS,
+            audio_retention: AudioRetention::DeleteAfterTranscribe,
             stt_fallbacks: Vec::new(),
             llm_fallbacks: Vec::new(),
             speech_language: String::new(),
@@ -332,6 +355,14 @@ impl Settings {
         let stt_fallbacks = clean_fallbacks(stt, &self.stt_fallbacks);
         let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
         let tinyasr_threads = self.tinyasr_threads.min(8);
+        let mut seen_cals = HashSet::new();
+        let visible_calendar_ids: Vec<String> = self
+            .visible_calendar_ids
+            .iter()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty() && seen_cals.insert(id.clone()))
+            .collect();
+        let session_idle_reminder_ms = self.session_idle_reminder_ms.max(0);
         Self {
             stt,
             terms,
@@ -341,6 +372,8 @@ impl Settings {
             stt_fallbacks,
             llm_fallbacks,
             tinyasr_threads,
+            visible_calendar_ids,
+            session_idle_reminder_ms,
             ..self.clone()
         }
     }

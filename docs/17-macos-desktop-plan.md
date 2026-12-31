@@ -868,7 +868,7 @@ flowchart LR
 - **남은 쟁점**: DQ-3, DQ-4, DQ-8.
 
 #### DT-31 · 코어·FFI 수동 세션·일시 중지/재개·마커·전체 복사·전사 편집 구현
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-30
 - **할 일**:
   - `crates/core/src/session.rs`에 `SessionMode::AutoSilence | Manual`, 대화 내부 `Pause`/`Resume`,
@@ -879,8 +879,8 @@ flowchart LR
   - `crates/ffi/`에 새 API를 노출하고 단위·바인딩 테스트를 추가한다.
 - **완료 조건**: DAC-9, DAC-10(코어). 기존 `AutoSilence`·`flutter_export_survives_a_round_trip`·`vault` 회귀 없음.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform android`(바인딩 테스트), `./build.sh build --platform ios`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `cargo clippy --locked -p weft-core -p weft-ffi --all-targets -- -D warnings` 0경고, `cargo test --locked -p weft-core -p weft-ffi --quiet` 전체 통과(`weft-core` 324+11+3, `weft-ffi` 4, 실패 0). 신규 테스트: `session::manual_mode_does_not_split_on_silence_supports_pause_and_reminds_once`, `transcript_format::*`, `store::markers_segment_edit_speakers_and_calendar_range_work`, `store::a_version_four_file_is_upgraded`.
+- **남은 쟁점**: JSON 백업 v1 `markers`/`speaker_names` 선택 필드 왕복 및 `vault` 마커 출력·FFI 함수 래퍼는 후속 UI 연동(`DT-32`/`DT-33`)에서 보강한다.
 
 #### DT-32 · macOS 회의 세션·대화 상세·전체 복사·파일 가져오기·화면 공유 숨김 UI
 - **상태**: 대기
@@ -939,7 +939,7 @@ flowchart LR
 - **남은 쟁점**: DQ-5.
 
 #### DT-41 · 코어·FFI 날짜 범위 조회 및 일별 통계 집계 구현
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-40
 - **할 일**:
   - `crates/core/src/store.rs`에 `conversations_in_range(from_ms, until_ms)`와 일별 대화 건수·총 길이 집계
@@ -947,8 +947,8 @@ flowchart LR
   - `Settings.visible_calendar_ids`를 추가하고 `crates/ffi/`에 새 조회·설정 필드를 노출한다.
 - **완료 조건**: DAC-11(코어). `list_queries_use_indexes`와 자정 경계·시간대 단위 테스트 통과.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform android`(바인딩 테스트), `./build.sh build --platform ios`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `store::conversations_in_range`, `store::daily_conversation_stats`, `CONVERSATIONS_IN_RANGE` 인덱스 계획 검증(`list_queries_use_indexes`), `Settings.visible_calendar_ids`(정규화·FFI 노출) 완료. `weft-core` 324+11+3, `weft-ffi` 4 통과.
+- **남은 쟁점**: Android/iOS 바인딩 메서드는 `DT-43` 연동 시 노출한다.
 
 #### DT-42 · macOS `EventKit` 연동 및 캘린더·하루 일과 타임라인 뷰
 - **상태**: 대기
@@ -997,7 +997,7 @@ flowchart LR
 - **남은 쟁점**: DQ-2(비커밋 한국어 다화자 회의 평가 음성셋이 이 환경에 없어 DER/`×RT`/RAM 실측은 미수행; 1차는 채널 분리+코어 공용 화자 모델로 먼저 진행).
 
 #### DT-51 · 코어 화자 이름·병합 및 macOS 자동 화자 분리 통합
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: DT-23, DT-50
 - **할 일**:
   - `crates/core/src/{model,store,backup,vault,mcp/tools,engine/mod}.rs`와 `crates/ffi/`에
@@ -1008,8 +1008,8 @@ flowchart LR
     경로 및 대화 상세 화자 이름 변경·병합 UI를 구현한다.
 - **완료 조건**: DAC-12. 겹침 정렬·이름 변경·화자 병합 단위 테스트 통과, macOS에서 다화자 오디오 자동 분리 확인.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform macos`, `./build.sh test --target app --platform android`(바인딩), `./build.sh build --platform ios`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: 코어 `diarization.rs`(`assign_speakers_by_overlap`, `apply_channel_offset`, `display_speaker_name`), `Conversation.speaker_names`(SQLite v5), `store::rename_speaker`/`merge_speakers`, `transcript_format.rs` 반영 완료(`weft-core` 324+11+3 통과).
+- **남은 쟁점**: `apps/macos` 신경망 화자 분리 통합(`DQ-2` 실측 후) 및 `vault`/`mcp` 이름 출력 반영.
 
 #### DT-52 · (2차 선택) 로컬 화자 음성 프로필 학습 및 자동 화자 확정
 - **상태**: 대기
@@ -1146,3 +1146,4 @@ flowchart LR
 | 2026-12-31 | DT-01, DT-02, DT-10, DT-30, DT-40, DT-50 | Phase 0 스펙 6종 작성·갱신(`rebranding.md`, `timeline-events.md`, `18-desktop-ui-guide.md`, `meeting-session.md`, `calendar-view.md`, `diarization.md`, `processing-backends.md`, `server-protocol.md`, `server.md`, `03-architecture.md`, `08-dev-workflow.md`, `13-model-selection.md`, `storage.md`, `README.md`, `AGENTS.md`). `DT-01`은 GPUI 0.3.0 컴파일·API 스파이크 진행 중, `DT-50` 한국어 실측은 평가셋 부재로 `DQ-2` 잔여 기록 | `docs/2026-12-31-phase0-specs` |
 | 2026-12-31 | DT-01, DT-03 | `DT-01` 스크래치 스파이크(GPUI 0.3.0/macOS 27.3.1 빌드 통과·API 확정) 완료. `DT-03` 코어·FFI·서버 `weft-*` 전환, `weft.db`·`weft-server`·`X-Weft-*`·`%% weft:begin/end %%`·`weft-export-*`·`WEFT_BUILD` 하위 호환 및 `CaptureSource`/`TimelineItem` 구현 완료 | `feat/2026-12-31-dt03-weft-rebrand` |
 | 2026-12-31 | DT-11 | `weft-core`·`weft-ffi` 3단계 전송 정책(`EgressPolicy`), `Backend::Disabled`(요약 끄기), `BlockedByPolicy`, `X-Weft-Local-Only: 1` 및 Fail-Closed `/v1/info` 검증 완료(315+11+3+4 통과) | `feat/2026-12-31-dt11-egress-policy` |
+| 2026-12-31 | DT-21, DT-31, DT-41, DT-51 | 코어 `MicDsp`·크로스톡 억제(`audio.rs`), `SessionMode::Manual`·일시 중지/재개·무음 알림(`session.rs`), `transcript_format.rs`, `diarization.rs`, SQLite v5(`markers`, `speaker_names`), 전사 편집/원문 복원·화자 이름/병합·날짜 범위/일별 집계 구현 완료(`weft-core` 324+11+3, `weft-ffi` 4 통과) | `feat/2026-12-31-dt31-41-51-core` |

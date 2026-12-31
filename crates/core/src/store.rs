@@ -110,7 +110,35 @@ CREATE TABLE vault_writes (
     "
 ALTER TABLE conversations ADD COLUMN fragment INTEGER;
 ",
+    // DT-31/DT-51: 대화별 화자 표시명 JSON 맵과 실시간 북마크·한 줄 메모 테이블.
+    "
+ALTER TABLE conversations ADD COLUMN speaker_names TEXT;
+CREATE TABLE markers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX markers_by_conversation ON markers (conversation_id, at_ms, id);
+",
 ];
+
+const CONVERSATIONS_IN_RANGE: &str = "
+SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1
+FROM conversations
+WHERE created_at >= ?1 AND created_at < ?2
+ORDER BY created_at DESC, id DESC";
+
+const MARKERS_FOR: &str = "
+SELECT id, conversation_id, at_ms, kind, note, created_at
+FROM markers
+WHERE conversation_id = ?1
+ORDER BY at_ms ASC, id ASC";
+
+/// 자정을 넘기는 대화 탐색 시 앞쪽 여유 범위(24시간).
+const MAX_CONVERSATION_SPAN_MS: i64 = 24 * 60 * 60_000;
 
 /// 원문 JSON에서 먼저 찾아 대부분의 행을 거르고, 걸린 행만 풀어 `text`에 있는지 확인한다. 키 이름과 같은
 /// 검색어(`text` 등)는 걸러지지 않아 느리지만 결과는 같다.
@@ -323,11 +351,11 @@ impl Store {
         self.conn
             .prepare_cached(
                 "INSERT INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend, topics)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     duration_ms, source, stt_backend, llm_backend, topics, speaker_names)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (id) DO UPDATE SET created_at = ?2, title = ?3, summary = ?4,
                      transcript = ?5, duration_ms = ?6, source = ?7, stt_backend = ?8,
-                     llm_backend = ?9, topics = ?10",
+                     llm_backend = ?9, topics = ?10, speaker_names = ?11",
             )?
             .execute(params![
                 c.id,
@@ -340,8 +368,225 @@ impl Store {
                 c.stt_backend.map(Backend::as_str),
                 c.llm_backend.map(Backend::as_str),
                 topics_json(&c.topics)?,
+                speaker_names_json(&c.speaker_names)?,
             ])?;
         Ok(())
+    }
+
+    // --- 북마크·메모 마커 (DT-31) ---------------------------------------------
+
+    pub fn add_marker(
+        &self,
+        conversation_id: &str,
+        at_ms: i64,
+        kind: MarkerKind,
+        note: &str,
+        created_at: i64,
+    ) -> Result<Marker> {
+        let note = note.trim().to_owned();
+        self.conn
+            .prepare_cached(
+                "INSERT INTO markers (conversation_id, at_ms, kind, note, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                conversation_id,
+                at_ms,
+                kind.as_str(),
+                note,
+                created_at
+            ])?;
+        Ok(Marker {
+            id: self.conn.last_insert_rowid(),
+            conversation_id: conversation_id.to_owned(),
+            at_ms,
+            kind,
+            note,
+            created_at,
+        })
+    }
+
+    pub fn markers_for(&self, conversation_id: &str) -> Result<Vec<Marker>> {
+        self.rows(MARKERS_FOR, [conversation_id], |r| {
+            let kind_str: String = r.get(3)?;
+            Ok(Marker {
+                id: r.get(0)?,
+                conversation_id: r.get(1)?,
+                at_ms: r.get(2)?,
+                kind: MarkerKind::parse(&kind_str),
+                note: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })
+    }
+
+    pub fn update_marker(&self, id: i64, kind: MarkerKind, note: &str) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached("UPDATE markers SET kind = ?2, note = ?3 WHERE id = ?1")?
+            .execute(params![id, kind.as_str(), note.trim()])?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_marker(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached("DELETE FROM markers WHERE id = ?1")?
+            .execute([id])?;
+        Ok(changed > 0)
+    }
+
+    // --- 전사 편집·원문 복원 (DT-31) 및 화자 이름·병합 (DT-51) -----------------
+
+    /// 전사 조각 텍스트를 직접 편집하거나 마스킹한다. 최초 원문(`raw_text`)은 덮어쓰지 않고 보존한다.
+    pub fn edit_segment_text(
+        &self,
+        conversation_id: &str,
+        index: usize,
+        new_text: &str,
+    ) -> Result<bool> {
+        let Some(mut conv) = self.conversation(conversation_id)? else {
+            return Ok(false);
+        };
+        let Some(seg) = conv.segments.get_mut(index) else {
+            return Ok(false);
+        };
+        if seg.raw_text.is_none() {
+            seg.raw_text = Some(seg.text.clone());
+        }
+        seg.text = new_text.to_owned();
+        seg.user_edited = true;
+        self.save_conversation(&conv)?;
+        Ok(true)
+    }
+
+    /// `raw_text`가 있는 전사 조각을 최초 원문으로 되돌린다.
+    pub fn restore_segment_raw_text(&self, conversation_id: &str, index: usize) -> Result<bool> {
+        let Some(mut conv) = self.conversation(conversation_id)? else {
+            return Ok(false);
+        };
+        let Some(seg) = conv.segments.get_mut(index) else {
+            return Ok(false);
+        };
+        let Some(raw) = seg.raw_text.take() else {
+            return Ok(false);
+        };
+        seg.text = raw;
+        seg.user_edited = false;
+        self.save_conversation(&conv)?;
+        Ok(true)
+    }
+
+    /// 대화 내 화자 표시명을 변경한다. 비어 있으면 기본 표기로 되돌린다.
+    pub fn rename_speaker(
+        &self,
+        conversation_id: &str,
+        speaker_id: i64,
+        raw_name: &str,
+    ) -> Result<bool> {
+        let Some(mut conv) = self.conversation(conversation_id)? else {
+            return Ok(false);
+        };
+        let name = crate::diarization::normalize_speaker_name(raw_name);
+        if name.is_empty() {
+            conv.speaker_names.remove(&speaker_id);
+        } else {
+            conv.speaker_names.insert(speaker_id, name);
+        }
+        self.save_conversation(&conv)?;
+        Ok(true)
+    }
+
+    /// 같은 대화 안에서 `from_id` 화자를 `into_id` 화자로 병합한다.
+    pub fn merge_speakers(
+        &self,
+        conversation_id: &str,
+        from_id: i64,
+        into_id: i64,
+    ) -> Result<usize> {
+        if from_id == into_id {
+            return Ok(0);
+        }
+        let Some(mut conv) = self.conversation(conversation_id)? else {
+            return Ok(0);
+        };
+        let mut changed = 0usize;
+        for seg in &mut conv.segments {
+            if seg.speaker_id == from_id {
+                seg.speaker_id = into_id;
+                changed += 1;
+            }
+        }
+        if let Some(old_name) = conv.speaker_names.remove(&from_id) {
+            conv.speaker_names.entry(into_id).or_insert(old_name);
+        }
+        self.save_conversation(&conv)?;
+        Ok(changed)
+    }
+
+    // --- 캘린더 날짜 범위·일별 통계 조회 (DT-41) -------------------------------
+
+    /// `[from_ms, until_ms)` 구간과 겹치는 대화를 인덱스(`conversations_by_time`)로 조회한다.
+    pub fn conversations_in_range(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+    ) -> Result<Vec<ConversationSummary>> {
+        if until_ms <= from_ms {
+            return Ok(Vec::new());
+        }
+        let lower = from_ms.saturating_sub(MAX_CONVERSATION_SPAN_MS);
+        let mut candidates = self.rows(
+            CONVERSATIONS_IN_RANGE,
+            params![lower, until_ms],
+            summary_row,
+        )?;
+        candidates.retain(|c| {
+            let end = c.created_at.saturating_add(c.duration_ms.max(0));
+            if end == c.created_at {
+                c.created_at >= from_ms && c.created_at < until_ms
+            } else {
+                c.created_at < until_ms && end > from_ms
+            }
+        });
+        candidates.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(candidates)
+    }
+
+    /// 현지 시간대 오프셋(`tz_offset_minutes`) 기준 일별 대화 건수·총 길이 집계.
+    pub fn daily_conversation_stats(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+        tz_offset_minutes: i32,
+    ) -> Result<Vec<DayBucket>> {
+        let items = self.conversations_in_range(from_ms, until_ms)?;
+        let offset = jiff::tz::Offset::from_seconds(tz_offset_minutes.saturating_mul(60))
+            .unwrap_or(jiff::tz::Offset::UTC)
+            .to_time_zone();
+        let mut buckets: std::collections::BTreeMap<String, (u64, i64)> =
+            std::collections::BTreeMap::new();
+        for c in items {
+            let dt = jiff::Timestamp::from_millisecond(c.created_at)
+                .unwrap_or_default()
+                .to_zoned_datetime(offset.clone());
+            let day = dt.strftime("%Y-%m-%d").to_string();
+            let entry = buckets.entry(day).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 = entry.1.saturating_add(c.duration_ms.max(0));
+        }
+        Ok(buckets
+            .into_iter()
+            .map(|(day, (count, total_duration_ms))| DayBucket {
+                day,
+                count,
+                total_duration_ms,
+            })
+            .collect())
     }
 
     /// 새것부터. `query`가 비어 있지 않으면 제목, 요약, 전사문에서 찾는다.
@@ -396,14 +641,17 @@ impl Store {
             .conn
             .prepare_cached(
                 "SELECT id, created_at, title, summary, transcript, source, stt_backend,
-                     llm_backend, topics, fragment IS 1 FROM conversations WHERE id = ?1",
+                     llm_backend, topics, fragment IS 1, speaker_names
+                 FROM conversations WHERE id = ?1",
             )?
             .query_row([id], |r| {
                 let transcript: String = r.get(4)?;
                 let topics: Option<String> = r.get(8)?;
+                let speaker_names: Option<String> = r.get(10)?;
                 Ok((
                     transcript,
                     topics,
+                    speaker_names,
                     Conversation {
                         id: r.get(0)?,
                         created_at: r.get(1)?,
@@ -415,13 +663,19 @@ impl Store {
                         llm_backend: text_enum(r, 7, Backend::parse)?,
                         topics: Vec::new(),
                         fragment: r.get(9)?,
+                        speaker_names: std::collections::HashMap::new(),
                     },
                 ))
             })
             .optional()?;
-        let Some((transcript, topics, mut conversation)) = found else {
+        let Some((transcript, topics, speaker_names, mut conversation)) = found else {
             return Ok(None);
         };
+        if let Some(json) = speaker_names
+            && !json.is_empty()
+        {
+            conversation.speaker_names = serde_json::from_str(&json)?;
+        }
         if !transcript.is_empty() {
             conversation.segments = serde_json::from_str(&transcript)?;
         }
@@ -1120,6 +1374,15 @@ pub(crate) fn topics_json(topics: &[String]) -> Result<Option<String>> {
     Ok(Some(serde_json::to_string(topics)?))
 }
 
+pub(crate) fn speaker_names_json(
+    names: &std::collections::HashMap<i64, String>,
+) -> Result<Option<String>> {
+    if names.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_string(names)?))
+}
+
 /// SQL의 `json_each`에 넘길 검색어. SQLite의 `lower`는 ASCII만 바꾸므로 검색어도 그만큼만 바꾼다.
 /// 더 바꾸면 `École`이 저장된 그대로의 `École`과 어긋난다.
 fn lowercase_json(terms: &[String]) -> Result<String> {
@@ -1218,12 +1481,14 @@ mod tests {
                 start_at: Some(created_at),
                 end_at: Some(created_at + 1_500),
                 raw_text: None,
+                user_edited: false,
             }],
             source: Some(Source::Omi),
             stt_backend: Some(Backend::Cloud),
             llm_backend: None,
             topics: vec![],
             fragment: false,
+            speaker_names: Default::default(),
         }
     }
 
@@ -1666,6 +1931,8 @@ mod tests {
             FIND_CONVERSATIONS,
             FIND_MEMORIES,
             FIND_TASKS,
+            CONVERSATIONS_IN_RANGE,
+            MARKERS_FOR,
         ] {
             let plan = plan(sql);
             assert!(
@@ -1870,6 +2137,117 @@ mod tests {
         assert!(reopened.conversation("new").unwrap().is_some());
         assert!(reopened.conversation("old").unwrap().is_none());
         assert!(legacy.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markers_segment_edit_speakers_and_calendar_range_work() {
+        let s = store();
+        let base = 1_782_000_000_000i64; // 2026-06-21 00:00:00 UTC 근방
+        let mut c = conversation("m1", base);
+        c.segments = vec![
+            Segment {
+                text: "초안 문장".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 10.0,
+                is_user: true,
+                start_at: Some(base),
+                end_at: Some(base + 10_000),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "상대 발화".into(),
+                speaker_id: 2,
+                start: 10.0,
+                end: 20.0,
+                is_user: false,
+                start_at: Some(base + 10_000),
+                end_at: Some(base + 20_000),
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        s.save_conversation(&c).unwrap();
+
+        // 마커 CRUD
+        let mk = s
+            .add_marker("m1", base + 5_000, MarkerKind::Decision, "핵심 결정", base)
+            .unwrap();
+        assert_eq!(s.markers_for("m1").unwrap().len(), 1);
+        assert!(
+            s.update_marker(mk.id, MarkerKind::Action, "수정 메모")
+                .unwrap()
+        );
+        let list = s.markers_for("m1").unwrap();
+        assert_eq!(list[0].kind, MarkerKind::Action);
+        assert_eq!(list[0].note, "수정 메모");
+        assert!(s.delete_marker(mk.id).unwrap());
+        assert!(s.markers_for("m1").unwrap().is_empty());
+
+        // 전사 편집/마스킹: 최초 raw_text 보존 및 복원
+        assert!(s.edit_segment_text("m1", 0, "1차 수정").unwrap());
+        assert!(s.edit_segment_text("m1", 0, "[REDACTED]").unwrap());
+        let edited = s.conversation("m1").unwrap().unwrap();
+        assert_eq!(edited.segments[0].text, "[REDACTED]");
+        assert_eq!(edited.segments[0].raw_text.as_deref(), Some("초안 문장"));
+        assert!(edited.segments[0].user_edited);
+        assert!(s.restore_segment_raw_text("m1", 0).unwrap());
+        let restored = s.conversation("m1").unwrap().unwrap();
+        assert_eq!(restored.segments[0].text, "초안 문장");
+        assert_eq!(restored.segments[0].raw_text, None);
+        assert!(!restored.segments[0].user_edited);
+
+        // 화자 이름 변경 및 병합
+        assert!(s.rename_speaker("m1", 0, "  나 ").unwrap());
+        assert!(s.rename_speaker("m1", 2, "김PM").unwrap());
+        assert_eq!(s.merge_speakers("m1", 2, 1).unwrap(), 1);
+        let merged = s.conversation("m1").unwrap().unwrap();
+        assert_eq!(merged.segments[1].speaker_id, 1);
+        assert_eq!(merged.speaker_names.get(&0).map(String::as_str), Some("나"));
+        assert_eq!(
+            merged.speaker_names.get(&1).map(String::as_str),
+            Some("김PM")
+        );
+        assert!(!merged.speaker_names.contains_key(&2));
+
+        // 날짜 범위·일별 집계 (자정 넘김 포함)
+        let mut overnight = conversation("ov", base - 3_600_000);
+        overnight.segments[0].start_at = Some(base - 3_600_000);
+        overnight.segments[0].end_at = Some(base + 3_600_000);
+        s.save_conversation(&overnight).unwrap();
+        let found = s.conversations_in_range(base, base + 86_400_000).unwrap();
+        assert_eq!(found.len(), 2);
+        let stats = s
+            .daily_conversation_stats(base, base + 86_400_000, 0)
+            .unwrap();
+        assert_eq!(stats.iter().map(|b| b.count).sum::<u64>(), 2);
+    }
+
+    #[test]
+    fn a_version_four_file_is_upgraded() {
+        let dir = std::env::temp_dir().join(format!("weft-v4-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.execute(
+                "INSERT INTO conversations (id, created_at, title, summary, transcript, duration_ms)
+                 VALUES ('c4', 1000, 'v4 제목', '요약', '[]', 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let c = s.conversation("c4").unwrap().unwrap();
+        assert_eq!(c.title, "v4 제목");
+        assert!(c.speaker_names.is_empty());
+        assert!(s.markers_for("c4").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

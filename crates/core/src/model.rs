@@ -17,6 +17,9 @@ pub struct Segment {
     /// 전사 교정 규칙을 적용하기 전의 최초 원문. 교정이 일어나지 않았으면 비어 있다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_text: Option<String>,
+    /// 사용자가 직접 편집·마스킹했는지 여부. 자동 교정 재적용이 덮어쓰지 않게 보호한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_edited: bool,
 }
 
 /// 예전 앱과 손으로 고친 파일이 필드를 빠뜨리거나 `speaker`로 적은 것까지 읽는다.
@@ -33,6 +36,7 @@ impl<'de> Deserialize<'de> for Segment {
             start_at: Option<f64>,
             end_at: Option<f64>,
             raw_text: Option<String>,
+            user_edited: Option<bool>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(Self {
@@ -44,8 +48,61 @@ impl<'de> Deserialize<'de> for Segment {
             start_at: raw.start_at.map(|v| v as i64),
             end_at: raw.end_at.map(|v| v as i64),
             raw_text: raw.raw_text,
+            user_edited: raw.user_edited.unwrap_or(false),
         })
     }
+}
+
+/// 실시간 북마크·한 줄 메모 유형. 스펙: docs/specs/meeting-session.md §2.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkerKind {
+    Decision,
+    Action,
+    Question,
+    #[default]
+    #[serde(other)]
+    Bookmark,
+}
+
+impl MarkerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bookmark => "bookmark",
+            Self::Decision => "decision",
+            Self::Action => "action",
+            Self::Question => "question",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "decision" => Self::Decision,
+            "action" => Self::Action,
+            "question" => Self::Question,
+            _ => Self::Bookmark,
+        }
+    }
+}
+
+/// 회의 중·후에 기록한 시점 북마크·메모.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marker {
+    pub id: i64,
+    pub conversation_id: String,
+    pub at_ms: i64,
+    pub kind: MarkerKind,
+    pub note: String,
+    pub created_at: i64,
+}
+
+/// 월간 캘린더 날짜별 대화 통계 버킷. 스펙: docs/specs/calendar-view.md §1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayBucket {
+    /// `YYYY-MM-DD` (현지 시간대 오프셋 기준).
+    pub day: String,
+    pub count: u64,
+    pub total_duration_ms: i64,
 }
 
 /// LLM에 보내는 전사문. 화자 번호를 화면과 노트처럼 1부터 줄 앞에 붙인다.
@@ -118,6 +175,8 @@ pub struct Conversation {
     pub topics: Vec<String>,
     /// 맞장구와 잡음뿐이라 노트를 쓰지 않는 대화. [`crate::store::Store::save_conversation`]은 바꾸지 않는다.
     pub fragment: bool,
+    /// 대화별 화자 표시명(`speaker_id -> name`). 비어 있으면 `화자 N` / `Speaker N`으로 표시한다.
+    pub speaker_names: std::collections::HashMap<i64, String>,
 }
 
 const FRAGMENT_MAX_LETTERS: usize = 100;

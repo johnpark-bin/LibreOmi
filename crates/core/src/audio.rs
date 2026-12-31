@@ -224,4 +224,203 @@ mod tests {
         float[20] = 3;
         assert_eq!(parse_wav(&float), Err(WavError::UnsupportedFormat(3)));
     }
+
+    #[test]
+    fn mic_dsp_amplifies_quiet_signal_and_soft_limits_peaks() {
+        let mut dsp = MicDsp::new(MicDspConfig {
+            gain_db: 18.0,
+            agc_enabled: false,
+            ..MicDspConfig::default()
+        });
+        let mut quiet = [200i16; 320];
+        let level = dsp.process_frame(&mut quiet);
+        assert!(quiet[0] > 1_400, "quiet={}", quiet[0]);
+        assert!(!level.clipped);
+        assert!(level.rms_dbfs > -30.0 && level.rms_dbfs < 0.0);
+
+        let mut loud = [25_000i16; 320];
+        let loud_level = dsp.process_frame(&mut loud);
+        assert!(loud[0] >= 28_000, "loud={}", loud[0]);
+        assert!(loud_level.peak_dbfs <= 0.1);
+    }
+
+    #[test]
+    fn mic_dsp_clamps_gain_and_suppresses_crosstalk() {
+        let mut dsp = MicDsp::new(MicDspConfig {
+            gain_db: 99.0,
+            ..MicDspConfig::default()
+        });
+        assert!((dsp.config().gain_db - MAX_GAIN_DB).abs() < f32::EPSILON);
+        dsp.set_gain_db(0.0);
+
+        let mut mic = [150i16; 320];
+        let sys = [4_000i16; 320];
+        suppress_crosstalk(&mut mic, &sys, 0.15);
+        assert!(mic.iter().all(|&s| s.abs() < 20));
+    }
+}
+
+// --- 마이크 DSP (DT-21) -------------------------------------------------------
+
+pub const MIN_GAIN_DB: f32 = -12.0;
+pub const MAX_GAIN_DB: f32 = 24.0;
+const SOFT_KNEE: f32 = 0.85;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioLevel {
+    pub rms_dbfs: f32,
+    pub peak_dbfs: f32,
+    pub clipped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MicDspConfig {
+    /// 디지털 Gain (`-12.0..=+24.0 dB`).
+    pub gain_db: f32,
+    /// 선택적 자동 게인(기본 꺼짐).
+    pub agc_enabled: bool,
+    pub target_rms_dbfs: f32,
+    pub max_agc_gain_db: f32,
+    pub noise_gate_dbfs: f32,
+}
+
+impl Default for MicDspConfig {
+    fn default() -> Self {
+        Self {
+            gain_db: 0.0,
+            agc_enabled: false,
+            target_rms_dbfs: -18.0,
+            max_agc_gain_db: 12.0,
+            noise_gate_dbfs: -52.0,
+        }
+    }
+}
+
+/// 실시간 콜백 밖 워커 스레드에서 프레임 단위로 실행하는 할당 0 마이크 DSP.
+pub struct MicDsp {
+    config: MicDspConfig,
+    agc_gain_db: f32,
+}
+
+impl MicDsp {
+    pub fn new(mut config: MicDspConfig) -> Self {
+        config.gain_db = config.gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+        Self {
+            config,
+            agc_gain_db: 0.0,
+        }
+    }
+
+    pub fn config(&self) -> MicDspConfig {
+        self.config
+    }
+
+    pub fn set_gain_db(&mut self, gain_db: f32) {
+        self.config.gain_db = gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+    }
+
+    pub fn set_agc_enabled(&mut self, enabled: bool) {
+        self.config.agc_enabled = enabled;
+        if !enabled {
+            self.agc_gain_db = 0.0;
+        }
+    }
+
+    /// Gain + 선택적 AGC + 소프트 리미터(tanh)를 적용하고 RMS/Peak/클리핑을 돌려준다.
+    pub fn process_frame(&mut self, samples: &mut [i16]) -> AudioLevel {
+        if samples.is_empty() {
+            return AudioLevel {
+                rms_dbfs: -96.0,
+                peak_dbfs: -96.0,
+                clipped: false,
+            };
+        }
+        let in_rms = rms_dbfs(samples);
+        if self.config.agc_enabled && in_rms > self.config.noise_gate_dbfs {
+            let desired = (self.config.target_rms_dbfs - in_rms)
+                .clamp(0.0, self.config.max_agc_gain_db.max(0.0));
+            self.agc_gain_db = self.agc_gain_db * 0.9 + desired * 0.1;
+        }
+        let total_db = (self.config.gain_db + self.agc_gain_db).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+        let linear = 10.0_f32.powf(total_db / 20.0);
+
+        let mut sum_sq = 0.0_f64;
+        let mut peak = 0.0_f32;
+        let mut clipped = false;
+        for sample in samples.iter_mut() {
+            let x = (f32::from(*sample) / 32_768.0) * linear;
+            let limited = soft_limit(x);
+            if limited.abs() >= 0.999 {
+                clipped = true;
+            }
+            let out = (limited * 32_767.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            *sample = out;
+            let norm = f32::from(out) / 32_768.0;
+            peak = peak.max(norm.abs());
+            sum_sq += f64::from(norm) * f64::from(norm);
+        }
+        let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+        AudioLevel {
+            rms_dbfs: to_dbfs(rms),
+            peak_dbfs: to_dbfs(peak),
+            clipped,
+        }
+    }
+}
+
+fn soft_limit(x: f32) -> f32 {
+    let abs = x.abs();
+    if abs <= SOFT_KNEE {
+        return x;
+    }
+    let excess = (abs - SOFT_KNEE) / (1.0 - SOFT_KNEE);
+    let shaped = SOFT_KNEE + (1.0 - SOFT_KNEE) * excess.tanh();
+    shaped.copysign(x).clamp(-1.0, 1.0)
+}
+
+fn to_dbfs(amplitude: f32) -> f32 {
+    if amplitude <= 1e-5 {
+        -96.0
+    } else {
+        (20.0 * amplitude.log10()).max(-96.0)
+    }
+}
+
+fn rms_dbfs(samples: &[i16]) -> f32 {
+    if samples.is_empty() {
+        return -96.0;
+    }
+    let sum_sq: f64 = samples
+        .iter()
+        .map(|&s| {
+            let n = f64::from(s) / 32_768.0;
+            n * n
+        })
+        .sum();
+    to_dbfs((sum_sq / samples.len() as f64).sqrt() as f32)
+}
+
+/// 스피커 출력으로 인한 마이크 에코 잔향을 완화하는 간단한 에너지 기반 크로스톡 억제.
+pub fn suppress_crosstalk(mic_frame: &mut [i16], system_frame: &[i16], threshold_ratio: f32) {
+    if mic_frame.is_empty() || system_frame.is_empty() {
+        return;
+    }
+    let len = mic_frame.len().min(system_frame.len());
+    let mic_rms: f32 = (mic_frame[..len]
+        .iter()
+        .map(|&s| f32::from(s) * f32::from(s))
+        .sum::<f32>()
+        / len as f32)
+        .sqrt();
+    let sys_rms: f32 = (system_frame[..len]
+        .iter()
+        .map(|&s| f32::from(s) * f32::from(s))
+        .sum::<f32>()
+        / len as f32)
+        .sqrt();
+    if sys_rms > 300.0 && mic_rms < sys_rms * threshold_ratio {
+        for sample in &mut mic_frame[..len] {
+            *sample /= 16;
+        }
+    }
 }

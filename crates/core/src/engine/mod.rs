@@ -1045,6 +1045,7 @@ fn merge_conversation(
         llm_backend: None,
         topics: Vec::new(),
         fragment: false,
+        speaker_names: Default::default(),
     });
     conversation.segments.extend(segments);
     conversation.segments.sort_by_key(|s| s.start_at);
@@ -1296,6 +1297,9 @@ impl Core {
                 Effect::Notice(notice) => self.shared.emit(Event::Notice(notice)),
                 Effect::RequestStart => self.shared.emit(Event::StartRequested),
                 Effect::ToggleRecording => self.shared.emit(Event::ToggleRecordingRequested),
+                Effect::IdleRecordingReminder { elapsed_ms } => {
+                    log::info!("session=manual event=idle_reminder elapsed_ms={elapsed_ms}");
+                }
             }
         }
         if changed {

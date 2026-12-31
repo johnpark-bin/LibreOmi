@@ -24,8 +24,8 @@ pub use weft_core::{
     replacements::{CorrectionSuggestion, ReplacementRule},
     session::{Haptic, Link, Notice, State},
     settings::{
-        ButtonAction, CloudLlm, CloudStt, EgressPolicy, LlmPrice, SecretKey, ServerProfile,
-        Settings,
+        AudioRetention, ButtonAction, CloudLlm, CloudStt, EgressPolicy, LlmPrice, SecretKey,
+        ServerProfile, Settings,
     },
     store::Job,
 };
@@ -50,6 +50,14 @@ pub enum EgressPolicy {
     Standard,
     PrivateOnly,
     DeviceOnly,
+}
+
+#[uniffi::remote(Enum)]
+pub enum AudioRetention {
+    DeleteAfterTranscribe,
+    Keep7Days,
+    Keep30Days,
+    KeepUntilDeleted,
 }
 
 #[uniffi::remote(Enum)]
@@ -175,6 +183,7 @@ pub struct Segment {
     pub start_at: Option<i64>,
     pub end_at: Option<i64>,
     pub raw_text: Option<String>,
+    pub user_edited: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -202,6 +211,7 @@ pub struct Conversation {
     pub llm_backend: Option<Backend>,
     pub topics: Vec<String>,
     pub fragment: bool,
+    pub speaker_names: HashMap<i64, String>,
 }
 
 #[uniffi::remote(Record)]
@@ -322,6 +332,9 @@ pub struct Settings {
     pub egress_policy: EgressPolicy,
     pub allow_model_download_in_device_only: bool,
     pub allow_loopback_mcp_in_device_only: bool,
+    pub visible_calendar_ids: Vec<String>,
+    pub session_idle_reminder_ms: i64,
+    pub audio_retention: AudioRetention,
     pub stt_fallbacks: Vec<Backend>,
     pub llm_fallbacks: Vec<Backend>,
     pub speech_language: String,
