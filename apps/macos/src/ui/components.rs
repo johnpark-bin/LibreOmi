@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Styled, Window, div, px, rgb,
+    Styled, Window, div, px,
 };
 
 use crate::{assets, theme::Palette};
@@ -103,7 +103,7 @@ pub fn toggle_switch(
                 .w(px(16.))
                 .h(px(16.))
                 .rounded(px(999.))
-                .bg(rgb(0xFFFFFF)),
+                .bg(if checked { p.on_accent } else { p.subtle }),
         )
 }
 

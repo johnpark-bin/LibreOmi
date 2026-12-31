@@ -143,11 +143,16 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 - 문구는 `res/values/strings.xml`과 `res/values-ko/strings.xml`에 함께 넣는다. 여러 화면에 쓰는 것은 `common_*`이고,
   같은 동작은 같은 단어로 부른다. 새 실패 종류는 `Texts.kt`의 `problem()`에 문구를 붙인다.
 - **교차 플랫폼 TO-BE 정렬(2027-01-01)**:
-  - **색상 기준선**: Android `Theme.kt`의 시맨틱 색(`recording` `#C62828` / `onRecording` `#FFFFFF`, `primary` Light `#5341CD`·Dark `#C6BFFF`, `ok`, `warn`, `error`)을 macOS([`18-desktop-ui-guide.md`](18-desktop-ui-guide.md))·Server([`14-server-ui-guide.md`](14-server-ui-guide.md))와 공유한다. `recording`은 듣기 중지·녹음 표시에만, `error`는 실패·삭제에만 쓴다.
+  - **색상 기준선 — Catppuccin Latte(라이트) / Mocha(다크) · Mauve 보라 강조**:
+    - 라이트(**Latte**): `base` `#EFF1F5`, `mantle` `#E6E9EF`, `crust` `#DCE0E8`, `surface0` `#CCD0DA`, `text` `#4C4F69`, `subtext1` `#5C5F77`, 강조(Mauve AA) **`#7227D6`** / `onPrimary` `#FFFFFF`, 컨테이너 `#E8DCF9` / `#5C1CB8`, `ok` `#266B1A`, `warn` `#805000`, `error` `#B80D32`, `recording` **`#D20F39`** / `#FFFFFF`.
+    - 다크(**Mocha**): `base` `#1E1E2E`, `mantle` `#181825`, `crust` `#11111B`, `surface0` `#313244`, `surface1` `#45475A`, `text` `#CDD6F4`, `subtext1` `#BAC2DE`, 강조(Mauve) **`#CBA6F7`** / `onPrimary` `#11111B`, 컨테이너 `#3D2C59` / `#EFE2FE`, `ok` `#A6E3A1`, `warn` `#F9E2AF`, `error` `#F38BA8`, `recording` **`#D20F39`** / `#FFFFFF`.
+    - Latte의 작은 텍스트·상태색(`primary`/`ok`/`warn`/`error`)은 `Mantle`/`Crust` 위에서도 WCAG AA(4.5:1)를 지키기 위해 공식 Catppuccin 색상의 한 단계 깊은 음영을 쓴다(`ThemeTest` 자동 검증). `recording`은 듣기 중지·녹음 표시에만, `error`는 실패·삭제에만 쓴다.
+    - 같은 Catppuccin 토큰을 Android(`Theme.kt`·`colors.xml`), macOS([`18-desktop-ui-guide.md`](18-desktop-ui-guide.md) `theme.rs`), Server([`14-server-ui-guide.md`](14-server-ui-guide.md) `admin.html` `light-dark(...)`, TUI `Color::Magenta` ↔ Mauve)에 공통 적용한다.
   - **설정 정렬**: macOS와 같은 4개 그룹(`처리 · AI`, `오디오 · 기기`, `편집 · 자동화`, `데이터 · 앱`)과 `처리 구성` 4개 섹션(`보안 · 전송 정책`, `전사 · 요약 경로`, `자체 서버`, `클라우드 업체 · API 키`)을 유지하고 모든 행은 엄격한 좌측 정렬 + 1줄 평어 설명을 쓴다.
   - **긴 본문 줄바꿈 규칙**: 모든 플랫폼의 우측/본문 영역에서 긴 텍스트는 `weight(1f)` / `min_w_0()`으로 경계 안에서 자연 줄바꿈하고, 우측 버튼·배지는 줄어들거나 잘리지 않게 고정한다.
   - **계정 없음**: Weft는 계정이 없으므로 어떤 플랫폼 사이드바에도 사용자 아바타/계정 전환 UI를 두지 않는다.
   - **모델 저장소 차이(불가피)**: macOS/Linux(`Weft.app`·`weft-server`)는 공용 경로(`WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`)를 쓰고, Android는 OS 샌드박스(Scoped Storage) 때문에 앱 전용 `filesDir/models`를 유지한다.
+  - **원본 오디오 보관·기록 내 구간 재생**: 기본 보관 정책은 재전사·구간 재생 여유를 위해 **`7일 보관(Keep7Days)`**으로 통일하고, `즉시 삭제` / `1일` / `7일` / `30일` / `직접 삭제` 5단계와 대화 `Pin` 삭제 예외를 유지한다. 기록 상세 화면은 원음 유무에 따라 재생/중지·총 길이·구간 `▶ MM:SS` 점프 재생 바를 두거나, 원음이 없을 때 사유와 `보관 설정` 안내를 숨기지 않고 표시한다(Android 대화 상세 재생 바 UI는 후속 이식 대상 — 현재 macOS 선적용).
   - `DeviceOnly` 모드에서도 공개 모델 파일(SHA-256 검증) 내려받기는 허용한다.
 - 버튼은 할 일을 동사로 적는다(`듣기 시작`). 문제는 무슨 일인지, 자료는 안전한지, 무엇을 하면 되는지 순서로 적는다.
 - 글 설정과 키는 저장 버튼을 눌러야 반영한다. 키와 토큰은 저장한 뒤 다시 보여 주지 않고, 입력 중인 값도

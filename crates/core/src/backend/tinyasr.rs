@@ -1219,10 +1219,15 @@ fn live_loop(
 fn emit_events(events: Vec<tinyasr::Event>, anchors: &Anchors, sink: &SttSink) {
     for event in events {
         match event {
-            tinyasr::Event::Commit(words) | tinyasr::Event::Replace(words) => {
+            tinyasr::Event::Commit(words) => {
                 if let Some(seg) = words_to_segment(&words, |ms, end| anchors.wall_clock(ms, end)) {
                     sink(SttEvent::Segment(seg));
                 }
+            }
+            tinyasr::Event::Replace(_words) => {
+                // `Replace`는 tinypar 사용 시 세션 전체를 재포맷해 내려주므로,
+                // 단건 추가(`SttEvent::Segment`)로 흘리면 기존 확정 문장이 중복 저장된다.
+                log::debug!("task=tinyasr.live event=replace_ignored_no_bulk_replace");
             }
             tinyasr::Event::Partial { open, tail } => {
                 let text = join_partial(&open, &tail);

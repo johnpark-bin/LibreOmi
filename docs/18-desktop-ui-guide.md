@@ -24,24 +24,26 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 
 ## 2. 디자인 토큰 (`apps/macos/src/theme.rs`)
 
-### 2.1 표면·글자·상태 색 (Android `Theme.kt` 기준선 정렬, 라이트/다크 자동 대응)
+### 2.1 표면·글자·상태 색 (Catppuccin Latte/Mocha · Mauve 보라 강조, 라이트/다크 자동 대응)
 
-| 역할 | Dark | Light | 쓰임 |
-|------|------|-------|------|
-| `canvas` | `#131318` | `#FCF8FF` | 우측 작업 영역 바탕 |
-| `sidebar` | `#1C1B20` | `#F1ECF4` | 좌측 레일·설정 카테고리 목록 |
-| `card` | `#201F25` | `#FFFFFF` | 불투명 인셋 그룹 카드·대화 상세 |
-| `elevated` | `#2A292F` | `#EBE6EF` | 세그먼트 트랙·호버/보조 버튼 |
-| `hairline` | `#35343A` | `#C9C5D0` | 구분선·최소 외곽선(단일 계층) |
-| `text` | `#E5E1E9` | `#1C1B20` | 기본 제목·본문 |
-| `text_secondary` | `#C9C5D0` | `#47464F` | 설명·보조 메타 |
-| `text_tertiary` | `#928F99` | `#787680` | 타임스탬프·섹션 소제목 |
-| `primary` / `onPrimary` | `#C6BFFF` / `#2E295F` | `#5341CD` / `#FFFFFF` | 시작 버튼·유일한 주 강조·선택 상태 |
-| `primaryContainer` | `#3D2BA8` | `#E4DFFF` | 활성 내비게이션·선택 배지 바탕 |
-| `recording` / `onRecording` | `#C62828` / `#FFFFFF` | `#C62828` / `#FFFFFF` | **녹음 중 표시·듣기 중지 버튼 전용** |
-| `error` | `#FFB4AB` | `#BA1A1A` | 실패·파괴적 삭제 전용 (`recording`과 구분) |
-| `warn` | `#FFB95C` | `#8A5100` | 일시 중지·주의·`PrivateOnly` 배지 |
-| `ok` | `#7EDB8A` | `#1B6E2D` | 정상·`DeviceOnly` 배지 |
+| 역할 | Dark (Mocha) | Light (Latte) | 쓰임 |
+|------|--------------|---------------|------|
+| `canvas` | `#1E1E2E` (`Base`) | `#EFF1F5` (`Base`) | 우측 작업 영역 바탕 |
+| `sidebar` | `#181825` (`Mantle`) | `#E6E9EF` (`Mantle`) | 좌측 레일·설정 카테고리 목록 |
+| `card` | `#252636` (Base–Surface0) | `#FFFFFF` | 불투명 인셋 그룹 카드·대화 상세 |
+| `elevated` | `#313244` (`Surface0`) | `#E6E9EF` (`Mantle`) | 세그먼트 트랙·재생 바·보조 표면 |
+| `hairline` | `#45475A` (`Surface1`) | `#CCD0DA` (`Surface0`) | 구분선·최소 외곽선(단일 계층) |
+| `text` | `#CDD6F4` (`Text`) | `#4C4F69` (`Text`) | 기본 제목·본문 |
+| `text_secondary` | `#BAC2DE` (`Subtext1`) | `#5C5F77` (`Subtext1`) | 설명·보조 메타 |
+| `text_tertiary` | `#A6ADC8` (`Subtext0`) | `#6C6F85` (`Subtext0`) | 타임스탬프·섹션 소제목 |
+| `primary` / `onPrimary` | `#CBA6F7` (`Mauve`) / `#11111B` | `#7227D6` (Mauve AA) / `#FFFFFF` | 시작 버튼·유일한 주 강조·선택 상태 |
+| `primaryContainer` | `#3D2C59` / `#EFE2FE` | `#E8DCF9` / `#5C1CB8` | 활성 내비게이션·선택 배지 바탕 |
+| `recording` / `onRecording` | `#D20F39` (Latte Red) / `#FFFFFF` | `#D20F39` (Latte Red) / `#FFFFFF` | **녹음 중 표시·듣기 중지 버튼 전용** |
+| `error` | `#F38BA8` (`Red`) | `#B80D32` (Red AA) | 실패·파괴적 삭제 전용 (`recording`과 구분) |
+| `warn` | `#F9E2AF` (`Yellow`) | `#805000` (Yellow AA) | 일시 중지·주의·`PrivateOnly` 배지 |
+| `ok` / `onOk` | `#A6E3A1` (`Green`) / `#11111B` | `#266B1A` (Green AA) / `#FFFFFF` | 정상·`DeviceOnly` 배지 |
+
+> **참고**: 다크 모드(Mocha)의 밝은 `Mauve`(`#CBA6F7`)·`Green`(`#A6E3A1`) 위에는 반드시 어두운 글자(`#11111B` `Crust`)를 올려 9:1 이상의 대비를 유지한다. 하드코딩된 `0xFFFFFF` 글자는 쓰지 않는다.
 
 ### 2.2 동심 곡률(Concentric Radii) & 타이포 리듬
 
@@ -71,7 +73,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | **로컬 캘린더 선택** | `[✓]`/`[ ]` ASCII 텍스트 체크 금지. EventKit 권한 배지 + `source_name`별 `inset_group` + 행마다 **실제 슬라이딩 `toggle_switch`** | Android `PrivacyScreen`/`HistoryCalendar` 캘린더 필터 동일 |
 | **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
 | **오디오 · 기기** | 마이크 선택·Gain·Process Tap(`시스템 소리 캡처` 용도 설명)·Omi BLE(`Omi 웨어러블 연결` 용도 설명)만 두고, UUID 등 진단 문자열은 접힌 보조 정보로 내린다 | Android `DeviceScreen` / `AudioTestScreen` |
-| **저장 · 보안 (오디오 보관)** | **전 수집원 공통 정책**(`즉시 삭제` / **`1일 보관`** / `7일 권장` / `30일` / `직접 삭제` + 대화 `Pin` 예외). Omi BLE 하위에 종속시키지 않는다 | Android `ProcessingScreen` 동일 5단계 |
+| **저장 · 보안 (오디오 보관)** | **전 수집원 공통 정책**(`즉시 삭제` / `1일 보관` / **`7일 권장·기본`** / `30일` / `직접 삭제` + 대화 `Pin` 예외). Omi BLE 하위에 종속시키지 않는다 | Android `ProcessingScreen` 동일 5단계 |
 | **앱 언어 (`일반`)** | `시스템 기본 (OS 따름, 비한국어 기본 English)` / `English` / `한국어`. 변경 시 메뉴 막대와 UI가 즉시 전환된다 | Android `SettingsScreen` 앱 언어와 100% 동등 |
 | **Markdown 노트** | Android `NotesScreen`과 기능 동등: 폴더 선택/끄기, 상태·실패 사유·`재시도`/`경고 건너뛰기`/`덮어쓰기`, `날짜 노트` 토글, 대화/날짜 경로 규칙 + 실시간 예시 미리보기(`path_rule`), `전체 다시 내보내기` | Android `NotesScreen` |
 | **녹음 복구 안전망** | 녹음 중 PCM을 `.recovery_session.pcm`에 상시 기록·주기 flush해 비정상 종료 후 재시작 시 유실 없이 복구 배너·원클릭 재전사를 제공한다 | Android `Recorder` + Core chunked `.rec` 복구 |
@@ -87,7 +89,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 1. **녹음 시작 비블로킹**: `cpal` / Process Tap 장치 초기화와 로컬 알림(`osascript`)은 반드시 백그라운드 스레드에서 실행하고 UI는 즉시 `준비 중…` 상태를 표시해 절대 행(hang) 걸리지 않게 한다.
 2. **모델 미설치 시 명확한 안내**: 온디바이스 STT 선택 상태에서 모델이 없으면 녹음 버튼 위에 **1클릭 다운로드 CTA** 배너를 표시한다.
 3. **`DeviceOnly` 모드 모델 다운로드**: `DeviceOnly`가 차단하는 것은 **사용자 음성·전사문·일정의 외부 전송**이다. SHA-256 검증된 공개 오픈웨이트 모델 파일 내려받기는 사용자 명시 클릭 시 허용하고, *"음성 데이터는 전송되지 않으며 공개 모델만 검증 후 내려받습니다"* 안내를 표시한다.
-4. **원본 오디오 재생**: 보존 정책(`7일`/`30일`/`직접 삭제`) 또는 대화 고정(`Pin`)으로 원음이 남아 있으면 전체 재생과 구간 `▶ MM:SS` 즉시 점프 재생을 지원한다.
+4. **원본 오디오 재생·타임라인 동기화**: 기본 보관 정책(`7일 보관`, `즉시 삭제`로 변경 가능) 또는 대화 고정(`Pin`)으로 원음이 보존된 녹음은 모든 수집원(마이크·시스템 소리·혼합·Omi BLE·가져온 파일)에서 전체 재생과 개별 전사문 `▶ MM:SS` 즉시 점프 재생을 제공한다. 기록 상세 툴바 바로 아래에 **항상 전용 오디오 재생 바**를 두며, 원음이 있을 때는 재생/중지·총 길이·활성 구간 표시·`원음 삭제`를, 원음이 없을 때는 사유 안내(`녹음 당시 '즉시 삭제' 정책 적용됨 또는 삭제됨`)와 `보관 설정` 바로가기를 보여 준다. 구간 시크 시각은 앞 무음·일시정지 오차까지 제거한 녹음 앵커(`stream_ms ↔ wall_ms`)를 우선 사용한다.
 5. **Lucide 아이콘**: Android(`docs/11-ui-guide.md` §7)와 동일한 24×24 stroke-2 Lucide SVG를 내장(`AssetSource`)해 사용한다.
 
 ## 5. 시스템 메뉴·HIG·접근성

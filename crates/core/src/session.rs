@@ -370,6 +370,15 @@ impl Session {
     }
 
     fn keep(&mut self, segment: Segment) {
+        if segment.start_at.is_some()
+            && self.segments.iter().any(|s| {
+                s.start_at == segment.start_at
+                    && s.end_at == segment.end_at
+                    && s.text == segment.text
+            })
+        {
+            return;
+        }
         let at = self
             .segments
             .partition_point(|s| s.start_at <= segment.start_at);

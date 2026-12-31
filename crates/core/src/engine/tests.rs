@@ -417,6 +417,10 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn a_short_gap_is_replayed_and_a_long_one_is_transcribed_later() {
     let rig = Rig::new();
+    // 즉시 삭제 정책에서는 전사 후 녹음 파일이 남지 않음을 검증한다.
+    let mut settings = rig.engine.settings().unwrap();
+    settings.audio_retention = crate::settings::AudioRetention::DeleteAfterTranscribe;
+    rig.engine.save_settings(&settings).unwrap();
     rig.fake.offline.store(true, Relaxed);
     rig.engine.start(Source::PhoneMic, None).unwrap();
     rig.wait_state(State::Listening);
@@ -1034,6 +1038,53 @@ fn a_kept_recording_can_be_deleted_by_the_user() {
     rig.wait_jobs_done();
     assert_eq!(rig.recording_files(), 0);
     assert!(rig.conversations().is_empty());
+}
+
+#[test]
+fn default_retention_keeps_audio_and_deduplicates_exact_segments() {
+    let rig = Rig::new();
+    rig.fake.offline.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    for _ in 0..3 {
+        rig.engine.mic_pcm(&vec![0; 6 * 32_000]);
+    }
+    rig.wait("spilled", |r| r.recording_files() == 1);
+    let conv_id = rig.engine.snapshot().conversation_id;
+    rig.engine.stop();
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+    assert_eq!(rig.recording_files(), 1);
+    assert!(
+        rig.engine
+            .retained_audio_path(&conv_id)
+            .unwrap()
+            .is_some_and(|p| p.is_file())
+    );
+    rig.engine.delete_conversation(&conv_id).unwrap();
+    assert_eq!(rig.recording_files(), 0);
+
+    // 중복 조각(같은 start_at, end_at, text)은 저장·병합 시 1건으로 정리된다.
+    let dup = segment("중복 테스트", 5_000);
+    rig.engine
+        .with_store(|s| {
+            s.transaction(|s| {
+                merge_conversation(
+                    s,
+                    "dup-conv",
+                    vec![dup.clone(), dup.clone()],
+                    Source::PhoneMic,
+                    Backend::OnDevice,
+                )
+            })
+        })
+        .unwrap();
+    let conv = rig
+        .engine
+        .with_store(|s| s.conversation("dup-conv"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(conv.segments.len(), 1);
 }
 
 #[test]

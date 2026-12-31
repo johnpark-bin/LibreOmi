@@ -392,21 +392,33 @@ impl Engine {
 
     /// 대화와 아직 전사하지 않은 녹음을 지운다. 노트는 남긴다.
     pub fn delete_conversation(&self, id: &str) -> store::Result<()> {
-        let recordings = self.shared.store().transaction(|s| {
+        let retained = self.shared.store().transaction(|s| {
             let mut recordings = s.recordings()?;
             recordings.retain(|r| r.conversation_id == id);
             for recording in &recordings {
                 s.delete_recording(&recording.id)?;
             }
+            let retained_rel = s.get::<String>(&format!("retained_audio:{id}"))?;
+            let _ = s.put::<Option<String>>(&format!("retained_audio:{id}"), &None);
+            let _ = s.put::<Option<String>>(&format!("retained_audio_anchors:{id}"), &None);
             let conversation = s.conversation(id)?;
             s.delete_conversation(id)?;
             if let Some(c) = conversation {
                 vault::refresh_day(s, c.created_at, &TimeZone::system(), now_ms())?;
             }
-            Ok(recordings)
+            Ok((recordings, retained_rel))
         })?;
-        for recording in recordings {
+        for recording in retained.0 {
             remove_file(&self.shared.recordings.join(&recording.path));
+        }
+        if let Some(rel) = retained.1
+            && let Some(name) = Path::new(&rel).file_name()
+            && rel == name.to_string_lossy()
+        {
+            remove_file(&self.shared.recordings.join(name));
+        }
+        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3"] {
+            remove_file(&self.shared.recordings.join(format!("{id}.{ext}")));
         }
         self.shared.changed(&[Topic::Conversations]);
         self.jobs_changed();
@@ -995,8 +1007,11 @@ impl Engine {
             .shared
             .store()
             .get::<String>(&format!("retained_audio:{id}"))?;
-        if let Some(rel_name) = rel {
-            let full = self.shared.recordings.join(rel_name);
+        if let Some(rel_name) = rel
+            && let Some(name) = Path::new(&rel_name).file_name()
+            && rel_name == name.to_string_lossy()
+        {
+            let full = self.shared.recordings.join(name);
             if full.is_file() {
                 return Ok(Some(full));
             }
@@ -1363,6 +1378,20 @@ fn merge_conversation(
     });
     conversation.segments.extend(segments);
     conversation.segments.sort_by_key(|s| s.start_at);
+    // 실시간 재전송·지연 전사 재병합으로 같은 시각·본문 조각이 중복 저장되는 것을 막는다.
+    let mut deduped: Vec<Segment> = Vec::with_capacity(conversation.segments.len());
+    for seg in conversation.segments.drain(..) {
+        let dup = seg.start_at.is_some()
+            && deduped.iter().any(|existing| {
+                existing.start_at == seg.start_at
+                    && existing.end_at == seg.end_at
+                    && existing.text == seg.text
+            });
+        if !dup {
+            deduped.push(seg);
+        }
+    }
+    conversation.segments = deduped;
     let first = conversation.segments.iter().find_map(|s| s.start_at);
     conversation.created_at = conversation.created_at.min(first.unwrap_or(now));
     for segment in &mut conversation.segments {

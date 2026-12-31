@@ -129,7 +129,7 @@ pub fn render_about(
         .py(px(8.))
         .rounded(px(8.))
         .bg(p.accent)
-        .text_color(gpui::rgb(0xFFFFFF))
+        .text_color(p.on_accent)
         .text_sm()
         .on_click(move |_, _, cx| {
             on_copy(cx);

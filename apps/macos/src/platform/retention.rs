@@ -1,11 +1,128 @@
 #![allow(dead_code)]
 //! 원본 오디오 선택 보관·만료 자동 파기 정책(DT-34, DQ-3).
 
-use std::{fs, path::Path, time::UNIX_EPOCH};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::Path,
+    time::UNIX_EPOCH,
+};
 
-use weft_core::settings::AudioRetention;
+use weft_core::{audio::SAMPLE_RATE, settings::AudioRetention};
 
 const DAY_MS: i64 = 86_400_000;
+const ANCHOR_DRIFT_MS: i64 = 250;
+
+/// 녹음 오디오 프레임(`stream_ms`)과 벽시계(`wall_ms`) 사이의 동기화 앵커.
+/// 녹음 시작 직후 무음·일시중지·클럭 드리프트가 있어도 발화 시점으로 정확히 시크한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AudioTimelineSync {
+    pub anchors: Vec<(i64, i64)>,
+    pub total_samples: u64,
+}
+
+impl AudioTimelineSync {
+    pub fn record_chunk(&mut self, samples: usize, arrived_wall_ms: i64) {
+        if samples == 0 {
+            return;
+        }
+        let rate_ms = i64::from(SAMPLE_RATE) / 1_000;
+        let stream_ms = (self.total_samples as i64) / rate_ms;
+        let chunk_ms = (samples as i64) / rate_ms;
+        let started_wall_ms = arrived_wall_ms.saturating_sub(chunk_ms);
+        let needs_anchor = match self.expected_wall_ms(stream_ms) {
+            Some(expected) => (expected - started_wall_ms).abs() > ANCHOR_DRIFT_MS,
+            None => true,
+        };
+        if needs_anchor {
+            if self.anchors.len() >= 1_024 {
+                self.anchors.remove(1);
+            }
+            self.anchors.push((stream_ms, started_wall_ms));
+        }
+        self.total_samples = self.total_samples.saturating_add(samples as u64);
+    }
+
+    fn expected_wall_ms(&self, stream_ms: i64) -> Option<i64> {
+        let &(s, w) = self.anchors.last()?;
+        Some(w.saturating_add(stream_ms.saturating_sub(s)))
+    }
+
+    /// 주어진 벽시계 시각(ms)에 해당하는 원음 재생 위치(초)를 돌려준다.
+    pub fn stream_seconds_for_wall_ms(&self, wall_ms: i64) -> Option<f64> {
+        if self.anchors.is_empty() {
+            return None;
+        }
+        let idx = self.anchors.partition_point(|&(_, w)| w <= wall_ms);
+        let stream_ms = if idx == 0 {
+            0
+        } else {
+            let (s, w) = self.anchors[idx - 1];
+            let mut pos = s.saturating_add(wall_ms.saturating_sub(w));
+            // 일시중지 공백 안에 있는 시각이면 다음 앵커(재개 지점)로 고정한다.
+            if let Some(&(next_s, _)) = self.anchors.get(idx) {
+                pos = pos.min(next_s);
+            }
+            pos
+        };
+        let mut secs = (stream_ms.max(0) as f64) / 1_000.0;
+        if self.total_samples > 0 {
+            let dur = (self.total_samples as f64) / f64::from(SAMPLE_RATE);
+            secs = secs.min(dur);
+        }
+        Some(secs)
+    }
+}
+
+/// 원시 16 kHz 모노 PCM16 파일을 원자적으로 WAV 파일로 저장하고 총 샘플 수를 반환한다.
+pub fn write_pcm_file_as_wav(raw_pcm_path: &Path, wav_target: &Path) -> Option<u64> {
+    let mut pcm_bytes = fs::read(raw_pcm_path).ok()?;
+    if pcm_bytes.len() % 2 != 0 {
+        pcm_bytes.pop();
+    }
+    if pcm_bytes.is_empty() {
+        return None;
+    }
+    let data_len = u32::try_from(pcm_bytes.len()).ok()?;
+    let tmp_path = wav_target.with_extension("wav.tmp");
+    let mut file = fs::File::create(&tmp_path).ok()?;
+    file.write_all(&weft_core::audio::wav_header(data_len))
+        .ok()?;
+    file.write_all(&pcm_bytes).ok()?;
+    file.sync_all().ok()?;
+    drop(file);
+    fs::rename(&tmp_path, wav_target).ok()?;
+    Some((pcm_bytes.len() / 2) as u64)
+}
+
+/// 표준 PCM WAV 파일의 재생 길이(초)를 전체 버퍼 적재 없이 헤더에서 계산한다.
+pub fn wav_duration_seconds(path: &Path) -> Option<f64> {
+    let mut file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    let mut header = [0u8; 44];
+    if file.read_exact(&mut header).is_err() {
+        return None;
+    }
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" || &header[36..40] != b"data" {
+        return None;
+    }
+    let channels = u16::from_le_bytes([header[22], header[23]]) as f64;
+    let sample_rate = u32::from_le_bytes([header[24], header[25], header[26], header[27]]) as f64;
+    let bits_per_sample = u16::from_le_bytes([header[34], header[35]]) as f64;
+    let byte_rate = sample_rate * channels * (bits_per_sample / 8.0);
+    if byte_rate <= 0.0 {
+        return None;
+    }
+    let header_data_len =
+        u32::from_le_bytes([header[40], header[41], header[42], header[43]]) as u64;
+    let actual_data_len = meta.len().saturating_sub(44);
+    let data_len = if header_data_len > 0 && header_data_len <= actual_data_len {
+        header_data_len
+    } else {
+        actual_data_len
+    };
+    Some(data_len as f64 / byte_rate)
+}
 
 /// 지정한 보관 정책에 따라 만료된 오디오 파일인지 판정한다.
 pub fn is_expired(policy: AudioRetention, created_at_ms: i64, now_ms: i64) -> bool {
@@ -67,6 +184,14 @@ pub fn sweep_expired_recordings(
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() || !is_audio_ext(&path) {
+            continue;
+        }
+        // `.recovery_session.pcm`, `.pending-*.wav` 등 처리 중 임시 파일은 만료 삭제에서 제외한다.
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'))
+        {
             continue;
         }
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
@@ -175,6 +300,63 @@ mod tests {
         assert!(!old_audio.exists());
         assert!(pinned_audio.exists());
         assert!(note.exists());
+        let _ = fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn timeline_sync_handles_leading_silence_and_pause_gaps() {
+        let mut sync = AudioTimelineSync::default();
+        // t=1000ms 녹음 시작, 1초 분량(16,000 샘플)씩 2초 녹음 -> WAV 0..2s
+        sync.record_chunk(16_000, 2_000);
+        sync.record_chunk(16_000, 3_000);
+        // 5초 일시중지 후 t=8000ms 재개, 1초 녹음 -> WAV 2..3s
+        sync.record_chunk(16_000, 9_000);
+
+        // 첫 발화가 1.5초 뒤(2500ms)에 시작해도 정확히 1.5초 지점으로 시크된다.
+        let s1 = sync.stream_seconds_for_wall_ms(2_500).unwrap();
+        assert!((s1 - 1.5).abs() < 0.01, "expected 1.5s, got {s1}");
+        // 일시중지 구간(5000ms)은 재개 시점(2.0s)으로 고정된다.
+        let s_gap = sync.stream_seconds_for_wall_ms(5_000).unwrap();
+        assert!((s_gap - 2.0).abs() < 0.01, "expected 2.0s, got {s_gap}");
+        // 재개 후 0.5초(8500ms)는 WAV 2.5s 지점이다.
+        let s_after = sync.stream_seconds_for_wall_ms(8_500).unwrap();
+        assert!((s_after - 2.5).abs() < 0.01, "expected 2.5s, got {s_after}");
+    }
+
+    #[test]
+    fn pending_dotfiles_are_skipped_by_retention_sweep_and_wav_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("weft-ret-pending-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        let raw = dir.join(".recovery_session.pcm");
+        let wav = dir.join("conv-sync.wav");
+        let pending = dir.join(".pending-123.wav");
+        // 16 kHz mono 16-bit 1초 (32,000 바이트) + 비정상 종료 홀수 바이트 1개
+        let mut raw_bytes = vec![0u8; 32_001];
+        raw_bytes[0] = 0x12;
+        fs::write(&raw, &raw_bytes).unwrap();
+        fs::write(&pending, b"wav").unwrap();
+
+        let samples = write_pcm_file_as_wav(&raw, &wav).unwrap();
+        assert_eq!(samples, 16_000);
+        let dur = wav_duration_seconds(&wav).unwrap();
+        assert!((dur - 1.0).abs() < 0.01, "expected ~1.0s, got {dur}");
+
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        assert_eq!(
+            sweep_expired_recordings(
+                &dir,
+                AudioRetention::DeleteAfterTranscribe,
+                now + 10 * DAY_MS,
+                &[]
+            ),
+            1
+        );
+        assert!(!wav.exists());
+        assert!(pending.exists(), "pending dotfile must never be swept");
         let _ = fs::remove_dir_all(&dir);
     }
 }

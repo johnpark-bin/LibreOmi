@@ -30,6 +30,7 @@ const LOGS: usize = 4;
 const ROUTING: usize = 5;
 const ROUTING_ROWS: usize = 19;
 const PAGE: usize = 10;
+/// Catppuccin Mauve 보라 강조에 대응하는 터미널 16색(사용자 터미널 테마·NO_COLOR 존중).
 const ACCENT: Color = Color::Magenta;
 /// 이보다 작으면 줄이 깨진다.
 const SMALLEST: (u16, u16) = (60, 16);
