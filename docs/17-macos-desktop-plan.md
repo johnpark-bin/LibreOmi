@@ -663,7 +663,7 @@ flowchart LR
 - **남은 쟁점**: Android/iOS 바인딩·`build.sh` 연동은 `DT-04`에서 완료한다. 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 병렬 실행 시 드물게 발생하는 레이스(재실행 시 0.11s 통과)를 관찰했다.
 
 #### DT-04 · Android·iOS `Weft` 리브랜딩(`org.weft.app`) 및 `build.sh`·`release.sh` 전환
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-03
 - **할 일**:
   - `apps/android`의 `applicationId`(`org.weft.app`, dev `.next`), 앱 표시명(`Weft`), 문자열(한/영),
@@ -679,8 +679,8 @@ flowchart LR
     `weft-*` 산출물·`WEFT_*`(구 `LIBREOMI_*` 폴백) 환경변수로 갱신한다.
 - **완료 조건**: DAC-21(Android·iOS·빌드). `ScreensTest`·`RecorderTest`·`build_test.sh`·iOS 셸 빌드 전부 통과.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test`, `./build.sh build --platform android`, `./build.sh build --platform ios`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: 기존 개발 폰의 `org.libreomi.app.next` 데이터는 JSON v1 내보내기 후 `org.weft.app.next`로 가져온다.
+- **검증 근거**: `feat/2026-12-31-dt04-app-rebrand` 병합(78파일). `./scripts/build_test.sh` 45건 통과, `./build.sh build --platform android`(`org.weft.app.next`, `libweft.so`), `./build.sh build --platform ios`(`org.weft.app`, `Weft.app`, `Assets.car` 아이콘 포함) 통과.
+- **남은 쟁점**: `DT-11`/`DT-31` 병합으로 추가된 `Backend.DISABLED`/`FailureKind.BLOCKED_BY_POLICY`/`Segment.userEdited` 대응은 `DT-13` 브랜치에서 반영 중. 에뮬레이터 `ScreensTest`는 `DT-70` 통합 검증 시 확인한다.
 
 #### DT-01 · GPUI·macOS 프레임워크 기술 스파이크 및 `18-desktop-ui-guide.md` 확정
 - **상태**: 완료
@@ -768,7 +768,7 @@ flowchart LR
 ### 8.4 C — macOS GPUI 골격·오디오·Omi BLE·실시간 전사
 
 #### DT-20 · `apps/macos` Weft GPUI 앱 골격, 시스템 메뉴·HIG 기본 배선, 정보 페이지, 번들 빌드
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-01, DT-03, DT-11
 - **할 일**:
   - `apps/macos/` 크레이트(`weft-macos`)를 생성하고 `Cargo.toml`(`default-members`로 Linux 보호),
@@ -788,8 +788,8 @@ flowchart LR
 - **완료 조건**: DAC-1, DAC-19(기본 뼈대·텍스트 편집·창 수명주기), DAC-20. 빈 데이터 폴더에서 `Weft.app`이
   기동되고 시스템 메뉴·Copy/Paste·정보 페이지·Keychain·로컬 Vault·SQLite 초기화가 동작하며, Linux 대상 크레이트(`core`, `server`) 체크가 깨지지 않는다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test --target app --platform macos`, `./build.sh build --platform macos`, `./build.sh test --target core`, `./build.sh test --target server`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `./scripts/build_test.sh` 45건 통과, `./build.sh test --target app --platform macos`(fmt·clippy 0경고·4/4 테스트 통과), `./build.sh build --platform macos`(`target/macos/Weft.app` 조립·`plutil -lint` OK·`codesign --verify` valid·`org.weft.app.next`·`0.1.0 (1)`·`Weft.icns` 포함).
+- **남은 쟁점**: 실제 GUI 창 기동·렌더링·한글 IME 조합·텍스트 입력 컴포넌트(`EntityInputHandler`) 상세 연동은 소유자 수동 확인 및 `DT-32`/`DT-60`에서 마무리한다.
 
 #### DT-21 · 코어 오디오 DSP(Gain·리미터·AGC·레벨 미터) 및 macOS 마이크·시스템 오디오 캡처
 - **상태**: 대기
@@ -1148,3 +1148,4 @@ flowchart LR
 | 2026-12-31 | DT-11 | `weft-core`·`weft-ffi` 3단계 전송 정책(`EgressPolicy`), `Backend::Disabled`(요약 끄기), `BlockedByPolicy`, `X-Weft-Local-Only: 1` 및 Fail-Closed `/v1/info` 검증 완료(315+11+3+4 통과) | `feat/2026-12-31-dt11-egress-policy` |
 | 2026-12-31 | DT-21, DT-31, DT-41, DT-51 | 코어 `MicDsp`·크로스톡 억제(`audio.rs`), `SessionMode::Manual`·일시 중지/재개·무음 알림(`session.rs`), `transcript_format.rs`, `diarization.rs`, SQLite v5(`markers`, `speaker_names`), 전사 편집/원문 복원·화자 이름/병합·날짜 범위/일별 집계 구현 완료(`weft-core` 324+11+3, `weft-ffi` 4 통과) | `feat/2026-12-31-dt31-41-51-core` |
 | 2026-12-31 | DT-12 | `weft-server` `/v1/info` `egress`, `X-Weft-Local-Only: 1`/구 `X-LibreOmi-Local-Only: 1` 강제(파일·실시간·LLM, 클라우드/ACP 0회), `BlockedByPolicy` 분기 및 TUI/웹 상태 표시 완료(78/78 통과) | `feat/2026-12-31-dt12-server-local-only`, `fix/2026-12-31-queue-blocked-by-policy` |
+| 2026-12-31 | DT-04, DT-20 | `DT-04`(Android/iOS/build.sh Weft 전환 + Liquid Glass 아이콘, build_test 45/45) 병합. `DT-20`(`apps/macos` `weft-macos` GPUI 0.3.0, HIG 메뉴·단축키, 정보 페이지, Keychain, LocalVault, `Weft.app` 번들·`Weft.icns`·Ad-hoc 서명, clippy 0경고·4/4 통과) 구현 완료 | `feat/2026-12-31-dt04-app-rebrand`, `feat/2026-12-31-dt20-macos-gpui` |

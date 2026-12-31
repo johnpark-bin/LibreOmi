@@ -28,7 +28,7 @@ usage() {
 옵션
   --target <app|core|server>   대상 (기본 app, test에서 생략하면 전부).
                                app은 Android 앱과 iOS 셸, core와 server는 Rust이고 build·test만 받는다
-  --platform <android|ios>     app을 build할 때의 플랫폼 (기본 android, ios는 macOS 전용)
+  --platform <android|ios|macos> app을 build·run·test할 때의 플랫폼 (기본 android, ios/macos는 macOS 전용)
   --mode <dev|release>         빌드 모드 (기본 dev)
   --device <ID>                run·install 대상 기기 (adb devices의 ID, 한 대면 생략 가능)
   -h, --help                   도움말
@@ -49,6 +49,7 @@ SDK와 시스템 도구는 설치하지 않는다.
   app android   apps/android/app/build/outputs/apk/{debug,release}/ (arm64)
                 (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
   app ios       apps/ios/build/{Debug,Release}-iphoneos/Weft.app (서명 없음, 설치 불가)
+  app macos     target/macos/Weft.app (Ad-hoc 서명, Weft.icns 포함)
   core          target/jniLibs/arm64-v8a/libweft.so
   server        target/{debug,release}/weft-server
 정리는 cargo clean과 apps/android의 ./gradlew clean을 쓴다.
@@ -121,11 +122,20 @@ fi
 case "$command_name/$target" in
     run/core|run/server|install/core|install/server) die "$target 대상은 build와 test만 지원합니다." 2 ;;
 esac
-[ "$command_name/$target" = build/app ] || reject --platform "$platform"
-case "${platform:=android}" in
-    android|ios) ;;
-    *) die "지원하지 않는 플랫폼: $platform (가능한 값: android, ios)" 2 ;;
+case "$command_name/$target" in
+    build/app|test/app|run/app) ;;
+    *) reject --platform "$platform" ;;
 esac
+case "${platform:=android}" in
+    android|ios|macos) ;;
+    *) die "지원하지 않는 플랫폼: $platform (가능한 값: android, ios, macos)" 2 ;;
+esac
+if [ "$command_name" = run ] && [ "$platform" = ios ]; then
+    die "run 명령은 --platform ios를 받지 않습니다." 2
+fi
+if [ "$command_name" = test ] && [ "$platform" = ios ]; then
+    die "test 명령은 --platform ios를 받지 않습니다." 2
+fi
 case "${mode:=dev}" in
     dev|release) ;;
     *) die "알 수 없는 모드: $mode (가능한 값: dev, release)" 2 ;;
@@ -256,9 +266,38 @@ build_ios() {
     echo "apps/ios/build/$configuration-$sdk/Weft.app"
 }
 
+build_macos() {
+    local profile=debug flag="" bundle="target/macos/Weft.app" contents version build_code bundle_id
+    [ "$(uname -s)" = Darwin ] || die "macos 빌드는 macOS에서만 됩니다. 감지: $(uname -s)"
+    require_rust
+    if [ "$mode" = release ]; then profile=release; flag=--release; fi
+    # shellcheck disable=SC2086
+    with_tools cargo build --locked $flag -p weft-macos
+    version="$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' apps/android/app/build.gradle.kts | head -n1)"
+    build_code="$(sed -n 's/.*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' apps/android/app/build.gradle.kts | head -n1)"
+    bundle_id="$app_id"
+    [ "$mode" = release ] || bundle_id="$app_id.next"
+    contents="$bundle/Contents"
+    rm -rf "$bundle"
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    cp "target/$profile/weft-macos" "$contents/MacOS/weft-macos"
+    cp apps/macos/assets/Weft.icns "$contents/Resources/Weft.icns"
+    cp apps/macos/assets/weft-menubar-template.svg "$contents/Resources/weft-menubar-template.svg"
+    sed -e "s/@BUNDLE_ID@/${bundle_id}/g" \
+        -e "s/@VERSION@/${version:-0.1.0}/g" \
+        -e "s/@BUILD_CODE@/${build_code:-1}/g" \
+        apps/macos/Info.plist.in >"$contents/Info.plist"
+    if command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - "$bundle" >/dev/null 2>&1 || true
+    fi
+    echo "==> 산출물"
+    echo "$bundle"
+}
+
 do_build() {
     if [ "$target" != app ]; then build_rust; return; fi
     if [ "$platform" = ios ]; then build_ios; return; fi
+    if [ "$platform" = macos ]; then build_macos; return; fi
     require_app
     build_rust
     if [ "$mode" = release ]; then gradle_app :app:assembleRelease; else gradle_app :app:assembleDebug; fi
@@ -266,6 +305,11 @@ do_build() {
 }
 
 test_app() {
+    if [ "$platform" = macos ]; then
+        [ "$(uname -s)" = Darwin ] || die "macos 검사는 macOS에서만 됩니다. 감지: $(uname -s)"
+        test_rust -p weft-macos
+        return
+    fi
     require_app
     echo "==> Android 앱 검사"
     gradle_app :app:testDebugUnitTest :app:lintDebug || die "Android 앱의 테스트나 린트가 실패했습니다."
@@ -326,6 +370,12 @@ do_install() {
 }
 
 do_run() {
+    if [ "$platform" = macos ]; then
+        build_macos
+        echo "==> 실행: target/macos/Weft.app"
+        open "target/macos/Weft.app"
+        return
+    fi
     local output component="$app_id/$app_ns.MainActivity"
     [ "$mode" = release ] || component="$app_id.next/$app_ns.MainActivity"
     do_install

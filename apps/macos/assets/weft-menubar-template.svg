@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <!-- Pure mask-free macOS NSStatusItem template icon (isTemplate = true) -->
+  <!-- Pillar 1 (behind left wave) -->
+  <rect x="4.0" y="3.8" width="2.8" height="3.2" rx="1.4" fill="#000000"/>
+  <rect x="4.0" y="12.0" width="2.8" height="6.2" rx="1.4" fill="#000000"/>
+  <!-- Pillar 2 (continuous in front of the wave) -->
+  <rect x="9.6" y="3.8" width="2.8" height="14.4" rx="1.4" fill="#000000"/>
+  <!-- Pillar 3 (behind right wave) -->
+  <rect x="15.2" y="3.8" width="2.8" height="6.2" rx="1.4" fill="#000000"/>
+  <rect x="15.2" y="15.0" width="2.8" height="3.2" rx="1.4" fill="#000000"/>
+  <!-- Weft wave segments -->
+  <path d="M 2.2 11.7 C 4.6 11.7, 5.4 8.2, 7.5 8.2"
+        fill="none" stroke="#000000" stroke-width="2.7" stroke-linecap="round"/>
+  <path d="M 14.5 13.8 C 16.6 13.8, 17.4 10.3, 19.8 10.3"
+        fill="none" stroke="#000000" stroke-width="2.7" stroke-linecap="round"/>
+</svg>

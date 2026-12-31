@@ -6,8 +6,8 @@
 
 - macOS와 Linux 호스트에서 `./build.sh`로 빌드, 실행, 설치, 정리, 테스트를 한다. `scripts/release.sh`도
   같은 명령을 쓴다.
-- 대상은 `app`(Android 앱과 iOS 셸), `core`(Rust 코어와 바인딩), `server`(자체 서버)다. `app`의 플랫폼은
-  `android`(지원)와 `ios`(서명 없는 빌드 확인)다. `core`와 `server`는 `build`와 `test`만 받는다. 2026-12-25까지는
+- 대상은 `app`(Android 앱, macOS GPUI 앱, iOS 셸), `core`(Rust 코어와 바인딩), `server`(자체 서버)다. `app`의 플랫폼은
+  `android`(지원), `macos`(macOS 전용, `Weft.app` 번들), `ios`(서명 없는 빌드 확인)다. `core`와 `server`는 `build`와 `test`만 받는다. 2026-12-25까지는
   `app`이 Flutter 앱, `next`가 지금의 `app`이었다.
 
 다음은 이 프로젝트에 해당하지 않아 넣지 않았다.
@@ -16,7 +16,7 @@
 |------|------|----------------|
 | `build.ps1` | Windows 개발 환경을 지원하지 않는다. `mise.toml`과 SDK 절차가 macOS·Linux 기준이고 확인할 호스트도 없다 | Windows를 개발 호스트로 지원하기로 할 때 |
 | `--format docker`, `--push` | 자체 서버는 Mac에서 직접 실행한다 | 컨테이너로 배포할 서버가 생길 때 |
-| `--format dmg`, 데스크톱 플랫폼 | 현재 구현된 데스크톱 타깃이 없다. macOS GPUI 빌드(`--platform macos`, `.app` 번들)는 [`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-20`에서 추가한다 | `DT-20` 구현 및 `--format dmg` 배포 요청 시 |
+| `--format dmg` | `--format dmg` 배포 패키징은 요청 시 추가한다. macOS GPUI 앱 빌드(`--platform macos`, `target/macos/Weft.app`)는 지원한다 | `--format dmg` 배포 요청 시 |
 | `--format aab` | Play에 배포하지 않는다 | Play에 배포하기로 할 때 |
 | `clean` | `cargo clean`과 `gradlew clean`이 한다 | — |
 | iOS `run`, `install` | iOS는 지원 대상이 아니고 서명 팀이 저장소에 없다 ([`04`](../04-android-platform-notes.md) §11) | iOS를 지원하기로 할 때 |
@@ -43,6 +43,9 @@
    생긴다.
 9. `build --target core`는 `mise.toml`의 `ANDROID_NDK_VERSION`으로 arm64 라이브러리를 교차 컴파일해
    `target/jniLibs/`에 둔다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
+10. `--platform macos`는 macOS 호스트에서 `build`, `run`, `test`를 지원한다. `build`는 `weft-macos`를
+    빌드하고 `apps/macos/Info.plist.in`과 `Weft.icns`를 넣어 `target/macos/Weft.app` 번들을 조립·Ad-hoc
+    서명한다. `test`는 `weft-macos`에 `cargo fmt --check`, `clippy -D warnings`, `cargo test`를 실행한다.
 
 ## 수용 기준과 검증
 
