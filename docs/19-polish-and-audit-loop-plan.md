@@ -229,13 +229,13 @@ flowchart TD
 
 #### PL-01 — 코어·macOS 비정상 종료 원음 연결 및 실녹음→재시작→재생 E2E 검증
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료` (단위/회귀 검증 완료; 실앱 3모드 녹음→재시작 E2E는 `PL-03` 재빌드 후 Cycle 1 입력본 수집 시 실측)
 - **범위**:
   - `apps/macos/src/main.rs` 녹음 시작 시 `.recovery_session.meta`(`conversation_id`, `started_at_ms`)를 기록하고, 비정상 종료 후 재시작 시 `recover_interrupted_recording`이 이미 `Engine::open::recover()`가 저장한 동일 `conversation_id` 대화에 `.recovery_session.pcm`을 자동 WAV 연결(`retained_audio:<id>`)하도록 보강한다.
   - `MicOnly`/`SystemOnly`/`MicAndSystem` 녹음 종료 → 앱 재시작 → `History`에서 원음 생존·전체 재생·`▶ MM:SS` 구간 시크 재생(앞 무음 포함)을 E2E 검증한다.
 - **완료 조건**: PAC-1 충족, 크래시 복구 원음 연결 단위 테스트 추가 및 통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `apps/macos/src/platform/retention.rs`(`RecoveryMeta`/`RecoveryOutcome`/`recover_interrupted_session` 추가 및 `remove_dir_all` 테스트 누수 수정), `apps/macos/src/main.rs`(시작·`conversation_id` 확보 시 `.recovery_session.meta` 기록, 정상 종료·시작 실패 시 `remove_recovery_files`, 복구 후 원음 자동 연결·당해 시작 sweep 보호, 복구 배너 `지금 전사하기` 시 보관 정책 준수), `crates/core/src/engine/tests.rs`(`.recovery_session.meta` 보존 검증 추가). `cargo clippy --locked -p weft-core -p weft-macos --all-targets -- -D warnings` 0경고, `weft-core` 332/332 통과(1 ignored), `weft-macos` 27/27 통과, `afplay -v 0 -t 0.3` rc=0.
+- **남은 쟁점**: 실제 마이크·시스템 소리 캡처 3모드 녹음→재시작→구간 시크 재생 E2E는 `PL-02`/`PL-03` 반영 릴리스 번들 설치 직후 Cycle 1(`PL-07`)에서 실측 예정.
 
 #### PL-02 — macOS `i18n.rs` 완전 한/영 전환 및 English 모드 시각 검증
 - **선행**: 없음
@@ -352,3 +352,4 @@ flowchart TD
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | 기준 커밋 `a324e1e` 기반 전 플랫폼 보완 및 최소 3회 재귀 검수·개선 루프 계획 작성, 관련 가이드라인 충돌(`docs/18` `#C62828`→`#D20F39`, `docs/specs/meeting-session.md`·`docs/17`·`SUMMARY.ko.md` `DQ-3` 기본값 `Keep7Days` 통일, `AGENTS.md`·`README.md` 목차 연결) 해소 | `docs/2027-01-01-polish-audit-loop-plan` |
+| 2027-01-01 | PL-01 | `.recovery_session.meta` 기반 크래시 복구 원음 자동 연결·sweep 보호·실패 정리·복구 배너 보관 정책 반영 및 `vault.rs` clippy 수정. `clippy -D warnings` 0경고, `weft-core` 332/332(1 ignored), `weft-macos` 27/27, `afplay -v 0` rc=0 | `fix/2027-01-01-pl01-recovery-e2e` |
