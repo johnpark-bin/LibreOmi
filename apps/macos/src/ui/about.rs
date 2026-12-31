@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::{
+    assets,
     i18n::{Key, Lang, t},
     platform::window,
     theme::Palette,
@@ -151,9 +152,16 @@ pub fn render_about(
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_xl()
-                        .text_color(p.text)
-                        .child(tr(Key::AboutTitle)),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(assets::icon("icons/info.svg", 20., p.accent))
+                        .child(
+                            div()
+                                .text_xl()
+                                .text_color(p.text)
+                                .child(tr(Key::AboutTitle)),
+                        ),
                 )
                 .child(
                     div()

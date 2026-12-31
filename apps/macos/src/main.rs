@@ -207,8 +207,8 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
         ),
         SettingsTab::Vault => i18n::tr(
             lang,
-            "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더와 경로 규칙을 Android와 동등하게 관리합니다.",
-            "Manage the Obsidian folder and path rules for exporting conversations and daily notes as Markdown (.md), matching Android.",
+            "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더와 경로 규칙을 관리합니다.",
+            "Manage the Obsidian folder and path rules for exporting conversations and daily notes as Markdown (.md).",
         ),
         SettingsTab::Mcp => i18n::tr(
             lang,
@@ -227,8 +227,8 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
         ),
         SettingsTab::Speakers => i18n::tr(
             lang,
-            "현재는 이름 사전(수동 등록·변경·삭제)으로 동작합니다. 실제 음성 샘플·임베딩 자동 매칭은 DQ-2 평가 후 연결됩니다.",
-            "Currently operates as a manual name directory (add, rename, delete). Voice sample and embedding auto-matching will follow DQ-2 evaluation.",
+            "현재는 이름 사전(수동 등록·변경·삭제)으로 동작합니다. 자동 음성 임베딩 매칭은 추후 지원 예정입니다.",
+            "Currently operates as a manual name directory (add, rename, delete). Automatic voice embedding matching is planned.",
         ),
     }
 }
@@ -427,6 +427,7 @@ struct WeftView {
     zoom_level: f32,
     sidebar_open: bool,
     hide_screen_share: bool,
+    show_omi_diagnostics: bool,
     recording: bool,
     paused: bool,
     capture_mode: CaptureMode,
@@ -872,6 +873,7 @@ impl WeftView {
             zoom_level: 1.0,
             sidebar_open: true,
             hide_screen_share: false,
+            show_omi_diagnostics: false,
             recording: false,
             paused: false,
             capture_mode: CaptureMode::MicOnly,
@@ -3501,7 +3503,7 @@ impl WeftView {
                                             .min_w_0()
                                             .text_xs()
                                             .text_color(p.muted)
-                                            .child(i18n::tr(lang, "원본 오디오 없음 — 녹음 당시 '즉시 삭제' 정책이 적용되었거나 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다.", "No raw audio — this recording used 'Delete Immediately' or its audio was deleted. New recordings follow your current retention setting.")),
+                                            .child(i18n::tr(lang, "원본 오디오 없음 — 녹음 당시 '즉시 삭제' 정책 적용, 보관 기간 만료, 또는 수동 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다.", "No raw audio — deleted immediately by policy, expired after retention, or manually removed. New recordings follow your current retention setting.")),
                                     ),
                             )
                             .child(
@@ -4114,7 +4116,7 @@ impl WeftView {
                                 div()
                                     .text_xs()
                                     .text_color(if is_selected {
-                                        p.accent
+                                        p.on_accent_soft
                                     } else if wd_idx == 0 {
                                         p.danger
                                     } else {
@@ -4274,11 +4276,19 @@ impl WeftView {
                                 this.select_conversation(&cid, cx);
                             }),
                         )
-                        .child(div().text_xs().text_color(p.text).child(title))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_xs()
-                                .text_color(p.accent)
+                                .text_color(p.on_accent_soft)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(p.on_accent_soft)
                                 .child(format_clock_ms(c.duration_ms.max(0) as u64)),
                         ),
                 );
@@ -4419,9 +4429,9 @@ impl WeftView {
                                 }),
                             )),
                     )
-                    .child(div().text_xs().text_color(p.muted).child(match lang { Lang::Ko => format!("파란 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 ({}개 캘린더 표시 중)",
+                    .child(div().text_xs().text_color(p.muted).child(match lang { Lang::Ko => format!("보라 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 ({}개 캘린더 표시 중)",
                         self.visible_calendar_ids.len()
-                    ), Lang::En => format!("Blue badge = recordings · Green badge = local events ({} calendar(s) shown)",
+                    ), Lang::En => format!("Purple badge = recordings · Green badge = local events ({} calendar(s) shown)",
                         self.visible_calendar_ids.len()
                     ) })),
             )
@@ -5306,9 +5316,10 @@ impl WeftView {
                             )
                             .into_any_element()
                         } else {
-                            ui::components::primary_button(
+                            ui::components::soft_button(
                                 i18n::tr(lang, "선택", "Select"),
                                 None,
+                                false,
                                 p,
                                 cx.listener(move |this, _, _, cx| {
                                     this.select_input_device(uid.clone(), cx);
@@ -5493,11 +5504,44 @@ impl WeftView {
                         );
                     }
                 }
-                col.child(ble_group).child(div().text_xs().text_color(p.subtle).child(match lang { Lang::Ko => format!("원본 오디오 보관 기간은 '일반 · 오디오 보관'에서 전 수집원 공통으로 설정합니다. · 진단용 Omi 서비스 UUID: {}",
-                    ids.omi_service
-                ), Lang::En => format!("Raw audio retention is configured globally under General · Audio Retention. · Diagnostic Omi service UUID: {}",
-                    ids.omi_service
-                ) }))
+                let diag_expanded = self.show_omi_diagnostics;
+                col.child(ble_group)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(div().text_xs().text_color(p.subtle).flex_1().min_w_0().child(
+                                i18n::tr(
+                                    lang,
+                                    "원본 오디오 보관 기간은 '일반 · 오디오 보관'에서 전 수집원 공통으로 설정합니다.",
+                                    "Raw audio retention is configured globally under General · Audio Retention.",
+                                ),
+                            ))
+                            .child(
+                                ui::components::soft_button(
+                                    if diag_expanded {
+                                        i18n::tr(lang, "진단 정보 숨기기", "Hide Diagnostics")
+                                    } else {
+                                        i18n::tr(lang, "진단 정보 보기", "Show Diagnostics")
+                                    },
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.show_omi_diagnostics = !this.show_omi_diagnostics;
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .when(diag_expanded, |d| {
+                        d.child(div().text_xs().text_color(p.subtle).child(match lang {
+                            Lang::Ko => format!("진단용 Omi 서비스 UUID: {}", ids.omi_service),
+                            Lang::En => format!("Diagnostic Omi service UUID: {}", ids.omi_service),
+                        }))
+                    })
             }
             SettingsTab::Models => {
                 let models_root = state::shared_models_dir();
@@ -5520,26 +5564,33 @@ impl WeftView {
                     .w_full()
                     .min_w_0()
                     .gap(px(14.))
-                    .child(div().text_xs().text_color(p.muted).w_full().min_w_0().child({
-                        let models_note = if self.egress_policy == EgressPolicy::DeviceOnly {
-                            i18n::tr(
-                                lang,
-                                "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다.",
-                                "Device Only mode: audio and transcript uploads remain blocked; only public model files are downloaded with SHA-256 verification.",
-                            )
-                        } else {
-                            i18n::tr(
-                                lang,
-                                "Android 카탈로그와 동일한 전체 38개 언어팩 + 2개 기능성 모델을 SHA-256 검증으로 설치합니다.",
-                                "Install the same 38 language packs + 2 helper models as Android, verified with SHA-256.",
-                            )
-                        };
-                        let root_display = models_root.display();
-                        match lang {
-                            Lang::Ko => format!("{models_note} · 저장 위치: {root_display}"),
-                            Lang::En => format!("{models_note} · Storage: {root_display}"),
-                        }
-                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .w_full()
+                            .min_w_0()
+                            .child(div().text_xs().text_color(p.muted).child(
+                                if self.egress_policy == EgressPolicy::DeviceOnly {
+                                    i18n::tr(
+                                        lang,
+                                        "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다.",
+                                        "Device Only mode: audio and transcript uploads remain blocked; only public model files are downloaded with SHA-256 verification.",
+                                    )
+                                } else {
+                                    i18n::tr(
+                                        lang,
+                                        "전체 38개 언어팩과 2개 기능성 모델을 SHA-256 검증으로 설치합니다.",
+                                        "Install 38 language packs and 2 helper models verified with SHA-256.",
+                                    )
+                                },
+                            ))
+                            .child(div().text_xs().text_color(p.subtle).child(match lang {
+                                Lang::Ko => format!("저장 위치: {}", models_root.display()),
+                                Lang::En => format!("Storage: {}", models_root.display()),
+                            })),
+                    )
                     .child(ui::components::section_label(
                         i18n::tr(lang, "전사 언어 고정 (TinyASR)", "Pin Transcription Language (TinyASR)"),
                         p,
@@ -5623,13 +5674,14 @@ impl WeftView {
                             )
                             .into_any_element()
                         } else {
-                            ui::components::primary_button(
+                            ui::components::soft_button(
                                 if is_downloading {
                                     i18n::tr(lang, "받는 중…", "Downloading…")
                                 } else {
                                     i18n::tr(lang, "설치", "Install")
                                 },
                                 Some("icons/download.svg"),
+                                false,
                                 p,
                                 cx.listener(move |this, _, _, cx| {
                                     this.start_pack_download(spec, cx);
@@ -5688,13 +5740,14 @@ impl WeftView {
                                 )
                                 .into_any_element()
                             } else {
-                                ui::components::primary_button(
+                                ui::components::soft_button(
                                     if is_downloading {
                                         i18n::tr(lang, "받는 중…", "Downloading…")
                                     } else {
-                                        i18n::tr(lang, "다운로드", "Download")
+                                        i18n::tr(lang, "설치", "Install")
                                     },
                                     Some("icons/download.svg"),
+                                    false,
                                     p,
                                     cx.listener(move |this, _, _, cx| {
                                         this.start_pack_download(spec, cx);
@@ -5710,9 +5763,9 @@ impl WeftView {
                     .child(ui::components::setting_row(
                         "Cohere Transcribe 2 (2B, Q8 GGUF)",
                         if cohere_ready {
-                            i18n::tr(lang, "공용 모델 저장소에서 감지됨 · 현재 자체 서버(weft-server)에서 가동 중이며 macOS 직접 실행은 DQ-1 평가 후 연결됩니다.", "Detected in shared model store · Currently used by weft-server; direct macOS execution follows DQ-1 evaluation.")
+                            i18n::tr(lang, "공용 모델 저장소에서 감지됨 · 현재 자체 서버(weft-server)에서 사용하며 앱 내 직접 실행은 추후 지원 예정입니다.", "Detected in shared model store · Currently used by weft-server; direct in-app execution is planned.")
                         } else {
-                            i18n::tr(lang, "미설치 · 자체 서버(weft-server)용 고정확도 모델입니다. macOS 직접 실행은 DQ-1 평가 후 연결됩니다.", "Not installed · High-accuracy model for weft-server. Direct macOS execution follows DQ-1 evaluation.")
+                            i18n::tr(lang, "미설치 · 자체 서버(weft-server)용 고정확도 모델입니다. 앱 내 직접 실행은 추후 지원 예정입니다.", "Not installed · High-accuracy model for weft-server. Direct in-app execution is planned.")
                         },
                         div()
                             .px(px(10.))
@@ -5781,14 +5834,38 @@ impl WeftView {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
-                        match lang { Lang::Ko => format!("EventKit 권한 · {auth_label}"), Lang::En => format!("EventKit permission · {auth_label}") },
-                        i18n::tr(lang, "선택한 캘린더 일정은 이 기기 안에서만 타임라인에 표시되며 외부로 전송되지 않습니다.", "Selected calendar events are shown only on this device and are never uploaded."),
+                    .child(ui::components::inset_group(p).child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(div().w(px(8.)).h(px(8.)).rounded(px(999.)).bg(auth_color))
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(16.))
+                            .px(px(18.))
+                            .py(px(14.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(div().w(px(8.)).h(px(8.)).flex_shrink_0().rounded(px(999.)).bg(auth_color))
+                                            .child(div().text_sm().text_color(p.text).child(match lang {
+                                                Lang::Ko => format!("EventKit 권한 · {auth_label}"),
+                                                Lang::En => format!("EventKit permission · {auth_label}"),
+                                            })),
+                                    )
+                                    .child(div().text_xs().text_color(p.muted).child(
+                                        i18n::tr(lang, "선택한 캘린더 일정은 이 기기 안에서만 타임라인에 표시되며 외부로 전송되지 않습니다.", "Selected calendar events are shown only on this device and are never uploaded."),
+                                    )),
+                            )
                             .child(ui::components::primary_button(
                                 i18n::tr(lang, "권한 요청 / 새로고침", "Request Access / Refresh"),
                                 Some("icons/refresh-cw.svg"),
@@ -5808,8 +5885,7 @@ impl WeftView {
                                     cx.notify();
                                 }),
                             )),
-                        p,
-                    )));
+                    ));
 
                 if self.local_calendars.is_empty() {
                     col = col.child(ui::components::inset_group(p).child(
@@ -5939,12 +6015,14 @@ impl WeftView {
                             .child(div().flex_1().min_w_0().child(self.term_input.clone()))
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .px(px(10.))
                                     .py(px(6.))
                                     .rounded(px(6.))
-                                    .bg(p.accent)
+                                    .bg(p.elevated)
                                     .text_xs()
-                                    .text_color(p.on_accent)
+                                    .text_color(p.text)
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -6004,12 +6082,14 @@ impl WeftView {
                             .child(div().flex_1().min_w_0().child(self.repl_to_input.clone()))
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .px(px(10.))
                                     .py(px(6.))
                                     .rounded(px(6.))
-                                    .bg(p.accent)
+                                    .bg(p.elevated)
                                     .text_xs()
-                                    .text_color(p.on_accent)
+                                    .text_color(p.text)
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -6078,35 +6158,29 @@ impl WeftView {
                 if let Some(conv) = &self.selected_conversation {
                     let cid = conv.id.clone();
                     col = col.child(
-                        div()
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.accent)
-                            .text_xs()
-                            .text_color(p.accent)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(engine) = &this.engine {
-                                        match engine.apply_replacements_to_conversation(&cid) {
-                                            Ok(n) => {
-                                                this.select_conversation(&cid, cx);
-                                                this.status_toast = Some(match this.lang { Lang::Ko => format!("선택 대화에 치환 적용 완료 ({n}개 구간 변경)"
-                                                ), Lang::En => format!("Applied replacements to selected conversation ({n} segment(s) updated)"
-                                                ) });
-                                            }
-                                            Err(err) => {
-                                                this.status_toast =
-                                                    Some(match this.lang { Lang::Ko => format!("치환 적용 실패: {err}"), Lang::En => format!("Failed to apply replacements: {err}") });
-                                            }
+                        div().self_start().child(ui::components::soft_button(
+                            i18n::tr(lang, "선택된 대화에 치환 규칙 적용", "Apply Rules to Selected Conversation"),
+                            Some("icons/refresh-cw.svg"),
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(engine) = &this.engine {
+                                    match engine.apply_replacements_to_conversation(&cid) {
+                                        Ok(n) => {
+                                            this.select_conversation(&cid, cx);
+                                            this.status_toast = Some(match this.lang { Lang::Ko => format!("선택 대화에 치환 적용 완료 ({n}개 구간 변경)"
+                                            ), Lang::En => format!("Applied replacements to selected conversation ({n} segment(s) updated)"
+                                            ) });
                                         }
-                                        cx.notify();
+                                        Err(err) => {
+                                            this.status_toast =
+                                                Some(match this.lang { Lang::Ko => format!("치환 적용 실패: {err}"), Lang::En => format!("Failed to apply replacements: {err}") });
+                                        }
                                     }
-                                }),
-                            )
-                            .child(i18n::tr(lang, "선택된 대화에 치환 규칙 적용", "Apply Rules to Selected Conversation")),
+                                    cx.notify();
+                                }
+                            }),
+                        )),
                     );
                 }
                 col
@@ -6120,17 +6194,7 @@ impl WeftView {
                 let pct = qp
                     .progress
                     .map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u32);
-                let eta_text = qp
-                    .eta_ms
-                    .filter(|&ms| ms > 0)
-                    .map(|ms| match lang { Lang::Ko => format!("예상 남은 시간 {}", format_clock_ms(ms as u64)), Lang::En => format!("ETA {}", format_clock_ms(ms as u64)) })
-                    .unwrap_or_else(|| {
-                        if qp.active > 0 || qp.queued > 0 {
-                            i18n::tr(lang, "남은 시간 계산 중", "Calculating ETA").into()
-                        } else {
-                            i18n::tr(lang, "모두 완료됨", "All complete").into()
-                        }
-                    });
+                let eta_text = queue_eta_summary(&qp, lang);
                 let mut col = div()
                     .flex()
                     .flex_col()
@@ -6214,10 +6278,22 @@ impl WeftView {
                             other => other,
                         };
                         let state_label = if job.held {
-                            i18n::tr(lang, "보류됨", "Held")
+                            i18n::tr(lang, "▲ 보류됨", "▲ Held")
                         } else {
                             i18n::tr(lang, "대기 중", "Queued")
                         };
+                        let target_label = self
+                            .conversations
+                            .iter()
+                            .find(|c| c.id == job.target)
+                            .map(|c| {
+                                if c.title.trim().is_empty() {
+                                    i18n::tr(lang, "(제목 없음)", "(Untitled)").to_owned()
+                                } else {
+                                    c.title.clone()
+                                }
+                            })
+                            .unwrap_or_else(|| job.target.clone());
                         let desc = match &job.last_error {
                             Some(err) if !err.trim().is_empty() => {
                                 match lang { Lang::Ko => format!("{state_label} · {err} (시도 {}회)", job.attempts), Lang::En => format!("{state_label} · {err} (attempt {})", job.attempts) }
@@ -6225,7 +6301,7 @@ impl WeftView {
                             _ => match lang { Lang::Ko => format!("{state_label} · 시도 {}회", job.attempts), Lang::En => format!("{state_label} · attempt {}", job.attempts) },
                         };
                         list_card = list_card.child(ui::components::setting_row(
-                            format!("{kind_label} · {}", job.target.chars().take(12).collect::<String>()),
+                            format!("{kind_label} · {target_label}"),
                             desc,
                             ui::components::soft_button(
                                 i18n::tr(lang, "재시도", "Retry"),
@@ -6678,7 +6754,7 @@ impl WeftView {
                                     .child(i18n::tr(lang, "화자 프로필은 어떻게 쓰나요?", "How do speaker profiles work?")),
                             )
                             .child(div().text_xs().text_color(p.muted).w_full().min_w_0().child(
-                                i18n::tr(lang, "회의에서 분리된 '화자 1' 같은 익명 화자에 실제 이름을 붙이고 로컬 음성 특징(임베딩)을 이 기기 안에만 보관하는 기능입니다. 백업·클라우드·MCP에는 절대 포함되지 않습니다. 자동 음성 임베딩 추출은 DQ-2 한국어 평가 후 연결될 예정이며, 지금은 수동 등록·이름 변경·삭제가 가능합니다.", "Assign real names to anonymous labels like 'Speaker 1' and keep local voice embeddings strictly on this device. Never included in backups, cloud sync, or MCP. Automatic embedding extraction follows DQ-2 evaluation; manual registration, renaming, and deletion are available now."),
+                                i18n::tr(lang, "회의에서 분리된 '화자 1' 같은 익명 화자에 실제 이름을 붙이고 로컬 음성 특징(임베딩)을 이 기기 안에만 보관하는 기능입니다. 백업·클라우드·MCP에는 절대 포함되지 않습니다. 자동 음성 임베딩 추출은 추후 지원 예정이며, 지금은 수동 등록·이름 변경·삭제가 가능합니다.", "Assign real names to anonymous labels like 'Speaker 1' and keep local voice embeddings strictly on this device. Never included in backups, cloud sync, or MCP. Automatic embedding extraction is planned; manual registration, renaming, and deletion are available now."),
                             )),
                     )
                     .child(
@@ -6974,7 +7050,7 @@ impl WeftView {
                             ))
                             .child(ui::components::hairline(p))
                             .child(ui::components::setting_row(
-                                i18n::tr(lang, "DeviceOnly에서 로컬 loopback MCP 허용", "Allow local loopback MCP in Device Only mode"),
+                                i18n::tr(lang, "기기 내 완결(DeviceOnly) 모드에서 로컬 loopback MCP 허용", "Allow local loopback MCP in Device Only mode"),
                                 i18n::tr(lang, "외부 인터넷으로 나가지 않는 127.0.0.1 MCP 수신만 예외적으로 허용합니다.", "Allows only 127.0.0.1 loopback MCP access that never leaves this device."),
                                 ui::components::toggle_switch(
                                     self.allow_loopback_mcp,
@@ -7064,9 +7140,11 @@ impl WeftView {
                     .child(
                         if matches!(
                             self.settings_tab,
-                            SettingsTab::Processing
+                            SettingsTab::General
+                                | SettingsTab::Processing
                                 | SettingsTab::Audio
                                 | SettingsTab::Models
+                                | SettingsTab::Speakers
                                 | SettingsTab::Calendar
                                 | SettingsTab::Queue
                                 | SettingsTab::Backup
@@ -7088,17 +7166,7 @@ impl WeftView {
                                 .child(content)
                                 .into_any_element()
                         },
-                    )
-                    .child(ui::components::soft_button(
-                        tr(Key::NavAbout),
-                        Some("icons/info.svg"),
-                        false,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.page = Page::About;
-                            cx.notify();
-                        }),
-                    )),
+                    ),
             )
             .into_any_element()
     }
@@ -8160,4 +8228,48 @@ fn main() {
         )
         .detach();
     });
+}
+
+fn queue_eta_summary(qp: &weft_core::engine::QueueProgress, lang: Lang) -> String {
+    if let Some(ms) = qp.eta_ms.filter(|&ms| ms > 0) {
+        return match lang {
+            Lang::Ko => format!("예상 남은 시간 {}", format_clock_ms(ms as u64)),
+            Lang::En => format!("ETA {}", format_clock_ms(ms as u64)),
+        };
+    }
+    if qp.active > 0 || qp.queued > 0 {
+        return i18n::tr(lang, "남은 시간 계산 중", "Calculating ETA").into();
+    }
+    if qp.held > 0 {
+        return match lang {
+            Lang::Ko => format!("▲ 보류 {}건 확인 필요", qp.held),
+            Lang::En => format!("▲ {} held — needs attention", qp.held),
+        };
+    }
+    i18n::tr(lang, "모두 완료됨", "All complete").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_eta_summary_reports_held_instead_of_all_complete() {
+        let mut qp = weft_core::engine::QueueProgress::default();
+        assert_eq!(queue_eta_summary(&qp, Lang::Ko), "모두 완료됨");
+        assert_eq!(queue_eta_summary(&qp, Lang::En), "All complete");
+
+        qp.held = 1;
+        assert_eq!(queue_eta_summary(&qp, Lang::Ko), "▲ 보류 1건 확인 필요");
+        assert_eq!(
+            queue_eta_summary(&qp, Lang::En),
+            "▲ 1 held — needs attention"
+        );
+
+        qp.queued = 2;
+        assert_eq!(queue_eta_summary(&qp, Lang::Ko), "남은 시간 계산 중");
+
+        qp.eta_ms = Some(65_000);
+        assert_eq!(queue_eta_summary(&qp, Lang::Ko), "예상 남은 시간 01:05");
+    }
 }
