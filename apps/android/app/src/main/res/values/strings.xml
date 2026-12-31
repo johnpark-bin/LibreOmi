@@ -582,6 +582,16 @@
     <string name="audio_retention_hint">Keeping original audio for a safety margin lets you re-transcribe if language detection or text needs fixing. Pinned conversations are exempt from auto-delete.</string>
     <string name="conversation_pin_toggle">Toggle audio pin (exempt delete)</string>
     <string name="conversation_pin_updated">Updated pin protection for this conversation</string>
+    <string name="conversation_audio_play">Play audio</string>
+    <string name="conversation_audio_stop">Stop</string>
+    <string name="conversation_audio_delete">Delete audio</string>
+    <string name="conversation_audio_deleted">Original audio deleted</string>
+    <string name="conversation_audio_missing">No original audio — recorded under “Delete after transcription” or already removed. New recordings follow your retention setting.</string>
+    <string name="conversation_audio_play_failed">Couldn\'t play audio</string>
+    <string name="conversation_audio_playing">Playing full audio · %1$s</string>
+    <string name="conversation_audio_playing_from">Playing from %1$s</string>
+    <string name="conversation_audio_label">Original audio · %1$s</string>
+    <string name="conversation_audio_seek">Play %1$s</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown notes</string>

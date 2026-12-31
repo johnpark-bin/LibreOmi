@@ -1025,6 +1025,36 @@ impl Engine {
         Ok(None)
     }
 
+    /// 대화에 연결된 보존 원음 파일을 즉시 삭제하고 관련 메타 키를 정리한다.
+    pub fn delete_retained_audio(&self, id: &str) -> store::Result<bool> {
+        let mut removed = false;
+        let rel = self.shared.store().transaction(|s| {
+            let rel = s.get::<String>(&format!("retained_audio:{id}"))?;
+            let _ = s.put::<Option<String>>(&format!("retained_audio:{id}"), &None);
+            let _ = s.put::<Option<String>>(&format!("retained_audio_anchors:{id}"), &None);
+            Ok(rel)
+        })?;
+        if let Some(rel_name) = rel
+            && let Some(name) = Path::new(&rel_name).file_name()
+            && rel_name == name.to_string_lossy()
+        {
+            let full = self.shared.recordings.join(name);
+            if full.is_file() && fs::remove_file(&full).is_ok() {
+                removed = true;
+            }
+        }
+        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3"] {
+            let full = self.shared.recordings.join(format!("{id}.{ext}"));
+            if full.is_file() && fs::remove_file(&full).is_ok() {
+                removed = true;
+            }
+        }
+        if removed {
+            self.shared.changed(&[Topic::Conversations]);
+        }
+        Ok(removed)
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리(건너뛰기)한다.
     pub fn resolve_vault_conflicts_skip(&self) -> store::Result<u32> {
         let store = self.shared.store();
@@ -1295,18 +1325,32 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
             store.put_job(NOTE, &target, "", now_ms())?;
         }
     }
-    // 기록이 없는 파일은 받다 만 SD 전송이다. 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고,
-    // 나머지는 원본이 기기에 있으니 지운다.
+    // 기록이 없는 `.part`/`.rec` 파일만 받다 만 SD 전송으로 보고 정리한다.
+    // 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고, 보존 원음(`.wav` 등)·복구용 dotfile(`.recovery_session.pcm`, `.pending-*.wav`)은 건드리지 않는다.
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
-        if known.iter().any(|r| entry.file_name() == *r.path) {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') || known.iter().any(|r| name == *r.path) {
             continue;
         }
-        match ring::orphan(&entry.path()) {
-            Some(at) => match register_sd(store, recordings, &entry.path(), at, None) {
+        let path = entry.path();
+        match ring::orphan(&path) {
+            Some(at) => match register_sd(store, recordings, &path, at, None) {
                 Ok(()) => log::info!("task=sdcard.recover result=saved"),
                 Err(e) => log::error!("task=sdcard.recover result=failed error={e}"),
             },
-            None => remove_file(&entry.path()),
+            None => {
+                let is_orphan_transfer = matches!(
+                    path.extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .as_deref(),
+                    Some("part" | "rec")
+                );
+                if is_orphan_transfer {
+                    remove_file(&path);
+                }
+            }
         }
     }
     Ok(())

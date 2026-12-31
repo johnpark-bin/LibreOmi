@@ -1088,6 +1088,28 @@ fn default_retention_keeps_audio_and_deduplicates_exact_segments() {
 }
 
 #[test]
+fn recover_preserves_retained_audio_and_recovery_dotfiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let recordings = dir.path().join("recordings");
+    fs::create_dir(&recordings).unwrap();
+    let retained_wav = recordings.join("conv-123.wav");
+    let recovery_pcm = recordings.join(".recovery_session.pcm");
+    let pending_wav = recordings.join(".pending-123.wav");
+    let orphan_part = recordings.join("stale.part");
+    fs::write(&retained_wav, b"wav").unwrap();
+    fs::write(&recovery_pcm, b"pcm").unwrap();
+    fs::write(&pending_wav, b"wav").unwrap();
+    fs::write(&orphan_part, b"part").unwrap();
+
+    let mut store = Store::open(&dir.path().join("weft.db")).unwrap();
+    recover(&mut store, &recordings).unwrap();
+    assert!(retained_wav.exists(), "retained WAV must survive restart");
+    assert!(recovery_pcm.exists(), "crash recovery PCM must survive");
+    assert!(pending_wav.exists(), "pending WAV must survive restart");
+    assert!(!orphan_part.exists(), "orphan .part should be cleaned");
+}
+
+#[test]
 fn testing_the_llm_sends_one_question_with_the_saved_settings() {
     use crate::{
         backend::http::fake::{ok, serve},
