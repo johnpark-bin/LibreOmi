@@ -293,17 +293,17 @@ flowchart TD
 
 #### UX-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `UX-07`
-- **상태**: `진행 중`
+- **상태**: `완료`
 - **완료 조건**: Cycle 1 병합 산출물 재투입 → 새 독립 검수 에이전트 평가 → §9.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: macOS 9장 + Android 에뮬레이터 `DemoActivity` 9장(Dark/Light) 기반 Cycle 2 독립 검수 완료(Top 3 + 추가 4 + 사소 5). macOS·Android 수정 진행 중.
-- **남은 쟁점**: `fix/2027-01-01-ux08-c2-macos` · `fix/2027-01-01-ux08-c2-android` 검증·병합 후 Cycle 3 진행.
+- **검증 근거**: macOS `fix/2027-01-01-ux08-c2-macos`(`38feaa3`, `--no-ff` 병합, clippy 0경고·36/36·codesign OK), Android `fix/2027-01-01-ux08-c2-android`(`4973c3c`, `--no-ff` 병합, 126/126·경고 0·lint 오류 0). `/tmp/weft-ux-audit-c2` 삭제 완료.
+- **남은 쟁점**: 없음(Cycle 3 `UX-09`에서 시각 재확인 완료).
 
 #### UX-09 — Cycle 3: Cycle 2 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `UX-08`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 2 병합 산출물 재투입 → 치명 결함 0건(잔존 시 `Cycle 4` 추가) → §9.2·§9.3 갱신 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: macOS 6장(`Calendar`·`About 389ad1dc`·`NBSP`·`History`·`Models`) + Android 에뮬레이터 8장(Dark/Light, 동일 높이·Mauve 활성 세그먼트, `OP-52` 제거, `⇄` 아이콘, `01:37` 통일) 기반 독립 검수 완료 → **`치명 결함: 0건` (Cycle 4 불필요)**. 경미 Top 3 + 사소 문구 정리까지 `fix/2027-01-01-ux09-c3-polish`에 반영. `/tmp/weft-ux-audit-c3` 삭제 완료.
+- **남은 쟁점**: 미캡처 항목(macOS Light Latte, 녹음 중 활성 화면, Android `Developer` 접힘 행·한국어·200% 글꼴·실기기 BLE)은 `UX-10` 체크리스트에 기록.
 
 #### UX-10 — 최종 전체 검증·설치 및 소유자 플레이 준비
 - **선행**: `UX-09`
@@ -328,8 +328,8 @@ flowchart TD
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
 | Cycle 1 (`UX-07`) | macOS 합성 DB 8장(`Dark Mocha`, 한/영, 자정/장시간, 축소/120%) + 영속화 KV + 핵심 코드 대조 | **Top 3**: ① 토스트 영구 잔류(하단 가림) ② `Live` 미설치 배너 버튼 장문 팽창 ③ `Live` `전체 복사`가 `History` 복사 및 유휴 활성. **추가**: ① 오프라인 대용량 확인/진행률/배지/동적 런타임 감지 ② `History` 화자 선택/병합 확인/마커 시각 ③ Android `SettingsScreen` `GroupDescription` 분리 박스 ④ Android `FeaturedLlmCard` 직접 CTA | `Settings > 모델` 중복 부제 제거, `고정(Pin)`/`입력 증폭`/`마이크 + 시스템`, 짧은 회귀 토스트, `History` 300px 폭, 툴바 중첩 테두리 제거 | `fix/2027-01-01-ux07-c1-fixes`(`9258829`), `fix/2027-01-01-ux07-c1-android`(`b962dcd`) 병합 완료 |
-| Cycle 2 (`UX-08`) | macOS 9장(`Dark Mocha`, 토스트 자동 해제/배badge/2GB 확인/영문 120%) + Android 에뮬레이터 `DemoActivity` 9장(`Dark`/`Light`) | **Top 3**: ① Android `ModelsScreen` 세그먼트 필터 2줄 계단식 높이 불일치 ② Android `(OP-52)` 내부 코드 및 영문 `Gemma 4` 하드코딩 ③ Android Dark Mocha 활성 세그먼트 무채색 대비 약화. **추가**: ① Android `ConversationScreen` 치환 아이콘 모호성(`ic_pencil` 중복) ② Android `FeaturedLlmCard` 2줄 적층 하단 CTA 잘림 ③ macOS `History` `마커 추가` 테두리 + 런타임 감지 경로 축약 ④ Android 목록(`01:37`)↔상세(`1m 37s`) 길이 형식 통일 | macOS NBSP(`31.9 MiB`), `원본 오디오 없음` 축약, `보관 설정` 글자 토큰 교정, `About` 라이선스 고지 보강, Android 미설치+선택 상태 문구 정리 | `fix/2027-01-01-ux08-c2-macos`, `fix/2027-01-01-ux08-c2-android` (진행 중) |
-| Cycle 3 (`UX-09`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
+| Cycle 2 (`UX-08`) | macOS 9장(`Dark Mocha`, 토스트 자동 해제/배badge/2GB 확인/영문 120%) + Android 에뮬레이터 `DemoActivity` 9장(`Dark`/`Light`) | **Top 3**: ① Android `ModelsScreen` 세그먼트 필터 2줄 계단식 높이 불일치 ② Android `(OP-52)` 내부 코드 및 영문 `Gemma 4` 하드코딩 ③ Android Dark Mocha 활성 세그먼트 무채색 대비 약화. **추가**: ① Android `ConversationScreen` 치환 아이콘 모호성(`ic_pencil` 중복) ② Android `FeaturedLlmCard` 2줄 적층 하단 CTA 잘림 ③ macOS `History` `마커 추가` 테두리 + 런타임 감지 경로 축약 ④ Android 목록(`01:37`)↔상세(`1m 37s`) 길이 형식 통일 | macOS NBSP(`31.9 MiB`), `원본 오디오 없음` 축약, `보관 설정` 글자 토큰 교정, `About` 라이선스 고지 보강, Android 미설치+선택 상태 문구 정리 | `fix/2027-01-01-ux08-c2-macos`(`38feaa3`), `fix/2027-01-01-ux08-c2-android`(`4973c3c`) 병합 완료 |
+| Cycle 3 (`UX-09`) | macOS 6장(`Calendar`·`About 389ad1dc`·`Live`·`History`·`Models`·영문 120%) + Android 에뮬레이터 8장(`Dark`/`Light`) | **`치명 결함: 0건`**(Cycle 4 불필요). 경미 Top 3: ① macOS 배너 버튼 표면 대비(`1.02:1` → `p.thumb`) ② macOS `Calendar` 길이 `01:05:12` ↔ `History` `1:05:12` 통일 ③ Android `FeaturedLlmCard` 미설치 선택 안내 누락 보완 | `Whisper` 설명 어미 통일, `표시 중인 캘린더 0개` 문구 교정 | `fix/2027-01-01-ux09-c3-polish` 병합 |
 
 ### 9.3 진행 기록
 
@@ -345,3 +345,5 @@ flowchart TD
 | 2027-01-01 | UX-06 | `docs/11`, `docs/18`, `docs/manual/macos.md`, `docs/20` Phase 0 결과 대조·갱신 (`README.md` 141줄) | `docs/2027-01-01-ux06-docs-sync` |
 | 2027-01-01 | UX-07 (macOS) | Cycle 1 독립 검수 Top 3(토스트 5초 자동 해제+`×`/클릭 닫기, 배너 버튼 크기 축약, `Live` 전용 `copy_live_transcript`+조건부 노출) + 추가(오프라인 배지·2GB 확인·진행률·동적 런타임 감지, `History` 화자 선택/병합 확인/마커 시각) + 사소 5건 반영. `weft-macos` clippy 0경고·36/36·codesign OK | `fix/2027-01-01-ux07-c1-fixes` (`9258829`) |
 | 2027-01-01 | UX-07 (Android) | `Common.kt` `Section` description 분리, `FeaturedLlmCard` 직접 `Install E2B`/`Use` CTA + WCAG AA 대비 개선(`4.49:1 → 7.34:1`). 126/126·경고 0·lint 오류 0 | `fix/2027-01-01-ux07-c1-android` (`b962dcd`) |
+| 2027-01-01 | UX-08 | macOS `History` 테두리 정리·런타임 `~/` 2행·`NBSP`·라이선스 고지(`38feaa3`), Android `All \| Speech \| Summary` 동일 높이/Mauve 활성·`OP-52` 제거·`⇄` 아이콘·`01:37` 통일·미설치 선택 문구(`4973c3c`) 병합 완료 | `fix/2027-01-01-ux08-c2-{macos,android}` |
+| 2027-01-01 | UX-09 | Cycle 3 독립 검수 **`치명 결함: 0건`**(Cycle 4 불필요, WCAG AA HEX 실측 전 항목 통과). 경미 Top 3(macOS 배너 버튼 `p.thumb`·`Calendar` `format_duration_ms`·Android `FeaturedLlmCard` 미설치 선택 안내) + 문구 2건 반영 | `fix/2027-01-01-ux09-c3-polish` |

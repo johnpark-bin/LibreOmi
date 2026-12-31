@@ -2720,38 +2720,44 @@ impl WeftView {
                                 .items_center()
                                 .gap(px(6.))
                                 .flex_shrink_0()
-                                .child(ui::components::soft_button(
-                                    if target_downloading {
-                                        i18n::tr(lang, "받는 중…", "Downloading…").into()
-                                    } else {
-                                        match lang {
-                                            Lang::Ko => format!("모델 받기 ({target_pack_size})"),
-                                            Lang::En => format!("Download ({target_pack_size})"),
-                                        }
-                                    },
-                                    Some("icons/download.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(pack) = TINYASR_LANGUAGE_PACKS
-                                            .iter()
-                                            .find(|pk| pk.id == target_pack_id)
-                                        {
-                                            this.start_pack_download(pack, cx);
-                                        }
-                                    }),
-                                ))
-                                .child(ui::components::soft_button(
-                                    i18n::tr(lang, "모델 관리", "Manage Models"),
-                                    None,
-                                    false,
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.page = Page::Settings;
-                                        this.settings_tab = SettingsTab::Models;
-                                        cx.notify();
-                                    }),
-                                )),
+                                .child(
+                                    ui::components::soft_button(
+                                        if target_downloading {
+                                            i18n::tr(lang, "받는 중…", "Downloading…").into()
+                                        } else {
+                                            match lang {
+                                                Lang::Ko => format!("모델 받기 ({target_pack_size})"),
+                                                Lang::En => format!("Download ({target_pack_size})"),
+                                            }
+                                        },
+                                        Some("icons/download.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(pack) = TINYASR_LANGUAGE_PACKS
+                                                .iter()
+                                                .find(|pk| pk.id == target_pack_id)
+                                            {
+                                                this.start_pack_download(pack, cx);
+                                            }
+                                        }),
+                                    )
+                                    .bg(p.thumb),
+                                )
+                                .child(
+                                    ui::components::soft_button(
+                                        i18n::tr(lang, "모델 관리", "Manage Models"),
+                                        None,
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.page = Page::Settings;
+                                            this.settings_tab = SettingsTab::Models;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .bg(p.thumb),
+                                ),
                         ),
                 )
             })
@@ -4910,7 +4916,7 @@ impl WeftView {
                                 .flex_shrink_0()
                                 .text_xs()
                                 .text_color(p.on_accent_soft)
-                                .child(format_clock_ms(c.duration_ms.max(0) as u64)),
+                                .child(format_duration_ms(c.duration_ms)),
                         ),
                 );
             }
@@ -5050,7 +5056,7 @@ impl WeftView {
                                 }),
                             )),
                     )
-                    .child(div().text_xs().text_color(p.muted).child(match lang { Lang::Ko => format!("보라 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 ({}개 캘린더 표시 중)",
+                    .child(div().text_xs().text_color(p.muted).child(match lang { Lang::Ko => format!("보라 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 (표시 중인 캘린더 {}개)",
                         self.visible_calendar_ids.len()
                     ), Lang::En => format!("Purple badge = recordings · Green badge = local events ({} calendar(s) shown)",
                         self.visible_calendar_ids.len()
