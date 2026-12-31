@@ -816,22 +816,23 @@ class ScreensTest {
         open()
         tab("History")
         waitFor(hasText("Garden planning"))
-        val rangePattern = Regex("""\d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2}""")
+        val listMetaPattern = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2} · \d+:\d{2}(?::\d{2})?""")
+        val headerRangePattern = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} – (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}""")
         compose.onAllNodes(hasText("Garden planning")).onFirst().assertExists()
-        compose.onAllNodes(SemanticsMatcher("has HH:mm:ss–HH:mm:ss range") { node ->
+        compose.onAllNodes(SemanticsMatcher("has YYYY-MM-DD HH:mm · MM:SS meta") { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
-                ?.any { rangePattern.containsMatchIn(it.text) } == true
+                ?.any { listMetaPattern.containsMatchIn(it.text) } == true
         }).onFirst().assertIsDisplayed()
 
         tap("Garden planning")
         waitFor(hasText("Transcript"))
-        // demoBackup의 조각은 start_at이 없어 created_at + round(start * 1000)으로 계산된 HH:mm:ss가 보여야 한다.
-        val timePattern = Regex("""^\d{2}:\d{2}:\d{2}$""")
-        compose.onAllNodes(SemanticsMatcher("has HH:mm:ss–HH:mm:ss header") { node ->
+        // demoBackup의 조각은 start_at이 없어 created_at + round(start * 1000)으로 계산된 HH:mm:ss (+MM:SS)가 보여야 한다.
+        val timePattern = Regex("""^\d{2}:\d{2}:\d{2} \(\+\d+:\d{2}(?::\d{2})?\)$""")
+        compose.onAllNodes(SemanticsMatcher("has YYYY-MM-DD HH:mm:ss – HH:mm:ss header") { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
-                ?.any { rangePattern.containsMatchIn(it.text) } == true
+                ?.any { headerRangePattern.containsMatchIn(it.text) } == true
         }).onFirst().assertIsDisplayed()
-        compose.onAllNodes(SemanticsMatcher("has segment HH:mm:ss") { node ->
+        compose.onAllNodes(SemanticsMatcher("has segment HH:mm:ss (+MM:SS)") { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
                 ?.any { timePattern.matches(it.text) } == true
         }).onFirst().assertIsDisplayed()

@@ -1,14 +1,26 @@
 package org.libreomi.app.ui
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -18,19 +30,82 @@ import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.platform.isBatteryUnrestricted
 import uniffi.weft.Settings
 
+/** 교차 플랫폼 설정 4그룹(`docs/11-ui-guide.md` §8). */
+enum class SettingsGroup(@param:StringRes val titleRes: Int, @param:StringRes val descriptionRes: Int) {
+    PROCESSING_AI(R.string.settings_group_processing_ai, R.string.settings_group_processing_ai_desc),
+    AUDIO_DEVICE(R.string.settings_group_audio_device, R.string.settings_group_audio_device_desc),
+    EDITING_AUTOMATION(R.string.settings_group_editing_automation, R.string.settings_group_editing_automation_desc),
+    DATA_APP(R.string.settings_group_data_app, R.string.settings_group_data_app_desc),
+}
+
+/** 설정 화면에 반드시 유지할 항목 키(누락·중복 검증용). */
+enum class SettingsEntryKey {
+    PROCESSING,
+    MODELS,
+    QUEUE,
+    OMI_DEVICE,
+    OMI_BUTTON,
+    AUDIO_TEST,
+    BATTERY,
+    NOTES,
+    REPLACEMENTS,
+    MCP,
+    NOTIFICATIONS,
+    BACKUP,
+    STATS,
+    LANGUAGE,
+    PRIVACY,
+    ABOUT,
+    DEVELOPER_BLE_CAPTURE,
+}
+
+/** 4개 주 그룹별 항목 매핑. */
+val SETTINGS_GROUP_ENTRIES: Map<SettingsGroup, List<SettingsEntryKey>> = linkedMapOf(
+    SettingsGroup.PROCESSING_AI to listOf(
+        SettingsEntryKey.PROCESSING,
+        SettingsEntryKey.MODELS,
+        SettingsEntryKey.QUEUE,
+    ),
+    SettingsGroup.AUDIO_DEVICE to listOf(
+        SettingsEntryKey.OMI_DEVICE,
+        SettingsEntryKey.OMI_BUTTON,
+        SettingsEntryKey.AUDIO_TEST,
+        SettingsEntryKey.BATTERY,
+    ),
+    SettingsGroup.EDITING_AUTOMATION to listOf(
+        SettingsEntryKey.NOTES,
+        SettingsEntryKey.REPLACEMENTS,
+        SettingsEntryKey.MCP,
+        SettingsEntryKey.NOTIFICATIONS,
+    ),
+    SettingsGroup.DATA_APP to listOf(
+        SettingsEntryKey.BACKUP,
+        SettingsEntryKey.STATS,
+        SettingsEntryKey.LANGUAGE,
+        SettingsEntryKey.PRIVACY,
+        SettingsEntryKey.ABOUT,
+    ),
+)
+
+/** 하단에 접어 두는 개발자 섹션 항목. */
+val DEVELOPER_SETTINGS_ENTRIES: List<SettingsEntryKey> = listOf(
+    SettingsEntryKey.DEVELOPER_BLE_CAPTURE,
+)
+
 @Composable
 fun SettingsScreen() {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val queueProgress = rememberQueueProgress().valueOrNull()
     val resources = LocalResources.current
+    var developerExpanded by rememberSaveable { mutableStateOf(false) }
     fun save(change: Settings.() -> Settings) {
         ui.act.run { ui.data.updateSettings(change) }
     }
     CardScreen(stringResource(R.string.tab_settings), canGoBack = false) {
-        DeviceSection(settings)
-        Section(R.string.settings_processing) {
-            Hint(stringResource(R.string.settings_processing_desc), androidx.compose.ui.Modifier.padding(horizontal = Space.l, vertical = Space.xs))
+        // 1. 처리 · AI
+        Section(SettingsGroup.PROCESSING_AI.titleRes) {
+            GroupDescription(SettingsGroup.PROCESSING_AI.descriptionRes)
             val stages = if (settings.stt == settings.llm) {
                 stringResource(settings.stt.label())
             } else {
@@ -44,28 +119,19 @@ fun SettingsScreen() {
                 icon = R.drawable.ic_hourglass,
                 onClick = { ui.go(Routes.QUEUE) },
             )
-            Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), R.drawable.ic_audio_lines, onClick = { ui.go(Routes.AUDIO_TEST) })
         }
-        Section(R.string.settings_data) {
-            Hint(stringResource(R.string.settings_data_desc), androidx.compose.ui.Modifier.padding(horizontal = Space.l, vertical = Space.xs))
-            Line(
-                stringResource(R.string.notes_title),
-                stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),
-                icon = R.drawable.ic_file_text,
-                onClick = { ui.go(Routes.NOTES) },
-            )
-            Line(
-                stringResource(R.string.mcp_title),
-                stringResource(if (settings.mcpEnabled) R.string.mcp_line_on else R.string.mcp_line_off),
-                icon = R.drawable.ic_plug,
-                onClick = { ui.go(Routes.MCP) },
-            )
+
+        // 2. 오디오 · 기기
+        DeviceAudioSection(settings)
+
+        // 3. 편집 · 자동화
+        EditingAutomationSection(settings, ::save)
+
+        // 4. 데이터 · 앱
+        Section(SettingsGroup.DATA_APP.titleRes) {
+            GroupDescription(SettingsGroup.DATA_APP.descriptionRes)
             BackupLines()
             Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), R.drawable.ic_chart_column, onClick = { ui.go(Routes.STATS) })
-        }
-        NotificationSection(settings, ::save)
-        Section(R.string.settings_general) {
-            BatteryLine()
             ChoiceLine(
                 stringResource(R.string.settings_language),
                 settings.appLanguage,
@@ -76,23 +142,56 @@ fun SettingsScreen() {
                 ),
                 R.drawable.ic_languages,
             ) { save { copy(appLanguage = it) } }
-        }
-        Section(R.string.settings_about) {
             Line(stringResource(R.string.privacy_title), stringResource(R.string.privacy_hint), R.drawable.ic_shield_check, onClick = { ui.go(Routes.PRIVACY) })
             Line(stringResource(R.string.about_title), BuildConfig.VERSION_NAME, R.drawable.ic_info, onClick = { ui.go(Routes.ABOUT) })
         }
+
+        // 개발자(하단 분리 · 기본 접힘)
         Section(R.string.settings_developer) {
-            SwitchLine(
-                stringResource(R.string.settings_capture),
-                stringResource(R.string.settings_capture_hint),
-                settings.captureBleSession,
-            ) { save { copy(captureBleSession = it) } }
+            val summary = stringResource(
+                if (settings.captureBleSession) {
+                    R.string.settings_developer_summary_on
+                } else {
+                    R.string.settings_developer_summary_off
+                },
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { developerExpanded = !developerExpanded }
+                    .padding(horizontal = Space.l, vertical = Space.m),
+                horizontalArrangement = Arrangement.spacedBy(Space.m),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_developer_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Hint(summary)
+                }
+                AppIcon(
+                    R.drawable.ic_chevron_right,
+                    null,
+                    Modifier.rotate(if (developerExpanded) 90f else 0f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (developerExpanded) {
+                SwitchLine(
+                    stringResource(R.string.settings_capture),
+                    stringResource(R.string.settings_capture_hint),
+                    settings.captureBleSession,
+                ) { save { copy(captureBleSession = it) } }
+            }
         }
     }
 }
 
 @Composable
-private fun DeviceSection(settings: Settings) {
+private fun GroupDescription(@StringRes descRes: Int) {
+    Hint(stringResource(descRes), Modifier.padding(horizontal = Space.l, vertical = Space.s))
+}
+
+@Composable
+private fun DeviceAudioSection(settings: Settings) {
     val ui = LocalUi.current
     val controller = ui.services.device
     val device by controller.state.collectAsStateWithLifecycle()
@@ -101,32 +200,34 @@ private fun DeviceSection(settings: Settings) {
         Need.BLUETOOTH,
         rememberBatteryPrompt { controller.connect(settings.savedDeviceId, settings.savedDeviceName) },
     )
-    Section(R.string.settings_device) {
+    Section(SettingsGroup.AUDIO_DEVICE.titleRes) {
+        GroupDescription(SettingsGroup.AUDIO_DEVICE.descriptionRes)
         val connected = device.link == DeviceLink.CONNECTED
         if (settings.savedDeviceId.isEmpty() && !connected) {
             Line(stringResource(R.string.device_none), stringResource(R.string.device_none_hint), R.drawable.ic_bluetooth, onClick = { ui.go(Routes.LIVE) })
-            ButtonSettingsLine(settings)
-            return@Section
-        }
-        val name = device.name.ifBlank { settings.savedDeviceName }.ifBlank { stringResource(R.string.device_omi) }
-        Line(
-            name,
-            stringResource(
-                when (device.link) {
-                    DeviceLink.CONNECTED -> R.string.device_connected
-                    DeviceLink.CONNECTING -> R.string.device_connecting
-                    DeviceLink.RECONNECTING -> R.string.device_reconnecting
-                    DeviceLink.DISCONNECTED -> R.string.device_saved
-                },
-            ),
-            icon = R.drawable.ic_bluetooth,
-            onClick = if (connected) ({ ui.go(Routes.DEVICE) }) else null,
-        )
-        Actions {
-            TextAction(R.string.device_forget, danger = true) { forgetting = true }
-            if (device.link == DeviceLink.DISCONNECTED) TextAction(R.string.device_connect, onClick = connect)
+        } else {
+            val name = device.name.ifBlank { settings.savedDeviceName }.ifBlank { stringResource(R.string.device_omi) }
+            Line(
+                name,
+                stringResource(
+                    when (device.link) {
+                        DeviceLink.CONNECTED -> R.string.device_connected
+                        DeviceLink.CONNECTING -> R.string.device_connecting
+                        DeviceLink.RECONNECTING -> R.string.device_reconnecting
+                        DeviceLink.DISCONNECTED -> R.string.device_saved
+                    },
+                ),
+                icon = R.drawable.ic_bluetooth,
+                onClick = if (connected) ({ ui.go(Routes.DEVICE) }) else null,
+            )
+            Actions {
+                TextAction(R.string.device_forget, danger = true) { forgetting = true }
+                if (device.link == DeviceLink.DISCONNECTED) TextAction(R.string.device_connect, onClick = connect)
+            }
         }
         ButtonSettingsLine(settings)
+        Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), R.drawable.ic_audio_lines, onClick = { ui.go(Routes.AUDIO_TEST) })
+        BatteryLine()
     }
     if (forgetting) {
         ConfirmDialog(
@@ -139,7 +240,7 @@ private fun DeviceSection(settings: Settings) {
 }
 
 @Composable
-private fun NotificationSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val allowed = rememberOnResume { Need.NOTIFICATIONS.granted(context) }
@@ -153,7 +254,31 @@ private fun NotificationSection(settings: Settings, save: (Settings.() -> Settin
             if (context.canUseExactAlarms()) save { copy(exactTaskReminders = true) } else ui.act.show(R.string.settings_exact_denied)
         }
     }
-    Section(R.string.settings_notifications) {
+    Section(SettingsGroup.EDITING_AUTOMATION.titleRes) {
+        GroupDescription(SettingsGroup.EDITING_AUTOMATION.descriptionRes)
+        Line(
+            stringResource(R.string.notes_title),
+            stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),
+            icon = R.drawable.ic_file_text,
+            onClick = { ui.go(Routes.NOTES) },
+        )
+        val count = settings.replacements.size
+        Line(
+            stringResource(R.string.replacements_title),
+            if (count == 0) {
+                stringResource(R.string.replacements_count_empty)
+            } else {
+                stringResource(R.string.replacements_count, count)
+            },
+            icon = R.drawable.ic_pencil,
+            onClick = { ui.go(Routes.REPLACEMENTS) },
+        )
+        Line(
+            stringResource(R.string.mcp_title),
+            stringResource(if (settings.mcpEnabled) R.string.mcp_line_on else R.string.mcp_line_off),
+            icon = R.drawable.ic_plug,
+            onClick = { ui.go(Routes.MCP) },
+        )
         if (!allowed) {
             Line(
                 stringResource(R.string.settings_notifications_blocked),
