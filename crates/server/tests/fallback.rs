@@ -174,6 +174,7 @@ impl SttBackend for FakeCloudStt {
                 start_at: Some(recording.started_at),
                 end_at: Some(recording.started_at + 1_000),
                 raw_text: None,
+                user_edited: false,
             }]),
         }
     }
@@ -204,6 +205,7 @@ impl LiveTranscriber for FakeLive {
                 start_at: Some(at),
                 end_at: Some(at + 500),
                 raw_text: None,
+                user_edited: false,
             }));
         }
     }

@@ -738,7 +738,7 @@ flowchart LR
 - **남은 쟁점**: Android/iOS 바인딩 빌드는 `DT-04` 병합 후 전체 검증(`DT-70`)에서 함께 확인한다.
 
 #### DT-12 · `libreomi-server` `X-LibreOmi-Local-Only: 1` 강제 및 `egress` 상태 노출
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-10
 - **할 일**:
   - `crates/server/src/{api,live,infer,admin,tui,web}.rs`와 `web/{admin.html,admin.js}`에
@@ -749,8 +749,8 @@ flowchart LR
   - TUI·웹 관리 화면에 서버 외부 전송 상태 및 로컬 전용 요청 지원 상태를 표시한다.
 - **완료 조건**: DAC-3. 기존 `protocol.rs`·`fallback.rs`·`multi_server_e2e.rs` 전체 통과, TUI/웹 점검 통과.
 - **검증**: `./build.sh test --target server`, `scripts/admin_preview.py`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `feat/2026-12-31-dt12-server-local-only` 병합 + `BlockedByPolicy` 분기 보완 후 `cargo clippy --locked -p weft-server --all-targets -- -D warnings` 0경고, `cargo test --locked -p weft-server --quiet` 78/78 통과, `node --check crates/server/web/admin.js` 통과.
+- **남은 쟁점**: `scripts/admin_preview.py` 시각 점검은 `DT-70` 통합 검증 시 확인한다.
 
 #### DT-13 · Android 전송 정책·요약 끄기 UI 및 개인정보 고지 갱신
 - **상태**: 대기
@@ -1147,3 +1147,4 @@ flowchart LR
 | 2026-12-31 | DT-01, DT-03 | `DT-01` 스크래치 스파이크(GPUI 0.3.0/macOS 27.3.1 빌드 통과·API 확정) 완료. `DT-03` 코어·FFI·서버 `weft-*` 전환, `weft.db`·`weft-server`·`X-Weft-*`·`%% weft:begin/end %%`·`weft-export-*`·`WEFT_BUILD` 하위 호환 및 `CaptureSource`/`TimelineItem` 구현 완료 | `feat/2026-12-31-dt03-weft-rebrand` |
 | 2026-12-31 | DT-11 | `weft-core`·`weft-ffi` 3단계 전송 정책(`EgressPolicy`), `Backend::Disabled`(요약 끄기), `BlockedByPolicy`, `X-Weft-Local-Only: 1` 및 Fail-Closed `/v1/info` 검증 완료(315+11+3+4 통과) | `feat/2026-12-31-dt11-egress-policy` |
 | 2026-12-31 | DT-21, DT-31, DT-41, DT-51 | 코어 `MicDsp`·크로스톡 억제(`audio.rs`), `SessionMode::Manual`·일시 중지/재개·무음 알림(`session.rs`), `transcript_format.rs`, `diarization.rs`, SQLite v5(`markers`, `speaker_names`), 전사 편집/원문 복원·화자 이름/병합·날짜 범위/일별 집계 구현 완료(`weft-core` 324+11+3, `weft-ffi` 4 통과) | `feat/2026-12-31-dt31-41-51-core` |
+| 2026-12-31 | DT-12 | `weft-server` `/v1/info` `egress`, `X-Weft-Local-Only: 1`/구 `X-LibreOmi-Local-Only: 1` 강제(파일·실시간·LLM, 클라우드/ACP 0회), `BlockedByPolicy` 분기 및 TUI/웹 상태 표시 완료(78/78 통과) | `feat/2026-12-31-dt12-server-local-only`, `fix/2026-12-31-queue-blocked-by-policy` |
