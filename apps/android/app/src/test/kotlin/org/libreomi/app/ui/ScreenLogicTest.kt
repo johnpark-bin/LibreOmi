@@ -1005,6 +1005,13 @@ class ScreenLogicTest {
         assertEquals(false, localCalendarEventOverlapsDay(nextDayEvent, day, zone))
 
         val conv = ConversationSummary("cv1", dayStart + 1800_000L, "Talk", "", 60_000L, null, false)
+        val overnight = ConversationSummary("cv_ov", dayEnd - 600_000L, "Overnight", "", 1_200_000L, null, false)
+        val stats = dayStatsFromConversations(listOf(day, day.plusDays(1)), listOf(conv, overnight), zone)
+        assertEquals(2 to 1_260_000L, stats[day])
+        assertEquals(1 to 1_200_000L, stats[day.plusDays(1)])
+        assertEquals("12/31 23:50–1/1 00:10", formatAgendaTimeSpan(overnight.createdAt, overnight.createdAt + overnight.durationMs, zone))
+        assertEquals("00:30–00:31", formatAgendaTimeSpan(conv.createdAt, conv.createdAt + conv.durationMs, zone))
+
         val merged = mergeDayTimeline(listOf(conv), listOf(morningEvent, nextDayEvent, allDayEvent), day, zone)
         assertEquals(3, merged.size)
         assertEquals("e1", (merged[0] as DayTimelineEntry.CalendarEntry).event.id)

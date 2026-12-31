@@ -23,6 +23,8 @@ pub struct Palette {
     pub on_recording: Rgba,
     pub danger: Rgba,
     pub warn: Rgba,
+    pub today_ring: Rgba,
+    pub cal_badge_muted: Rgba,
     pub ok: Rgba,
     pub on_ok: Rgba,
 }
@@ -52,6 +54,8 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             on_recording: rgb(0xFFFFFF),
             danger: rgb(0xF38BA8),
             warn: rgb(0xF9E2AF),
+            today_ring: rgb(0xF9E2AF),
+            cal_badge_muted: rgb(0x313244),
             ok: rgb(0xA6E3A1),
             on_ok: rgb(0x11111B),
         }
@@ -75,6 +79,8 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             on_recording: rgb(0xFFFFFF),
             danger: rgb(0xB80D32),
             warn: rgb(0x805000),
+            today_ring: rgb(0xB46B00),
+            cal_badge_muted: rgb(0xDCE0E8),
             ok: rgb(0x266B1A),
             on_ok: rgb(0xFFFFFF),
         }
@@ -132,6 +138,7 @@ mod tests {
                 ("ok/surface", p.ok, p.surface),
                 ("warn/accent_soft", p.warn, p.accent_soft),
                 ("subtle/surface", p.subtle, p.surface),
+                ("muted/cal_badge_muted", p.muted, p.cal_badge_muted),
             ];
             for (label, fg, bg) in pairs {
                 let ratio = contrast(fg, bg);
@@ -141,9 +148,9 @@ mod tests {
                 );
             }
             for (label, fg, bg) in [
-                ("today_ring/surface", p.warn, p.surface),
-                ("today_ring/bg", p.warn, p.bg),
-                ("today_ring/accent_soft", p.warn, p.accent_soft),
+                ("today_ring/surface", p.today_ring, p.surface),
+                ("today_ring/bg", p.today_ring, p.bg),
+                ("today_ring/accent_soft", p.today_ring, p.accent_soft),
             ] {
                 let ratio = contrast(fg, bg);
                 assert!(
