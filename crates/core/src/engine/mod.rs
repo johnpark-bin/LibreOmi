@@ -398,9 +398,11 @@ impl Engine {
             for recording in &recordings {
                 s.delete_recording(&recording.id)?;
             }
-            let retained_rel = s.get::<String>(&format!("retained_audio:{id}"))?;
-            let _ = s.put::<Option<String>>(&format!("retained_audio:{id}"), &None);
-            let _ = s.put::<Option<String>>(&format!("retained_audio_anchors:{id}"), &None);
+            let retained_rel = s
+                .get::<Option<String>>(&format!("retained_audio:{id}"))?
+                .flatten();
+            let _ = s.delete(&format!("retained_audio:{id}"));
+            let _ = s.delete(&format!("retained_audio_anchors:{id}"));
             let conversation = s.conversation(id)?;
             s.delete_conversation(id)?;
             if let Some(c) = conversation {
@@ -1006,7 +1008,8 @@ impl Engine {
         let rel = self
             .shared
             .store()
-            .get::<String>(&format!("retained_audio:{id}"))?;
+            .get::<Option<String>>(&format!("retained_audio:{id}"))?
+            .flatten();
         if let Some(rel_name) = rel
             && let Some(name) = Path::new(&rel_name).file_name()
             && rel_name == name.to_string_lossy()
@@ -1029,9 +1032,11 @@ impl Engine {
     pub fn delete_retained_audio(&self, id: &str) -> store::Result<bool> {
         let mut removed = false;
         let rel = self.shared.store().transaction(|s| {
-            let rel = s.get::<String>(&format!("retained_audio:{id}"))?;
-            let _ = s.put::<Option<String>>(&format!("retained_audio:{id}"), &None);
-            let _ = s.put::<Option<String>>(&format!("retained_audio_anchors:{id}"), &None);
+            let rel = s
+                .get::<Option<String>>(&format!("retained_audio:{id}"))?
+                .flatten();
+            let _ = s.delete(&format!("retained_audio:{id}"));
+            let _ = s.delete(&format!("retained_audio_anchors:{id}"));
             Ok(rel)
         })?;
         if let Some(rel_name) = rel
@@ -1326,10 +1331,15 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
         }
     }
     // 기록이 없는 `.part`/`.rec` 파일만 받다 만 SD 전송으로 보고 정리한다.
+    // 비정상 종료로 남은 `.live-*` 임시 스트리밍 파일도 정리하되,
     // 링 저장소의 것은 기기에 없으므로 받은 데까지 살리고, 보존 원음(`.wav` 등)·복구용 dotfile(`.recovery_session.pcm`, `.pending-*.wav`)은 건드리지 않는다.
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
+        if name_str.starts_with(".live-") {
+            remove_file(&entry.path());
+            continue;
+        }
         if name_str.starts_with('.') || known.iter().any(|r| name == *r.path) {
             continue;
         }
@@ -1536,6 +1546,7 @@ impl Core {
         let id = self.session.conversation_id().to_owned();
         self.reclaim(&id);
         self.close_spool(&id);
+        self.audio.discard_live();
     }
 
     fn handle(&mut self, msg: Msg) {
@@ -1634,6 +1645,7 @@ impl Core {
 
     fn apply_effects(&mut self) {
         let mut changed = false;
+        let mut closed_live: Option<audio::LiveCapture> = None;
         for effect in self.session.take_effects() {
             match effect {
                 Effect::Changed => changed = true,
@@ -1659,6 +1671,11 @@ impl Core {
                     if let Some(id) = self.audio.conversation_id() {
                         self.close_spool(&id);
                     }
+                    if let Some(live) = self.audio.take_live()
+                        && let Some(prev) = closed_live.replace(live)
+                    {
+                        self.flush_closed_live(prev);
+                    }
                 }
                 Effect::SaveConversation(id, segments) => {
                     let (source, stt) = (self.session.source(), self.stt);
@@ -1666,6 +1683,9 @@ impl Core {
                     self.check(|s| {
                         s.transaction(|s| merge_conversation(s, &id, segments, source, stt))
                     });
+                    if let Some(live) = closed_live.take_if(|l| l.conversation_id() == id) {
+                        self.finalize_live(live);
+                    }
                     self.shared.changed(&[Topic::Conversations, Topic::Jobs]);
                     self.shared.wake();
                 }
@@ -1688,6 +1708,9 @@ impl Core {
                     log::info!("session=manual event=idle_reminder elapsed_ms={elapsed_ms}");
                 }
             }
+        }
+        if let Some(live) = closed_live {
+            self.flush_closed_live(live);
         }
         if changed {
             self.publish();
@@ -1847,6 +1870,13 @@ impl Core {
             return;
         }
         let at = self.audio.stamp(frame, at);
+        if let Err(e) = self
+            .audio
+            .record_live(frame, self.session.conversation_id())
+        {
+            log::error!("task=recording.live_write result=failed error={e}");
+            self.shared.emit(Event::StorageFailed);
+        }
         if self.session.link() == Link::Ready
             && let Some(transcriber) = &mut self.transcriber
         {
@@ -1891,6 +1921,76 @@ impl Core {
             .audio
             .close(conversation_id, self.session.source(), &self.shared.store);
         self.queue_recording(closed);
+    }
+
+    fn flush_closed_live(&self, live: audio::LiveCapture) {
+        let has_owner = {
+            let store = self.shared.store();
+            let id = live.conversation_id();
+            store.conversation(id).ok().flatten().is_some()
+                || store
+                    .recordings()
+                    .is_ok_and(|rows| rows.iter().any(|r| r.conversation_id == id))
+                || store.live_segments(id).is_ok_and(|segs| !segs.is_empty())
+        };
+        if has_owner {
+            self.finalize_live(live);
+        } else {
+            live.discard();
+        }
+    }
+
+    /// 보관 정책·고정(Pin)·기존 `retained_audio:{id}`를 확인한 뒤 임시 `.live-<id>.wav`를
+    /// 표준 `<id>.wav`로 원자적 이동하거나 즉시 삭제한다.
+    fn finalize_live(&self, live: audio::LiveCapture) {
+        let id = live.conversation_id().to_owned();
+        if live.data_len() == 0 {
+            live.discard();
+            return;
+        }
+        let wav_name = format!("{id}.wav");
+        let dst = self.shared.recordings.join(&wav_name);
+        let can_keep = |store: &Store| {
+            let Ok(existing) = store.get::<Option<String>>(&format!("retained_audio:{id}")) else {
+                return false;
+            };
+            if existing.flatten().is_some() || dst.exists() {
+                return false;
+            }
+            let Ok(settings) = Settings::load(store) else {
+                return false;
+            };
+            let Ok(pinned) = store.get::<Vec<String>>("pinned_conversations") else {
+                return false;
+            };
+            settings.audio_retention != crate::settings::AudioRetention::DeleteAfterTranscribe
+                || pinned.unwrap_or_default().iter().any(|p| p == &id)
+        };
+        if !can_keep(&self.shared.store()) {
+            live.discard();
+            return;
+        }
+        let tmp_path = match live.finish_wav() {
+            Ok(path) => path,
+            Err(e) => {
+                log::warn!("task=recording.live_finish result=failed error={e}");
+                return;
+            }
+        };
+        let store = self.shared.store();
+        if !can_keep(&store) {
+            remove_file(&tmp_path);
+            return;
+        }
+        if let Err(e) = fs::rename(&tmp_path, &dst) {
+            log::warn!("task=recording.live_rename result=failed error={e}");
+            remove_file(&tmp_path);
+            return;
+        }
+        if let Err(e) = store.put(&format!("retained_audio:{id}"), &wav_name) {
+            log::warn!("task=recording.live_register result=failed error={e}");
+            remove_file(&dst);
+        }
     }
 
     fn queue_recording(&self, closed: io::Result<Option<String>>) {
@@ -1958,12 +2058,18 @@ impl Core {
         let src_path = self.shared.recordings.join(&recording.path);
         let should_try_keep = {
             let store = self.shared.store();
+            let already_retained = store
+                .get::<Option<String>>(&format!("retained_audio:{id}"))?
+                .flatten()
+                .is_some();
             let settings = Settings::load(&store)?;
             let pinned = store
                 .get::<Vec<String>>("pinned_conversations")?
                 .unwrap_or_default();
-            settings.audio_retention != crate::settings::AudioRetention::DeleteAfterTranscribe
-                || pinned.iter().any(|p| p == id)
+            !already_retained
+                && (settings.audio_retention
+                    != crate::settings::AudioRetention::DeleteAfterTranscribe
+                    || pinned.iter().any(|p| p == id))
         };
         let mut converted_wav_name: Option<String> = None;
         if should_try_keep
@@ -1994,10 +2100,10 @@ impl Core {
             .as_deref()
             .unwrap_or(recording.path.as_str())
             .to_owned();
-        let (wanted, keep_audio) = self.shared.store().transaction(|s| {
+        let (wanted, keep_audio, remove_src) = self.shared.store().transaction(|s| {
             // 전사하는 동안 사용자가 대화를 지웠다.
             if !s.recordings()?.iter().any(|r| r.id == recording.id) {
-                return Ok((false, false));
+                return Ok((false, false, true));
             }
             s.delete_recording(&recording.id)?;
             if live {
@@ -2010,24 +2116,31 @@ impl Core {
             for talk in others {
                 merge_conversation(s, &new_id(), talk, recording.source, stt)?;
             }
+            let existing_retained = s
+                .get::<Option<String>>(&format!("retained_audio:{id}"))?
+                .flatten();
             let settings = Settings::load(s)?;
             let pinned = s
                 .get::<Vec<String>>("pinned_conversations")?
                 .unwrap_or_default();
-            let keep = settings.audio_retention
-                != crate::settings::AudioRetention::DeleteAfterTranscribe
-                || pinned.iter().any(|p| p == id);
+            let keep = existing_retained.is_none()
+                && (settings.audio_retention
+                    != crate::settings::AudioRetention::DeleteAfterTranscribe
+                    || pinned.iter().any(|p| p == id));
             if keep {
                 s.put(&format!("retained_audio:{id}"), &retained_candidate)?;
             }
-            Ok((true, keep))
+            let remove_src = existing_retained.as_deref() != Some(recording.path.as_str());
+            Ok((true, keep, remove_src))
         })?;
         if let Some(wav_name) = &converted_wav_name {
             if !keep_audio {
                 remove_file(&self.shared.recordings.join(wav_name));
             }
-            remove_file(&src_path);
-        } else if !keep_audio {
+            if remove_src {
+                remove_file(&src_path);
+            }
+        } else if !keep_audio && remove_src {
             remove_file(&src_path);
         }
         if live && wanted {

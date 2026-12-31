@@ -1,10 +1,16 @@
 //! 전사기로 가는 오디오. 전사기가 준비되지 않은 동안은 모으고, 길어지면 녹음 파일로 넘긴다.
 
-use std::{collections::VecDeque, io, path::PathBuf, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use super::lock;
 use crate::{
-    audio::{OpusDecoder, SAMPLE_RATE, bytes_to_pcm, pcm_to_bytes},
+    audio::{OpusDecoder, SAMPLE_RATE, WAV_HEADER_LEN, bytes_to_pcm, pcm_to_bytes, wav_header},
     backend::{AudioFormat, LiveTranscriber},
     model::{Source, new_id},
     protocol::GapCounter,
@@ -25,6 +31,116 @@ struct Spool {
     writer: RecordingWriter,
 }
 
+/// 진행 중인 대화의 원음을 숨김 dotfile(`.live-<id>.wav`)로 흘려 쓰는 스트림 기록기.
+/// dotfile이므로 스윕과 `recover()`의 고아 전송 정리에서 구분되며 메모리는 O(1)만 쓴다.
+pub(super) struct LiveCapture {
+    conversation_id: String,
+    path: PathBuf,
+    format: AudioFormat,
+    decoder: Option<OpusDecoder>,
+    last_len: usize,
+    writer: BufWriter<File>,
+    data_len: u32,
+}
+
+impl LiveCapture {
+    fn create(dir: &Path, conversation_id: &str, format: AudioFormat) -> io::Result<Self> {
+        let decoder = match format {
+            AudioFormat::Opus => Some(OpusDecoder::new().map_err(io::Error::other)?),
+            AudioFormat::Pcm16 => None,
+        };
+        let path = dir.join(format!(".live-{conversation_id}.wav"));
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)?;
+        let mut writer = BufWriter::new(file);
+        if let Err(e) = writer.write_all(&[0; WAV_HEADER_LEN]) {
+            drop(writer);
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
+        Ok(Self {
+            conversation_id: conversation_id.into(),
+            path,
+            format,
+            decoder,
+            last_len: SAMPLE_RATE as usize / 100,
+            writer,
+            data_len: 0,
+        })
+    }
+
+    pub fn conversation_id(&self) -> &str {
+        &self.conversation_id
+    }
+
+    pub fn data_len(&self) -> u32 {
+        self.data_len
+    }
+
+    fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
+        match self.format {
+            AudioFormat::Pcm16 => {
+                let len = frame.len() & !1;
+                if len == 0 {
+                    return Ok(());
+                }
+                let next_len = u32::try_from(len)
+                    .ok()
+                    .and_then(|n| self.data_len.checked_add(n))
+                    .ok_or_else(|| io::Error::other("live recording is too long for a WAV file"))?;
+                self.writer.write_all(&frame[..len])?;
+                self.data_len = next_len;
+            }
+            AudioFormat::Opus => {
+                if frame.is_empty() {
+                    return Ok(());
+                }
+                let decoder = self
+                    .decoder
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("missing opus decoder"))?;
+                let pcm = decoder
+                    .decode(frame)
+                    .unwrap_or_else(|_| vec![0; self.last_len]);
+                self.last_len = pcm.len();
+                let bytes = pcm_to_bytes(&pcm);
+                let next_len = u32::try_from(bytes.len())
+                    .ok()
+                    .and_then(|n| self.data_len.checked_add(n))
+                    .ok_or_else(|| io::Error::other("live recording is too long for a WAV file"))?;
+                self.writer.write_all(&bytes)?;
+                self.data_len = next_len;
+            }
+        }
+        Ok(())
+    }
+
+    /// WAV 헤더를 채우고 디스크 동기화한 뒤 임시 파일 경로를 돌려준다.
+    pub fn finish_wav(mut self) -> io::Result<PathBuf> {
+        let result = (|| {
+            self.writer.flush()?;
+            self.writer.seek(SeekFrom::Start(0))?;
+            self.writer.write_all(&wav_header(self.data_len))?;
+            self.writer.flush()?;
+            self.writer.get_ref().sync_all()
+        })();
+        drop(self.writer);
+        if let Err(e) = result {
+            let _ = fs::remove_file(&self.path);
+            return Err(e);
+        }
+        Ok(self.path)
+    }
+
+    pub fn discard(self) {
+        drop(self.writer);
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub(super) struct AudioPath {
     dir: PathBuf,
     format: AudioFormat,
@@ -37,6 +153,8 @@ pub(super) struct AudioPath {
     pending_ms: i64,
     pending_for: Option<String>,
     spool: Option<Spool>,
+    live: Option<LiveCapture>,
+    live_failed_for: Option<String>,
     fed_ms: i64,
 }
 
@@ -53,6 +171,8 @@ impl AudioPath {
             pending_ms: 0,
             pending_for: None,
             spool: None,
+            live: None,
+            live_failed_for: None,
             fed_ms: 0,
         }
     }
@@ -63,8 +183,55 @@ impl AudioPath {
         self.gaps = GapCounter::default();
         self.next_at = None;
         self.discard_pending();
+        self.discard_live();
+        self.live_failed_for = None;
         self.recent.clear();
         self.fed_ms = 0;
+    }
+
+    /// 도착한 오디오 프레임을 `Link::Ready`/`keep()` 분기 전에 한 번만 스트리밍 기록한다.
+    pub fn record_live(&mut self, frame: &[u8], conversation_id: &str) -> io::Result<()> {
+        if frame.is_empty() || (self.format == AudioFormat::Pcm16 && frame.len() < 2) {
+            return Ok(());
+        }
+        if self.live_failed_for.as_deref() == Some(conversation_id) {
+            return Ok(());
+        }
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|cap| cap.conversation_id() != conversation_id)
+        {
+            self.discard_live();
+        }
+        if self.live.is_none() {
+            self.live_failed_for = None;
+            match LiveCapture::create(&self.dir, conversation_id, self.format) {
+                Ok(cap) => self.live = Some(cap),
+                Err(e) => {
+                    self.live_failed_for = Some(conversation_id.into());
+                    return Err(e);
+                }
+            }
+        }
+        if let Some(cap) = &mut self.live
+            && let Err(e) = cap.write_frame(frame)
+        {
+            self.discard_live();
+            self.live_failed_for = Some(conversation_id.into());
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn take_live(&mut self) -> Option<LiveCapture> {
+        self.live.take()
+    }
+
+    pub fn discard_live(&mut self) {
+        if let Some(live) = self.live.take() {
+            live.discard();
+        }
     }
 
     pub fn format(&self) -> AudioFormat {
