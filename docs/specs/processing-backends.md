@@ -13,7 +13,7 @@
 |------|-------------|-----------|-----|
 | 온디바이스 | 플랫폼 (sherpa-onnx) | 같은 인식기에 파일을 흘려 넣는다 | 플랫폼 (LiteRT-LM) |
 | 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
-| 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델이나 에이전트로 처리한다 |
+| 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델, 에이전트(ACP), 설정된 클라우드로 처리한다 |
 
 **권장 구성은 로컬 전사와 업체 요약이다.** 전사는 폰이나 Mac에서 하고 요약은 OpenAI, Google, Claude에 맡긴다. 로컬
 LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이스 전사와 클라우드 LLM이고, 키를 넣기 전까지 요약은
@@ -21,9 +21,10 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 
 ## 동작 계약
 
-1. **전송 조건.** 고른 구성의 키, 주소, 모델이 없으면 `NotConfigured`를 돌려주고 어떤 요청도 보내지
-   않는다. 클라우드 업체의 모델이 비어 있으면 기본 모델을 쓴다. 다른 구성으로 자동 전환하지 않는다
-   (사용자가 명시적으로 설정하는 다중 서버·Fallback 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-30에서 개정 예정).
+1. **전송 조건.** 고른 구성의 키, 주소, 모델이 없으면 `NotConfigured`를 돌려주고 그 대상에는 어떤 요청도 보내지
+   않는다. 클라우드 업체의 모델이 비어 있으면 기본 모델을 쓴다. 기본값(Fallback 목록이 비어 있는 상태)에서는 다른
+   구성으로 자동 전환하지 않는다. 사용자가 명시적으로 다중 자체 서버 프로파일이나 단계별 Fallback을 설정한 경우에만
+   아래 "다중 자체 서버와 Fallback" 계약에 따라 순차 전환한다.
 2. **실패 분류.** 연결 실패, 시간 초과, 408, 429, 5xx는 `Retryable`, 그 밖의 4xx와 형식 오류는
    `Permanent`다. 2xx인데 JSON이 아니면 중간의 프록시나 로그인 화면일 수 있어 `Retryable`이다.
    메시지에는 상태 코드와 업체가 준 짧은 이유(200자)만 넣고 키와 전사 내용을 넣지 않는다.
@@ -82,9 +83,90 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
     | 온디바이스, 자체 서버 | 없음 (온디바이스 `Telegram TinyASR` context biasing 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-50–OP-51에서 개정 예정) | — |
 
     - Deepgram은 요청의 인자를 사용 기록에 남긴다. 용어를 보낼 때는 `redact_usage=true`를 함께 보내 가린다.
-13. 대화에는 처리한 구성을 남긴다. 구성을 바꿔도 대기 중인 작업은 남고, 새 구성으로 처리한다.
+13. 대화에는 실제로 처리한 구성을 남긴다. 구성을 바꿔도 대기 중인 작업은 남고, 새 구성으로 처리한다.
 14. 조용히 끊긴 연결은 알아채기까지 시간이 걸린다(15초, 자체 서버 60초). 엔진은 아직 조각으로 돌아오지
     않은 최근 60초의 오디오를 들고 있다가 원격 전사가 끊기면 다시 보내거나 녹음 파일에 넣는다.
+
+## 다중 자체 서버와 Fallback
+
+앱(`crates/core`)이 자체 서버 여러 대와 단계별 예비 처리 경로(Fallback)를 쓰는 계약이다. 서버 쪽의
+과부하 응답과 내부 Fallback은 [`server-protocol.md`](server-protocol.md)와 [`server.md`](server.md)에 있다.
+
+### 1. 서버 프로파일과 토큰 저장
+
+- `Settings.servers: Vec<ServerProfile>`에 자체 서버를 우선순위 순(인덱스 `0`이 1순위)으로 저장한다.
+- `ServerProfile`의 필드는 `{ id: String, name: String, url: String, enabled: bool }`이다.
+  - `id`: 프로파일 고유 식별자. ASCII 영숫자와 하이픈만 쓴다(새로 추가할 때는 UUID 등 고유값).
+  - `name`: 사용자에게 보여 줄 이름. 비어 있으면 UI가 `url`의 호스트를 대신 보인다.
+  - `url`: `http(s)://호스트[:포트]`. 저장 시 앞뒤 공백과 끝 슬래시를 뗀다.
+  - `enabled`: `false`이거나 `url`이 비어 있는 프로파일은 모든 후보 목록에서 건너뛴다.
+- **토큰 키.** 각 서버의 토큰은 플랫폼 `SecretStore`에 `server_token:<id>` 키로 저장한다.
+  - 서버 프로파일을 삭제하면 해당 `server_token:<id>`도 함께 지운다.
+  - FFI는 `has_server_token(id)`, `set_server_token(id, value)`, `test_server_profile(id)`를 노출한다.
+    `test_server_profile(id)`는 지정한 서버 1대만 시험하고 Fallback하지 않으며, 응답에 선택 필드 `queue`가
+    있으면 함께 돌려준다.
+- **구 설정 무손실 자동 이행.**
+  - `Settings`를 읽을 때 `servers`가 비어 있고 구 `server_url`(trim 후 비어 있지 않음)이 있으면,
+    `ServerProfile { id: "default", name: "", url: server_url, enabled: true }` 한 건을 만들어 `servers`에
+    넣는다. 고정 ID `"default"`를 써서 저장 전 반복 로드해도 같은 프로파일로 수렴하게 한다.
+  - 구 `SecretKey::ServerToken`(`"server_token"`)에 값이 있고 `"server_token:default"`가 비어 있으면,
+    이행 시 `"server_token:default"`로 복사한다. 복사가 성공하기 전에는 기존 `"server_token"`을 지우지 않는다.
+  - 저장할 때 `server_url`은 하위 호환을 위해 첫 번째 활성 프로파일의 `url`(활성 프로파일이 없으면 첫 번째
+    프로파일의 `url`, `servers`가 비어 있으면 `""`)로 맞춘다. 사용자가 모든 서버를 지워 저장하면
+    `servers`와 `server_url`이 모두 비므로 다음 로드에서 되살아나지 않는다.
+
+### 2. 단계별 Fallback 설정과 후보 체인
+
+- `Settings`에 `stt_fallbacks: Vec<Backend>`와 `llm_fallbacks: Vec<Backend>`를 둔다. 기본값은 둘 다 빈 목록
+  (`[]`, 자동 전환 없음)이다.
+- 저장할 때 각 목록에서 1순위(`stt` / `llm`)와 같은 항목과 중복 항목을 제거하고 사용자가 정한 순서를 유지한다.
+- 실행 후보 체인은 `[1순위, ...fallbacks]` 순서로 만들고, `Backend::Server`가 나타나면 그 자리에
+  활성(`enabled && !url.is_empty()`) `ServerProfile`들을 `servers` 순서대로 펼친다.
+  - 예: `stt = Server`, `servers = [Mac mini, Linux]`, `stt_fallbacks = [Cloud]`이면 후보는
+    `[Server(Mac mini), Server(Linux), Cloud]`다.
+  - `Backend::Cloud`와 `Backend::OnDevice`는 각각 현재 설정된 클라우드 업체·온디바이스 모델을 쓴다.
+- **클라우드 Fallback 안내 (OQ-3 기본값).** UI에서 `stt_fallbacks` 또는 `llm_fallbacks`에 `Backend::Cloud`를
+  추가할 때 "앞선 경로가 실패·과부하이면 외부 업체로 전송되고 비용이 발생할 수 있음" 안내를 보인다.
+  추가를 막지는 않으며, 포함돼 있으면 클라우드 설정 영역과 개인정보 경고(`gaps()`)에 반영한다.
+
+### 3. 적용 범위와 실시간 고정 (OD-4)
+
+- **실시간 전사(`open_live`).** `servers`의 1순위 활성 서버 1대에 **고정**한다. 연결 실패, 끊김,
+  `overloaded`, `model_not_ready`가 와도 실시간 도중 2순위 서버나 Fallback 백엔드로 전환하지 않는다.
+  기존 엔진 계약(계약 4, 14)대로 로컬 녹음 파일에 스풀링하고 `transcribe` 대기열에 넣어 아래 전환 규칙으로
+  처리한다.
+  - 활성 서버가 한 대도 없고 `stt_fallbacks`도 비어 있으면 `NotConfigured`다. `stt_fallbacks`가 있으면
+    실시간 연결은 열지 않고 녹음 파일 스풀링 → 대기열 Fallback으로 처리한다(1순위 구성을 무시하고 실시간으로
+    클라우드에 바로 보내지 않는다).
+- **파일 전사(`transcribe`), 요약(`summarize`), 질문(`ask`).** 위 후보 체인을 순서대로 시도한다.
+
+### 4. 전환 조건과 오류 우선순위 (OA-9)
+
+| 결과 | 동작 | 이유 |
+|------|------|------|
+| `BackendError::Retryable(_)` (연결 실패, 시간 초과, 408, 429, 5xx, `503 overloaded`, `503 model_not_ready`, 2xx 비-JSON, `inference_failed`) | 다음 후보로 전환 | 일시 장애·과부하·미준비일 수 있다 |
+| `BackendError::NotConfigured(_)` (키·토큰·주소·모델 없음) | 다음 후보로 전환 | 그 후보만 아직 준비되지 않았을 수 있다 |
+| `BackendError::Cancelled` | 즉시 중단 | 작업이나 앱이 취소됐다 |
+| 영구 입력 오류 (`bad_recording`, `bad_codec`, `bad_started_at`, `bad_language`, `bad_id`, `too_large`/413, `unknown codec`, `recording name is not an id`, 로컬 파일 오류) | 즉시 중단 | 다른 후보에 보내도 똑같이 실패한다 |
+| `Permanent("no speech was recognized")` (SD 카드 무음 확정) | 즉시 중단 | 정상 응답으로 말 없음을 확정한 결과다 |
+| 그 밖의 `BackendError::Permanent(_)` (예: 후보의 401/403/426 인증·호환 실패) | 즉시 중단 | 잘못된 키·토큰을 숨기고 의도치 않은 클라우드 비용을 내지 않는다 |
+
+- 모든 후보가 실패하면 `Retryable` > `NotConfigured` > `Permanent` 우선순위로 대표 오류를 골라 대기열
+  재시도(지수 백오프)에 넘긴다. 예를 들어 1순위 서버가 `503 overloaded`(`Retryable`)이고 클라우드 Fallback이
+  키 없음(`NotConfigured`)이면 `Retryable`을 돌려줘야 대기열이 1순위 서버를 계속 다시 시도한다.
+- 오류 문구에는 실패한 단계/서버 이름과 짧은 이유(200자 이하)만 넣고 토큰, 키, 전사 내용, 로컬 경로는 넣지 않는다.
+
+### 5. 결과 기록, 사용량, `DELETE` 정리
+
+- **처리 구성 기록.** `Conversation.stt_backend`와 `Conversation.llm_backend`에는 1순위 설정이 아니라
+  **실제로 성공한 후보의 `Backend`**(`OnDevice`/`Cloud`/`Server`)를 기록한다.
+- **사용량.** `Usage`는 실제 처리한 백엔드가 `Backend::Cloud`일 때만 전사 초·LLM 토큰을 더한다. 앞선 실패
+  후보에서는 더하지 않는다(단, 계약 10의 나눠 요약하는 도중 실패한 클라우드 요청에서 이미 돌려받은 토큰은
+  기존처럼 더한다).
+- **`DELETE /v1/recordings/{id}`.** 파일 전사가 성공한 뒤 결과를 저장하고 보내는 `DELETE`는 **실제 전사한
+  서버 프로파일**로 보낸다. 1순위 서버가 아니라 실제 처리한 서버의 오디오·결과가 지워져야 한다.
+  - SD 카드 등에서 `no speech was recognized` 뒤 사용자가 다시 시도해 `forget`을 먼저 부를 때는 활성 서버
+    목록 전체에 최선 노력으로 보내고(404/204 모두 정상), 개별 실패는 경고 로그만 남기고 진행한다.
 
 ## 온디바이스 (Android)
 
@@ -114,6 +196,7 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 | 정상, 재시도 가능·불가 실패, 취소, 시간 초과, 재연결 | 대역 HTTP·WebSocket 서버를 쓰는 `backend/` 테스트 |
 | 계약 9–11 (프롬프트 분리, 관대한 해석, 기한, 나누기와 합치기, 맥락 제한) | 대역 `LlmBackend`를 쓰는 `insights.rs`의 단위 테스트 |
 | 계약 12 (정리, 빈 목록의 같은 요청, 인코딩, 한도) | `settings.rs`, `insights.rs`, `backend/deepgram.rs`, `backend/gemini.rs`의 단위 테스트 |
+| 다중 서버 이행·우선순위, 실시간 1순위 고정, `503 overloaded`/`model_not_ready`/`NotConfigured` 전환, `bad_recording` 즉시 중단, `Retryable > NotConfigured > Permanent`, `DELETE` 실제 처리 서버 호출 | 대역 서버 2대 + 대역 클라우드를 쓰는 `settings.rs`·`engine/tests.rs` 테스트 |
 | 키가 없으면 요청이 나가지 않는다 | 같은 테스트에서 연결 수가 0인지 본다 |
 | 온디바이스 1–3, 5 | `apps/android`의 `ModelStoreTest`, `SpeechStreamTest` |
 | 온디바이스 실제 모델 | 호스트는 `NativeInferenceTest`, 기기는 `InferenceDeviceTest` ([`../manual/build.md`](../manual/build.md)) |
