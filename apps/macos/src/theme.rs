@@ -63,7 +63,7 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             border: rgb(0xCCD0DA),
             text: rgb(0x4C4F69),
             muted: rgb(0x5C5F77),
-            subtle: rgb(0x6C6F85),
+            subtle: rgb(0x55586E),
             accent: rgb(0x7227D6),
             on_accent: rgb(0xFFFFFF),
             accent_soft: rgb(0xE8DCF9),
@@ -74,6 +74,65 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             warn: rgb(0x805000),
             ok: rgb(0x266B1A),
             on_ok: rgb(0xFFFFFF),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel_luminance(c: Rgba) -> f64 {
+        fn ch(v: f32) -> f64 {
+            let v = f64::from(v);
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    }
+
+    fn contrast(fg: Rgba, bg: Rgba) -> f64 {
+        let (l1, l2) = (rel_luminance(fg), rel_luminance(bg));
+        (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    }
+
+    #[test]
+    fn latte_and_mocha_semantic_pairs_meet_wcag_aa() {
+        for (name, p) in [
+            ("Mocha", palette(WindowAppearance::Dark)),
+            ("Latte", palette(WindowAppearance::Light)),
+        ] {
+            let pairs = [
+                ("text/bg", p.text, p.bg),
+                ("text/surface", p.text, p.surface),
+                ("muted/bg", p.muted, p.bg),
+                ("muted/sidebar", p.muted, p.sidebar),
+                ("muted/elevated", p.muted, p.elevated),
+                ("subtle/bg", p.subtle, p.bg),
+                ("subtle/sidebar", p.subtle, p.sidebar),
+                ("subtle/elevated", p.subtle, p.elevated),
+                ("on_accent/accent", p.on_accent, p.accent),
+                (
+                    "on_accent_soft/accent_soft",
+                    p.on_accent_soft,
+                    p.accent_soft,
+                ),
+                ("on_recording/recording", p.on_recording, p.recording),
+                ("on_ok/ok", p.on_ok, p.ok),
+                ("danger/surface", p.danger, p.surface),
+                ("warn/surface", p.warn, p.surface),
+                ("ok/surface", p.ok, p.surface),
+            ];
+            for (label, fg, bg) in pairs {
+                let ratio = contrast(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} {label} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
+                );
+            }
         }
     }
 }
