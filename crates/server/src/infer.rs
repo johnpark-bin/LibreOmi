@@ -1,11 +1,12 @@
 //! 추론. 실제 구현은 `llama-server`를 전사와 LLM에 하나씩 자식 프로세스로 둔다.
 
+#[cfg(any(target_os = "linux", test))]
+use std::{env, path::Path};
 use std::{
-    env,
     ffi::OsString,
     io::{BufRead, BufReader},
     net::{Ipv4Addr, TcpListener},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     thread,
