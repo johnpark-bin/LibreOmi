@@ -7,8 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +38,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
@@ -414,15 +418,26 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
 
 @Composable
 private fun ModelFilterBar(filter: ModelFilter, onSelect: (ModelFilter) -> Unit) = CappedText {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Max)) {
+        val colors = SegmentedButtonDefaults.colors(
+            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
         ModelFilter.entries.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = filter == option,
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(index, ModelFilter.entries.size),
+                modifier = Modifier.fillMaxHeight(),
+                colors = colors,
                 icon = {},
             ) {
-                Text(stringResource(option.labelRes), textAlign = TextAlign.Center, maxLines = 2)
+                Text(
+                    stringResource(option.labelRes),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -606,7 +621,7 @@ private fun TinyAsrOverviewCard(
     }
 }
 
-/** OP-52(`sherpa-onnx` 버전 승인) 전에는 가짜 내려받기·선택 버튼을 두지 않는다. */
+/** `sherpa-onnx` 정식 릴리스 지원 전에는 가짜 내려받기·선택 버튼을 두지 않는다. */
 @Composable
 private fun CohereNanoPendingCard() {
     AppCard {
@@ -701,7 +716,11 @@ private fun ModelCard(
                 }
             }
             if (selected == true) {
-                Hint(stringResource(selectedLabel), color = MaterialTheme.colorScheme.ok)
+                val missingLlm = isLlm && state != ModelState.Ready
+                Hint(
+                    stringResource(if (missingLlm) R.string.models_selected_for_llm_missing else selectedLabel),
+                    color = if (missingLlm) MaterialTheme.colorScheme.warn else MaterialTheme.colorScheme.ok,
+                )
             } else if (selected == false && onSelect != null) {
                 SideButton(useLabel, onClick = onSelect)
             }

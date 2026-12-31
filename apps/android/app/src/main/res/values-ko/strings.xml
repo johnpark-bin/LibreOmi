@@ -535,9 +535,10 @@
     <string name="models_selected_for_stt">전사 모델로 선택됨</string>
     <string name="models_use_for_llm">요약에 사용</string>
     <string name="models_selected_for_llm">요약 모델로 선택됨</string>
+    <string name="models_selected_for_llm_missing">요약용 선택됨 (설치 필요)</string>
     <string name="models_filter_all">전체</string>
-    <string name="models_filter_stt">전사 (STT)</string>
-    <string name="models_filter_llm">요약 (LLM)</string>
+    <string name="models_filter_stt">전사</string>
+    <string name="models_filter_llm">요약</string>
     <string name="models_summary_line">전사: %1$s · 요약: %2$s</string>
     <string name="models_summary_stt_ready">%1$s (%2$d팩)</string>
     <string name="models_summary_stt_ready_single">%1$s (준비됨)</string>
@@ -547,7 +548,7 @@
     <string name="models_summary_none">없음</string>
     <string name="models_llm_quick_title">로컬 요약 모델 (LLM)</string>
     <string name="models_llm_quick_hint">클라우드로 전사문을 보내지 않고 오프라인에서 대화 요약·질문에 씁니다.</string>
-    <string name="models_llm_view_all">요약 모델 보기</string>
+    <string name="models_llm_view_all">모두 보기</string>
     <string name="models_llm_quick_install">%1$s 받기</string>
     <string name="models_llm_quick_use">%1$s 사용</string>
     <string name="models_llm_memory_gpu_cpu">GPU %1$s · CPU %2$s RAM</string>
@@ -591,7 +592,7 @@
     <string name="models_cohere_nano_name">Cohere Transcribe 2 Nano</string>
     <string name="models_cohere_nano_badge">탑재 대기 · 고정확도 · 한영 혼용</string>
     <string name="models_cohere_nano_specs">내려받기 516MB (설치 약 900MB) · 발화 단위 · 14언어 · 용어 목록 미지원</string>
-    <string name="models_cohere_nano_pending">sherpa-onnx 버전 갱신 승인 대기 중(OP-52)으로 이 빌드에는 아직 탑재되지 않았습니다.</string>
+    <string name="models_cohere_nano_pending">이 모델을 지원하는 sherpa-onnx 정식 릴리스 대기 중으로, 이 빌드에는 아직 탑재되지 않았습니다.</string>
     <string name="models_nemotron_badge">비권장(구버전 호환) · 스트리밍 · 용어 목록 미지원</string>
     <string name="models_nemotron_specs">내려받기 475MB (설치 약 683MB) · RAM 약 900MB</string>
     <string name="models_nemotron_legacy_note">기존 설치 하위 호환을 위해 남겨 둔 모델입니다.</string>

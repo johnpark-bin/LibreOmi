@@ -1081,7 +1081,7 @@ class ScreensTest {
             compose.onNode(hasText("Telegram TinyASR", substring = true) and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { data.settings.value.onDeviceSttModel == TINYASR_MODEL_ID }
 
-            compose.onNodeWithText("OP-52", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Not included in this build yet", substring = true).performScrollTo().assertIsDisplayed()
         } finally {
             runBlocking { data.updateSettings { before } }
         }
@@ -1115,7 +1115,7 @@ class ScreensTest {
 
             // Cohere Nano는 가짜 버튼 없이 대기 안내만 표시한다.
             compose.onNodeWithText("Cohere Transcribe 2 Nano").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("OP-52", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Not included in this build yet", substring = true).performScrollTo().assertIsDisplayed()
 
             // 자동 감지 + 언어팩 2개 이상 + VAD/LID 없음 → 일본어 팩 내려받기 확인 창에 보조 파일이 함께 안내된다.
             compose.onAllNodesWithText("Download").onFirst().performScrollTo().performClick()
