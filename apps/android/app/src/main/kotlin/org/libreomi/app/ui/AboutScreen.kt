@@ -28,7 +28,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -57,10 +56,11 @@ fun AboutScreen() {
             Alignment.CenterHorizontally,
         ) {
             Box(
-                Modifier.size(Sizes.hero).clip(MaterialTheme.shapes.large).background(colorResource(R.color.ic_launcher_background)),
+                Modifier.size(Sizes.hero).clip(MaterialTheme.shapes.large),
                 Alignment.Center,
             ) {
                 // 적응형 아이콘은 108dp 가운데 72dp만 보인다.
+                Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.requiredSize(Sizes.hero * 1.5f))
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(Sizes.hero * 1.5f))
             }
             Text(name, style = MaterialTheme.typography.headlineSmall)

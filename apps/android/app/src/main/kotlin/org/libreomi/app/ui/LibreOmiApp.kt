@@ -62,9 +62,9 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.libreomi.app.R
-import uniffi.libreomi.Event
-import uniffi.libreomi.Notice
-import uniffi.libreomi.State
+import uniffi.weft.Event
+import uniffi.weft.Notice
+import uniffi.weft.State
 
 object Routes {
     const val LIVE = "live"

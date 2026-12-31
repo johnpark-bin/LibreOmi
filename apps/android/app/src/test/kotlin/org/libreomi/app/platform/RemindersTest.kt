@@ -2,7 +2,7 @@ package org.libreomi.app.platform
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import uniffi.libreomi.Task
+import uniffi.weft.Task
 
 class RemindersTest {
     private fun task(id: Long, due: Long?, done: Boolean = false) = Task(

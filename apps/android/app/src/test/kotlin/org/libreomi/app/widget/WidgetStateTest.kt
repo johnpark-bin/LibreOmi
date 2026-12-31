@@ -8,11 +8,11 @@ import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.session.SessionProblem
 import org.libreomi.app.widget.WidgetState.Button
 import org.libreomi.app.widget.WidgetState.Phase
-import uniffi.libreomi.DeviceStorage
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.DeviceStorage
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Source
+import uniffi.weft.State
 
 class WidgetStateTest {
     private fun state(

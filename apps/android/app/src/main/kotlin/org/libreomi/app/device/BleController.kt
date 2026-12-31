@@ -47,12 +47,12 @@ import org.libreomi.app.AppData
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.session.SyncService
 import org.libreomi.app.session.Wearable
-import uniffi.libreomi.Core
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.DeviceStatus
-import uniffi.libreomi.Haptic
-import uniffi.libreomi.decodeDeviceInfo
-import uniffi.libreomi.gatt
+import uniffi.weft.Core
+import uniffi.weft.CoreException
+import uniffi.weft.DeviceStatus
+import uniffi.weft.Haptic
+import uniffi.weft.decodeDeviceInfo
+import uniffi.weft.gatt
 
 /**
  * 웨어러블 하나를 붙들고 있는다. 어느 기기를 원하는지([target])만 바깥에서 바꾸고, 연결과 재연결은

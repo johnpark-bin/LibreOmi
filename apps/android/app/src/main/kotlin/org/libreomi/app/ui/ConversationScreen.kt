@@ -30,11 +30,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
-import uniffi.libreomi.Conversation
-import uniffi.libreomi.CorrectionSuggestion
-import uniffi.libreomi.Job
-import uniffi.libreomi.Source
-import uniffi.libreomi.Topic
+import uniffi.weft.Conversation
+import uniffi.weft.CorrectionSuggestion
+import uniffi.weft.Job
+import uniffi.weft.Source
+import uniffi.weft.Topic
 
 private data class ConversationDetail(
     val conversation: Conversation?,

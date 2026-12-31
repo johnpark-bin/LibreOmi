@@ -15,8 +15,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
-import uniffi.libreomi.LocalLlmMessage
-import uniffi.libreomi.LocalLlmRequest
+import uniffi.weft.LocalLlmMessage
+import uniffi.weft.LocalLlmRequest
 
 /** 입력과 출력을 합친 토큰 수. 클수록 메모리를 더 쓴다. */
 private const val CONTEXT_TOKENS = 8_192

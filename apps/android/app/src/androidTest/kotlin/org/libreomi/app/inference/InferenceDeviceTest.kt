@@ -20,9 +20,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.libreomi.app.App
 import org.libreomi.app.platform.AndroidLog
-import uniffi.libreomi.LocalLlmMessage
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.SttSinkHandleInterface
+import uniffi.weft.LocalLlmMessage
+import uniffi.weft.LocalLlmRequest
+import uniffi.weft.SttSinkHandleInterface
 
 /**
  * 앱의 내려받기 경로로 실제 모델을 받아 돌린다. 네트워크와 빈 공간(전사 3 GB, LLM 5 GB)이 필요하고

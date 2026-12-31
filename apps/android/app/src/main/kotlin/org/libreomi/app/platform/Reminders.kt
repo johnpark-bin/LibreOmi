@@ -20,11 +20,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.libreomi.app.App
 import org.libreomi.app.AppData
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.Event
-import uniffi.libreomi.State
-import uniffi.libreomi.Task
-import uniffi.libreomi.Topic
+import uniffi.weft.CoreException
+import uniffi.weft.Event
+import uniffi.weft.State
+import uniffi.weft.Task
+import uniffi.weft.Topic
 
 data class ReminderPlan(val due: List<Task>, val next: Long?)
 

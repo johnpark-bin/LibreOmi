@@ -1,6 +1,6 @@
 <resources>
     <!-- 공통 -->
-    <string name="app_name">LibreOmi</string>
+    <string name="app_name">Weft</string>
     <string name="locale_tag">ko</string>
     <string name="common_back">뒤로</string>
     <string name="common_cancel">취소</string>
@@ -86,9 +86,9 @@
     <string name="error_busy">이미 녹음 중입니다.</string>
     <string name="error_codec">이 기기의 오디오 형식은 전사할 수 없습니다.</string>
     <string name="error_nothing_pending">옮길 녹음이 없습니다.</string>
-    <string name="error_bad_backup">LibreOmi 백업 파일이 아닙니다.</string>
+    <string name="error_bad_backup">Weft 백업 파일이 아닙니다.</string>
     <string name="error_secret">Android 보안 저장소를 쓰지 못했습니다. 키를 저장하지 않았습니다.</string>
-    <string name="error_stopped">LibreOmi가 종료되는 중입니다. 앱을 다시 여세요.</string>
+    <string name="error_stopped">Weft가 종료되는 중입니다. 앱을 다시 여세요.</string>
 
     <!-- 권한 -->
     <string name="permission_bluetooth_denied">Omi를 찾고 연결하려면 블루투스 권한이 필요합니다.</string>
@@ -572,7 +572,7 @@
     <string name="notes_path_example">예: %1$s</string>
     <string name="notes_path_sample_title">주간 계획</string>
     <string name="notes_path_reset">기본값으로</string>
-    <string name="notes_path_hint">{year}, {month}, {day}, {time}, {title}, {source}를 쓸 수 있습니다. 빗금(/)은 하위 폴더입니다. 경로를 바꾸면 LibreOmi가 쓴 그대로인 노트만 옮기고, 직접 고친 노트는 그 자리에 둡니다.</string>
+    <string name="notes_path_hint">{year}, {month}, {day}, {time}, {title}, {source}를 쓸 수 있습니다. 빗금(/)은 하위 폴더입니다. 경로를 바꾸면 Weft가 쓴 그대로인 노트만 옮기고, 직접 고친 노트는 그 자리에 둡니다.</string>
     <string name="path_absolute">빗금(/)이 아니라 폴더나 파일 이름으로 시작하세요.</string>
     <string name="path_empty_part">비어 있는 폴더나 파일 이름이 있습니다.</string>
     <string name="path_bad_part">“%1$s”의 앞뒤에는 점이나 빈칸을 쓸 수 없습니다.</string>
@@ -615,7 +615,7 @@
     <string name="queue_overloaded_reason">서버 대기열이 과부하 상태여서 다시 시도하기를 기다립니다.</string>
     <string name="queue_model_not_ready_reason">서버 모델이 준비되지 않아 다시 시도하기를 기다립니다.</string>
     <string name="queue_note_edited">앱 밖에서 고친 노트라 덮어쓰지 않았습니다.</string>
-    <string name="queue_daily_markers">날짜 노트에 LibreOmi 표식이 없거나 짝이 맞지 않아 덮어쓰지 않았습니다. 표식 두 줄을 되돌리거나, 파일을 다른 곳으로 옮긴 뒤 전체 다시 내보내기를 하세요.</string>
+    <string name="queue_daily_markers">날짜 노트에 Weft 표식이 없거나 짝이 맞지 않아 덮어쓰지 않았습니다. 표식 두 줄을 되돌리거나, 파일을 다른 곳으로 옮긴 뒤 전체 다시 내보내기를 하세요.</string>
     <string name="queue_daily_not_moved">날짜 노트를 있던 자리에서 고쳤습니다. 직접 적은 글이 있거나 새 자리에 다른 파일이 있어 옮기지 않았습니다. 옮기려면 파일을 직접 옮기세요.</string>
     <string name="queue_no_speech">이 녹음에서 말을 찾지 못했습니다. 기기의 원본은 이미 지웠으므로 녹음을 여기에 남겨 두었습니다. 다시 시도하거나 다른 전사 방식을 고르세요. 필요 없으면 삭제할 수 있습니다.</string>
     <string name="queue_retry_all">모두 다시 시도</string>
@@ -634,7 +634,7 @@
     <string name="backup_exported">백업을 저장했습니다</string>
     <string name="backup_write_failed">파일을 쓰지 못했습니다. 파일이 온전하지 않을 수 있습니다.</string>
     <string name="backup_import">백업 가져오기</string>
-    <string name="backup_import_hint">LibreOmi에서 내보낸 JSON 파일을 읽습니다</string>
+    <string name="backup_import_hint">Weft에서 내보낸 JSON 파일을 읽습니다</string>
     <string name="backup_reading">파일을 읽는 중…</string>
     <string name="backup_read_failed">파일을 읽지 못했습니다.</string>
     <string name="backup_conversations">대화 %1$d개</string>
@@ -667,7 +667,7 @@
     <string name="settings_exact">정확한 리마인더</string>
     <string name="settings_exact_hint">정한 시각에 맞춰 알립니다</string>
     <string name="settings_exact_needs">알람 및 리마인더 권한이 필요합니다</string>
-    <string name="settings_exact_body">알람 및 리마인더 권한이 없으면 리마인더가 몇 분 늦을 수 있습니다. 다음 화면에서 LibreOmi를 켜세요.</string>
+    <string name="settings_exact_body">알람 및 리마인더 권한이 없으면 리마인더가 몇 분 늦을 수 있습니다. 다음 화면에서 Weft를 켜세요.</string>
     <string name="settings_exact_denied">권한을 켤 때까지 리마인더가 조금 늦을 수 있습니다.</string>
     <string name="settings_thinking">질문 처리 상황</string>
     <string name="settings_thinking_hint">답변을 준비하는 동안 알림을 보입니다</string>
@@ -677,7 +677,7 @@
     <string name="settings_language_system">휴대폰 설정 따르기</string>
     <string name="settings_about">정보</string>
     <string name="settings_version">버전</string>
-    <string name="about_title">LibreOmi 정보</string>
+    <string name="about_title">Weft 정보</string>
     <string name="about_body">Omi가 들은 말을 전사문, 요약, 태스크로 정리합니다.</string>
     <string name="about_build">빌드</string>
     <string name="about_app_id">앱 ID</string>
@@ -701,64 +701,64 @@
 
     <!-- 배터리 -->
     <string name="battery_title">배터리 최적화</string>
-    <string name="battery_exempt">LibreOmi는 제외되어 있습니다</string>
+    <string name="battery_exempt">Weft는 제외되어 있습니다</string>
     <string name="battery_active">적용 중이라 화면이 꺼지면 녹음이 멈출 수 있습니다</string>
     <string name="battery_request_hint">누르면 Android에 제외를 요청합니다</string>
-    <string name="battery_exempted">LibreOmi를 배터리 최적화에서 제외했습니다.</string>
+    <string name="battery_exempted">Weft를 배터리 최적화에서 제외했습니다.</string>
     <string name="battery_still_on">배터리 최적화가 아직 켜져 있습니다.</string>
     <string name="battery_declined">나중에 설정에서 바꿀 수 있습니다.</string>
     <string name="battery_guidance_action">방법 보기</string>
     <string name="battery_prompt_title">화면이 꺼져도 계속 녹음할까요?</string>
-    <string name="battery_prompt_body">화면이 꺼지면 Android가 LibreOmi를 멈춰 녹음이 끊길 수 있습니다. 배터리 최적화에서 제외하면 막을 수 있습니다.</string>
-    <string name="battery_about">일부 제조사는 녹음 중인 앱도 백그라운드에서 멈춥니다. 아래 단계대로 하면 LibreOmi가 계속 실행됩니다.</string>
+    <string name="battery_prompt_body">화면이 꺼지면 Android가 Weft를 멈춰 녹음이 끊길 수 있습니다. 배터리 최적화에서 제외하면 막을 수 있습니다.</string>
+    <string name="battery_about">일부 제조사는 녹음 중인 앱도 백그라운드에서 멈춥니다. 아래 단계대로 하면 Weft가 계속 실행됩니다.</string>
     <string name="battery_steps">이 휴대폰에서 할 일</string>
     <string name="battery_more">자세한 안내</string>
     <string name="battery_copy">링크 복사</string>
     <string name="battery_copied">링크를 복사했습니다</string>
     <string-array name="battery_steps_samsung">
         <item>설정 > 배터리 > 백그라운드 앱 사용 제한을 엽니다.</item>
-        <item>‘절전 상태 앱’과 ‘초절전 상태 앱’에서 LibreOmi를 뺍니다.</item>
-        <item>‘절전 상태로 전환되지 않는 앱’에 LibreOmi를 추가합니다.</item>
+        <item>‘절전 상태 앱’과 ‘초절전 상태 앱’에서 Weft를 뺍니다.</item>
+        <item>‘절전 상태로 전환되지 않는 앱’에 Weft를 추가합니다.</item>
     </string-array>
     <string-array name="battery_steps_xiaomi">
-        <item>설정 > 앱 > 앱 관리 > LibreOmi를 엽니다.</item>
+        <item>설정 > 앱 > 앱 관리 > Weft를 엽니다.</item>
         <item>‘배터리 세이버’를 ‘제한 없음’으로 두고 ‘자동 시작’을 켭니다.</item>
-        <item>최근 앱에서 LibreOmi를 아래로 당기고 자물쇠를 누릅니다.</item>
+        <item>최근 앱에서 Weft를 아래로 당기고 자물쇠를 누릅니다.</item>
     </string-array>
     <string-array name="battery_steps_huawei">
         <item>설정 > 배터리 > 앱 실행을 엽니다.</item>
-        <item>LibreOmi의 ‘자동으로 관리’를 끕니다.</item>
+        <item>Weft의 ‘자동으로 관리’를 끕니다.</item>
         <item>‘자동 실행’, ‘보조 실행’, ‘백그라운드에서 실행’을 켭니다.</item>
     </string-array>
     <string-array name="battery_steps_oneplus">
-        <item>설정 > 배터리 > 배터리 최적화 > LibreOmi를 엽니다.</item>
+        <item>설정 > 배터리 > 배터리 최적화 > Weft를 엽니다.</item>
         <item>‘최적화하지 않음’을 고릅니다.</item>
         <item>설정 > 배터리에서 ‘고급 최적화’나 ‘심층 최적화’를 끕니다.</item>
     </string-array>
     <string-array name="battery_steps_oppo">
-        <item>설정 > 배터리 > 앱 배터리 관리 > LibreOmi를 엽니다.</item>
+        <item>설정 > 배터리 > 앱 배터리 관리 > Weft를 엽니다.</item>
         <item>‘백그라운드 절전’을 끄고 백그라운드 실행을 허용합니다.</item>
         <item>휴대폰 관리자나 보안 앱에서 ‘자동 시작’을 켭니다.</item>
     </string-array>
     <string-array name="battery_steps_realme">
-        <item>설정 > 배터리 > 앱 배터리 관리 > LibreOmi를 엽니다.</item>
+        <item>설정 > 배터리 > 앱 배터리 관리 > Weft를 엽니다.</item>
         <item>‘자동 실행’과 백그라운드 실행을 허용합니다.</item>
-        <item>최근 앱에서 LibreOmi의 자물쇠를 누릅니다.</item>
+        <item>최근 앱에서 Weft의 자물쇠를 누릅니다.</item>
     </string-array>
     <string-array name="battery_steps_vivo">
         <item>설정 > 배터리 > 백그라운드 고전력 소비를 엽니다.</item>
-        <item>LibreOmi의 백그라운드 실행을 허용합니다.</item>
-        <item>iManager에서 LibreOmi의 ‘자동 시작’을 켭니다.</item>
+        <item>Weft의 백그라운드 실행을 허용합니다.</item>
+        <item>iManager에서 Weft의 ‘자동 시작’을 켭니다.</item>
     </string-array>
     <string-array name="battery_steps_google">
-        <item>설정 > 앱 > LibreOmi > 앱 배터리 사용량을 엽니다.</item>
+        <item>설정 > 앱 > Weft > 앱 배터리 사용량을 엽니다.</item>
         <item>‘제한 없음’을 고릅니다.</item>
         <item>적응형 배터리는 켜 두어도 됩니다.</item>
     </string-array>
     <string-array name="battery_steps_other">
-        <item>설정 > 앱 > LibreOmi > 배터리를 엽니다.</item>
+        <item>설정 > 앱 > Weft > 배터리를 엽니다.</item>
         <item>‘제한 없음’을 고릅니다.</item>
-        <item>휴대폰에 작업 관리자가 있으면 LibreOmi를 잠가 둡니다.</item>
+        <item>휴대폰에 작업 관리자가 있으면 Weft를 잠가 둡니다.</item>
     </string-array>
 
     <!-- 고지 -->
@@ -790,14 +790,14 @@
     <string name="mcp_replace_body">지금 토큰은 바로 쓸 수 없게 됩니다. 연결한 AI 도구마다 새 토큰을 넣어야 합니다.</string>
     <string name="mcp_revoke_title">토큰을 폐기할까요?</string>
     <string name="mcp_revoke_body">연결한 AI 도구가 바로 접근할 수 없게 됩니다.</string>
-    <string name="mcp_reach">켜 둔 동안에는 녹음하지 않아도 열려 있고, 휴대폰을 다시 켜도 열립니다. 그동안 알림이 계속 보입니다. 답하지 않을 때가 있으면 LibreOmi를 배터리 최적화에서 제외하세요.</string>
+    <string name="mcp_reach">켜 둔 동안에는 녹음하지 않아도 열려 있고, 휴대폰을 다시 켜도 열립니다. 그동안 알림이 계속 보입니다. 답하지 않을 때가 있으면 Weft를 배터리 최적화에서 제외하세요.</string>
 
     <string name="privacy_title">개인정보와 권한</string>
     <string name="privacy_hint">수집하는 정보, 보내는 곳, 권한 상태</string>
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 우선순위에 따라 오디오와 전사문을 보냅니다. libreomi-server는 기본이 로컬 전용이지만, 서버에서 클라우드 전사·LLM이나 에이전트(Claude Code, Codex, Antigravity)와 API 키를 직접 설정하면 오디오나 전사문이 해당 업체로도 나갈 수 있습니다.\n\n예비 처리 경로(Fallback): 기본은 없음(자동 전환 안 함)입니다. 클라우드 업체를 예비 경로로 직접 추가하면 앞선 경로가 실패·과부하·미준비일 때만 오디오나 전사문이 그 업체로 전송되고 비용이 발생할 수 있습니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">Weft에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 우선순위에 따라 오디오와 전사문을 보냅니다. weft-server는 기본이 로컬 전용이지만, 서버에서 클라우드 전사·LLM이나 에이전트(Claude Code, Codex, Antigravity)와 API 키를 직접 설정하면 오디오나 전사문이 해당 업체로도 나갈 수 있습니다.\n\n예비 처리 경로(Fallback): 기본은 없음(자동 전환 안 함)입니다. 클라우드 업체를 예비 경로로 직접 추가하면 앞선 경로가 실패·과부하·미준비일 때만 오디오나 전사문이 그 업체로 전송되고 비용이 발생할 수 있습니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
@@ -810,7 +810,7 @@
     <string name="privacy_bluetooth">블루투스</string>
     <string name="privacy_bluetooth_body">Omi를 찾아 연결합니다. 위치를 알아내는 데 쓰지 않습니다.</string>
     <string name="privacy_bluetooth_legacy">블루투스(위치 권한)</string>
-    <string name="privacy_bluetooth_legacy_body">Omi를 찾아 연결합니다. Android 11 이하는 여기에 위치 권한을 요구하지만 LibreOmi는 위치를 읽지 않습니다.</string>
+    <string name="privacy_bluetooth_legacy_body">Omi를 찾아 연결합니다. Android 11 이하는 여기에 위치 권한을 요구하지만 Weft는 위치를 읽지 않습니다.</string>
     <string name="privacy_microphone_body">휴대폰으로 녹음하는 동안에만 씁니다.</string>
     <string name="privacy_notifications_body">녹음 중임을 보이고 답변과 리마인더를 알립니다.</string>
     <string name="privacy_service">백그라운드 실행</string>
@@ -858,7 +858,7 @@
     <!-- 홈 화면 위젯. 자리가 좁아 짧게 적는다 -->
     <string name="widget_description">녹음을 켜고 끄고 Omi의 상태를 봅니다</string>
     <string name="widget_turn_off">녹음 끄기</string>
-    <string name="widget_open">LibreOmi 열기</string>
+    <string name="widget_open">Weft 열기</string>
     <string name="widget_waiting">Omi를 기다리는 중</string>
     <string name="widget_off">녹음 꺼짐</string>
     <string name="widget_problem">녹음할 수 없음</string>

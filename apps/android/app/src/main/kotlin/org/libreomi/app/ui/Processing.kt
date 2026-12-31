@@ -24,14 +24,14 @@ import org.libreomi.app.inference.TINYASR_ZH_ID
 import org.libreomi.app.inference.TinyAsrStatus
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.tinyAsrStatus
-import uniffi.libreomi.Backend
-import uniffi.libreomi.CloudLlm
-import uniffi.libreomi.CloudStt
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.ServerProfile
-import uniffi.libreomi.Settings
-import uniffi.libreomi.Topic
+import uniffi.weft.Backend
+import uniffi.weft.CloudLlm
+import uniffi.weft.CloudStt
+import uniffi.weft.CoreException
+import uniffi.weft.SecretKey
+import uniffi.weft.ServerProfile
+import uniffi.weft.Settings
+import uniffi.weft.Topic
 
 const val DEFAULT_SERVER_ID = "default"
 

@@ -2,8 +2,8 @@ package org.libreomi.app.session
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import uniffi.libreomi.SessionSnapshot
-import uniffi.libreomi.Source
+import uniffi.weft.SessionSnapshot
+import uniffi.weft.Source
 
 /** 녹음을 켜고 끈다. 포그라운드 서비스와 마이크를 코어의 세션과 맞춘다. */
 interface SessionController {
@@ -41,10 +41,10 @@ sealed interface SessionProblem {
     /** 시스템이 서비스를 띄우지 못하게 했다. */
     data object ServiceBlocked : SessionProblem
     data object UnsupportedCodec : SessionProblem
-    data class Start(val failure: uniffi.libreomi.Failure) : SessionProblem
+    data class Start(val failure: uniffi.weft.Failure) : SessionProblem
 
     /** 녹음은 이어지고 오디오는 나중에 전사한다. */
-    data class Transcriber(val failure: uniffi.libreomi.Failure) : SessionProblem
+    data class Transcriber(val failure: uniffi.weft.Failure) : SessionProblem
     data object Storage : SessionProblem
 }
 

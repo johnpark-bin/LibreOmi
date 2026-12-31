@@ -31,9 +31,9 @@ import org.libreomi.app.platform.SafVault
 import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
 import org.libreomi.app.widget.StatusWidgets
-import uniffi.libreomi.Core
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.OnDevice
+import uniffi.weft.Core
+import uniffi.weft.CoreException
+import uniffi.weft.OnDevice
 
 /** 앱에 하나씩만 있는 것들. 화면과 서비스는 여기서 꺼내 쓴다. */
 class AppGraph(val context: Application) {

@@ -15,7 +15,7 @@ import org.libreomi.app.BuildConfig
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.platform.isBatteryUnrestricted
-import uniffi.libreomi.Settings
+import uniffi.weft.Settings
 
 @Composable
 fun SettingsScreen() {

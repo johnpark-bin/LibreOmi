@@ -39,11 +39,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.libreomi.app.AppData
 import org.libreomi.app.R
-import uniffi.libreomi.ChatMessage
-import uniffi.libreomi.Event
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Topic
+import uniffi.weft.ChatMessage
+import uniffi.weft.Event
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Topic
 
 /** 답을 기다리는 중인지와 마지막 실패. 기기 버튼으로 한 질문도 같은 사건으로 온다. */
 class ChatModel(private val data: AppData) : ViewModel() {

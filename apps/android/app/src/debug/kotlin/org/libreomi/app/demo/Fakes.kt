@@ -33,15 +33,15 @@ import org.libreomi.app.inference.ModelState
 import org.libreomi.app.inference.TINYASR_CATALOG
 import org.libreomi.app.session.SessionController
 import org.libreomi.app.session.SessionProblem
-import uniffi.libreomi.DeviceStatus
-import uniffi.libreomi.DeviceStorage
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Link
-import uniffi.libreomi.Segment
-import uniffi.libreomi.SessionSnapshot
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.DeviceStatus
+import uniffi.weft.DeviceStorage
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Link
+import uniffi.weft.Segment
+import uniffi.weft.SessionSnapshot
+import uniffi.weft.Source
+import uniffi.weft.State
 
 object Demo {
     @Volatile

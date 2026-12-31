@@ -10,9 +10,9 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import uniffi.libreomi.PlatformFailure
-import uniffi.libreomi.Settings
-import uniffi.libreomi.VaultFolder
+import uniffi.weft.PlatformFailure
+import uniffi.weft.Settings
+import uniffi.weft.VaultFolder
 
 /**
  * 폴더 선택기로 고른 폴더. 설정의 `vaultFolder`에는 트리 URI를 둔다.

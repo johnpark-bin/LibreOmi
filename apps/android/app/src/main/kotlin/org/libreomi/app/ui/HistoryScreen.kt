@@ -46,8 +46,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import org.libreomi.app.AppData
 import org.libreomi.app.R
-import uniffi.libreomi.ConversationSummary
-import uniffi.libreomi.Topic
+import uniffi.weft.ConversationSummary
+import uniffi.weft.Topic
 
 /** 검색어에 맞는 목록. `more`면 뒤에 더 있다. */
 data class HistoryPage(val query: String, val items: List<ConversationSummary>, val more: Boolean)

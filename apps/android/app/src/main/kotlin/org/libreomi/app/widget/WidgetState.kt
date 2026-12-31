@@ -4,8 +4,8 @@ import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.session.SessionProblem
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
+import uniffi.weft.Source
+import uniffi.weft.State
 
 /** 위젯에 보이는 것 전부. 대화의 내용과 기기 식별자는 넣지 않는다. */
 data class WidgetState(

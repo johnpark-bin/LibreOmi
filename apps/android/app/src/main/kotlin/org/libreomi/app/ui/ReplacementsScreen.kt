@@ -31,7 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
-import uniffi.libreomi.ReplacementRule
+import uniffi.weft.ReplacementRule
 
 const val MAX_REPLACEMENT_RULES = 500
 

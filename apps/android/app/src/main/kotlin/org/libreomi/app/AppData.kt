@@ -18,11 +18,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.libreomi.Core
-import uniffi.libreomi.Event
-import uniffi.libreomi.EventListener
-import uniffi.libreomi.Settings
-import uniffi.libreomi.Topic
+import uniffi.weft.Core
+import uniffi.weft.Event
+import uniffi.weft.EventListener
+import uniffi.weft.Settings
+import uniffi.weft.Topic
 
 /** 코어의 스레드에서 온 사건을 순서대로 앱의 흐름으로 옮긴다. */
 class CoreEvents : EventListener {

@@ -16,35 +16,35 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.libreomi.Backend
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.CancelHandle
-import uniffi.libreomi.Core
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.CorrectionSuggestion
-import uniffi.libreomi.Event
-import uniffi.libreomi.EventListener
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.InferenceFailure
-import uniffi.libreomi.LocalLlmReply
-import uniffi.libreomi.LocalLlmRequest
-import uniffi.libreomi.LogLevel
-import uniffi.libreomi.LogSink
-import uniffi.libreomi.McpFailure
-import uniffi.libreomi.OnDevice
-import uniffi.libreomi.PathRuleException
-import uniffi.libreomi.PathRuleKind
-import uniffi.libreomi.ReplacementRule
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.SecretStore
-import uniffi.libreomi.ServerProfile
-import uniffi.libreomi.Source
-import uniffi.libreomi.State
-import uniffi.libreomi.SttSinkHandle
-import uniffi.libreomi.SttStream
-import uniffi.libreomi.VaultFolder
-import uniffi.libreomi.defaultPathRule
-import uniffi.libreomi.previewPathRule
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CancelHandle
+import uniffi.weft.Core
+import uniffi.weft.CoreException
+import uniffi.weft.CorrectionSuggestion
+import uniffi.weft.Event
+import uniffi.weft.EventListener
+import uniffi.weft.FailureKind
+import uniffi.weft.InferenceFailure
+import uniffi.weft.LocalLlmReply
+import uniffi.weft.LocalLlmRequest
+import uniffi.weft.LogLevel
+import uniffi.weft.LogSink
+import uniffi.weft.McpFailure
+import uniffi.weft.OnDevice
+import uniffi.weft.PathRuleException
+import uniffi.weft.PathRuleKind
+import uniffi.weft.ReplacementRule
+import uniffi.weft.SecretKey
+import uniffi.weft.SecretStore
+import uniffi.weft.ServerProfile
+import uniffi.weft.Source
+import uniffi.weft.State
+import uniffi.weft.SttSinkHandle
+import uniffi.weft.SttStream
+import uniffi.weft.VaultFolder
+import uniffi.weft.defaultPathRule
+import uniffi.weft.previewPathRule
 
 /** 코어를 JVM에서 불러 픽스처 세션 하나를 끝까지 처리한다. */
 class CoreBindingTest {
@@ -218,7 +218,7 @@ class CoreBindingTest {
     fun `오류가 종류를 지닌 채 넘어온다`() {
         assertThrows(CoreException.UnsupportedCodec::class.java) { core.start(Source.OMI, null) }
         assertThrows(CoreException.BadBackup::class.java) {
-            core.importBackup("{}", uniffi.libreomi.ImportMode.MERGE)
+            core.importBackup("{}", uniffi.weft.ImportMode.MERGE)
         }
         // 플랫폼이 던진 예상 밖의 예외도 죽지 않고 돌아온다.
         assertThrows(CoreException.Secret::class.java) { core.setSecret(SecretKey.GEMINI, "거부") }
@@ -326,7 +326,7 @@ class CoreBindingTest {
             core.saveSettings(
                 core.settings().copy(
                     llm = Backend.CLOUD,
-                    cloudLlm = uniffi.libreomi.CloudLlm.CUSTOM,
+                    cloudLlm = uniffi.weft.CloudLlm.CUSTOM,
                     customLlmUrl = url,
                     customLlmModel = "fake",
                     replacements = listOf(ReplacementRule(from = " 조각 ", to = " Chunk ", ignoreCase = true)),

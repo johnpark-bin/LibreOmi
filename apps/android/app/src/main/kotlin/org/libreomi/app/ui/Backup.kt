@@ -28,12 +28,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.libreomi.app.AppData
 import org.libreomi.app.R
-import uniffi.libreomi.BackupCounts
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.ImportMode
-import uniffi.libreomi.ImportReport
-import uniffi.libreomi.backupFileName
-import uniffi.libreomi.inspectBackup
+import uniffi.weft.BackupCounts
+import uniffi.weft.CoreException
+import uniffi.weft.ImportMode
+import uniffi.weft.ImportReport
+import uniffi.weft.backupFileName
+import uniffi.weft.inspectBackup
 
 sealed interface BackupStep {
     data object Idle : BackupStep

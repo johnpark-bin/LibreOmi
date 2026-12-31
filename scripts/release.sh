@@ -6,7 +6,7 @@
 #   scripts/release.sh --dry-run     # 빌드와 확인만 한다. GitHub는 건드리지 않는다
 #   scripts/release.sh               # 이어서 `gh release create vX.Y.Z --draft`
 #
-# 서명 키는 Gradle이 LIBREOMI_KEYSTORE_* 환경변수나 apps/android/key.properties에서 읽는다. 이 스크립트는
+# 서명 키는 Gradle이 WEFT_KEYSTORE_* 환경변수(구 LIBREOMI_KEYSTORE_* 폴백)나 apps/android/key.properties에서 읽는다. 이 스크립트는
 # 키를 다루거나 출력하지 않는다. 서명 설정이 없으면 서명 없는 APK가 나오고 게시를 거부한다.
 set -euo pipefail
 
@@ -35,7 +35,7 @@ if [ "$version" != "$core_version" ]; then
 fi
 tag="v$version"
 
-echo "==> LibreOmi $version (versionCode $code) -> $tag"
+echo "==> Weft $version (versionCode $code) -> $tag"
 if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "    경고: 커밋하지 않은 변경이 빌드에 들어갑니다"
 fi
@@ -86,5 +86,5 @@ if gh release view "$tag" >/dev/null 2>&1; then
 fi
 
 # 서명한 APK만 여기에 온다.
-gh release create "$tag" "$apk" --draft --title "LibreOmi $version" --generate-notes
+gh release create "$tag" "$apk" --draft --title "Weft $version" --generate-notes
 echo "==> 드래프트를 만들었습니다. GitHub에서 확인하고 직접 공개하세요."

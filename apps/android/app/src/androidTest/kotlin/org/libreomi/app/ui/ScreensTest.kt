@@ -65,17 +65,17 @@ import org.libreomi.app.inference.TINYASR_LID_ID
 import org.libreomi.app.inference.TINYASR_MODEL_ID
 import org.libreomi.app.inference.TINYASR_VAD_ID
 import org.libreomi.app.platform.McpService
-import uniffi.libreomi.ActiveJob
-import uniffi.libreomi.Backend
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.CloudLlm
-import uniffi.libreomi.ImportMode
-import uniffi.libreomi.QueueInfo
-import uniffi.libreomi.QueueProgress
-import uniffi.libreomi.ReplacementRule
-import uniffi.libreomi.SdPending
-import uniffi.libreomi.SecretKey
-import uniffi.libreomi.StageProgress
+import uniffi.weft.ActiveJob
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CloudLlm
+import uniffi.weft.ImportMode
+import uniffi.weft.QueueInfo
+import uniffi.weft.QueueProgress
+import uniffi.weft.ReplacementRule
+import uniffi.weft.SdPending
+import uniffi.weft.SecretKey
+import uniffi.weft.StageProgress
 
 /**
  * 진짜 코어와 저장소, 대역 기기로 주요 흐름을 움직인다. 앱의 기록을 지어낸 자료로 바꾸므로
@@ -641,7 +641,7 @@ class ScreensTest {
             waitFor(hasText("Tap to ask Android for an exemption"))
             exempt(true)
             comeBack()
-            waitFor(hasText("LibreOmi is exempt"))
+            waitFor(hasText("Weft is exempt"))
             compose.onNodeWithText("Tap to ask Android for an exemption").assertDoesNotExist()
             compose.onNodeWithText("Copy link").performScrollTo().performClick()
             val url = "https://dontkillmyapp.com/${Vendor.of(Build.MANUFACTURER).page}"
@@ -733,8 +733,8 @@ class ScreensTest {
     fun theAboutScreenNamesTheBuildAndCopiesIt() {
         open()
         tab("Settings")
-        waitFor(hasText("About LibreOmi"))
-        compose.onNodeWithText("About LibreOmi").performScrollTo().performClick()
+        waitFor(hasText("About Weft"))
+        compose.onNodeWithText("About Weft").performScrollTo().performClick()
         waitFor(hasText("Copy all"))
         assertTrue(BuildConfig.BUILD, Regex("[0-9a-f]{8,}(-dirty)?, \\d{4}-\\d{2}-\\d{2}").matches(BuildConfig.BUILD))
         for (value in listOf("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", BuildConfig.BUILD)) {
@@ -1138,8 +1138,8 @@ class ScreensTest {
     fun aboutScreenOpensTinyAsrApacheLicenseNotice() {
         open()
         tab("Settings")
-        waitFor(hasText("About LibreOmi"))
-        compose.onNodeWithText("About LibreOmi").performScrollTo().performClick()
+        waitFor(hasText("About Weft"))
+        compose.onNodeWithText("About Weft").performScrollTo().performClick()
         waitFor(hasText("Licenses and model notices"))
         compose.onNodeWithText("Telegram TinyASR").performScrollTo().performClick()
         waitFor(hasText("Apache License", substring = true) and hasAnyAncestor(isDialog()))

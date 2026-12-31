@@ -2,13 +2,13 @@ import SwiftUI
 
 /// 코어가 iOS에 링크되고 열리는 것까지만 확인하는 셸. 기능은 Android를 마친 뒤에 넣는다.
 @main
-struct LibreOmiApp: App {
+struct WeftApp: App {
     private let status = Self.openCore()
 
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 8) {
-                Text(verbatim: "LibreOmi").font(.title)
+                Text(verbatim: "Weft").font(.title)
                 Text(verbatim: status).font(.footnote).foregroundStyle(.secondary)
             }
         }

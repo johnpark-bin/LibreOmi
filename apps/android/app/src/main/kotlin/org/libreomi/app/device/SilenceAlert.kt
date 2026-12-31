@@ -18,7 +18,7 @@ import org.libreomi.app.AppData
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
 import org.libreomi.app.platform.ReminderReceiver
-import uniffi.libreomi.Event
+import uniffi.weft.Event
 
 const val SILENCE_MS = 24 * 3_600_000L
 

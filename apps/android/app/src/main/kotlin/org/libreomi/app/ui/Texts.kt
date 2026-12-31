@@ -23,17 +23,17 @@ import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.session.SessionProblem
-import uniffi.libreomi.Backend
-import uniffi.libreomi.ButtonAction
-import uniffi.libreomi.Conversation
-import uniffi.libreomi.CoreException
-import uniffi.libreomi.Failure
-import uniffi.libreomi.FailureKind
-import uniffi.libreomi.Job
-import uniffi.libreomi.QueueInfo
-import uniffi.libreomi.Segment
-import uniffi.libreomi.Settings
-import uniffi.libreomi.Source
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.Conversation
+import uniffi.weft.CoreException
+import uniffi.weft.Failure
+import uniffi.weft.FailureKind
+import uniffi.weft.Job
+import uniffi.weft.QueueInfo
+import uniffi.weft.Segment
+import uniffi.weft.Settings
+import uniffi.weft.Source
 
 /** 화면 밖에서 만들어 두고 보일 때 언어를 정하는 문구. */
 typealias UiText = Resources.() -> String

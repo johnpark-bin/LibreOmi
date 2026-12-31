@@ -16,7 +16,7 @@ import org.libreomi.app.App
 import org.libreomi.app.device.canConnect
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
-import uniffi.libreomi.Source
+import uniffi.weft.Source
 
 /** 녹음하는 동안 프로세스와 CPU를 붙들어 둔다. 하는 일은 없고 [Recorder]가 켜고 끈다. */
 class RecordingService : Service() {
