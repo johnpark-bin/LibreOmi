@@ -17,11 +17,13 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 
 ## 1. 목표
 
-1. **Rust·GPUI 기반 macOS 데스크톱 앱 빌드와 모바일 스펙 동등성.**
+1. **Rust·GPUI 기반 macOS 데스크톱 앱 빌드, OS 기본 동작·시스템 메뉴 확장, 정보 페이지 및 모바일 스펙 동등성.**
    `crates/core`에 직접 의존하는(`ffi` 미사용) 네이티브 macOS 앱(`apps/macos`, `LibreOmi.app`)을
    추가하고, 기록·메모리·태스크·질문·전사 교정 사전(`replacements`)·용어 목록(`terms`)·처리 구성
    (다중 자체 서버·Fallback)·대기열 진행률·ETA·Markdown 노트·읽기 전용 MCP·JSON v1 백업·통계·
-   다국어(한/영)를 휴대폰 앱과 동등한 수준으로 제공한다.
+   다국어(한/영)를 휴대폰 앱과 동등한 수준으로 제공한다. macOS 네이티브 **시스템 메뉴 막대 확장**,
+   Apple macOS HIG 기준 **기본 동작 배선**(Copy/Paste/Cut/Undo/Redo/Select All/창 관리 등),
+   그리고 **버전·빌드 코드·빌드 커밋·빌드 일자**를 가시화하는 **정보(About) 페이지**를 필수 포함한다.
 2. **macOS 자체 오디오 중심 녹음과 Omi BLE 직접 연결.**
    사용성은 Omi 웨어러블 종속이 아니라 macOS 장비 자체 녹음을 1차 기본으로 삼는다. 여러 마이크·사운드
    장치 중 기본 장치를 고르고, `마이크 단독` / `시스템 소리 단독`(온라인 강의 등) / `마이크+시스템
@@ -73,6 +75,9 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | DD-12 | **macOS 위젯**: **1차 메뉴 막대 상주 위젯**(`NSStatusItem` 팝오버: 실시간 녹음 시작/중단·레벨·대기열 제어)과 **2차 macOS 네이티브 `WidgetKit`**(바탕화면·알림 센터용 얇은 Swift 확장)을 **둘 다** 계획에 포함한다(A2 확정) |
 | DD-13 | **공적 회의 전사 추가 기획**: 회의록 같은 공적 상황의 전사 워크플로 조사·분석을 바탕으로 실무 필수 기능(세션 일시 중지/재개, 실시간 북마크·한 줄 메모, 전사 편집·민감정보 마스킹, 외부 오디오/영상 파일 가져오기, 화면 공유 숨김, 녹음 잊음 방지 알림, 2차 오디오 선택 보관·구간 재생·회의 분할/병합)을 단계별 계획에 포함한다 |
 | DD-14 | 작업 트리에 있던 기존 지침 수정 4건(`AGENTS.md`, `docs/08`, `docs/11`, `docs/14`)은 선행 브랜치로 먼저 정리·병합한 뒤 이 계획 브랜치를 병합한다(A5 확정) |
+| DD-15 | **macOS 시스템 메뉴 확장**: 표준 macOS 응용 프로그램 메뉴(`LibreOmi`, `파일`, `편집`, `보기`, `윈도우`, `도움말`)와 LibreOmi 전용 `녹음(세션)` 확장 메뉴를 네이티브 시스템 메뉴 막대(`NSMenu` / GPUI `set_menus`)에 완전 배선한다 |
+| DD-16 | **Apple macOS HIG 기본 동작 배선**: Copy(`Cmd+C`), Paste(`Cmd+V`), Cut(`Cmd+X`), Select All(`Cmd+A`), Undo(`Cmd+Z`), Redo(`Shift+Cmd+Z`), Find(`Cmd+F`), 우클릭 컨텍스트 메뉴, 단어/줄 커서 이동, 한글 IME 조합, 설정(`Cmd+,`), 창 닫기(`Cmd+W`), 최소화(`Cmd+M`), 가리기(`Cmd+H`), 종료(`Cmd+Q`), 전체 화면(`Ctrl+Cmd+F`), `Esc`, `Tab` 포커스 이동, Dock 아이콘 클릭 시 창 복원 등 OS 가이드라인의 당연한 기본 동작을 빠짐없이 실제 기능으로 배선한다(북마크/메모 단축키는 `Cmd+M`과 충돌하지 않게 `Cmd+Shift+M`을 쓴다) |
+| DD-17 | **macOS 정보(About) 페이지**: 시스템 메뉴(`LibreOmi → LibreOmi에 관하여`)와 `설정 → LibreOmi 정보` 양쪽에서 열 수 있는 정보 페이지를 제공하고, **버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자**, 번들 ID·빌드 유형, macOS 버전·아키텍처, `전체 복사` 버튼 및 오픈소스 라이선스 고지를 가시화한다 |
 
 ### 2.2 가정 (틀리면 소유자가 고친다)
 
@@ -104,7 +109,7 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | DQ-1 | macOS 온디바이스 고정확도 2차 전사 엔진(`TinyASR` 외 대안)으로 무엇을 채택할지 | `DT-24`에서 `whisper.cpp`(Metal, `whisper-large-v3-turbo` Q5/Q8), `Cohere Transcribe 2 Nano`(ONNX/GGUF), `llama-server` 내장 호출을 M4 Pro 기준으로 실측 비교해 확정. 1차 기본 실시간 엔진은 코어 내장 `Telegram TinyASR`로 즉시 가동 | DT-23, DT-24 |
 | DQ-2 | macOS 로컬 화자 분리 런타임으로 `speakrs`(CoreML 가속)와 `sherpa-onnx`(ONNX Runtime) 중 무엇을 쓸지 | `DT-50`에서 한국어 회의 녹음 실측(DER, RTF, 메모리, 라이선스, `unsafe`/빌드 난이도) 후 확정 | DT-50, DT-51 |
 | DQ-3 | 회의 원본 오디오 보관 정책의 기본값 | 기본값은 기존과 같은 **전사 완료 후 즉시 삭제**(`DeleteAfterTranscribe`). 사용자가 설정에서 `7일 보관` / `30일 보관` / `직접 삭제할 때까지 보관`(Opus 압축)을 선택할 수 있고 대화 상세에 "오디오 즉시 완전 삭제" 버튼을 둔다 | DT-34 |
-| DQ-4 | macOS 글로벌 단축키 기본 키맵 및 접근성 권한 필요 여부 | 기본은 앱 포커스 단축키(`Cmd+Shift+R` 녹음 시작/중단, `Cmd+Shift+P` 일시 중지/재개, `Cmd+M` 북마크/메모, `Cmd+Shift+C` 전체 대화 복사)를 제공하고, 글로벌 단축키(다른 앱 위에서 동작)는 macOS Carbon HotKey API(접근성 권한 불필요)로 선택 활성화(기본 꺼짐) | DT-32, DT-61 |
+| DQ-4 | macOS 글로벌 단축키 기본 키맵 및 접근성 권한 필요 여부 | 기본은 macOS HIG 표준 단축키(`Cmd+C`/`V`/`X`/`A`/`Z`/`F`/`W`/`M`/`H`/`Q`/`,`)를 절대 덮어쓰지 않는 앱 포커스 단축키(`Cmd+Shift+R` 녹음 시작/중단, `Cmd+Shift+P` 일시 중지/재개, `Cmd+Shift+M` 북마크/메모, `Cmd+Shift+C` 전체 대화 복사)를 제공하고, 글로벌 단축키(다른 앱 위에서 동작)는 macOS Carbon HotKey API(접근성 권한 불필요)로 선택 활성화(기본 꺼짐) | DT-32, DT-61 |
 | DQ-5 | 캘린더 일정에 포함된 참석자 이름을 대화 화자 이름 후보(자동완성 드롭다운)로 제안할지 | 로컬 화면의 화자 이름 편집 드롭다운에서만 선택 후보로 제안하고(자동 확정·DB 저장·외부 전송 안 함), 설정으로 끌 수 있게 둔다 | DT-42, DT-51 |
 | DQ-6 | macOS `.app` 배포 패키지 형식(`--format dmg`, 공증/서명) 및 WidgetKit 서명 방식 | 로컬 개발·사용은 Ad-hoc 서명(`.app` 번들, 메뉴 막대 위젯 항상 동작)을 기본으로 하고, WidgetKit `.appex` 실행·검증에는 소유자 Apple Developer 로컬 서명 팀(환경변수, 커밋 금지)을 사용한다. `--format dmg`·공증은 소유자가 배포를 요청할 때 추가 | DT-20, DT-62 |
 | DQ-7 | macOS에서 온디바이스 로컬 LLM 요약이 필요할 때의 실행 방식 | `DD-4`에 따라 기본은 `요약 끄기` 또는 사용자 선택(클라우드/자체 서버). macOS 로컬 LLM은 선택 기능으로 `llama-server` 로컬 서브프로세스(자체 서버와 같은 GGUF 모델 캐시 공유) 연결만 2차 선택으로 열어 두고, 무거운 별도 런타임은 앱에 내장하지 않는다 | DT-11, DT-60 |
@@ -123,11 +128,12 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | [`specs/storage.md`](specs/storage.md)는 전사 완료 후 녹음 파일 삭제, 화자 이름/마커/음성 프로필 없음이 기준이다 | DD-10·DD-13·DQ-3에 따라 스키마 마이그레이션으로 화자 이름, 마커/메모, 캘린더 범위 인덱스, (2차) 선택 오디오 보관·음성 프로필을 하위 호환 확장한다 | 이 계획에서 예고 표시, 구현 시 `DT-30`·`DT-40`·`DT-50`에서 본문 개정 |
 | [`specs/build-entrypoint.md`](specs/build-entrypoint.md)는 "데스크톱 타깃 없음"으로 제외 표에 적는다 | DD-1·DA-1·DA-5에 따라 `--platform macos`(`build`, `run`, `test`)를 추가하고 Linux 호스트는 영향받지 않게 한다 | 이 계획에서 예고 표시, 구현 시 `DT-20`에서 본문·`build_test.sh` 개정 |
 | [`08-dev-workflow.md`](08-dev-workflow.md) §8 개인정보 고지는 Android 전용 경로와 권한만 다룬다 | 3단계 전송 정책, 선택적 로컬 캘린더 읽기(`READ_CALENDAR`/`EventKit`, 외부 미전송), macOS 시스템 오디오·Omi BLE·2차 음성 프로필 로컬 전용 원칙을 반영한다 | 이 계획에서 예고 표시, 구현 시 `DT-10`·`DT-40`·`DT-60`에서 본문 개정 |
+| [`08-dev-workflow.md`](08-dev-workflow.md) §7.1 버전 관리는 Android(`build.gradle.kts`)와 `Cargo.toml`만 언급한다 | `apps/macos` 추가 시 `Info.plist`의 `CFBundleShortVersionString`(버전)·`CFBundleVersion`(빌드 코드)과 `apps/macos/build.rs`의 빌드 메타데이터(`LIBREOMI_BUILD_CODE`, `LIBREOMI_BUILD_COMMIT`, `LIBREOMI_BUILD_DATE`)도 같은 정본(`versionName`, `versionCode`)과 동기화한다 | 이 계획에서 예고 표시, 구현 시 `DT-20`에서 자동 동기화·검증 구현 |
 
 ## 3. 범위와 제외
 
 **범위.**
-- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`, `LibreOmi.app` 번들, `./build.sh --platform macos`, `docs/18-desktop-ui-guide.md`)
+- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`, `LibreOmi.app` 번들, `./build.sh --platform macos`, `docs/18-desktop-ui-guide.md`), macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/창·앱 수명주기 등), 정보(About) 페이지(버전·빌드 코드·빌드 커밋·빌드 일자 가시화)
 - 코어 공통 3단계 외부 통신 차단 정책(`Standard`/`PrivateOnly`/`DeviceOnly`) + 요약 끄기(`Disabled`) + `libreomi-server` `X-LibreOmi-Local-Only: 1` 프로토콜 확장 + macOS·Android UI·고지 반영
 - macOS 오디오 입력 장치 열거·선택·핫플러그, `MicOnly`/`SystemOnly`/`MicAndSystem` 캡처(Core Audio Process Tap 우선), 코어 오디오 DSP(Gain·소프트 리미터·AGC·레벨 미터), AEC/크로스톡 억제, macOS 직접 Omi BLE 연결·SD/링 동기화·기기 제어
 - macOS 녹음 중 동시 실시간 전사 파이프라인(진행 상태·속도·밀림 실시간 표시, 이중 채널 병합, 코어 `TinyASR` + macOS 로컬 고정확도 모델 선택)
@@ -189,17 +195,19 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 
 세부 동작 계약은 각 스펙 작업(`DT-01`, `DT-10`, `DT-30`, `DT-40`, `DT-50`)에서 `docs/specs/`에 확정한다.
 
-### 5.1 macOS GPUI 앱 구조·빌드·UI 체계 (`DT-01`, `DT-20`, `DT-60`)
+### 5.1 macOS GPUI 앱 구조·빌드·시스템 메뉴·HIG 기본 배선·정보 페이지 (`DT-01`, `DT-20`, `DT-60`)
 
 - **디렉터리와 의존 구조**:
   ```
   apps/macos/
     Cargo.toml                 # libreomi-macos (직접 libreomi-core 의존, ffi 미사용)
-    Info.plist.in              # 마이크·시스템 오디오·캘린더·블루투스·알림 TCC 문구
+    build.rs                   # LIBREOMI_VERSION, LIBREOMI_BUILD_CODE, LIBREOMI_BUILD_COMMIT, LIBREOMI_BUILD_DATE 주입
+    Info.plist.in              # CFBundleShortVersionString/CFBundleVersion, 마이크·시스템 오디오·캘린더·블루투스·알림 TCC 문구
     assets/                    # 앱 아이콘, Lucide SVG 아이콘, 라이선스 고지
     widget/                    # (DT-62, 2차) SwiftUI WidgetKit 확장(.appex)
     src/
-      main.rs                  # GPUI 엔트리포인트, 단일 인스턴스 잠금, 앱 수명주기
+      main.rs                  # GPUI 엔트리포인트, 단일 인스턴스 잠금, 앱·Dock 수명주기
+      menus.rs                 # macOS 시스템 메뉴 막대(set_menus) 및 HIG 표준 액션 배선
       state.rs                 # Engine 래퍼, 이벤트 브리지(Engine -> GPUI Entity)
       i18n.rs                  # 영어·한국어 문자열 테이블 + 키 전수 일치 테스트
       theme.rs                 # 라이트/다크 토큰(11-ui-guide.md 색 역할 정렬)
@@ -214,8 +222,48 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
         notify.rs              # UNUserNotificationCenter 로컬 알림·리마인더
         window.rs              # 화면 공유 보호(NSWindow.sharingType), 단축키
         widget_bridge.rs       # (2차) App Group 상태 스냅샷·WidgetCenter 갱신
-      ui/                      # GPUI 화면(실시간, 기록/캘린더, 상세, 메모리, 태스크, 설정 등)
+      ui/                      # GPUI 화면(실시간, 기록/캘린더, 상세, 메모리, 태스크, 설정, about.rs 등)
   ```
+- **macOS 시스템 메뉴 막대 확장 (`menus.rs`, DD-15)**:
+  GPUI `cx.set_menus(...)`와 액션(`gpui::actions!`)으로 macOS 표준 최상위 메뉴 전체와 LibreOmi 전용 확장
+  메뉴를 구성하고, 현재 화면·녹음·전송 정책 상태에 따라 활성/비활성 및 체크 표시를 동적으로 갱신한다.
+  | 최상위 메뉴 | 필수 항목 및 표준 단축키 |
+  |-------------|--------------------------|
+  | `LibreOmi` | `LibreOmi에 관하여`(정보 페이지 열기), `설정…`(`Cmd+,`), `서비스`(OS), `LibreOmi 가리기`(`Cmd+H`), `기타 가리기`(`Opt+Cmd+H`), `모두 보기`, `LibreOmi 종료`(`Cmd+Q`, 녹음 중 종료 시 확인) |
+  | `파일(File)` | `새 녹음 시작 / 종료`(`Shift+Cmd+R`), `오디오/영상 파일 가져오기…`(`Cmd+O`), `백업 내보내기…`, `백업 가져오기…`, `창 닫기`(`Cmd+W`) |
+  | `편집(Edit)` | `실행 취소`(`Cmd+Z`), `다시 실행`(`Shift+Cmd+Z`), `오려두기`(`Cmd+X`), `복사하기`(`Cmd+C`), `붙여넣기`(`Cmd+V`), `삭제`, `전체 선택`(`Cmd+A`), `찾기…`(`Cmd+F`), `전체 대화 복사`(`Shift+Cmd+C`) |
+  | `녹음(Recording)` (확장) | `녹음 시작 / 종료`(`Shift+Cmd+R`), `일시 중지 / 재개`(`Shift+Cmd+P`), `북마크·메모 추가`(`Shift+Cmd+M`), `입력 소스` 하위 메뉴(`마이크` / `시스템 소리` / `마이크+시스템` / `Omi`), `전송 정책` 하위 메뉴(`표준` / `사설망·로컬 전용` / `기기 내 완결`) |
+  | `보기(View)` | `실시간`(`Cmd+1`), `기록`(`Cmd+2`), `캘린더`(`Shift+Cmd+2` 또는 기록 내 전환), `메모리`(`Cmd+3`), `태스크`(`Cmd+4`), `질문하기`(`Cmd+5`), `사이드바 보기/가리기`(`Opt+Cmd+S`), `화면 공유에서 창 숨기기` 토글, `글자 크게/작게/기본`(`Cmd+=`/`Cmd+-`/`Cmd+0`), `전체 화면 시작/종료`(`Ctrl+Cmd+F`) |
+  | `윈도우(Window)` | `최소화`(`Cmd+M`), `확대/축소`, `모두 앞으로 가져오기`, `메인 창 열기` |
+  | `도움말(Help)` | `키보드 단축키`, `개인정보 고지`, `오픈소스 라이선스`, `LibreOmi 정보` |
+- **Apple macOS HIG 기본 동작 배선 (`DT-01`, `DT-20`, DD-16)**:
+  GPUI는 네이티브 AppKit 컨트롤(`NSTextField` 등)을 자동으로 감싸지 않으므로, OS 가이드라인에서 당연하게
+  기대되는 모든 기본 상호작용을 공통 입력/텍스트 컴포넌트와 루트 액션 핸들러에 빠짐없이 배선한다.
+  - **텍스트 입력 및 선택 영역(전사문·대화 상세·메모·검색·설정 입력란 전체)**:
+    `Cmd+C`(복사), `Cmd+V`(붙여넣기), `Cmd+X`(오려두기), `Cmd+A`(전체 선택), `Cmd+Z`(실행 취소),
+    `Shift+Cmd+Z`(다시 실행), 마우스 드래그 선택·더블클릭 단어 선택·트리플클릭 줄 선택,
+    우클릭 컨텍스트 메뉴(`복사`/`붙여넣기`/`오려두기`/`전체 선택`), `Opt+←/→`(단어 이동), `Cmd+←/→`(줄 시작/끝),
+    `Opt+Backspace`/`Cmd+Backspace`, Shift 조합 범위 선택, 한글 IME 조합(`EntityInputHandler`) 중 단축키 깨짐 없음.
+    (API 키·토큰 입력란은 붙여넣기·전체 선택·삭제는 허용하되 저장된 비밀 원문 재노출 금지 유지.)
+  - **창·포커스·앱 수명주기**:
+    `Cmd+,`(설정), `Cmd+W`(현재 창 닫기 — 메뉴 막대 상주 모드면 앱을 종료하지 않고 백그라운드 유지),
+    Dock 아이콘 클릭 또는 메뉴 막대 클릭 시 닫혀 있던 메인 창 즉시 복원(`reopen`),
+    `Cmd+M`(최소화 — 다른 기능에 절대 빼앗지 않음), `Cmd+H`/`Opt+Cmd+H`(가리기), `Cmd+Q`(종료 — 녹음 중이면
+    저장 후 종료/취소 확인 대화상자), `Ctrl+Cmd+F`(전체 화면), `Esc`(모달·팝오버·검색 닫기),
+    `Tab`/`Shift+Tab`(포커스 이동), `Enter`/`Space`(포커스 버튼 실행), `Cmd+F`(현재 화면 검색 입력란 포커스).
+- **정보(About) 페이지 및 빌드 메타데이터 (`apps/macos/build.rs`, `ui/about.rs`, DD-17)**:
+  - Android [`AboutScreen.kt`](../apps/android/app/src/main/kotlin/org/libreomi/app/ui/AboutScreen.kt) 및
+    [`crates/server/build.rs`](../crates/server/build.rs)의 규약을 그대로 확장해, `apps/macos/build.rs`가
+    컴파일 시 다음 값을 환경변수로 주입하고 `build.sh --platform macos`가 `Info.plist`에 동일 값을 기록한다.
+    - **버전 (`LIBREOMI_VERSION` / `CFBundleShortVersionString`)**: `Cargo.toml`의 `version` (정본 `apps/android/app/build.gradle.kts` `versionName`과 동기화, [`08-dev-workflow.md`](08-dev-workflow.md) §7.1).
+    - **빌드 코드 (`LIBREOMI_BUILD_CODE` / `CFBundleVersion`)**: `apps/android/app/build.gradle.kts`의 `versionCode`와 동기화된 정수 빌드 번호(로컬·릴리스 빌드에서 증가 추적 가능).
+    - **빌드 커밋 (`LIBREOMI_BUILD_COMMIT`)**: `git describe --always --dirty --abbrev=8 --exclude=*` (git 외 환경이면 빈 값).
+    - **빌드 일자 (`LIBREOMI_BUILD_DATE`)**: 빌드 실행 시점의 일자(`YYYY-MM-DD`, 필요 시 UTC/로컬 시각 또는 커밋 일자 병기).
+    - **번들 ID·빌드 유형**: `org.libreomi.app` (`dev` / `release`).
+    - **실행 환경**: macOS 버전(`sw_vers`/OS API), CPU 아키텍처(`arm64` / `x86_64`).
+  - 정보 페이지는 시스템 메뉴 `LibreOmi → LibreOmi에 관하여`와 `설정 → LibreOmi 정보` 양쪽에서 열 수 있으며,
+    위 항목을 표 형태로 가시화하고 `전체 복사` 버튼(이슈 제보용 한 번에 복사)과 오픈소스 라이선스 고지
+    (`MIT`, `Apache-2.0` GPUI·TinyASR, `Lucide` 등)를 함께 제공한다.
 - **빌드 진입점 (`build.sh`, `docs/specs/build-entrypoint.md`)**:
   - `./build.sh build --platform macos [--mode dev|release]` → `cargo build -p libreomi-macos` 후
     `target/macos/LibreOmi.app` 번들 조립(`Info.plist`, 아이콘, 리소스, 선택적 `PlugIns/`, Ad-hoc 서명).
@@ -365,7 +413,7 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 | 구분 | 기능 | 공적 회의에서의 필요 이유 | 단계 | 작업 |
 |------|------|---------------------------|------|------|
 | 세션 제어 | 대화 내부 일시 중지/재개 (`Pause`/`Resume`) | 휴식·민감 오프더레코드·전화 응대 시 회의를 쪼개지 않고 녹음 제외 | 1차 | DT-31, DT-32 |
-| 맥락 보강 | **실시간 북마크·한 줄 메모(마커, `Cmd+M`)** | 회의 중 결정·액션·질문 시점을 짚어 두면 별도 LLM 회의록 요약 정확도가 크게 높아짐 | 1차 | DT-31, DT-32, DT-33 |
+| 맥락 보강 | **실시간 북마크·한 줄 메모(마커, `Cmd+Shift+M`)** | 회의 중 결정·액션·질문 시점을 짚어 두면 별도 LLM 회의록 요약 정확도가 크게 높아짐 | 1차 | DT-31, DT-32, DT-33 |
 | 화자 정리 | **대화 내 화자 이름 변경·화자 병합** | `화자 1/2`를 실제 참여자 이름(`나`, `김PM`)으로 치환하고 과분할 화자를 합쳐 바로 회의록에 투입 | 1차 | DT-51, DT-33 |
 | 정확도·보안 | **전사문 직접 편집·민감정보 마스킹·원문(`raw_text`) 복원** | 복사 전 오타나 개인정보·계좌·내부 키를 직접 가리거나 고칠 수 있어야 공적 배포·외부 LLM 투입이 안전 | 1차 | DT-31, DT-32 |
 | 파일 입력 | **외부 오디오/영상 파일 드래그 앤 드롭 전사** | Zoom 녹화(`mp4`/`m4a`), 보이스메모(`m4a`/`wav`/`mp3`) 등 사후 전달된 공적 회의 파일을 로컬 파이프라인으로 동일하게 전사·화자 분리·복사 | 1차 | DT-32 |
@@ -443,7 +491,7 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 | 위치 | 현재 하는 일 | 바뀌는 것 | 작업 |
 |------|--------------|-----------|------|
 | `Cargo.toml`, `build.sh`, `scripts/build_test.sh`, `docs/specs/build-entrypoint.md` | `core`·`ffi`·`server` 워크스페이스, Android·iOS 빌드 | `apps/macos` 조건부/명시 타깃 추가(`default-members`로 Linux 보호), `--platform macos`(`build`·`run`·`test`) 및 `.app` 번들 조립 | DT-20, DT-62 |
-| `apps/macos/` (신규) | 없음 | GPUI 데스크톱 앱 전체(상태 브리지, Keychain, 로컬 Vault, CoreAudio, Process Tap, CoreBluetooth Omi BLE, EventKit, 메뉴 막대, WidgetKit `.appex`, 한/영 UI) | DT-20–DT-24, DT-32, DT-34, DT-42, DT-51–DT-52, DT-60–DT-62 |
+| `apps/macos/` (신규) | 없음 | GPUI 데스크톱 앱 전체(`build.rs` 빌드 메타데이터, `menus.rs` 시스템 메뉴·HIG 기본 배선, `ui/about.rs` 정보 페이지, 상태 브리지, Keychain, 로컬 Vault, CoreAudio, Process Tap, CoreBluetooth Omi BLE, EventKit, 메뉴 막대, WidgetKit `.appex`, 한/영 UI) | DT-20–DT-24, DT-32, DT-34, DT-42, DT-51–DT-52, DT-60–DT-62 |
 | `crates/core/src/settings.rs`, `model.rs`, `backend/mod.rs` | `Backend`(3종), 설정, 모델 | `EgressPolicy`(3단계), `Backend::Disabled`(요약 끄기), `SessionMode`, `visible_calendar_ids`, `speaker_names`, `Marker`, `BlockedByPolicy` 오류 | DT-11, DT-31, DT-41, DT-51 |
 | `crates/core/src/engine/{providers,jobs,mod}.rs`, `backend/server.rs` | 백엔드 선택·대기열·서버 클라이언트 | 전송 정책 Fail-Closed 가드, `X-LibreOmi-Local-Only: 1` 헤더·`/v1/info` `egress` 검증, `Disabled` 시 요약 스킵, 수동 세션·일시 중지·마커·화자 병합 API | DT-11, DT-31, DT-51 |
 | `crates/core/src/audio.rs`, `recording.rs` | Opus 디코드·WAV·녹음 파일 | `MicDsp`(디지털 Gain·소프트 리미터·AGC·RMS/Peak 레벨 미터), 이중 채널 크로스톡 억제, (2차) 선택적 오디오 보관·구간 탐색 | DT-21, DT-34 |
@@ -478,6 +526,8 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 | DAC-16 | macOS 앱이 휴대폰 앱과 동등한 기능(메모리·태스크·알림·질문·교정 사전·용어·다중 서버·대기열·Markdown 노트·MCP·백업 JSON v1·통계·한/영 다국어)을 제공하고 키보드·마우스·라이트/다크 검증 기준(`docs/18-desktop-ui-guide.md`)을 충족한다 | macOS 단위 테스트, JSON v1 왕복 테스트, UI 체크리스트 |
 | DAC-17 | 새 기능을 기본값(`Standard`, 기존 백엔드, 캘린더 미선택, `AutoSilence` Omi 기본)으로 둔 상태에서 Android 앱·자체 서버·iOS 셸의 기존 동작과 테스트가 전혀 회귀하지 않는다 | §7.2 전체 회귀 검증 |
 | DAC-18 | macOS·Android 개인정보 고지와 사용자 매뉴얼(`docs/manual/macos.md`), 실기기 런북(`docs/09-device-verification.md`)이 구현과 일치한다 | 문서·링크·문자열 린트 확인 |
+| DAC-19 | macOS 시스템 메뉴 막대(`LibreOmi`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)가 상태에 맞게 활성·체크 표시되며, Apple macOS HIG 기본 동작(모든 입력·전사 영역의 Copy/Paste/Cut/Select All/Undo/Redo/Find/우클릭/단어·줄 이동/한글 IME, 창 닫기 `Cmd+W`·최소화 `Cmd+M`·가리기 `Cmd+H`·종료 `Cmd+Q`·설정 `Cmd+,`·전체 화면 `Ctrl+Cmd+F`·Dock 복원)이 빠짐없이 동작한다 | macOS 액션·메뉴 단위 테스트, `docs/18-desktop-ui-guide.md` HIG 체크리스트 수동 검증 |
+| DAC-20 | macOS 정보(About) 페이지(`LibreOmi → LibreOmi에 관하여` 및 `설정 → LibreOmi 정보`)에 버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자, 번들 ID·빌드 유형, macOS 버전·아키텍처가 표시되고 `전체 복사` 버튼 및 라이선스 고지가 동작한다 | `build.rs`·정보 문자열 형식 단위 테스트, `Info.plist` 동기화 검증, macOS UI 확인 |
 
 ### 7.2 회귀 검증 방법
 
@@ -538,14 +588,15 @@ flowchart LR
 - **선행**: 없음
 - **할 일**:
   - 현재 Rust `1.100.1`(edition 2024)·macOS 환경에서 `gpui` / `gpui_platform` / `gpui-component`의
-    최신 안정 버전, 라이선스(Apache-2.0), 빌드 시간, 한글 IME 입력·조합 동작을 소규모 프로토타입으로
+    최신 안정 버전, 라이선스(Apache-2.0), 빌드 시간, 한글 IME 입력·조합(`EntityInputHandler`), 네이티브
+    시스템 메뉴(`cx.set_menus`) 및 클립보드·Copy/Paste/Undo/Redo 배선 방식을 소규모 프로토타입으로
     검증하고 채택 버전을 결정한다(프로토타입 임시 코드는 커밋하지 않는다).
   - macOS 시스템 오디오(`objc2-core-audio` `AudioHardwareCreateProcessTap`), Omi BLE(`objc2-core-bluetooth`
     vs `btleplug`), 로컬 캘린더(`objc2-event-kit`), Keychain(`security-framework`), 메뉴 막대(`objc2-app-kit`)
     크레이트 조합과 `unsafe` 격리 경계(DA-3), Linux 호스트 빌드 무파손 구조(DA-1)를 확정한다.
-  - `docs/18-desktop-ui-guide.md`를 작성해 macOS GPUI 화면 기준(레이아웃·색·타이포·키보드 포커스·단축키·
-    마우스·다크/라이트·한/영·화면 공유 보호·메뉴 막대·점검 체크리스트)을 정하고 `README.md`와
-    `AGENTS.md`에 등록한다.
+  - `docs/18-desktop-ui-guide.md`를 작성해 macOS GPUI 화면 기준(레이아웃·색·타이포·**Apple macOS HIG
+    시스템 메뉴·표준 단축키 충돌 금지·텍스트 편집 기본 동작 배선**·키보드 포커스·마우스·우클릭 메뉴·
+    다크/라이트·한/영·화면 공유 보호·메뉴 막대·점검 체크리스트)을 정하고 `README.md`와 `AGENTS.md`에 등록한다.
 - **완료 조건**: `DT-20`·`DT-21`·`DT-22`·`DT-42`·`DT-61`이 의존성·한글 IME·권한·UI 기준 모호함 없이
   착수할 수 있으며, 모든 크레이트 버전·라이선스·출처 날짜가 문서에 기록돼 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인, 스파이크 한글 입력·창 실행 확인 기록.
@@ -617,17 +668,25 @@ flowchart LR
 
 ### 8.4 C — macOS GPUI 골격·오디오·Omi BLE·실시간 전사
 
-#### DT-20 · `apps/macos` GPUI 앱 골격, 번들 빌드, `build.sh --platform macos`
+#### DT-20 · `apps/macos` GPUI 앱 골격, 시스템 메뉴·HIG 기본 배선, 정보 페이지, 번들 빌드
 - **상태**: 대기
 - **선행**: DT-01, DT-11
 - **할 일**:
   - `apps/macos/` 크레이트(`libreomi-macos`)를 생성하고 `Cargo.toml`(`default-members`로 Linux 보호),
-    `Info.plist.in`(TCC 문구), 단일 인스턴스 잠금, GPUI 메인 창 셸(내비게이션 레일·라이트/다크·한/영 `i18n.rs`),
-    `platform/keychain.rs`(`SecretStore`), `platform/vault.rs`(`VaultFolder`), `state.rs`(`Engine` 이벤트 브리지)를 구현한다.
+    `build.rs`(`LIBREOMI_VERSION`, `LIBREOMI_BUILD_CODE`, `LIBREOMI_BUILD_COMMIT`, `LIBREOMI_BUILD_DATE` 주입),
+    `Info.plist.in`(`CFBundleShortVersionString`/`CFBundleVersion` 동기화 및 TCC 문구), 단일 인스턴스 잠금,
+    GPUI 메인 창 셸(내비게이션 레일·라이트/다크·한/영 `i18n.rs`), `platform/keychain.rs`(`SecretStore`),
+    `platform/vault.rs`(`VaultFolder`), `state.rs`(`Engine` 이벤트 브리지)를 구현한다.
+  - `menus.rs`에 macOS 표준 시스템 메뉴 막대(`LibreOmi`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)와
+    Apple macOS HIG 기본 동작(공통 텍스트 입력·선택 텍스트의 `Cmd+C`/`V`/`X`/`A`/`Z`/`Shift+Cmd+Z`/우클릭 메뉴/
+    단어·줄 커서 이동/한글 IME, `Cmd+,` 설정, `Cmd+W` 창 닫기, `Cmd+M` 최소화, `Cmd+H` 가리기, `Cmd+Q` 종료,
+    `Ctrl+Cmd+F` 전체 화면, Dock 클릭 창 복원)을 앱 골격 단계부터 공통 기반으로 배선한다.
+  - `ui/about.rs`에 **정보(About) 페이지**(버전·빌드 코드·빌드 커밋·빌드 일자·번들 ID·빌드 유형·macOS 버전·
+    아키텍처·`전체 복사`·라이선스 고지)를 구현하고 `LibreOmi → LibreOmi에 관하여` 메뉴와 연결한다.
   - `build.sh`, `scripts/build_test.sh`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md)에
-    `--platform macos`(`build`·`run`·`test`)와 `LibreOmi.app` 번들 조립을 추가한다.
-- **완료 조건**: DAC-1. 빈 데이터 폴더에서 `LibreOmi.app`이 기동되고 설정·Keychain·로컬 Vault·SQLite 초기화가
-  동작하며, Linux 대상 크레이트(`core`, `server`) 체크가 깨지지 않는다.
+    `--platform macos`(`build`·`run`·`test`)와 `LibreOmi.app` 번들 조립(`Info.plist` 버전·빌드 코드 치환 포함)을 추가한다.
+- **완료 조건**: DAC-1, DAC-19(기본 뼈대·텍스트 편집·창 수명주기), DAC-20. 빈 데이터 폴더에서 `LibreOmi.app`이
+  기동되고 시스템 메뉴·Copy/Paste·정보 페이지·Keychain·로컬 Vault·SQLite 초기화가 동작하며, Linux 대상 크레이트(`core`, `server`) 체크가 깨지지 않는다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test --target app --platform macos`, `./build.sh build --platform macos`, `./build.sh test --target core`, `./build.sh test --target server`.
 - **검증 근거**: —
 - **남은 쟁점**: —
@@ -727,12 +786,13 @@ flowchart LR
 - **상태**: 대기
 - **선행**: DT-23, DT-31
 - **할 일**:
-  - macOS `실시간`·`대화 상세` 화면에 수동 시작/일시 중지/재개/종료 제어, 실시간 북마크·한 줄 메모 입력(`Cmd+M`),
-    원클릭 `전체 대화 복사`(`Cmd+Shift+C`, 프리셋 선택·복사 토스트), 전사 조각 직접 편집·민감정보 마스킹·원문 토글/복원,
-    장시간 무음 로컬 알림, 화면 공유 창 숨김 토글(`NSWindow.sharingType = .none`)을 구현한다.
+  - macOS `실시간`·`대화 상세` 화면에 수동 시작/일시 중지/재개/종료 제어, 실시간 북마크·한 줄 메모 입력(`Cmd+Shift+M`),
+    원클릭 `전체 대화 복사`(`Cmd+Shift+C`, 프리셋 선택·복사 토스트), 전사 조각 드래그 선택·부분 복사(`Cmd+C`)·
+    직접 편집·민감정보 마스킹·원문 토글/복원, 장시간 무음 로컬 알림, 화면 공유 창 숨김 토글(`NSWindow.sharingType = .none`)을 구현한다.
   - 외부 오디오/영상 파일(`wav`, `m4a`, `mp3`, `mp4`, `mov` 등 — macOS `AVAssetReader` / `AudioToolbox` 또는
-    Rust 디코더로 16 kHz PCM 변환) 드래그 앤 드롭 가져오기 및 대기열 전사 파이프라인을 구현한다.
-  - 앱 단축키 및 선택적 글로벌 단축키(DQ-4)를 연결한다.
+    Rust 디코더로 16 kHz PCM 변환) 드래그 앤 드롭 가져오기 및 `파일 → 오디오/영상 파일 가져오기…`(`Cmd+O`),
+    `녹음`·`편집` 시스템 메뉴 항목 연동을 구현한다.
+  - 앱 단축키 및 선택적 글로벌 단축키(DQ-4)를 연결하고, 녹음 중 `Cmd+Q` 종료 시 저장 후 종료/취소 확인을 띄운다.
 - **완료 조건**: DAC-10(macOS). 키보드만으로 녹음·마커·복사·편집 조작이 완결되고 외부 파일 전사가 동작한다.
 - **검증**: `./build.sh test --target app --platform macos`, macOS 수동 검증.
 - **검증 근거**: —
@@ -875,10 +935,13 @@ flowchart LR
     - `설정` 하위: 처리 구성(전송 정책·요약 끄기·다중 자체 서버·Fallback), 온디바이스 모델(TinyASR 언어팩·화자 분리 모델),
       전사 교정 사전(`replacements` 규칙·제안 수락/무시) 및 이름·용어 목록(`terms`), 처리 대기열(진행률·ETA·보류 관리),
       Markdown 노트(폴더·경로 틀·날짜 노트), 읽기 전용 MCP 서버(Tailscale/loopback·토큰), 백업(JSON v1 내보내기/가져오기),
-      통계와 단가, 개인정보 고지·라이선스·버전 정보.
-  - 영어·한국어 문자열 키 전수 일치 단위 테스트를 통과시키고 `docs/18-desktop-ui-guide.md` 기준(키보드·포커스·마우스·
-    라이트/다크·창 크기)을 점검한다.
-- **완료 조건**: DAC-16. Android에서 내보낸 JSON v1 백업을 macOS에서 가져와 모든 화면에 정상 표시된다.
+      통계와 단가, 개인정보 고지·라이선스·**LibreOmi 정보(버전·빌드 코드·빌드 커밋·빌드 일자·전체 복사)**.
+  - macOS 시스템 메뉴 전체(`파일` 백업 내보내기/가져오기, `녹음` 입력 소스·전송 정책 체크 표시, `보기` `Cmd+1`~`Cmd+5`·
+    글자 크기·사이드바 토글, `도움말` 단축키·개인정보·라이선스·정보)와 모든 새 화면의 Copy/Paste/Cut/Select All/
+    Undo/Redo/Find(`Cmd+F`) HIG 기본 동작 배선을 전수 점검·완성한다.
+  - 영어·한국어 문자열 키 전수 일치 단위 테스트를 통과시키고 `docs/18-desktop-ui-guide.md` 기준(시스템 메뉴·HIG
+    단축키·키보드·포커스·마우스·라이트/다크·창 크기)을 점검한다.
+- **완료 조건**: DAC-16, DAC-19, DAC-20. Android에서 내보낸 JSON v1 백업을 macOS에서 가져와 모든 화면에 정상 표시된다.
 - **검증**: `./build.sh test --target app --platform macos`, JSON v1 상호 왕복 테스트, `docs/18-desktop-ui-guide.md` 점검.
 - **검증 근거**: —
 - **남은 쟁점**: —
@@ -919,12 +982,13 @@ flowchart LR
 - **할 일**:
   - 사용자 매뉴얼 `docs/manual/macos.md`를 작성하고 `README.md`(150줄 이내)와 [`SUMMARY.ko.md`](../SUMMARY.ko.md)를
     갱신한다.
-  - [`09-device-verification.md`](09-device-verification.md)에 새 절(§14: macOS 오디오 장치·Gain·시스템 오디오
-    권한·`MicAndSystem` 화상회의·Omi BLE·`DeviceOnly`/`PrivateOnly` 네트워크 0건·EventKit/CalendarContract·
-    화자 분리·메뉴 막대·WidgetKit)을 추가한다.
+  - [`09-device-verification.md`](09-device-verification.md)에 새 절(§14: macOS 시스템 메뉴 전 항목 및 HIG
+    기본 동작(Copy/Paste/Cut/Undo/Redo/Select All/한글 IME/창 닫기·최소화·가리기·종료·Dock 복원)·정보 페이지
+    버전/빌드 코드/빌드 일자 확인·오디오 장치·Gain·시스템 오디오 권한·`MicAndSystem` 화상회의·Omi BLE·
+    `DeviceOnly`/`PrivateOnly` 네트워크 0건·EventKit/CalendarContract·화자 분리·메뉴 막대·WidgetKit)을 추가한다.
   - 전체 검증 명령(`./scripts/build_test.sh`, `./build.sh test`, `./build.sh build --platform android`,
     `./build.sh build --platform macos`, `./build.sh build --platform ios`, Android 에뮬레이터 `ScreensTest`·`RecorderTest`)과
-    Linux 대상 크레이트 빌드 무파손 점검을 실행해 DAC-1–DAC-18을 확인한다.
+    Linux 대상 크레이트 빌드 무파손 점검을 실행해 DAC-1–DAC-20을 확인한다.
 - **완료 조건**: DAC-17, DAC-18. 1차 전체 자동 검증 통과, 실기기 확인이 남은 항목만 `09-device-verification.md` §14와
   "남은 쟁점"에 명확히 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체 + macOS 빌드·테스트.
@@ -974,3 +1038,4 @@ flowchart LR
 | 날짜 | 작업 | 한 일 | 근거 |
 |------|------|-------|------|
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(DD-1–DD-14) 반영, 기존 계획·지침 충돌 정리(`AGENTS.md`, `README.md`, `SUMMARY.ko.md`, `docs/03`·`08`·`10`·`12`·`15`·`16` 및 관련 스펙 예고 연결). 구현 없음 | 이 문서를 추가한 커밋 |
+| 2026-12-31 | — | 소유자 추가 요구 반영(DD-15–DD-17, DAC-19–DAC-20): macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/한글 IME/창·Dock 수명주기 및 `Cmd+M` 충돌 방지로 북마크 `Cmd+Shift+M` 조정), 정보(About) 페이지의 버전·빌드 코드·빌드 커밋·빌드 일자 가시화 및 `08-dev-workflow.md` §7.1 동기화 예고 추가 | 이 갱신을 추가한 커밋 |

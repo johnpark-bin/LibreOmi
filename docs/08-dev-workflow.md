@@ -164,6 +164,9 @@ adb shell dumpsys deviceidle whitelist | grep libreomi
 
 버전은 `apps/android/app/build.gradle.kts`의 `versionName`과 `versionCode`다. `versionName`을 바꾸면 `Cargo.toml`의
 `version`도 같은 커밋에서 맞춘다. 내보내기 파일에 그 값이 들어간다. 다르면 `scripts/release.sh`가 멈춘다.
+(예고: [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-20`에서 macOS 앱을 추가하면 `Info.plist`의
+`CFBundleShortVersionString`(버전)·`CFBundleVersion`(빌드 코드)과 정보 페이지의 빌드 메타데이터도 같은
+정본과 자동 동기화한다.)
 
 - `versionName`은 semver이고 `vX.Y.Z` 태그와 GitHub Release 이름이 이 값을 따른다.
 - `versionCode`는 이 컴퓨터를 떠나는 모든 빌드에서 올린다. Android는 값이 내려간 업데이트를 거부한다.
