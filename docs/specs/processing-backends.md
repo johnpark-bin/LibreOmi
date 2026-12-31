@@ -5,8 +5,9 @@
 
 ## 범위
 
-전사(실시간, 파일)와 LLM을 온디바이스, 클라우드, 자체 서버 중에서 단계마다 고른다. 온디바이스 추론은
-플랫폼이 구현하고 나머지는 코어가 구현한다.
+전사(실시간, 파일)와 LLM을 온디바이스, 클라우드, 자체 서버 중에서 단계마다 고른다. 현재 구현은 온디바이스 추론을
+플랫폼이 구현하고 나머지는 코어가 구현한다(순수 Rust 코어 내장 `Telegram TinyASR`와 `Cohere Transcribe 2 Nano`
+이원화 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-50–OP-52에서 개정 예정).
 
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
@@ -78,7 +79,7 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
     | Deepgram `nova-3`, `nova-3-*` (실시간, 파일) | 용어마다 `keyterm` 하나, 퍼센트 인코딩 | 합쳐 500토큰. 넘으면 요청이 거절되므로 앞에서부터 500바이트까지만 보낸다(한글 160자쯤) |
     | `gemini-transcribe-1` (파일) | `transcription_config.custom_vocabulary` | 1,000개 |
     | `gemini-transcribe-live-1` (실시간) | `inputAudioTranscription.customVocabulary` | 1,000개 |
-    | 온디바이스, 자체 서버 | 없음 | — |
+    | 온디바이스, 자체 서버 | 없음 (온디바이스 `Telegram TinyASR` context biasing 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-50–OP-51에서 개정 예정) | — |
 
     - Deepgram은 요청의 인자를 사용 기록에 남긴다. 용어를 보낼 때는 `redact_usage=true`를 함께 보내 가린다.
 13. 대화에는 처리한 구성을 남긴다. 구성을 바꿔도 대기 중인 작업은 남고, 새 구성으로 처리한다.

@@ -27,7 +27,7 @@
 | 폰의 Obsidian에서 노트 확인 | RW-25, FX-23 | `09` §12.8 |
 | 실제 Tailscale로 MCP 연결 | FX-33 | `09` §12.9 |
 | 전체 동등성 점검, 그다음 앱 id에서 `.next`를 뗄지 결정 | RW-40 | 위가 끝난 뒤. 떼면 기록을 JSON으로 옮겨야 합니다 |
-| 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정 | OP-10–OP-50 | [`16`](docs/16-operations-ux-plan.md) §8 |
+| 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(TinyASR·Cohere Nano) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 |
 
 ## 3. 소유자가 정하거나 알려 줄 것
 
