@@ -287,7 +287,7 @@ fn render(date: Date, entries: &[Entry], tz: &TimeZone) -> String {
     };
     let mut blocks = vec![format!("# {date} ({weekday})")];
 
-    let clock = |ms: i64| local(ms, tz).strftime("%H:%M").to_string();
+    let clock = |ms: i64| local(ms, tz).strftime("%H:%M:%S").to_string();
     let target = |c: &Conversation, path: &str| {
         let dated = local(c.created_at, tz).strftime("%Y-%m-%d %H%M");
         link_target(path, &dated.to_string())
@@ -462,10 +462,10 @@ mod tests {
         let expected = format!(
             "---\ndate: 2026-06-21\ntags:\n  - libreomi/daily\n---\n\n%% libreomi:begin %%\n\n\
              # 2026-06-21 (일)\n\n## 시간순\n\n\
-             - 09:00–09:40 {a} #topic/겨울-여행 #topic/책\n    - 요약 한 줄\n\
-             - 12:00–12:40 [[2026-06-21 1200 Untitled|제목 없음]]\n    - 아직 요약이 없습니다.\n\
-             - 23:00–00:30 {c} · SD 카드 #topic/겨울-여행\n    - 요약 한 줄\n\n\
-             ## 이어진 주제\n\n### 겨울 여행\n\n- 09:00 {a}\n- 23:00 {c}\n\n\
+             - 09:00:00–09:40:00 {a} #topic/겨울-여행 #topic/책\n    - 요약 한 줄\n\
+             - 12:00:00–12:40:00 [[2026-06-21 1200 Untitled|제목 없음]]\n    - 아직 요약이 없습니다.\n\
+             - 23:00:00–00:30:00 {c} · SD 카드 #topic/겨울-여행\n    - 요약 한 줄\n\n\
+             ## 이어진 주제\n\n### 겨울 여행\n\n- 09:00:00 {a}\n- 23:00:00 {c}\n\n\
              ## 할 일\n\n- \\[ \\] 예약하기 📅 2026-06-22 ({a})\n\n\
              ## 메모리\n\n- 역 근처가 좋다 ({a})\n\n%% libreomi:end %%\n"
         );
@@ -505,8 +505,8 @@ mod tests {
         // 토막이 되기 전에 쓴 노트는 남아 링크로 이어진다.
         assert!(
             text.contains(
-                "## 시간순\n\n- 10:00–10:40 [[2026-06-21 1000 독서 모임|독서 모임]] #topic/책\n    \
-                 - 요약 한 줄\n- 짧은 대화 2건: [[2026-06-21 0900 맞장구|09:00]], 14:00\n\n%%"
+                "## 시간순\n\n- 10:00:00–10:40:00 [[2026-06-21 1000 독서 모임|독서 모임]] #topic/책\n    \
+                 - 요약 한 줄\n- 짧은 대화 2건: [[2026-06-21 0900 맞장구|09:00:00]], 14:00:00\n\n%%"
             ),
             "{text}"
         );
@@ -523,7 +523,7 @@ mod tests {
         write(&s, &dir);
         let text = dir.text(PATH);
         assert!(
-            text.contains("14:00–14:40 [[2026-06-21 1400 잡음|잡음]]"),
+            text.contains("14:00:00–14:40:00 [[2026-06-21 1400 잡음|잡음]]"),
             "{text}"
         );
         assert!(text.contains("짧은 대화 2건"));
@@ -783,5 +783,75 @@ mod tests {
         }
         write(&s, &dir);
         assert!(dir.text(PATH).contains("통화") && dir.text(PATH).ends_with("내 글"));
+    }
+
+    #[test]
+    fn seconds_are_kept_for_zero_duration_midnight_and_shared_topics() {
+        let mut timed = at("a", "아침 회의", 0, &["일정"]);
+        timed.created_at += 5 * 60_000 + 17_000;
+        timed.segments[0].start_at = Some(timed.created_at);
+        timed.segments[0].end_at = Some(timed.created_at + 7 * 60_000 + 26_000);
+
+        let mut zero = at("b", "빈 대화", 1, &[]);
+        zero.created_at += 20 * 60_000 + 30_000;
+        zero.segments.clear();
+
+        let mut frag = at("c", "짧은 인사", 2, &[]);
+        frag.created_at += 2 * 60_000 + 9_000;
+
+        let mut relative = at("d", "상대 시각", 3, &[]);
+        relative.created_at += 4 * 60_000 + 5_000;
+        relative.segments[0].start_at = None;
+        relative.segments[0].end_at = None;
+        relative.segments[0].start = 0.0;
+        relative.segments[0].end = 15.6;
+
+        let mut midnight = at("e", "야간 통화", 14, &["일정"]);
+        midnight.created_at += 55 * 60_000 + 10_000;
+        midnight.segments[0].start_at = Some(midnight.created_at);
+        midnight.segments[0].end_at = Some(midnight.created_at + 16 * 60_000 + 55_000);
+
+        let s = store(&[timed, zero, frag, relative, midnight]);
+        s.lock().unwrap().set_fragment("c", true).unwrap();
+        let dir = Dir::new();
+        for id in ["a", "b", "d", "e"] {
+            note(&s, &dir, id);
+        }
+        assert_eq!(write(&s, &dir), NoteOutcome::Written);
+        let text = dir.text(PATH);
+        let a = "[[2026-06-21 0905 아침 회의|아침 회의]]";
+        let e = "[[2026-06-21 2355 야간 통화|야간 통화]]";
+        assert!(
+            text.contains(&format!("- 09:05:17–09:12:43 {a} #topic/일정\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains("- 10:20:30–10:20:30 [[2026-06-21 1020 빈 대화|빈 대화]]\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- 12:04:05–12:04:20 [[2026-06-21 1204 상대 시각|상대 시각]]\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("- 23:55:10–00:12:05 {e} #topic/일정\n")),
+            "{text}"
+        );
+        assert!(text.contains("- 짧은 대화 1건: 11:02:09\n"), "{text}");
+        assert!(
+            text.contains(&format!("### 일정\n\n- 09:05:17 {a}\n- 23:55:10 {e}\n")),
+            "{text}"
+        );
+        assert_eq!(write(&s, &dir), NoteOutcome::Unchanged);
+        // 대화 노트 파일 이름({time}=HHmm)과 frontmatter는 바뀌지 않는다.
+        let note_text = dir.text("Conversations/2026/06/2026-06-21 0905 아침 회의.md");
+        assert!(
+            note_text.contains("created: 2026-06-21T09:05:17\n"),
+            "{note_text}"
+        );
+        assert!(
+            note_text.contains("duration: \"00:07:26\"\n"),
+            "{note_text}"
+        );
     }
 }
