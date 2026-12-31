@@ -54,7 +54,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 
 | 화면 | TO-BE 레이아웃 (macOS) | 교차 플랫폼 정렬 (`Android` / `Server`) |
 |------|------------------------|-----------------------------------------|
-| **공통 프레임** | 좌측 220px 톤 사이드바(Lucide 아이콘, 활성 항목만 `accent_soft`), 상단 52px 단일 헤더(현재 소스 + 보안 모드 배지 + 상태), 우측 `w_full().min_h_0().overflow_y_scroll()` | Android 하단 탭/레일, Server 상단 상태바 |
+| **공통 프레임** | 좌측 220px 톤 사이드바(`Opt+Cmd+S` 및 상단 헤더 버튼으로 접기/펴기, 상태별 Lucide `panel-left-close` / `panel-left-open` 아이콘 전환), 상단 52px 단일 헤더(사이드바 토글 + 현재 소스 + 보안 모드 배지 + 상태), 우측 `w_full().min_h_0().overflow_y_scroll()` | Android 하단 탭/레일, Server 상단 상태바 |
 | **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 미설치 언어 모델 경고 배너(`tinyasr_installed` 실검사, 1클릭 다운로드 CTA) → 세그먼트 입력 소스 바 → 히어로 타이머·단일 `녹음 시작`/`중지` 알약 버튼·레벨 미터 → 헤어라인 마이크 선택 카드(`cpal` 실목록 + 새로고침) | Android `LiveScreen` 단일 주 동작 원칙 동일 |
 | **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
 | **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
@@ -62,7 +62,11 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `자동화 · 연결` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**) | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
 | **로컬 캘린더 선택** | `[✓]`/`[ ]` ASCII 텍스트 체크 금지. EventKit 권한 배지 + `source_name`별 `inset_group` + 행마다 **실제 슬라이딩 `toggle_switch`** | Android `PrivacyScreen`/`HistoryCalendar` 캘린더 필터 동일 |
 | **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
-| **화자 프로필** | 상단 사용 안내(동작 방식·백업/외부 전송 제외·`DQ-2` 자동 임베딩 실측 대기 고지) + 수동 프로필 등록/이름 변경/샘플 수·삭제/`전체 삭제` | Android 화자 관리(`SpeakersDialog`)와 개념 일치 |
+| **오디오 · 기기** | 마이크 선택·Gain·Process Tap(`시스템 소리 캡처` 용도 설명)·Omi BLE(`Omi 웨어러블 연결` 용도 설명)만 두고, UUID 등 진단 문자열은 접힌 보조 정보로 내린다 | Android `DeviceScreen` / `AudioTestScreen` |
+| **저장 · 보안 (오디오 보관)** | **전 수집원 공통 정책**(`즉시 삭제` / **`1일 보관`** / `7일 권장` / `30일` / `직접 삭제` + 대화 `Pin` 예외). Omi BLE 하위에 종속시키지 않는다 | Android `ProcessingScreen` 동일 5단계 |
+| **앱 언어 (`일반`)** | `시스템 기본 (OS 따름, 비한국어 기본 English)` / `English` / `한국어`. 변경 시 메뉴 막대와 UI가 즉시 전환된다 | Android `SettingsScreen` 앱 언어와 100% 동등 |
+| **Markdown 노트** | Android `NotesScreen`과 기능 동등: 폴더 선택/끄기, 상태·실패 사유·`재시도`/`경고 건너뛰기`/`덮어쓰기`, `날짜 노트` 토글, 대화/날짜 경로 규칙 + 실시간 예시 미리보기(`path_rule`), `전체 다시 내보내기` | Android `NotesScreen` |
+| **녹음 복구 안전망** | 녹음 중 PCM을 `.recovery_session.pcm`에 상시 기록·주기 flush해 비정상 종료 후 재시작 시 유실 없이 복구 배너·원클릭 재전사를 제공한다 | Android `Recorder` + Core chunked `.rec` 복구 |
 | **정보 (`About`)** | 통일 헤더 + 카드: Weft 아이콘, 버전/빌드 코드/커밋/일자/환경, `전체 복사`, 오픈소스 라이선스 | Android `AboutScreen` |
 
 ### 3.1 플랫폼 간 의도된 차이 (사유 기록)

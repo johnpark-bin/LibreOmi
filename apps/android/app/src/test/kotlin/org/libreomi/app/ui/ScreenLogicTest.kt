@@ -71,6 +71,7 @@ class ScreenLogicTest {
         allowModelDownloadInDeviceOnly = false,
         allowLoopbackMcpInDeviceOnly = false,
         visibleCalendarIds = emptyList(),
+        useCalendarContextForSummary = false,
         sessionIdleReminderMs = 0L,
         audioRetention = AudioRetention.DELETE_AFTER_TRANSCRIBE,
         sttFallbacks = emptyList(), llmFallbacks = emptyList(),

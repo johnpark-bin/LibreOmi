@@ -41,11 +41,13 @@ pub enum EgressPolicy {
 }
 
 /// 원본 오디오 보관 정책(DQ-3). 기본값은 전사 완료 후 즉시 삭제.
+/// 마이크·시스템 소리·Omi BLE·파일 가져오기 등 모든 수집원에 공통 적용된다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioRetention {
     #[default]
     DeleteAfterTranscribe,
+    Keep1Day,
     Keep7Days,
     Keep30Days,
     KeepUntilDeleted,
@@ -192,6 +194,9 @@ pub struct Settings {
     pub allow_loopback_mcp_in_device_only: bool,
     /// 캘린더 뷰에서 함께 표시할 로컬 캘린더 ID 목록(기본 빈 목록).
     pub visible_calendar_ids: Vec<String>,
+    /// 요약 시 겹치는 선택된 로컬 캘린더 일정 제목을 참고 맥락으로 전달한다(기본 꺼짐, DeviceOnly 외부 미전송).
+    #[serde(default)]
+    pub use_calendar_context_for_summary: bool,
     /// 수동 회의 세션에서 무음 알림까지의 시간(ms). 0이면 끔.
     pub session_idle_reminder_ms: i64,
     /// 원본 오디오 보관 정책(기본 즉시 삭제).
@@ -263,6 +268,7 @@ impl Default for Settings {
             allow_model_download_in_device_only: false,
             allow_loopback_mcp_in_device_only: false,
             visible_calendar_ids: Vec::new(),
+            use_calendar_context_for_summary: false,
             session_idle_reminder_ms: DEFAULT_IDLE_REMINDER_MS,
             audio_retention: AudioRetention::DeleteAfterTranscribe,
             stt_fallbacks: Vec::new(),

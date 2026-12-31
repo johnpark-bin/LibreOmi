@@ -30,6 +30,10 @@
 
 - `Settings.visible_calendar_ids: Vec<String>` (`#[serde(default)]`, 기본값 빈 배열 `[]`).
   - 저장 시 앞뒤 공백·빈 문자열·중복을 제거한다.
+- **선택적 요약 맥락 제공(2027-01-01 소유자 결정)**:
+  - `Settings.use_calendar_context_for_summary: bool` (기본 `false`, 옵트인).
+  - 켜진 경우에만 녹음 시각과 겹치는 **선택된 로컬 캘린더의 일정 제목**을 요약 참고 맥락으로 사용할 수 있다(`DeviceOnly` 모드에서는 외부 전송 금지).
+- **원본 캘린더 색상 보존**: macOS `EKCalendar.color()`(sRGB 변환) 및 Android `CalendarContract.Calendars.CALENDAR_COLOR`의 실제 색상을 캘린더 선택창·월간 그리드·아젠다에 그대로 표시한다.
 - **권한**:
   - Android: `READ_CALENDAR`는 선택 권한이다. 사용자가 캘린더 뷰에서 로컬 캘린더 표시를 켤 때만 요청하고, 거부해도 Weft 대화 캘린더 뷰는 정상 동작한다(DA-9).
   - macOS: `NSCalendarsFullAccessUsageDescription`을 `Info.plist`에 선언하고, 사용자가 캘린더 필터를 열거나 표시를 켤 때만 요청한다.

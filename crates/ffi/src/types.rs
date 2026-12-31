@@ -57,6 +57,7 @@ pub enum EgressPolicy {
 #[uniffi::remote(Enum)]
 pub enum AudioRetention {
     DeleteAfterTranscribe,
+    Keep1Day,
     Keep7Days,
     Keep30Days,
     KeepUntilDeleted,
@@ -373,6 +374,7 @@ pub struct Settings {
     pub allow_model_download_in_device_only: bool,
     pub allow_loopback_mcp_in_device_only: bool,
     pub visible_calendar_ids: Vec<String>,
+    pub use_calendar_context_for_summary: bool,
     pub session_idle_reminder_ms: i64,
     pub audio_retention: AudioRetention,
     pub stt_fallbacks: Vec<Backend>,

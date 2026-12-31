@@ -484,6 +484,7 @@ private fun TinyAsrAdvancedSection(
     )
     val retentionOptions = listOf(
         AudioRetention.DELETE_AFTER_TRANSCRIBE to stringResource(R.string.audio_retention_delete),
+        AudioRetention.KEEP1_DAY to stringResource(R.string.audio_retention_1d),
         AudioRetention.KEEP7_DAYS to stringResource(R.string.audio_retention_7d),
         AudioRetention.KEEP30_DAYS to stringResource(R.string.audio_retention_30d),
         AudioRetention.KEEP_UNTIL_DELETED to stringResource(R.string.audio_retention_keep),

@@ -575,6 +575,7 @@
     <string name="models_tinyasr_fixed_lang_hint">Pin a language if auto-detection guesses wrong. Fixed language skips LID for better accuracy.</string>
     <string name="audio_retention_title">Original audio retention</string>
     <string name="audio_retention_delete">Delete after transcription</string>
+    <string name="audio_retention_1d">Keep 1 day</string>
     <string name="audio_retention_7d">Keep 7 days (recommended margin)</string>
     <string name="audio_retention_30d">Keep 30 days</string>
     <string name="audio_retention_keep">Keep until deleted</string>

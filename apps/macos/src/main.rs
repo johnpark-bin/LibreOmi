@@ -100,6 +100,7 @@ enum Page {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
+    General,
     Processing,
     Audio,
     Models,
@@ -146,17 +147,20 @@ fn nav_icon(page: Page) -> &'static str {
 
 fn settings_tab_description(tab: SettingsTab) -> &'static str {
     match tab {
+        SettingsTab::General => {
+            "앱 표시 언어(기본: OS 설정, 비한국어는 English)와 모든 녹음 수집원에 공통 적용되는 원본 오디오 보관 기간을 설정합니다."
+        }
         SettingsTab::Processing => {
             "음성을 글자로 바꾸고(STT) 요약(LLM)할 엔진과 외부 전송 차단 정책, 자체 서버·API 키를 고릅니다."
         }
         SettingsTab::Audio => {
-            "녹음에 쓸 마이크·시스템 소리(Process Tap)·Omi BLE 기기와 원본 오디오 보관 기간을 설정합니다."
+            "마이크·시스템 소리 캡처(Process Tap)·Omi BLE 웨어러블 장치 연결과 진단 상태를 확인합니다."
         }
         SettingsTab::Models => {
-            "인터넷 없이 기기 안에서 바로 전사할 수 있는 TinyASR 언어팩을 내려받거나 재설치합니다."
+            "인터넷 없이 기기 안에서 바로 전사할 수 있는 TinyASR 언어팩(38개)과 기능성 모델을 설치합니다."
         }
         SettingsTab::Calendar => {
-            "macOS 로컬 캘린더 일정을 읽기 전용으로 타임라인에 함께 표시합니다. 외부로 전송하지 않습니다."
+            "macOS 로컬 캘린더 일정을 원래 색상과 함께 읽기 전용으로 표시하고, 선택적으로 요약 참고 맥락에 포함할지 고릅니다."
         }
         SettingsTab::Replacements => {
             "자주 틀리는 고유명사(용어 힌트)와 자동 치환 규칙을 관리해 전사 정확도를 높입니다."
@@ -165,7 +169,7 @@ fn settings_tab_description(tab: SettingsTab) -> &'static str {
             "전사·요약·노트 저장 중 대기하거나 보류된 작업을 확인하고 다시 시도합니다."
         }
         SettingsTab::Vault => {
-            "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더를 고릅니다."
+            "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더와 경로 규칙을 Android와 동등하게 관리합니다."
         }
         SettingsTab::Mcp => "로컬/Tailscale 경계 안에서만 동작하는 읽기 전용 MCP 연결 안내입니다.",
         SettingsTab::Backup => {
@@ -173,7 +177,7 @@ fn settings_tab_description(tab: SettingsTab) -> &'static str {
         }
         SettingsTab::Stats => "현재 로컬 데이터베이스에 저장된 기록 건수를 한눈에 확인합니다.",
         SettingsTab::Speakers => {
-            "화자 구분용 로컬 음성 프로필입니다. 백업 및 외부 전송에서 항상 제외됩니다."
+            "현재는 이름 사전(수동 등록·변경·삭제)으로 동작합니다. 실제 음성 샘플·임베딩 자동 매칭은 DQ-2 평가 후 연결됩니다."
         }
     }
 }
@@ -184,7 +188,36 @@ fn append_pcm_file(slot: &Arc<Mutex<Option<std::fs::File>>>, pcm: &[i16]) {
         && let Some(file) = guard.as_mut()
     {
         let _ = file.write_all(&weft_core::audio::pcm_to_bytes(pcm));
+        let _ = file.flush();
     }
+}
+
+fn retention_label(ret: weft_core::settings::AudioRetention) -> &'static str {
+    match ret {
+        weft_core::settings::AudioRetention::DeleteAfterTranscribe => "즉시 삭제",
+        weft_core::settings::AudioRetention::Keep1Day => "1일",
+        weft_core::settings::AudioRetention::Keep7Days => "7일",
+        weft_core::settings::AudioRetention::Keep30Days => "30일",
+        weft_core::settings::AudioRetention::KeepUntilDeleted => "직접 삭제",
+    }
+}
+
+fn recover_interrupted_recording(recordings_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let raw = recordings_dir.join(".recovery_session.pcm");
+    if !raw.is_file() {
+        return None;
+    }
+    let pcm_bytes = std::fs::read(&raw).ok()?;
+    let _ = std::fs::remove_file(&raw);
+    if pcm_bytes.len() < 3_200 {
+        return None;
+    }
+    let ts = now_ms();
+    let out = recordings_dir.join(format!("recovered-{ts}.wav"));
+    let mut wav = weft_core::audio::wav_header(pcm_bytes.len() as u32).to_vec();
+    wav.extend_from_slice(&pcm_bytes);
+    std::fs::write(&out, wav).ok()?;
+    Some(out)
 }
 
 fn source_id(mode: CaptureMode) -> &'static str {
@@ -244,6 +277,11 @@ struct WeftView {
     playing_conversation_id: Option<String>,
     session_pcm_file: Arc<Mutex<Option<std::fs::File>>>,
     audio_retention: weft_core::settings::AudioRetention,
+    app_language: String,
+    note_path_rule: String,
+    daily_path_rule: String,
+    use_calendar_context: bool,
+    recovered_wav_path: Option<std::path::PathBuf>,
     speech_language: String,
     cal_year: i32,
     cal_month: u32,
@@ -314,6 +352,8 @@ struct WeftView {
     repl_to_input: Entity<TextInput>,
     model_search_input: Entity<TextInput>,
     speaker_profile_name_input: Entity<TextInput>,
+    note_rule_input: Entity<TextInput>,
+    daily_rule_input: Entity<TextInput>,
     build_info: BuildInfo,
     about_copied: bool,
     quit_confirm_open: bool,
@@ -330,6 +370,7 @@ impl WeftView {
         };
         let (
             egress_policy,
+            app_language,
             lang,
             stt_backend,
             llm_backend,
@@ -340,18 +381,23 @@ impl WeftView {
             audio_retention,
             speech_language,
             visible_calendar_ids,
+            use_calendar_context,
             servers,
             terms,
             replacements,
             vault_folder,
+            note_path_rule,
+            daily_path_rule,
             daily_notes,
         ) = engine
             .as_ref()
             .and_then(|e| e.settings().ok())
             .map(|s| {
+                let lang = Lang::from_setting(&s.app_language);
                 (
                     s.egress_policy,
-                    Lang::from_setting(&s.app_language),
+                    s.app_language,
+                    lang,
                     s.stt,
                     s.llm,
                     s.cloud_stt,
@@ -361,16 +407,20 @@ impl WeftView {
                     s.audio_retention,
                     s.speech_language,
                     s.visible_calendar_ids,
+                    s.use_calendar_context_for_summary,
                     s.servers,
                     s.terms,
                     s.replacements,
                     s.vault_folder,
+                    s.note_path_rule,
+                    s.daily_path_rule,
                     s.daily_notes,
                 )
             })
             .unwrap_or((
                 EgressPolicy::Standard,
-                Lang::Ko,
+                String::new(),
+                Lang::from_system(),
                 Backend::OnDevice,
                 Backend::Cloud,
                 CloudStt::Gemini,
@@ -380,9 +430,12 @@ impl WeftView {
                 weft_core::settings::AudioRetention::DeleteAfterTranscribe,
                 String::new(),
                 Vec::new(),
+                false,
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
+                String::new(),
+                String::new(),
                 String::new(),
                 true,
             ));
@@ -390,6 +443,8 @@ impl WeftView {
 
         let now = now_ms();
         let recordings_dir = state::app_data_dir().join("recordings");
+        let _ = std::fs::create_dir_all(&recordings_dir);
+        let recovered_wav_path = recover_interrupted_recording(&recordings_dir);
         let pinned_ids = engine
             .as_ref()
             .and_then(|e| e.pinned_conversation_ids().ok())
@@ -455,6 +510,28 @@ impl WeftView {
             cx.new(|cx| TextInput::new("언어 이름·코드 검색 (예: 한국어, en, ar)…", false, cx));
         let speaker_profile_name_input =
             cx.new(|cx| TextInput::new("등록할 화자 이름 (예: 홍길동)…", false, cx));
+        let note_rule_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                weft_core::path_rule::PathRuleKind::Conversation.default_rule(),
+                false,
+                cx,
+            );
+            if !note_path_rule.is_empty() {
+                input.set_value(note_path_rule.clone(), cx);
+            }
+            input
+        });
+        let daily_rule_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                weft_core::path_rule::PathRuleKind::Daily.default_rule(),
+                false,
+                cx,
+            );
+            if !daily_path_rule.is_empty() {
+                input.set_value(daily_path_rule.clone(), cx);
+            }
+            input
+        });
         let (cal_year, cal_month, cal_selected_day) = civil_from_unix_ms(now, 9 * 60);
 
         let mut view = Self {
@@ -471,6 +548,11 @@ impl WeftView {
             playing_conversation_id: None,
             session_pcm_file: Arc::new(Mutex::new(None)),
             audio_retention,
+            app_language,
+            note_path_rule,
+            daily_path_rule,
+            use_calendar_context,
+            recovered_wav_path,
             speech_language,
             cal_year,
             cal_month,
@@ -541,6 +623,8 @@ impl WeftView {
             repl_to_input,
             model_search_input,
             speaker_profile_name_input,
+            note_rule_input,
+            daily_rule_input,
             build_info: BuildInfo::current(),
             about_copied: false,
             quit_confirm_open: false,
@@ -718,6 +802,10 @@ impl WeftView {
             self.custom_llm_url = s.custom_llm_url;
             self.custom_llm_model = s.custom_llm_model;
             self.audio_retention = s.audio_retention;
+            self.app_language = s.app_language;
+            self.note_path_rule = s.note_path_rule;
+            self.daily_path_rule = s.daily_path_rule;
+            self.use_calendar_context = s.use_calendar_context_for_summary;
             self.speech_language = s.speech_language;
             self.servers = s.servers;
             self.terms = s.terms;
@@ -748,7 +836,7 @@ impl WeftView {
             if let Ok(mut guard) = self.session_pcm_file.lock() {
                 drop(guard.take());
             }
-            let raw_tmp = state::app_data_dir().join("recordings/.active_session.pcm");
+            let raw_tmp = state::app_data_dir().join("recordings/.recovery_session.pcm");
             self.refresh_data(cx);
             if raw_tmp.is_file() {
                 if self.audio_retention
@@ -774,16 +862,13 @@ impl WeftView {
             let eng_opt = self.engine.clone();
             let stats = self.live_audio_stats.clone();
             let pcm_slot = self.session_pcm_file.clone();
-            if self.audio_retention != weft_core::settings::AudioRetention::DeleteAfterTranscribe {
-                let rec_dir = state::app_data_dir().join("recordings");
-                let _ = std::fs::create_dir_all(&rec_dir);
-                if let Ok(file) = std::fs::File::create(rec_dir.join(".active_session.pcm"))
-                    && let Ok(mut guard) = pcm_slot.lock()
-                {
-                    *guard = Some(file);
-                }
-            } else if let Ok(mut guard) = pcm_slot.lock() {
-                *guard = None;
+            // 비정상 종료/오류 시 유실 방지를 위해 보관 정책과 무관하게 항상 복구용 PCM에 기록한다.
+            let rec_dir = state::app_data_dir().join("recordings");
+            let _ = std::fs::create_dir_all(&rec_dir);
+            if let Ok(file) = std::fs::File::create(rec_dir.join(".recovery_session.pcm"))
+                && let Ok(mut guard) = pcm_slot.lock()
+            {
+                *guard = Some(file);
             }
             let source = match self.capture_mode {
                 CaptureMode::OmiBle => Source::Omi,
@@ -1320,6 +1405,91 @@ impl WeftView {
                 }
                 track
             })
+            .when_some(self.recovered_wav_path.clone(), |d, rec_path| {
+                let rec_del = rec_path.clone();
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .rounded(px(12.))
+                        .bg(p.accent_soft)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .child("이전 비정상 종료된 녹음을 복구했습니다"),
+                                )
+                                .child(div().text_xs().text_color(p.muted).child(format!(
+                                    "파일: {} — 지금 바로 전사하거나 삭제할 수 있습니다.",
+                                    rec_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("recovered.wav")
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .flex_shrink_0()
+                                .child(ui::components::primary_button(
+                                    "지금 전사하기",
+                                    Some("icons/play.svg"),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        match audio_import::decode_to_16k_mono_pcm(&rec_path) {
+                                            Ok(pcm) => {
+                                                if let Some(engine) = &this.engine {
+                                                    let _ = engine.start(Source::PhoneMic, None);
+                                                    for chunk in pcm.chunks(3_200) {
+                                                        engine.mic_pcm(
+                                                            &weft_core::audio::pcm_to_bytes(chunk),
+                                                        );
+                                                    }
+                                                    engine.stop();
+                                                }
+                                                let _ = std::fs::remove_file(&rec_path);
+                                                this.recovered_wav_path = None;
+                                                this.refresh_data(cx);
+                                                this.status_toast =
+                                                    Some("복구된 녹음 전사를 시작했습니다".into());
+                                            }
+                                            Err(err) => {
+                                                this.status_toast =
+                                                    Some(format!("복구 파일 전사 실패: {err}"));
+                                            }
+                                        }
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "삭제",
+                                    Some("icons/trash.svg"),
+                                    true,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let _ = std::fs::remove_file(&rec_del);
+                                        this.recovered_wav_path = None;
+                                        this.status_toast =
+                                            Some("복구 녹음 파일을 삭제했습니다".into());
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                )
+            })
             .when(missing_model, |d| {
                 d.child(
                     div()
@@ -1600,14 +1770,7 @@ impl WeftView {
                             )
                             .child(div().text_xs().text_color(p.muted).child(format!(
                                 "원본 보관: {} · 요약: {}",
-                                match self.audio_retention {
-                                    weft_core::settings::AudioRetention::DeleteAfterTranscribe =>
-                                        "즉시 삭제",
-                                    weft_core::settings::AudioRetention::Keep7Days => "7일",
-                                    weft_core::settings::AudioRetention::Keep30Days => "30일",
-                                    weft_core::settings::AudioRetention::KeepUntilDeleted =>
-                                        "직접 삭제",
-                                },
+                                retention_label(self.audio_retention),
                                 if self.llm_disabled {
                                     tr(Key::LlmDisabled)
                                 } else {
@@ -1780,6 +1943,134 @@ impl WeftView {
                     .child(div().text_xs().text_color(p.muted).child(tap_status)),
             );
             root = root.child(mic_card);
+        }
+
+        // Omi BLE 모드일 때 Android DeviceScreen과 동등한 연결·배터리·스캔·대기 녹음 카드 표시
+        if self.capture_mode == CaptureMode::OmiBle {
+            let ble_auth = bluetooth_auth_state();
+            let ble_snap = self.ble_central.as_ref().map(|c| c.snapshot());
+            let scanning = ble_snap.as_ref().is_some_and(|s| s.scanning);
+            let mut omi_card = ui::components::inset_group(p)
+                .p(px(16.))
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(assets::icon("icons/bluetooth.svg", 15., p.accent))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child("Omi 웨어러블 (BLE)"),
+                                ),
+                        )
+                        .child(ui::components::soft_button(
+                            if scanning {
+                                "스캔 중지"
+                            } else {
+                                "기기 스캔"
+                            },
+                            Some("icons/bluetooth.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                let central =
+                                    this.ble_central.get_or_insert_with(OmiCentralManager::new);
+                                if central.snapshot().scanning {
+                                    central.stop_scan();
+                                    this.ble.disconnect();
+                                    this.status_toast = Some("Omi BLE 스캔 중지".into());
+                                } else {
+                                    central.start_scan();
+                                    this.ble.start_scan();
+                                    this.status_toast = Some("주변 Omi 기기를 찾는 중…".into());
+                                }
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(div().text_xs().text_color(p.muted).child(format!(
+                    "상태: {} · 블루투스 권한: {:?} · 밀린 녹음: {}초",
+                    if let Some(name) = ble_snap.as_ref().and_then(|s| s.connected_name.as_deref())
+                    {
+                        format!("연결됨 ({name})")
+                    } else if scanning {
+                        "스캔 중…".into()
+                    } else {
+                        "미연결".into()
+                    },
+                    ble_auth,
+                    self.ble.pending_recordings
+                )));
+            if let Some(snap) = ble_snap {
+                if let Some(name) = &snap.connected_name {
+                    omi_card = omi_card.child(ui::components::setting_row(
+                        format!("연결된 기기: {name}"),
+                        format!(
+                            "배터리: {} · 수신 오디오 패킷: {}",
+                            snap.battery_pct
+                                .map(|b| format!("{b}%"))
+                                .unwrap_or_else(|| "확인 중".into()),
+                            snap.audio_packets
+                        ),
+                        ui::components::soft_button(
+                            "연결 해제",
+                            Some("icons/x.svg"),
+                            true,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(c) = &this.ble_central {
+                                    c.disconnect();
+                                }
+                                this.ble.disconnect();
+                                cx.notify();
+                            }),
+                        ),
+                        p,
+                    ));
+                }
+                if let Some(err) = &snap.last_error {
+                    omi_card = omi_card.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.danger)
+                            .child(format!("BLE 오류: {err}")),
+                    );
+                }
+                for dev in &snap.discovered {
+                    let pid = dev.id.clone();
+                    omi_card = omi_card.child(ui::components::setting_row(
+                        dev.name.clone(),
+                        format!("신호 세기: {} dBm", dev.rssi),
+                        ui::components::primary_button(
+                            "연결",
+                            Some("icons/bluetooth.svg"),
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(c) = &this.ble_central {
+                                    c.stop_scan();
+                                    let ok = c.connect_peripheral(&pid);
+                                    this.status_toast = Some(if ok {
+                                        "Omi 기기에 연결을 요청했습니다".into()
+                                    } else {
+                                        "연결 대상 기기를 찾지 못했습니다".into()
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                        p,
+                    ));
+                }
+            }
+            root = root.child(omi_card);
         }
 
         // 실시간 자막 스트림 카드 (녹음 중이거나 조각이 도착했을 때 표시)
@@ -2335,7 +2626,10 @@ impl WeftView {
                 } else {
                     let initial_text = seg.text.clone();
                     let cid_edit = cid.clone();
-                    let seg_start = seg.start.max(0.0);
+                    let seg_start = seg
+                        .start_at
+                        .map(|at| ((at - conv.created_at) as f64 / 1_000.0).max(0.0))
+                        .unwrap_or_else(|| seg.start.max(0.0));
                     let seg_audio = self
                         .engine
                         .as_ref()
@@ -2745,6 +3039,12 @@ impl WeftView {
             ));
         } else {
             for ev in day_events {
+                let cal_rgb = self
+                    .local_calendars
+                    .iter()
+                    .find(|c| c.id == ev.calendar_id)
+                    .map(|c| c.color_rgb)
+                    .unwrap_or(0x2EC48A);
                 agenda = agenda.child(
                     div()
                         .flex()
@@ -2754,7 +3054,14 @@ impl WeftView {
                         .py(px(8.))
                         .rounded(px(8.))
                         .bg(p.elevated)
-                        .child(assets::icon("icons/calendar.svg", 13., p.ok))
+                        .child(
+                            div()
+                                .w(px(9.))
+                                .h(px(9.))
+                                .rounded(px(999.))
+                                .bg(gpui::rgb(cal_rgb))
+                                .flex_shrink_0(),
+                        )
                         .child(div().flex_1().text_xs().text_color(p.text).child(ev.title)),
                 );
             }
@@ -2969,7 +3276,7 @@ impl WeftView {
                         "icons/sliders-horizontal.svg",
                     ),
                     (SettingsTab::Models, "온디바이스 모델", "icons/box.svg"),
-                    (SettingsTab::Speakers, "화자 프로필", "icons/users.svg"),
+                    (SettingsTab::Speakers, "화자 이름 사전", "icons/users.svg"),
                 ],
             ),
             (
@@ -2989,8 +3296,13 @@ impl WeftView {
                 ],
             ),
             (
-                "데이터 · 정보",
+                "데이터 · 앱",
                 &[
+                    (
+                        SettingsTab::General,
+                        "일반 · 오디오 보관",
+                        "icons/settings.svg",
+                    ),
                     (SettingsTab::Backup, "백업", "icons/download.svg"),
                     (SettingsTab::Stats, "통계", "icons/history.svg"),
                 ],
@@ -3044,6 +3356,98 @@ impl WeftView {
         let tab_desc = settings_tab_description(self.settings_tab);
 
         let content = match self.settings_tab {
+            SettingsTab::General => {
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(ui::components::section_label("앱 표시 언어", p))
+                    .child({
+                        let mut track = ui::components::segmented_track(p);
+                        for (code, label) in [
+                            ("", "시스템 기본 (OS)"),
+                            ("en", "English"),
+                            ("ko", "한국어"),
+                        ] {
+                            let active = self.app_language == code;
+                            let code_owned = code.to_owned();
+                            track = track.child(ui::components::segmented_item(
+                                label,
+                                None,
+                                active,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.app_language = code_owned.clone();
+                                        let _ = engine.save_settings(&s);
+                                    }
+                                    this.app_language = code_owned.clone();
+                                    this.lang = Lang::from_setting(&code_owned);
+                                    menus::install_menus(cx, this.lang);
+                                    this.status_toast =
+                                        Some(format!("표시 언어 변경: {label}"));
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        track
+                    })
+                    .child(div().text_xs().text_color(p.subtle).child(
+                        "시스템 기본을 고르면 OS 언어를 따르고, 한국어가 아닌 환경에서는 English를 기본값으로 씁니다.",
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::section_label(
+                        "원본 오디오 보관 기간 (모든 수집원 공통)",
+                        p,
+                    ))
+                    .child({
+                        let mut track = ui::components::segmented_track(p);
+                        for (ret, label) in [
+                            (
+                                weft_core::settings::AudioRetention::DeleteAfterTranscribe,
+                                "즉시 삭제",
+                            ),
+                            (weft_core::settings::AudioRetention::Keep1Day, "1일"),
+                            (
+                                weft_core::settings::AudioRetention::Keep7Days,
+                                "7일 (권장)",
+                            ),
+                            (weft_core::settings::AudioRetention::Keep30Days, "30일"),
+                            (
+                                weft_core::settings::AudioRetention::KeepUntilDeleted,
+                                "직접 삭제",
+                            ),
+                        ] {
+                            let active = self.audio_retention == ret;
+                            track = track.child(ui::components::segmented_item(
+                                label,
+                                None,
+                                active,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.audio_retention = ret;
+                                        let _ = engine.save_settings(&s);
+                                        this.audio_retention = ret;
+                                        this.status_toast =
+                                            Some(format!("오디오 보관 정책: {label}"));
+                                        cx.notify();
+                                    }
+                                }),
+                            ));
+                        }
+                        track
+                    })
+                    .child(div().text_xs().text_color(p.subtle).child(
+                        "마이크·시스템 소리·Omi BLE·가져온 파일 모두에 적용됩니다. 보관 중인 원음은 기록 상세에서 구간 타임스탬프(▶ MM:SS)를 눌러 바로 들을 수 있고, 고정(Pin)한 대화는 만료 삭제에서 제외됩니다.",
+                    ))
+            }
             SettingsTab::Processing => {
                 let mut col = div()
                     .flex()
@@ -3620,45 +4024,6 @@ impl WeftView {
             SettingsTab::Audio => {
                 let ids = omi_gatt_ids();
                 let ble_auth = bluetooth_auth_state();
-                let mut col = div().flex().flex_col().gap(px(6.)).child(
-                    div().text_sm().text_color(p.text).child(format!(
-                        "감지된 입력 장치: {}개 · BLE 권한: {:?}",
-                        self.input_devices.len(),
-                        ble_auth
-                    )),
-                );
-                for dev in &self.input_devices {
-                    let uid = dev.uid.clone();
-                    col = col.child(
-                        div()
-                            .p(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(
-                                if self.selected_device_uid.as_deref() == Some(uid.as_str()) {
-                                    p.accent
-                                } else {
-                                    p.border
-                                },
-                            )
-                            .text_xs()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.selected_device_uid = Some(uid.clone());
-                                    cx.notify();
-                                }),
-                            )
-                            .child(format!(
-                                "{} ({} Hz, {}ch){}",
-                                dev.name,
-                                dev.sample_rate,
-                                dev.input_channels,
-                                if dev.is_default { " [기본]" } else { "" }
-                            )),
-                    );
-                }
                 let ble_snap = self.ble_central.as_ref().map(|c| c.snapshot());
                 let is_scanning = ble_snap.as_ref().is_some_and(|s| s.scanning);
                 let tap_active = self.tap_handle.as_ref().map(|t| {
@@ -3668,166 +4033,186 @@ impl WeftView {
                         t.frames_captured.load(Ordering::Relaxed),
                     )
                 });
-                let mut col = col
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "Process Tap 지원: {} · 활성: {}",
-                        if process_tap_supported() {
-                            "예 (macOS 14.4+)"
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(ui::components::section_label("마이크 입력 장치", p));
+
+                let mut mic_group = ui::components::inset_group(p);
+                for (i, dev) in self.input_devices.iter().enumerate() {
+                    let uid = dev.uid.clone();
+                    let active = self.selected_device_uid.as_deref() == Some(uid.as_str());
+                    if i > 0 {
+                        mic_group = mic_group.child(ui::components::hairline(p));
+                    }
+                    mic_group = mic_group.child(ui::components::setting_row(
+                        format!(
+                            "{}{}",
+                            dev.name,
+                            if dev.is_default { " [기본]" } else { "" }
+                        ),
+                        format!("{} Hz · {}ch", dev.sample_rate, dev.input_channels),
+                        if active {
+                            ui::components::soft_button(
+                                "선택됨",
+                                Some("icons/check.svg"),
+                                false,
+                                p,
+                                cx.listener(|_, _, _, _| {}),
+                            )
+                            .into_any_element()
                         } else {
-                            "아니오"
+                            ui::components::primary_button(
+                                "선택",
+                                None,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.select_input_device(uid.clone(), cx);
+                                }),
+                            )
+                            .into_any_element()
                         },
+                        p,
+                    ));
+                }
+                col = col
+                    .child(mic_group)
+                    .child(ui::components::section_label(
+                        "시스템 오디오 캡처 · 진단",
+                        p,
+                    ))
+                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
+                        "시스템 소리 캡처 시험 (Core Audio Process Tap)",
                         if let Some((tid, aid, frames)) = tap_active {
-                            format!("tap={tid} agg={aid} ({frames} samples)")
+                            format!("실행 중 · tap={tid}, agg={aid}, 수집 {frames} 샘플 (화면 녹화 권한 불필요)")
                         } else if let Some(err) = &self.tap_error {
                             format!("오류: {err}")
+                        } else if process_tap_supported() {
+                            "회의 앱(Zoom/Meet/Teams) 상대방 소리를 녹음하기 전에 정상 수집되는지 점검할 때 사용합니다. 평소에는 '실시간 → 시스템 소리'로 바로 녹음하세요.".into()
                         } else {
-                            "대기".into()
-                        }
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(5.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(if tap_active.is_some() {
-                                        p.accent
-                                    } else {
-                                        p.border
-                                    })
-                                    .text_xs()
-                                    .text_color(if tap_active.is_some() {
-                                        p.accent
-                                    } else {
-                                        p.text
-                                    })
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            if this.tap_handle.take().is_some() {
-                                                this.status_toast =
-                                                    Some("시스템 오디오 탭을 중지했습니다".into());
-                                            } else {
-                                                let eng_opt = this.engine.clone();
-                                                match ProcessTapCaptureHandle::start_global_mono(
-                                                    move |pcm| {
-                                                        if let Some(e) = &eng_opt {
-                                                            e.mic_pcm(
-                                                                &weft_core::audio::pcm_to_bytes(pcm),
-                                                            );
-                                                        }
-                                                    },
-                                                ) {
-                                                    Ok(handle) => {
-                                                        let tid = handle.tap_id();
-                                                        let aid = handle.aggregate_id();
-                                                        this.tap_error = None;
-                                                        this.tap_handle = Some(handle);
-                                                        this.status_toast = Some(format!(
-                                                            "Process Tap 시작 (tap={tid}, agg={aid})"
-                                                        ));
-                                                    }
-                                                    Err(err) => {
-                                                        this.tap_error = Some(err.clone());
-                                                        this.status_toast = Some(format!(
-                                                            "Process Tap 실패: {err}"
-                                                        ));
-                                                    }
-                                                }
-                                            }
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(if tap_active.is_some() {
-                                        "시스템 오디오 탭 중지"
-                                    } else {
-                                        "시스템 오디오 탭 시작"
-                                    }),
+                            "macOS 14.4 이상이 필요합니다.".into()
+                        },
+                        if tap_active.is_some() {
+                            ui::components::soft_button(
+                                "점검 중지",
+                                Some("icons/square.svg"),
+                                true,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let _ = this.tap_handle.take();
+                                    this.status_toast =
+                                        Some("시스템 오디오 점검을 중지했습니다".into());
+                                    cx.notify();
+                                }),
                             )
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(5.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(if is_scanning { p.accent } else { p.border })
-                                    .text_xs()
-                                    .text_color(if is_scanning { p.accent } else { p.text })
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            let central = this
-                                                .ble_central
-                                                .get_or_insert_with(OmiCentralManager::new);
-                                            if central.snapshot().scanning {
-                                                central.stop_scan();
-                                                this.ble.disconnect();
-                                                this.status_toast =
-                                                    Some("Omi BLE 스캔 중지".into());
-                                            } else {
-                                                central.start_scan();
-                                                this.ble.start_scan();
-                                                this.status_toast =
-                                                    Some("Omi BLE 스캔 시작…".into());
-                                            }
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(if is_scanning {
-                                        "BLE 스캔 중지"
-                                    } else {
-                                        "BLE 스캔 시작"
-                                    }),
-                            ),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "Omi BLE UUID: {} (권한: {:?})",
-                        ids.omi_service, ble_auth
-                    )));
+                            .into_any_element()
+                        } else {
+                            ui::components::soft_button(
+                                "점검 시작",
+                                Some("icons/monitor.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let eng_opt = this.engine.clone();
+                                    match ProcessTapCaptureHandle::start_global_mono(move |pcm| {
+                                        if let Some(e) = &eng_opt {
+                                            e.mic_pcm(&weft_core::audio::pcm_to_bytes(pcm));
+                                        }
+                                    }) {
+                                        Ok(handle) => {
+                                            let tid = handle.tap_id();
+                                            let aid = handle.aggregate_id();
+                                            this.tap_error = None;
+                                            this.tap_handle = Some(handle);
+                                            this.status_toast = Some(format!(
+                                                "Process Tap 점검 시작 (tap={tid}, agg={aid})"
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            this.tap_error = Some(err.clone());
+                                            this.status_toast =
+                                                Some(format!("Process Tap 실패: {err}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .into_any_element()
+                        },
+                        p,
+                    )))
+                    .child(ui::components::section_label(
+                        "Omi 웨어러블 (Bluetooth LE)",
+                        p,
+                    ));
+
+                let mut ble_group =
+                    ui::components::inset_group(p).child(ui::components::setting_row(
+                        "주변 Omi 기기 검색 및 연결",
+                        format!(
+                            "Omi 웨어러블을 Mac에 직접 붙여 오디오와 밀린 녹음을 받습니다. (블루투스 권한: {:?})",
+                            ble_auth
+                        ),
+                        ui::components::primary_button(
+                            if is_scanning { "검색 중지" } else { "기기 검색" },
+                            Some("icons/bluetooth.svg"),
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                let central = this
+                                    .ble_central
+                                    .get_or_insert_with(OmiCentralManager::new);
+                                if central.snapshot().scanning {
+                                    central.stop_scan();
+                                    this.ble.disconnect();
+                                    this.status_toast = Some("Omi BLE 검색을 중지했습니다".into());
+                                } else {
+                                    central.start_scan();
+                                    this.ble.start_scan();
+                                    this.status_toast = Some("주변 Omi 기기를 검색 중…".into());
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                        p,
+                    ));
                 if let Some(snap) = ble_snap {
                     if let Some(name) = &snap.connected_name {
-                        col = col.child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .p(px(8.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(p.ok)
-                                .text_xs()
-                                .text_color(p.ok)
-                                .child(format!(
-                                    "연결됨: {name} · 배터리: {} · 패킷: {}",
+                        ble_group = ble_group.child(ui::components::hairline(p)).child(
+                            ui::components::setting_row(
+                                format!("연결됨: {name}"),
+                                format!(
+                                    "배터리: {} · 패킷: {} · 밀린 녹음: {}초",
                                     snap.battery_pct
                                         .map(|b| format!("{b}%"))
                                         .unwrap_or_else(|| "-".into()),
-                                    snap.audio_packets
-                                ))
-                                .child(
-                                    div()
-                                        .text_color(p.danger)
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                if let Some(c) = &this.ble_central {
-                                                    c.disconnect();
-                                                }
-                                                this.ble.disconnect();
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child("연결 해제"),
+                                    snap.audio_packets,
+                                    self.ble.pending_recordings
                                 ),
+                                ui::components::soft_button(
+                                    "연결 해제",
+                                    Some("icons/x.svg"),
+                                    true,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(c) = &this.ble_central {
+                                            c.disconnect();
+                                        }
+                                        this.ble.disconnect();
+                                        cx.notify();
+                                    }),
+                                ),
+                                p,
+                            ),
                         );
                     }
                     if let Some(err) = &snap.last_error {
-                        col = col.child(
+                        ble_group = ble_group.child(
                             div()
+                                .px(px(18.))
+                                .py(px(8.))
                                 .text_xs()
                                 .text_color(p.danger)
                                 .child(format!("BLE 오류: {err}")),
@@ -3835,88 +4220,36 @@ impl WeftView {
                     }
                     for dev in &snap.discovered {
                         let pid = dev.id.clone();
-                        col = col.child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .p(px(6.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(p.border)
-                                .text_xs()
-                                .text_color(p.text)
-                                .child(format!("{} ({} dBm)", dev.name, dev.rssi))
-                                .child(
-                                    div()
-                                        .text_color(p.accent)
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(c) = &this.ble_central {
-                                                    c.stop_scan();
-                                                    let ok = c.connect_peripheral(&pid);
-                                                    this.status_toast = Some(if ok {
-                                                        "Omi 기기에 연결 요청했습니다".into()
-                                                    } else {
-                                                        "연결 대상 기기를 찾지 못했습니다".into()
-                                                    });
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child("연결"),
+                        ble_group = ble_group.child(ui::components::hairline(p)).child(
+                            ui::components::setting_row(
+                                dev.name.clone(),
+                                format!("신호 세기: {} dBm", dev.rssi),
+                                ui::components::primary_button(
+                                    "연결",
+                                    Some("icons/bluetooth.svg"),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(c) = &this.ble_central {
+                                            c.stop_scan();
+                                            let ok = c.connect_peripheral(&pid);
+                                            this.status_toast = Some(if ok {
+                                                "Omi 기기에 연결을 요청했습니다".into()
+                                            } else {
+                                                "연결 대상 기기를 찾지 못했습니다".into()
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
                                 ),
+                                p,
+                            ),
                         );
                     }
                 }
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(div().text_xs().text_color(p.muted).child("오디오 보관:"))
-                        .children(
-                            [
-                                (
-                                    weft_core::settings::AudioRetention::DeleteAfterTranscribe,
-                                    "즉시 삭제",
-                                ),
-                                (weft_core::settings::AudioRetention::Keep7Days, "7일"),
-                                (weft_core::settings::AudioRetention::Keep30Days, "30일"),
-                                (
-                                    weft_core::settings::AudioRetention::KeepUntilDeleted,
-                                    "직접 삭제",
-                                ),
-                            ]
-                            .into_iter()
-                            .map(|(ret, label)| {
-                                div()
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine
-                                                && let Ok(mut s) = engine.settings()
-                                            {
-                                                s.audio_retention = ret;
-                                                let _ = engine.save_settings(&s);
-                                                this.status_toast =
-                                                    Some(format!("오디오 보관 정책: {label}"));
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child(label)
-                            }),
-                        ),
-                )
+                col.child(ble_group).child(div().text_xs().text_color(p.subtle).child(format!(
+                    "원본 오디오 보관 기간은 '일반 · 오디오 보관'에서 전 수집원 공통으로 설정합니다. · 진단용 Omi 서비스 UUID: {}",
+                    ids.omi_service
+                )))
             }
             SettingsTab::Models => {
                 let data_dir = state::app_data_dir();
@@ -4181,6 +4514,7 @@ impl WeftView {
                         for (i, cal) in cals.into_iter().enumerate() {
                             let cid = cal.id.clone();
                             let active = self.visible_calendar_ids.contains(&cid);
+                            let dot_rgb = cal.color_rgb;
                             if i > 0 {
                                 group_card = group_card.child(ui::components::hairline(p));
                             }
@@ -4191,28 +4525,39 @@ impl WeftView {
                                 } else {
                                     "숨김"
                                 },
-                                ui::components::toggle_switch(
-                                    active,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            if let Some(pos) = s
-                                                .visible_calendar_ids
-                                                .iter()
-                                                .position(|x| x == &cid)
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .w(px(10.))
+                                            .h(px(10.))
+                                            .rounded(px(999.))
+                                            .bg(gpui::rgb(dot_rgb)),
+                                    )
+                                    .child(ui::components::toggle_switch(
+                                        active,
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine
+                                                && let Ok(mut s) = engine.settings()
                                             {
-                                                s.visible_calendar_ids.remove(pos);
-                                            } else {
-                                                s.visible_calendar_ids.push(cid.clone());
+                                                if let Some(pos) = s
+                                                    .visible_calendar_ids
+                                                    .iter()
+                                                    .position(|x| x == &cid)
+                                                {
+                                                    s.visible_calendar_ids.remove(pos);
+                                                } else {
+                                                    s.visible_calendar_ids.push(cid.clone());
+                                                }
+                                                let _ = engine.save_settings(&s);
+                                                this.refresh_data(cx);
+                                                cx.notify();
                                             }
-                                            let _ = engine.save_settings(&s);
-                                            this.refresh_data(cx);
-                                            cx.notify();
-                                        }
-                                    }),
-                                ),
+                                        }),
+                                    )),
                                 p,
                             ));
                         }
@@ -4221,7 +4566,34 @@ impl WeftView {
                             .child(group_card);
                     }
                 }
-                col
+                col.child(ui::components::inset_group(p).child(
+                    ui::components::setting_row(
+                        "요약 시 겹치는 일정 제목을 참고 맥락으로 전달 (선택)",
+                        "켜두면 녹음 시각과 겹치는 선택된 캘린더 일정 제목을 요약 참고 자료로 사용합니다. 기기 내 완결(DeviceOnly) 모드에서는 외부로 보내지 않습니다.",
+                        ui::components::toggle_switch(
+                            self.use_calendar_context,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.use_calendar_context_for_summary =
+                                        !s.use_calendar_context_for_summary;
+                                    let next = s.use_calendar_context_for_summary;
+                                    let _ = engine.save_settings(&s);
+                                    this.use_calendar_context = next;
+                                    this.status_toast = Some(if next {
+                                        "요약 캘린더 맥락 참고 켜짐".into()
+                                    } else {
+                                        "요약 캘린더 맥락 참고 꺼짐".into()
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                        p,
+                    ),
+                ))
             }
             SettingsTab::Replacements => {
                 let mut col = div()
@@ -4453,71 +4825,319 @@ impl WeftView {
                 }
                 col
             }
-            SettingsTab::Vault => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(div().text_sm().text_color(p.text).child(format!(
-                    "Vault 폴더: {}",
-                    if self.vault_folder.is_empty() {
-                        "(미설정)"
-                    } else {
-                        &self.vault_folder
-                    }
-                )))
-                .child(
-                    div()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .bg(p.accent)
-                        .text_xs()
-                        .text_color(gpui::rgb(0xFFFFFF))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(folder) =
-                                    choose_folder("Markdown 노트 폴더를 선택하세요")
-                                    && let Some(engine) = &this.engine
-                                    && let Ok(mut s) = engine.settings()
-                                {
-                                    s.vault_folder = folder.display().to_string();
-                                    let _ = engine.save_settings(&s);
-                                    this.refresh_data(cx);
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .child("폴더 선택…"),
-                )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(p.border)
-                        .text_xs()
-                        .text_color(p.text)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(engine) = &this.engine
-                                    && let Ok(mut s) = engine.settings()
-                                {
-                                    s.daily_notes = !s.daily_notes;
-                                    let _ = engine.save_settings(&s);
-                                    this.refresh_data(cx);
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .child(if self.daily_notes {
-                            "날짜 노트: 켜짐 (클릭하여 끄기)"
+            SettingsTab::Vault => {
+                use weft_core::path_rule::{PathRuleKind, preview};
+                let note_draft = self.note_rule_input.read(cx).value().trim().to_owned();
+                let note_preview = preview(PathRuleKind::Conversation, &note_draft, "주간 회의");
+                let daily_draft = self.daily_rule_input.read(cx).value().trim().to_owned();
+                let daily_preview = preview(PathRuleKind::Daily, &daily_draft, "");
+                let note_jobs: Vec<_> = self.jobs.iter().filter(|j| j.kind == "note").collect();
+                let failed_note_jobs = note_jobs.iter().filter(|j| j.last_error.is_some()).count();
+                let conflict_jobs = note_jobs
+                    .iter()
+                    .filter(|j| j.last_error.as_deref() == Some("note was edited outside the app"))
+                    .count();
+
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(ui::components::setting_row(
+                        "Obsidian Markdown 폴더",
+                        if self.vault_folder.is_empty() {
+                            "폴더를 고르면 대화와 날짜별 요약을 Markdown(.md) 사본으로 자동 저장합니다."
+                                .to_owned()
                         } else {
-                            "날짜 노트: 꺼짐 (클릭하여 켜기)"
-                        }),
-                ),
+                            self.vault_folder.clone()
+                        },
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::components::primary_button(
+                                if self.vault_folder.is_empty() {
+                                    "폴더 선택…"
+                                } else {
+                                    "폴더 변경…"
+                                },
+                                Some("icons/folder-open.svg"),
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(folder) =
+                                        choose_folder("Markdown 노트 폴더를 선택하세요")
+                                        && let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.vault_folder = folder.display().to_string();
+                                        let _ = engine.save_settings(&s);
+                                        this.refresh_data(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .when(!self.vault_folder.is_empty(), |d| {
+                                d.child(ui::components::soft_button(
+                                    "끄기",
+                                    Some("icons/x.svg"),
+                                    true,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.vault_folder.clear();
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                            }),
+                        p,
+                    ));
+
+                if !self.vault_folder.is_empty() {
+                    col = col
+                        .child(ui::components::hairline(p))
+                        .child(ui::components::setting_row(
+                            if failed_note_jobs > 0 {
+                                format!("노트 동기화 주의 · 실패 {failed_note_jobs}건 (충돌 {conflict_jobs}건)")
+                            } else if !note_jobs.is_empty() {
+                                format!("노트 작성 중 · 대기 {}건", note_jobs.len())
+                            } else {
+                                "노트 동기화 정상".into()
+                            },
+                            "외부에서 직접 수정한 노트는 덮어쓰지 않고 보호합니다.",
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .when(failed_note_jobs > 0, |d| {
+                                    d.child(ui::components::soft_button(
+                                        "재시도",
+                                        Some("icons/refresh-cw.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let _ = engine.retry_jobs();
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ))
+                                })
+                                .when(conflict_jobs > 0, |d| {
+                                    d.child(ui::components::soft_button(
+                                        "경고 건너뛰기",
+                                        None,
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let n = engine
+                                                    .resolve_vault_conflicts_skip()
+                                                    .unwrap_or(0);
+                                                this.refresh_data(cx);
+                                                this.status_toast = Some(format!(
+                                                    "파일을 건드리지 않고 충돌 경고 {n}건을 정리했습니다"
+                                                ));
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ))
+                                    .child(ui::components::soft_button(
+                                        "덮어쓰기",
+                                        None,
+                                        true,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let n = engine
+                                                    .resolve_vault_conflicts_overwrite()
+                                                    .unwrap_or(0);
+                                                this.refresh_data(cx);
+                                                this.status_toast = Some(format!(
+                                                    "충돌 노트 {n}건 덮어쓰기 작업을 대기열에 넣었습니다"
+                                                ));
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ))
+                                }),
+                            p,
+                        ))
+                        .child(ui::components::hairline(p))
+                        .child(ui::components::setting_row(
+                            "날짜 노트",
+                            "하루의 대화 링크·메모리·태스크를 날짜별 노트 하나에 모아 씁니다.",
+                            ui::components::toggle_switch(
+                                self.daily_notes,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.daily_notes = !s.daily_notes;
+                                        let _ = engine.save_settings(&s);
+                                        this.refresh_data(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                            p,
+                        ))
+                        .child(ui::components::section_label("대화 노트 경로 규칙", p))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(div().flex_1().child(self.note_rule_input.clone()))
+                                .child(ui::components::primary_button(
+                                    "저장",
+                                    None,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let rule = this
+                                            .note_rule_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            let def = PathRuleKind::Conversation.default_rule();
+                                            s.note_path_rule =
+                                                if rule == def { String::new() } else { rule };
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            this.status_toast =
+                                                Some("대화 노트 경로 규칙을 저장했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "기본값",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let def = PathRuleKind::Conversation.default_rule();
+                                        this.note_rule_input
+                                            .update(cx, |i, cx| i.set_value(def.into(), cx));
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.note_path_rule.clear();
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                        )
+                        .child(div().text_xs().text_color(if note_preview.is_ok() {
+                            p.subtle
+                        } else {
+                            p.danger
+                        }).child(match note_preview {
+                            Ok(ex) => format!("예시 경로: {ex}.md"),
+                            Err(err) => format!("규칙 오류: {err:?}"),
+                        }))
+                        .when(self.daily_notes, |d| {
+                            d.child(ui::components::section_label("날짜 노트 경로 규칙", p))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(6.))
+                                        .child(div().flex_1().child(self.daily_rule_input.clone()))
+                                        .child(ui::components::primary_button(
+                                            "저장",
+                                            None,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                let rule = this
+                                                    .daily_rule_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_owned();
+                                                if let Some(engine) = &this.engine
+                                                    && let Ok(mut s) = engine.settings()
+                                                {
+                                                    let def = PathRuleKind::Daily.default_rule();
+                                                    s.daily_path_rule = if rule == def {
+                                                        String::new()
+                                                    } else {
+                                                        rule
+                                                    };
+                                                    let _ = engine.save_settings(&s);
+                                                    this.refresh_data(cx);
+                                                    this.status_toast = Some(
+                                                        "날짜 노트 경로 규칙을 저장했습니다".into(),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ))
+                                        .child(ui::components::soft_button(
+                                            "기본값",
+                                            None,
+                                            false,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                let def = PathRuleKind::Daily.default_rule();
+                                                this.daily_rule_input.update(cx, |i, cx| {
+                                                    i.set_value(def.into(), cx);
+                                                });
+                                                if let Some(engine) = &this.engine
+                                                    && let Ok(mut s) = engine.settings()
+                                                {
+                                                    s.daily_path_rule.clear();
+                                                    let _ = engine.save_settings(&s);
+                                                    this.refresh_data(cx);
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )),
+                                )
+                                .child(div().text_xs().text_color(if daily_preview.is_ok() {
+                                    p.subtle
+                                } else {
+                                    p.danger
+                                }).child(match daily_preview {
+                                    Ok(ex) => format!("예시 경로: {ex}.md"),
+                                    Err(err) => format!("규칙 오류: {err:?}"),
+                                }))
+                        })
+                        .child(ui::components::hairline(p))
+                        .child(ui::components::setting_row(
+                            "전체 다시 내보내기",
+                            "지운 노트까지 빠진 것을 다시 씁니다. 직접 고친 노트는 보호합니다.",
+                            ui::components::soft_button(
+                                "전체 내보내기",
+                                Some("icons/download.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(engine) = &this.engine {
+                                        let _ = engine.export_notes();
+                                        this.refresh_data(cx);
+                                        this.status_toast =
+                                            Some("모든 노트를 대기열에 넣어 작성 중입니다".into());
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                            p,
+                        ));
+                }
+                col
+            }
             SettingsTab::Backup => div()
                 .flex()
                 .gap(px(8.))
@@ -4651,7 +5271,15 @@ impl WeftView {
                             } else {
                                 sp.name.clone()
                             },
-                            format!("음성 샘플 {}개 · ID: {}", sp.sample_count, sp.id),
+                            format!(
+                                "{} · ID: {}",
+                                if sp.embedding.is_empty() {
+                                    "음성 미등록 (이름만 저장됨)".to_owned()
+                                } else {
+                                    format!("음성 임베딩 샘플 {}개", sp.sample_count)
+                                },
+                                sp.id
+                            ),
                             div()
                                 .flex()
                                 .items_center()
@@ -4849,9 +5477,43 @@ impl Render for WeftView {
             .bg(p.surface)
             .child(
                 div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child(tr(source_label_key(self.capture_mode))),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .px(px(6.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .bg(p.elevated)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.sidebar_open = !this.sidebar_open;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(assets::icon(
+                                if self.sidebar_open {
+                                    "icons/panel-left-close.svg"
+                                } else {
+                                    "icons/panel-left-open.svg"
+                                },
+                                15.,
+                                p.text,
+                            ))
+                            .child(div().text_xs().text_color(p.subtle).child("⌥⌘S")),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .child(tr(source_label_key(self.capture_mode))),
+                    ),
             )
             .child(
                 div()
@@ -5581,7 +6243,7 @@ fn main() {
     });
     app.run(|cx: &mut App| {
         menus::bind_keys(cx);
-        menus::install_menus(cx, Lang::Ko);
+        menus::install_menus(cx, Lang::from_system());
         cx.on_app_quit(|_| async {}).detach();
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

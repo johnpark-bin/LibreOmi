@@ -88,6 +88,14 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/monitor.svg"),
     ),
     (
+        "icons/panel-left-close.svg",
+        include_bytes!("../assets/icons/panel-left-close.svg"),
+    ),
+    (
+        "icons/panel-left-open.svg",
+        include_bytes!("../assets/icons/panel-left-open.svg"),
+    ),
+    (
         "icons/pause.svg",
         include_bytes!("../assets/icons/pause.svg"),
     ),

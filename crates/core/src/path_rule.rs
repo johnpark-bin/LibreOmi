@@ -48,6 +48,12 @@ pub enum PathRuleError {
     NotForDaily { token: String },
 }
 
+/// 경로 틀 미리보기용 예시 날짜(2027-01-01 09:30)로 확장 결과를 돌려준다.
+pub fn preview(kind: PathRuleKind, rule: &str, title: &str) -> Result<String, PathRuleError> {
+    let dt = jiff::civil::date(2027, 1, 1).at(9, 30, 0, 0);
+    expand(kind, rule, dt, title, Some(Source::PhoneMic))
+}
+
 /// 틀을 검사하고 확장자를 뺀 경로로 푼다. 빈 틀은 기본값이다.
 pub fn expand(
     kind: PathRuleKind,

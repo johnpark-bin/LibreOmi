@@ -7,12 +7,52 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// OS 언어(`defaults read -g AppleLanguages`, `LC_ALL`, `LANG`)를 감지하고,
+    /// 한국어(`ko*`)가 아니면 기본값으로 영어(`Lang::En`)를 사용한다.
+    pub fn from_system() -> Self {
+        if let Ok(out) = std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(first) = text
+                .lines()
+                .map(|l| {
+                    l.trim()
+                        .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')')
+                })
+                .find(|l| !l.is_empty())
+            {
+                return if first.to_ascii_lowercase().starts_with("ko") {
+                    Self::Ko
+                } else {
+                    Self::En
+                };
+            }
+        }
+        for var in ["LC_ALL", "LANG"] {
+            if let Ok(val) = std::env::var(var)
+                && !val.trim().is_empty()
+            {
+                return if val.trim().to_ascii_lowercase().starts_with("ko") {
+                    Self::Ko
+                } else {
+                    Self::En
+                };
+            }
+        }
+        Self::En
+    }
+
     pub fn from_setting(setting: &str) -> Self {
         let lower = setting.trim().to_ascii_lowercase();
-        if lower.starts_with("en") {
+        if lower.starts_with("ko") {
+            Self::Ko
+        } else if lower.starts_with("en") {
             Self::En
         } else {
-            Self::Ko
+            Self::from_system()
         }
     }
 }

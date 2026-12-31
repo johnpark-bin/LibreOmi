@@ -60,6 +60,18 @@ pub fn request_calendar_access() {
     }
 }
 
+/// macOS `EKCalendar.color()`(`NSColor`)를 sRGB `0xRRGGBB` 정수로 변환한다.
+fn ns_color_to_rgb(color: &objc2_app_kit::NSColor) -> u32 {
+    let space = objc2_app_kit::NSColorSpace::sRGBColorSpace();
+    let Some(srgb) = color.colorUsingColorSpace(&space) else {
+        return 0x5B8DEF;
+    };
+    let r = (srgb.redComponent().clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (srgb.greenComponent().clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (srgb.blueComponent().clamp(0.0, 1.0) * 255.0).round() as u32;
+    (r << 16) | (g << 8) | b
+}
+
 /// 권한 허용 상태일 때만 로컬 캘린더 목록을 메모리로 읽어 온다.
 pub fn list_local_calendars() -> Vec<LocalCalendar> {
     if query_calendar_auth_state() != CalendarAuthState::Authorized {
@@ -79,11 +91,12 @@ pub fn list_local_calendars() -> Vec<LocalCalendar> {
                 .source()
                 .map(|s| s.title().to_string())
                 .unwrap_or_default();
+            let color_rgb = ns_color_to_rgb(&cal.color());
             out.push(LocalCalendar {
                 id,
                 title,
                 source_name,
-                color_rgb: 0x293F7A,
+                color_rgb,
             });
         }
         out.sort_by(|a, b| {
