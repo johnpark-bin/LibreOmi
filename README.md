@@ -93,7 +93,7 @@ mise trust && mise install
 | [`storage`](docs/specs/storage.md) | 저장소, 작업 대기열, 내보내기 JSON |
 | [`processing-backends`](docs/specs/processing-backends.md) | 전사·LLM 백엔드, 온디바이스 모델 |
 | [`markdown-vault`](docs/specs/markdown-vault.md) | 대화 노트, 날짜 노트, 경로 틀 |
-| [`device-status`](docs/specs/device-status.md), [`widget`](docs/specs/widget.md) | 기기 상태의 값과 표시, 홈 화면 위젯 |
+| [`device-status`](docs/specs/device-status.md), [`widget`](docs/specs/widget.md), [`button-actions`](docs/specs/button-actions.md) | 기기 상태의 값과 표시, 홈 화면 위젯, Omi 버튼 동작 매핑 |
 | [`mcp`](docs/specs/mcp.md) | 폰이 여는 읽기 전용 MCP 서버 |
 | [`server-protocol`](docs/specs/server-protocol.md), [`server`](docs/specs/server.md) | 폰과 서버의 프로토콜, 서버와 관리 화면 |
 | [`build-entrypoint`](docs/specs/build-entrypoint.md) | `build.sh` |

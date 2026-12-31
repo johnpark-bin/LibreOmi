@@ -624,7 +624,7 @@ flowchart LR
 ### 8.5 D — Omi 버튼 이벤트별 동작 매핑 설정
 
 #### OP-40 · Omi 버튼 동작 매핑 스펙 작성
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**: `docs/specs/button-actions.md`를 새로 작성해 대상 이벤트(1회·2회 누르기, 길게 누르기 제외 근거),
   4가지 동작(`None`, `ToggleRecording`, `SaveConversation`, `Ask`)의 상태별 전이 표(`Idle`·`Starting`·
@@ -633,8 +633,8 @@ flowchart LR
   [`03-architecture.md`](03-architecture.md) §2·§4를 함께 갱신하고 `README.md` 문서 지도에 스펙을 등록한다.
 - **완료 조건**: 스펙만으로 `OP-41`과 `OP-42`를 모호함 없이 구현할 수 있다. OD-7·OD-8·OD-9가 반영돼 있다.
 - **검증**: 문서 검토, 링크 및 `README.md` 150줄 이내 확인.
-- **검증 근거**: —
-- **남은 쟁점**: OQ-5.
+- **검증 근거**: `docs/specs/button-actions.md` 작성, `05-omi-ble-protocol.md`·`03-architecture.md` §2·§4·`README.md` 갱신. `session.rs`·`protocol.rs`·`engine/mod.rs`·`Recorder.kt`·`BleController.kt` 실제 심볼 대조, `README.md` 129줄 확인, 상대 링크 검증 및 `git diff --check` 통과.
+- **남은 쟁점**: OQ-5(기본값 `Medium`/`Long` 진동으로 진행, 실기기 체감 확인 필요). `OP-41`에서 `paused = true` 중 `Ask` 탭의 `ask_on_start` 잔류 처리 방식 확정 필요.
 
 #### OP-41 · 코어·FFI Omi 버튼 매핑과 `ToggleRecording` 이벤트
 - **상태**: 대기
@@ -783,3 +783,4 @@ flowchart LR
 |------|------|-------|------|
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(OD-1–OD-9) 반영, 기존 계획·지침 충돌 정리. 구현 없음 | 이 문서를 추가한 커밋 |
 | 2026-12-31 | — | 온디바이스 전사 이원화(`Telegram TinyASR` + `Cohere Transcribe 2 Nano`, OD-10–OD-12, OP-50–OP-53) 및 `13-model-selection.md` 평가 반영. 최종 통합 작업을 `OP-60`으로 조정 | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | OP-40 | `docs/specs/button-actions.md` 작성, `05-omi-ble-protocol.md`·`03-architecture.md` §2·§4·`README.md` 문서 지도 갱신 | 이 작업을 담은 커밋 |

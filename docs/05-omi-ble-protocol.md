@@ -56,13 +56,17 @@ UUID `19b10000-…` is also valid and more robust; do both.
 Notification payload ≥ 4 bytes; first 4 bytes little-endian `uint32` state
 (*observed* values, from omibutfree's handler):
 
-| Value | Meaning (observed) | LibreOmi action |
-|------:|--------------------|-----------------|
-| 1 | single tap | toggle hold-to-ask (start / finish query) |
-| 2 | double tap | save current conversation now |
+| Value | Meaning (observed) | Default LibreOmi action |
+|------:|--------------------|-------------------------|
+| 1 | single tap | toggle hold-to-ask (start / finish query); configurable |
+| 2 | double tap | save current conversation now; configurable |
 | 3 | long-press start | ignore (newer firmware powers the device off) |
 | 4 | single-tap release | ignore |
 | 5 | long-press end | ignore |
+
+Values `1` and `2` are default mappings and can be changed in settings (`None`,
+`ToggleRecording`, `SaveConversation`, `Ask`). See
+[`specs/button-actions.md`](specs/button-actions.md) for the full contract.
 
 Debounce: ignore events while a previous one is being processed.
 
