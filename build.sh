@@ -288,7 +288,15 @@ build_macos() {
         -e "s/@BUILD_CODE@/${build_code:-1}/g" \
         apps/macos/Info.plist.in >"$contents/Info.plist"
     if command -v codesign >/dev/null 2>&1; then
-        codesign --force --sign - "$bundle" >/dev/null 2>&1 || true
+        local sign_id="${WEFT_SIGNING_IDENTITY:-}"
+        if [ -z "$sign_id" ] && command -v security >/dev/null 2>&1; then
+            sign_id="$(security find-identity -v -p codesigning 2>/dev/null \
+                | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' \
+                | head -n 1 || true)"
+        fi
+        sign_id="${sign_id:--}"
+        codesign --force --sign "$sign_id" "$bundle" >/dev/null 2>&1 || codesign --force --sign - "$bundle" >/dev/null 2>&1 || true
+        echo "==> 서명: $sign_id"
     fi
     if [ -n "${WEFT_SIGNING_TEAM:-}" ] && [ -f apps/macos/widget/WeftWidget.swift ]; then
         echo "참고: WEFT_SIGNING_TEAM이 설정됐습니다. WidgetKit(.appex) 번들링은 Xcode 타깃(apps/macos/widget/README.md)으로 서명 빌드하세요."
