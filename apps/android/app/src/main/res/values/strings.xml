@@ -64,12 +64,15 @@
 
     <!-- 실패 -->
     <string name="failure_retryable">The network or the service had a problem. Try again in a moment.</string>
+    <string name="failure_overloaded">The server queue is overloaded. Try again in a moment.</string>
+    <string name="failure_model_not_ready">The server model is not ready yet. Try again in a moment.</string>
     <string name="failure_permanent">The service refused the request. Check the key, address and model.</string>
     <string name="failure_cancelled">Cancelled</string>
     <string name="failure_not_configured">Something is missing in the processing settings.</string>
     <string name="failure_no_key">There is no API key for the selected cloud service.</string>
     <string name="failure_no_address">There is no server address.</string>
     <string name="failure_no_token">There is no server token.</string>
+    <string name="failure_no_server_profile">The selected server profile was not found.</string>
     <string name="failure_no_model">No model name is set.</string>
     <string name="failure_no_stt_model">The on-device transcription model is not downloaded.</string>
     <string name="failure_no_llm_model">The on-device summary model is not downloaded.</string>
@@ -398,7 +401,28 @@
     <string name="gap_stt_key">There is no API key for cloud transcription.</string>
     <string name="gap_llm_key">There is no API key for cloud summaries.</string>
     <string name="gap_llm_address">The summary service has no address or model name.</string>
-    <string name="gap_llm_server">Summaries need the server address and token.</string>
+    <string name="gap_llm_server">Summaries need an enabled server with an address and token.</string>
+    <string name="gap_server_none_active">No own server is enabled with an address.</string>
+    <string name="gap_server_partial_token">One or more enabled own servers have no token yet.</string>
+    <string name="gap_fallback_stt_model">Fallback transcription model on this phone is not downloaded.</string>
+    <string name="gap_fallback_stt_key">There is no API key for fallback cloud transcription.</string>
+    <string name="gap_fallback_llm_model">Fallback summary model on this phone is not downloaded.</string>
+    <string name="gap_fallback_llm_key">There is no API key for fallback cloud summaries.</string>
+    <string name="gap_fallback_llm_address">The fallback summary service has no address or model name.</string>
+    <string name="gap_fallback_server">No enabled own server with an address and token is ready for fallback.</string>
+    <string name="fallback_title">Fallback paths</string>
+    <string name="fallback_hint">Off by default. Used in order when earlier paths fail, are overloaded, or are not ready. Live transcription stays pinned to the 1st enabled server; if it drops or is overloaded, audio is recorded locally and retried via these paths in the queue.</string>
+    <string name="fallback_stt">Transcription fallback</string>
+    <string name="fallback_llm">Summaries and answers fallback</string>
+    <string name="fallback_none">None (no automatic fallback)</string>
+    <string name="fallback_add">Add path</string>
+    <string name="fallback_add_title">Add fallback path</string>
+    <string name="fallback_remove">Remove</string>
+    <string name="fallback_move_up">Move up</string>
+    <string name="fallback_move_down">Move down</string>
+    <string name="fallback_item_title">%1$d. %2$s</string>
+    <string name="fallback_cloud_warning">If earlier paths fail or are overloaded, audio or transcripts will be sent to the chosen cloud service and costs may apply.</string>
+    <string name="fallback_section_note">Used as a fallback path when earlier choices fail or are overloaded.</string>
     <string name="url_invalid">Enter an address starting with https:// or http://</string>
     <string name="url_insecure">This address is not encrypted. Others on the network could read your audio and transcripts.</string>
     <string name="secret_stored">Saved. It is not shown again; enter a new one to replace it.</string>
@@ -414,6 +438,23 @@
     <string name="secret_saved">Saved securely</string>
     <string name="secret_delete_title">Delete %1$s?</string>
     <string name="secret_delete_body">Processing that needs it stops until you enter it again.</string>
+    <string name="server_section_hint">Tried in order from top to bottom. Live transcription stays pinned to the 1st enabled server.</string>
+    <string name="server_add">Add server</string>
+    <string name="server_add_title">Add own server</string>
+    <string name="server_name">Server name (optional)</string>
+    <string name="server_name_hint">Leave empty to show the host from the address</string>
+    <string name="server_empty">No servers added yet. Add a server to use your own Mac or Linux machine.</string>
+    <string name="server_item_title">%1$d. %2$s</string>
+    <string name="server_status_primary_live">1st priority · live</string>
+    <string name="server_status_enabled">Enabled</string>
+    <string name="server_status_disabled">Disabled</string>
+    <string name="server_status_no_token">No token</string>
+    <string name="server_status_token_saved">Token saved</string>
+    <string name="server_enabled">Use this server</string>
+    <string name="server_edit">Edit</string>
+    <string name="server_hide_details">Collapse</string>
+    <string name="server_delete_title">Delete %1$s?</string>
+    <string name="server_delete_body">The server entry and its saved token are removed.</string>
     <string name="server_address">Server address</string>
     <string name="server_address_hint">For example https://mac.example:7443</string>
     <string name="server_token">Server token</string>
@@ -424,6 +465,10 @@
     <string name="server_no_model">no model selected on the server</string>
     <string name="server_model_ready">%1$s, ready</string>
     <string name="server_model_not_ready">%1$s, not ready</string>
+    <string name="server_queue_status">Queue: waiting %1$d, running %2$d</string>
+    <string name="server_queue_status_audio">Queue: waiting %1$d, running %2$d (audio %3$s)</string>
+    <string name="server_queue_overloaded">Queue overloaded: waiting %1$d, running %2$d</string>
+    <string name="server_queue_overloaded_audio">Queue overloaded: waiting %1$d, running %2$d (audio %3$s)</string>
 
     <!-- 모델 -->
     <string name="models_title">On-device models</string>
@@ -514,6 +559,8 @@
     <string name="queue_waiting_count">Waiting items: %1$d</string>
     <string name="queue_held_reason">This item failed and stopped.</string>
     <string name="queue_retry_reason">The last try failed.</string>
+    <string name="queue_overloaded_reason">The server queue was overloaded. Waiting to try again.</string>
+    <string name="queue_model_not_ready_reason">The server model was not ready. Waiting to try again.</string>
     <string name="queue_note_edited">You edited this note outside the app, so it was not overwritten.</string>
     <string name="queue_daily_markers">The LibreOmi markers in this daily note are missing or damaged, so it was not overwritten. Restore both marker lines, or move the file elsewhere and export all again.</string>
     <string name="queue_daily_not_moved">This daily note was updated where it was. It has your own text or the new place is taken, so it was not moved. To move it, move the file yourself.</string>
@@ -687,7 +734,7 @@
     <string name="privacy_collects">What LibreOmi collects</string>
     <string name="privacy_collects_body">Audio from your Omi or the phone\'s microphone, only while you are recording, and the transcripts, summaries, memories and tasks made from it.</string>
     <string name="privacy_sends">Where it goes</string>
-    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address you entered. If you set that server to summarize with Claude Code, Codex or Antigravity, transcripts go on to that company.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
+    <string name="privacy_sends_body">LibreOmi has no accounts and no service of its own. You choose where processing happens.\n\nOn device: nothing leaves this phone. Only the models are downloaded.\nCloud: with your key, audio goes to the transcription service you chose, and transcripts go to the summary service.\nOwn server: audio and transcripts go to the address(es) you entered in priority order. libreomi-server is local-only by default, but if you configure cloud transcription, a cloud LLM, or an agent (Claude Code, Codex, Antigravity) with your keys on that server, audio or transcripts may be sent on to that company.\n\nFallback paths: off by default (no automatic switching). If you add a cloud service as a fallback path, audio or transcripts are sent to that company and costs may apply only when earlier paths fail, are overloaded, or are not ready.\n\nAI assistant access: off unless you turn it on, and then open until you turn it off, even when you are not recording. While it is on, an assistant that has your token can read your conversations, memories and tasks over your Tailscale network, and what it reads goes to that assistant\'s company.\n\nNames and terms you enter are sent with those requests to the summary service, and to Deepgram or Gemini when they transcribe.\n\nQuestions are sent with recent memories and conversation summaries to the same place that makes summaries.</string>
     <string name="privacy_stores">Where it is stored</string>
     <string name="privacy_stores_body">Conversations, memories, tasks and questions are in the app\'s private storage. Audio waiting to be transcribed is kept there too and deleted afterwards. Keys and tokens are encrypted with a key that never leaves Android\'s key storage.\n\nIf you pick a notes folder, each conversation is also written there as plain text, where other apps can read it.\n\nAndroid\'s automatic backup does not include any of this.</string>
     <string name="privacy_control">Your control</string>

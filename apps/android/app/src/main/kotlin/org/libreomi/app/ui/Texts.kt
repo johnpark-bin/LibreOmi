@@ -30,6 +30,7 @@ import uniffi.libreomi.CoreException
 import uniffi.libreomi.Failure
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Job
+import uniffi.libreomi.QueueInfo
 import uniffi.libreomi.Segment
 import uniffi.libreomi.Settings
 import uniffi.libreomi.Source
@@ -58,14 +59,23 @@ fun Problem.toText(): UiText = { if (detail.isNullOrBlank()) getString(text) els
 
 fun Failure.problem(): Problem = failure(kind, message)
 
+private fun isOverloadedError(message: String): Boolean = message.contains("overloaded", ignoreCase = true)
+
+private fun isModelNotReadyError(message: String): Boolean = message.contains("model_not_ready", ignoreCase = true)
+
 private fun failure(kind: FailureKind, message: String): Problem = when (kind) {
-    FailureKind.RETRYABLE -> Problem(R.string.failure_retryable, message)
+    FailureKind.RETRYABLE -> when {
+        isOverloadedError(message) -> Problem(R.string.failure_overloaded, message)
+        isModelNotReadyError(message) -> Problem(R.string.failure_model_not_ready, message)
+        else -> Problem(R.string.failure_retryable, message)
+    }
     FailureKind.PERMANENT -> Problem(R.string.failure_permanent, message)
     FailureKind.CANCELLED -> Problem(R.string.failure_cancelled)
     FailureKind.NOT_CONFIGURED -> when (message) {
         "key" -> Problem(R.string.failure_no_key)
         "address" -> Problem(R.string.failure_no_address)
         "token" -> Problem(R.string.failure_no_token)
+        "server profile" -> Problem(R.string.failure_no_server_profile)
         "model" -> Problem(R.string.failure_no_model)
         "stt model" -> Problem(R.string.failure_no_stt_model)
         "llm model" -> Problem(R.string.failure_no_llm_model)
@@ -97,6 +107,8 @@ fun Job.problem(): Problem? {
         error == "daily note was updated but not moved to the new path" -> Problem(R.string.queue_daily_not_moved)
         error == "no speech was recognized" -> Problem(R.string.queue_no_speech)
         held -> Problem(R.string.queue_held_reason, error)
+        isOverloadedError(error) -> Problem(R.string.queue_overloaded_reason, error)
+        isModelNotReadyError(error) -> Problem(R.string.queue_model_not_ready_reason, error)
         else -> Problem(R.string.queue_retry_reason, error)
     }
 }
@@ -315,6 +327,23 @@ fun Resources.duration(ms: Long): String {
         seconds >= 3600 -> getString(R.string.duration_hours, (seconds / 3600).toInt(), (seconds % 3600 / 60).toInt())
         seconds >= 60 -> getString(R.string.duration_minutes, (seconds / 60).toInt(), (seconds % 60).toInt())
         else -> getString(R.string.duration_seconds, seconds.toInt())
+    }
+}
+
+/** 자체 서버 `/v1/info`의 대기열 상태를 연결 시험 결과 한 줄로 요약한다. */
+fun queueInfoSummary(resources: Resources, queue: QueueInfo): String {
+    val queued = queue.queued.toInt()
+    val running = queue.running.toInt()
+    val pendingAudioMs = queue.pendingAudioMs.toLong()
+    return when {
+        queue.overloaded && pendingAudioMs > 0L ->
+            resources.getString(R.string.server_queue_overloaded_audio, queued, running, resources.duration(pendingAudioMs))
+        queue.overloaded ->
+            resources.getString(R.string.server_queue_overloaded, queued, running)
+        pendingAudioMs > 0L ->
+            resources.getString(R.string.server_queue_status_audio, queued, running, resources.duration(pendingAudioMs))
+        else ->
+            resources.getString(R.string.server_queue_status, queued, running)
     }
 }
 

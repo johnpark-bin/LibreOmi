@@ -3,8 +3,11 @@ package org.libreomi.app.ui
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.net.URI
+import java.util.UUID
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
@@ -13,20 +16,32 @@ import org.libreomi.app.inference.ModelState
 import uniffi.libreomi.Backend
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
+import uniffi.libreomi.CoreException
 import uniffi.libreomi.SecretKey
+import uniffi.libreomi.ServerProfile
 import uniffi.libreomi.Settings
 import uniffi.libreomi.Topic
 
-/** 고른 구성에 아직 없는 것. 전사를 막는 것과 요약·답변만 막는 것을 나눈다. */
+const val DEFAULT_SERVER_ID = "default"
+
+/** 고른 구성에 아직 없는 것. 전사를 막는 것과 요약·답변·예비 경로만 막는 것을 나눈다. */
 enum class Gap(@param:StringRes val text: Int, val blocksSpeech: Boolean) {
     STT_MODEL(R.string.failure_no_stt_model, true),
     STT_KEY(R.string.gap_stt_key, true),
     SERVER_ADDRESS(R.string.failure_no_address, true),
+    SERVER_NONE_ACTIVE(R.string.gap_server_none_active, true),
     SERVER_TOKEN(R.string.failure_no_token, true),
+    SERVER_PARTIAL_TOKEN(R.string.gap_server_partial_token, false),
     LLM_MODEL(R.string.failure_no_llm_model, false),
     LLM_KEY(R.string.gap_llm_key, false),
     LLM_ADDRESS(R.string.gap_llm_address, false),
     LLM_SERVER(R.string.gap_llm_server, false),
+    FALLBACK_STT_MODEL(R.string.gap_fallback_stt_model, false),
+    FALLBACK_STT_KEY(R.string.gap_fallback_stt_key, false),
+    FALLBACK_LLM_MODEL(R.string.gap_fallback_llm_model, false),
+    FALLBACK_LLM_KEY(R.string.gap_fallback_llm_key, false),
+    FALLBACK_LLM_ADDRESS(R.string.gap_fallback_llm_address, false),
+    FALLBACK_SERVER(R.string.gap_fallback_server, false),
 }
 
 /** 고른 모델. 고르지 않았으면 플랫폼이 쓰는 권장 모델이다. */
@@ -45,13 +60,137 @@ fun CloudLlm.secret(): SecretKey = when (this) {
     CloudLlm.CUSTOM -> SecretKey.CUSTOM_LLM
 }
 
-fun gaps(settings: Settings, secrets: Set<SecretKey>, ready: (ModelKind) -> Boolean): List<Gap> = buildList {
+// --- 다중 자체 서버 프로파일 ---------------------------------------------------
+
+/** 코어 이행 전 스냅샷에서도 구 `serverUrl`을 `default` 프로파일로 일관되게 다룬다. */
+fun effectiveServers(settings: Settings): List<ServerProfile> {
+    if (settings.servers.isNotEmpty()) return settings.servers
+    val url = normalizeServerUrl(settings.serverUrl)
+    return if (url.isNotEmpty()) {
+        listOf(ServerProfile(id = DEFAULT_SERVER_ID, name = "", url = url, enabled = true))
+    } else {
+        emptyList()
+    }
+}
+
+fun normalizeServerUrl(url: String): String = url.trim().trimEnd('/')
+
+fun isValidServerId(id: String): Boolean =
+    id.isNotEmpty() && id.all { (it in 'a'..'z') || (it in 'A'..'Z') || (it in '0'..'9') || it == '-' }
+
+fun newServerProfileId(existing: List<ServerProfile>): String {
+    val used = existing.map { it.id }.toSet()
+    while (true) {
+        val candidate = "server-${UUID.randomUUID().toString().replace("-", "").take(8)}"
+        if (candidate !in used) return candidate
+    }
+}
+
+fun ServerProfile.isActive(): Boolean = enabled && url.trim().isNotEmpty()
+
+fun List<ServerProfile>.activeServers(): List<ServerProfile> = filter { it.isActive() }
+
+/** 이름이 비어 있으면 주소의 호스트(필요 시 포트 포함)를 대신 보인다. */
+fun ServerProfile.displayLabel(): String {
+    val trimmedName = name.trim()
+    if (trimmedName.isNotEmpty()) return trimmedName
+    val trimmedUrl = url.trim()
+    if (trimmedUrl.isNotEmpty()) {
+        val parsed = runCatching { URI(trimmedUrl) }.getOrNull()
+        val host = parsed?.host
+        if (!host.isNullOrEmpty()) {
+            return if (parsed.port >= 0) "$host:${parsed.port}" else host
+        }
+        return trimmedUrl
+    }
+    return id
+}
+
+/** 하위 호환용 `server_url` 미러 값. 첫 활성 프로파일(없으면 첫 프로파일, 비어 있으면 `""`). */
+fun mirrorServerUrl(servers: List<ServerProfile>): String =
+    (servers.firstOrNull { it.isActive() } ?: servers.firstOrNull())?.url?.let(::normalizeServerUrl).orEmpty()
+
+fun Settings.withServers(servers: List<ServerProfile>): Settings {
+    val cleaned = servers.map { it.copy(id = it.id.trim(), name = it.name.trim(), url = normalizeServerUrl(it.url)) }
+    return copy(servers = cleaned, serverUrl = mirrorServerUrl(cleaned))
+}
+
+fun List<ServerProfile>.updateServer(id: String, change: (ServerProfile) -> ServerProfile): List<ServerProfile> =
+    map { if (it.id == id) change(it) else it }
+
+fun List<ServerProfile>.removeServer(id: String): List<ServerProfile> =
+    filterNot { it.id == id }
+
+fun List<ServerProfile>.moveServer(id: String, delta: Int): List<ServerProfile> =
+    moveItem(id, delta) { it.id }
+
+// --- 단계별 Fallback ----------------------------------------------------------
+
+/** 1순위와 중복 항목을 제거하고 사용자가 정한 순서를 유지한다. */
+fun cleanFallbacks(primary: Backend, fallbacks: List<Backend>): List<Backend> {
+    val out = mutableListOf<Backend>()
+    for (backend in fallbacks) {
+        if (backend != primary && backend !in out) out.add(backend)
+    }
+    return out
+}
+
+fun availableFallbacks(primary: Backend, current: List<Backend>): List<Backend> {
+    val cleaned = cleanFallbacks(primary, current)
+    return Backend.entries.filter { it != primary && it !in cleaned }
+}
+
+fun List<Backend>.moveFallback(backend: Backend, delta: Int): List<Backend> =
+    moveItem(backend, delta) { it }
+
+fun Settings.sttCandidates(): List<Backend> = listOf(stt) + cleanFallbacks(stt, sttFallbacks)
+
+fun Settings.llmCandidates(): List<Backend> = listOf(llm) + cleanFallbacks(llm, llmFallbacks)
+
+fun Settings.usesBackend(backend: Backend): Boolean = backend in sttCandidates() || backend in llmCandidates()
+
+fun Settings.usesCloudStt(): Boolean = Backend.CLOUD in sttCandidates()
+
+fun Settings.usesCloudLlm(): Boolean = Backend.CLOUD in llmCandidates()
+
+fun Settings.hasCloudFallback(): Boolean =
+    Backend.CLOUD in cleanFallbacks(stt, sttFallbacks) || Backend.CLOUD in cleanFallbacks(llm, llmFallbacks)
+
+private fun <T, K> List<T>.moveItem(key: K, delta: Int, keyOf: (T) -> K): List<T> {
+    val from = indexOfFirst { keyOf(it) == key }
+    if (from < 0 || delta == 0) return this
+    val to = from + delta
+    if (to !in indices) return this
+    val mutable = toMutableList()
+    val item = mutable.removeAt(from)
+    mutable.add(to, item)
+    return mutable
+}
+
+fun cloudLlmComplete(settings: Settings, secrets: Set<SecretKey>): Boolean = when (settings.cloudLlm) {
+    CloudLlm.CUSTOM -> settings.customLlmUrl.isNotBlank() && settings.customLlmModel.isNotBlank()
+    else -> settings.cloudLlm.secret() in secrets
+}
+
+// --- 설정 누락 경고 -----------------------------------------------------------
+
+fun gaps(
+    settings: Settings,
+    secrets: Set<SecretKey>,
+    serverTokens: Set<String> = if (SecretKey.SERVER_TOKEN in secrets) setOf(DEFAULT_SERVER_ID) else emptySet(),
+    ready: (ModelKind) -> Boolean,
+): List<Gap> = buildList {
+    val allServers = effectiveServers(settings)
+    val activeServers = allServers.activeServers()
+    val hasActiveWithToken = activeServers.any { it.id in serverTokens }
+
     when (settings.stt) {
         Backend.ON_DEVICE -> if (!ready(ModelKind.STT)) add(Gap.STT_MODEL)
         Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.STT_KEY)
-        Backend.SERVER -> {
-            if (settings.serverUrl.isBlank()) add(Gap.SERVER_ADDRESS)
-            if (SecretKey.SERVER_TOKEN !in secrets) add(Gap.SERVER_TOKEN)
+        Backend.SERVER -> when {
+            allServers.isEmpty() -> add(Gap.SERVER_ADDRESS)
+            activeServers.isEmpty() -> add(Gap.SERVER_NONE_ACTIVE)
+            !hasActiveWithToken -> add(Gap.SERVER_TOKEN)
         }
     }
     when (settings.llm) {
@@ -63,11 +202,37 @@ fun gaps(settings: Settings, secrets: Set<SecretKey>, ready: (ModelKind) -> Bool
             else -> if (settings.cloudLlm.secret() !in secrets) add(Gap.LLM_KEY)
         }
         // 전사도 서버면 위에서 이미 알렸다.
-        Backend.SERVER -> if (settings.stt != Backend.SERVER &&
-            (settings.serverUrl.isBlank() || SecretKey.SERVER_TOKEN !in secrets)
-        ) {
+        Backend.SERVER -> if (settings.stt != Backend.SERVER && !hasActiveWithToken) {
             add(Gap.LLM_SERVER)
         }
+    }
+
+    var addedFallbackServer = false
+    for (fallback in cleanFallbacks(settings.stt, settings.sttFallbacks)) {
+        when (fallback) {
+            Backend.ON_DEVICE -> if (!ready(ModelKind.STT)) add(Gap.FALLBACK_STT_MODEL)
+            Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.FALLBACK_STT_KEY)
+            Backend.SERVER -> if (!hasActiveWithToken && !addedFallbackServer) {
+                add(Gap.FALLBACK_SERVER)
+                addedFallbackServer = true
+            }
+        }
+    }
+    for (fallback in cleanFallbacks(settings.llm, settings.llmFallbacks)) {
+        when (fallback) {
+            Backend.ON_DEVICE -> if (!ready(ModelKind.LLM)) add(Gap.FALLBACK_LLM_MODEL)
+            Backend.CLOUD -> if (!cloudLlmComplete(settings, secrets)) {
+                add(if (settings.cloudLlm == CloudLlm.CUSTOM) Gap.FALLBACK_LLM_ADDRESS else Gap.FALLBACK_LLM_KEY)
+            }
+            Backend.SERVER -> if (!hasActiveWithToken && !addedFallbackServer) {
+                add(Gap.FALLBACK_SERVER)
+                addedFallbackServer = true
+            }
+        }
+    }
+
+    if (settings.usesBackend(Backend.SERVER) && hasActiveWithToken && activeServers.any { it.id !in serverTokens }) {
+        add(Gap.SERVER_PARTIAL_TOKEN)
     }
 }
 
@@ -87,6 +252,27 @@ fun rememberSecrets(): LoadModel<Set<SecretKey>> {
     }
 }
 
+/** 등록된 자체 서버 프로파일 중 토큰이 저장된 ID 집합. 읽기 전에는 null이다. */
+@Composable
+fun rememberServerTokens(servers: List<ServerProfile>): Set<String>? {
+    val data = LocalUi.current.data
+    val ids = remember(servers) { servers.map { it.id }.filter(::isValidServerId).distinct().sorted() }
+    val tokens by produceState<Set<String>?>(initialValue = null, key1 = ids) {
+        if (ids.isEmpty()) {
+            value = emptySet()
+            return@produceState
+        }
+        try {
+            data.watch(Topic.JOBS) {
+                ids.filter { hasServerToken(it) }.toSet()
+            }.collect { value = it }
+        } catch (_: CoreException) {
+            value = null
+        }
+    }
+    return tokens
+}
+
 @Composable
 fun rememberGaps(): List<Gap> {
     val ui = LocalUi.current
@@ -94,8 +280,9 @@ fun rememberGaps(): List<Gap> {
     val states by ui.services.models.states.collectAsStateWithLifecycle()
     // 다 읽기 전에는 없다고 말하지 않는다.
     val secrets = rememberSecrets().valueOrNull() ?: return emptyList()
-    return remember(settings, states, secrets) {
-        gaps(settings, secrets) { kind ->
+    val serverTokens = rememberServerTokens(effectiveServers(settings)) ?: return emptyList()
+    return remember(settings, states, secrets, serverTokens) {
+        gaps(settings, secrets, serverTokens) { kind ->
             val id = if (kind == ModelKind.STT) settings.onDeviceSttModel else settings.onDeviceLlmModel
             ui.services.models.isReady(kind, id, states)
         }
@@ -110,7 +297,7 @@ enum class UrlCheck { OK, EMPTY, INVALID, INSECURE }
 fun checkUrl(input: String): UrlCheck {
     val url = input.trim()
     if (url.isEmpty()) return UrlCheck.EMPTY
-    val parsed = runCatching { java.net.URI(url) }.getOrNull()
+    val parsed = runCatching { URI(url) }.getOrNull()
     return when {
         parsed?.host.isNullOrEmpty() || parsed.rawUserInfo != null -> UrlCheck.INVALID
         parsed.scheme.equals("https", ignoreCase = true) -> UrlCheck.OK

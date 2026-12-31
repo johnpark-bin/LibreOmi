@@ -24,6 +24,7 @@ import uniffi.libreomi.Memory
 import uniffi.libreomi.QueueProgress
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.Segment
+import uniffi.libreomi.ServerProfile
 import uniffi.libreomi.Settings
 import uniffi.libreomi.StageProgress
 import uniffi.libreomi.Task
@@ -58,7 +59,12 @@ class ScreenLogicTest {
         assertEquals(emptyList<Gap>(), missing(split, SecretKey.OPEN_AI, ready = true))
 
         val server: Settings.() -> Settings = { copy(stt = Backend.SERVER, llm = Backend.SERVER) }
-        assertEquals(listOf(Gap.SERVER_ADDRESS, Gap.SERVER_TOKEN), missing(server))
+        // 다중 서버에서는 프로파일이 0개이면 토큰을 넣을 대상(server_token:<id>)도 없으므로 주소 누락만 먼저 알린다.
+        assertEquals(listOf(Gap.SERVER_ADDRESS), missing(server))
+        assertEquals(
+            listOf(Gap.SERVER_TOKEN),
+            missing({ server().copy(serverUrl = "https://mac.example") }),
+        )
         assertEquals(
             emptyList<Gap>(),
             missing({ server().copy(serverUrl = "https://mac.example") }, SecretKey.SERVER_TOKEN),
@@ -371,5 +377,140 @@ class ScreenLogicTest {
 
         assertEquals(4, ButtonAction.entries.map { it.label() }.toSet().size)
         assertEquals(4, ButtonAction.entries.map { it.description() }.toSet().size)
+    }
+
+    @Test
+    fun serverProfileHelpersMigrateDisplayReorderMirrorAndRemove() {
+        val legacy = settings.copy(serverUrl = " https://mac.example:7443/ ")
+        val migrated = effectiveServers(legacy)
+        assertEquals(listOf(ServerProfile(DEFAULT_SERVER_ID, "", "https://mac.example:7443", true)), migrated)
+        assertEquals("mac.example:7443", migrated.single().displayLabel())
+        assertEquals("mac.example", ServerProfile("s1", "", "https://mac.example", true).displayLabel())
+        assertEquals("Mac mini", ServerProfile("s1", "Mac mini", "https://mac.example", true).displayLabel())
+        assertEquals("s1", ServerProfile("s1", "", "", true).displayLabel())
+
+        val id1 = newServerProfileId(migrated)
+        assertEquals(true, isValidServerId(id1))
+        val mac = ServerProfile("mac", "Mac mini", "https://mac.example:7443/", true)
+        val linux = ServerProfile("linux", "Linux", "https://linux.example:7443", true)
+        val withTwo = settings.withServers(listOf(mac, linux))
+        assertEquals("https://mac.example:7443", withTwo.serverUrl)
+        assertEquals(listOf("mac", "linux"), withTwo.servers.map { it.id })
+
+        val moved = withTwo.servers.moveServer("linux", -1)
+        assertEquals(listOf("linux", "mac"), moved.map { it.id })
+        assertEquals(moved, moved.moveServer("linux", -1))
+        assertEquals(moved, moved.moveServer("mac", 1))
+        assertEquals(moved, moved.moveServer("missing", 1))
+
+        val disabledFirst = moved.updateServer("linux") { it.copy(enabled = false) }
+        assertEquals("https://mac.example:7443", mirrorServerUrl(disabledFirst))
+        assertEquals(listOf("mac"), disabledFirst.activeServers().map { it.id })
+
+        val allDisabled = disabledFirst.updateServer("mac") { it.copy(enabled = false) }
+        assertEquals("https://linux.example:7443", mirrorServerUrl(allDisabled))
+
+        val cleared = withTwo.withServers(withTwo.servers.removeServer("mac").removeServer("linux"))
+        assertEquals(emptyList<ServerProfile>(), cleared.servers)
+        assertEquals("", cleared.serverUrl)
+    }
+
+    @Test
+    fun fallbackHelpersCleanOrderAndDetectCloudUsage() {
+        val cleaned = cleanFallbacks(Backend.SERVER, listOf(Backend.SERVER, Backend.CLOUD, Backend.CLOUD, Backend.ON_DEVICE))
+        assertEquals(listOf(Backend.CLOUD, Backend.ON_DEVICE), cleaned)
+        assertEquals(emptyList<Backend>(), availableFallbacks(Backend.SERVER, cleaned))
+        assertEquals(listOf(Backend.ON_DEVICE, Backend.CLOUD), cleaned.moveFallback(Backend.ON_DEVICE, -1))
+        assertEquals(listOf(Backend.ON_DEVICE), availableFallbacks(Backend.SERVER, listOf(Backend.CLOUD)))
+
+        val config = settings.copy(
+            stt = Backend.SERVER,
+            llm = Backend.ON_DEVICE,
+            sttFallbacks = listOf(Backend.CLOUD),
+            llmFallbacks = emptyList(),
+        )
+        assertEquals(listOf(Backend.SERVER, Backend.CLOUD), config.sttCandidates())
+        assertEquals(listOf(Backend.ON_DEVICE), config.llmCandidates())
+        assertEquals(true, config.usesBackend(Backend.SERVER))
+        assertEquals(true, config.usesCloudStt())
+        assertEquals(false, config.usesCloudLlm())
+        assertEquals(true, config.hasCloudFallback())
+        assertEquals(false, settings.hasCloudFallback())
+        assertEquals(false, cloudLlmComplete(settings.copy(cloudLlm = CloudLlm.OPEN_AI), setOf(SecretKey.GEMINI)))
+        assertEquals(true, cloudLlmComplete(settings.copy(cloudLlm = CloudLlm.OPEN_AI), setOf(SecretKey.OPEN_AI)))
+    }
+
+    @Test
+    fun gapsReflectMultiServerStatesAndNonBlockingFallbacks() {
+        val mac = ServerProfile("mac", "Mac", "https://mac.example", true)
+        val linux = ServerProfile("linux", "Linux", "https://linux.example", true)
+
+        val disabledOnly = settings.copy(
+            stt = Backend.SERVER,
+            llm = Backend.ON_DEVICE,
+            servers = listOf(mac.copy(enabled = false)),
+        )
+        val disabledGaps = gaps(disabledOnly, emptySet(), emptySet()) { true }
+        assertEquals(listOf(Gap.SERVER_NONE_ACTIVE), disabledGaps)
+        assertEquals(true, disabledGaps.single().blocksSpeech)
+
+        val partial = settings.copy(
+            stt = Backend.SERVER,
+            llm = Backend.ON_DEVICE,
+            servers = listOf(mac, linux),
+        )
+        val partialGaps = gaps(partial, emptySet(), setOf("mac")) { true }
+        assertEquals(listOf(Gap.SERVER_PARTIAL_TOKEN), partialGaps)
+        assertEquals(false, partialGaps.single().blocksSpeech)
+        assertEquals(listOf(Gap.SERVER_TOKEN), gaps(partial, emptySet(), emptySet()) { true })
+
+        val fallbacksMissing = settings.copy(
+            stt = Backend.ON_DEVICE,
+            llm = Backend.ON_DEVICE,
+            sttFallbacks = listOf(Backend.CLOUD, Backend.SERVER),
+            llmFallbacks = listOf(Backend.CLOUD, Backend.SERVER),
+            cloudLlm = CloudLlm.CUSTOM,
+        )
+        val fallbackGaps = gaps(fallbacksMissing, emptySet(), emptySet()) { true }
+        assertEquals(
+            listOf(Gap.FALLBACK_STT_KEY, Gap.FALLBACK_SERVER, Gap.FALLBACK_LLM_ADDRESS),
+            fallbackGaps,
+        )
+        assertEquals(false, fallbackGaps.any { it.blocksSpeech })
+
+        val onDeviceFallbackMissing = settings.copy(
+            stt = Backend.CLOUD,
+            llm = Backend.CLOUD,
+            sttFallbacks = listOf(Backend.ON_DEVICE),
+            llmFallbacks = listOf(Backend.ON_DEVICE),
+        )
+        assertEquals(
+            listOf(Gap.FALLBACK_STT_MODEL, Gap.FALLBACK_LLM_MODEL),
+            gaps(onDeviceFallbackMissing, setOf(SecretKey.GEMINI), emptySet()) { false },
+        )
+    }
+
+    @Test
+    fun overloadedAndModelNotReadyErrorsHaveDedicatedTexts() {
+        assertEquals(
+            Problem(R.string.failure_overloaded, "mac: HTTP 503 overloaded"),
+            Failure(FailureKind.RETRYABLE, "mac: HTTP 503 overloaded").problem(),
+        )
+        assertEquals(
+            Problem(R.string.failure_model_not_ready, "HTTP 503 model_not_ready"),
+            Failure(FailureKind.RETRYABLE, "HTTP 503 model_not_ready").problem(),
+        )
+        assertEquals(
+            Problem(R.string.failure_no_server_profile),
+            Failure(FailureKind.NOT_CONFIGURED, "server profile").problem(),
+        )
+        assertEquals(
+            Problem(R.string.queue_overloaded_reason, "HTTP 503 overloaded"),
+            job("j1", "HTTP 503 overloaded").problem(),
+        )
+        assertEquals(
+            Problem(R.string.queue_model_not_ready_reason, "HTTP 503 model_not_ready"),
+            job("j2", "HTTP 503 model_not_ready").problem(),
+        )
     }
 }

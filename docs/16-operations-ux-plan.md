@@ -583,7 +583,7 @@ flowchart LR
 - **남은 쟁점**: TUI·웹 관리 화면 UI 배선은 `OP-34`에서 `admin::Command::{SetSttRouting,SetLlmRouting,SetOverloadLimits,SetSecret}` 및 `Snapshot::{secrets,queue,cloud_enabled}`를 연결한다. 실제 Gemini/Deepgram/OpenAI/Anthropic API 키 종단 간 호출은 소유자 실환경 확인(`OP-60`)이 필요하다.
 
 #### OP-33 · Android 처리 구성 UI — 다중 서버 관리 및 단계별 Fallback
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-31
 - **할 일**: `ProcessingScreen.kt`와 `Processing.kt`를 확장해 자체 서버 목록(추가·편집·활성 토글·우선순위
   위/아래 이동·삭제·서버별 토큰 입력·서버별 연결 시험 및 대기열 상태 표시)과 전사/요약 단계별 예비 처리
@@ -592,8 +592,8 @@ flowchart LR
   추가한다.
 - **완료 조건**: OAC-5, OAC-11의 앱 부분. [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: OQ-3.
+- **검증 근거**: `Common.kt`(`IconAction.iconModifier`), `Texts.kt`(`overloaded`/`model_not_ready`/`server profile` 오류 및 `queueInfoSummary`), `Processing.kt`(프로파일·Fallback 순수 헬퍼, `rememberServerTokens`, 비차단 Fallback 및 부분 토큰/비활성 서버 `gaps()`), `ProcessingScreen.kt`(다중 서버 추가·편집·활성 토글·우선순위 이동·삭제·서버별 토큰/연결 시험·`QueueInfo` 표시, 단계별 Fallback 추가/순서/제거·클라우드 외부 전송/비용 안내·OD-4 안내, Fallback 사용 시 해당 섹션 노출), `values*/strings.xml`(영/한 신규 문구 및 `privacy_sends_body` 갱신), `ScreenLogicTest`·`ScreensTest` 추가. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`) 및 `compileDebugAndroidTestKotlin` 통과.
+- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인, `./build.sh build`(APK) 미실행(통합 UI 검증 시 일괄 실행). `OQ-3`(기본값: 추가 차단 없이 안내·경고 표시). `ScreenLogicTest.gapsNameWhatTheChosenProcessingLacks`에서 서버 0개일 때 기대값을 `[SERVER_ADDRESS]`로 조정(`server_token:<id>` 입력 대상이 아직 없기 때문, 서버 1개 토큰 누락·부분 누락 단언 추가).
 
 #### OP-34 · `libreomi-server` 관리 화면(TUI·웹) Fallback·클라우드 설정
 - **상태**: 완료
@@ -796,3 +796,4 @@ flowchart LR
 | 2026-12-31 | OP-34 | `libreomi-server` TUI(탭 6 `경로`, 키 입력 `•` 마스킹·삭제 확인, `대기열` 상한·과부하 요약)·웹(`#routing`, 읽기 전용 키 상태, `dirty` 폼 보호, `#jobs` 요약)·`admin_preview.py`·`14-server-ui-guide.md` 갱신 및 `TestBackend` 60×16·80×24·120×40·`agent-browser` 360·800·1280px 검증 통과 | `./build.sh test --target server` (unit 41, main 1, fallback 5, protocol 23 통과) |
 | 2026-12-31 | OP-31 | 코어·FFI `ServerProfile`·`stt_fallbacks`/`llm_fallbacks`·`QueueInfo`(`ServerInfo.queue`), 구 `server_url`/`server_token` 무손실 이행, 실시간 1순위 고정·`SpoolOnly` Fallback, 파일 전사·요약·질문 순차 전환 및 실제 백엔드/`Usage`/`DELETE` 반영, `has_server_token`/`set_server_token`/`test_server_profile` 바인딩·테스트 구현. core/app 테스트·iOS 셸 빌드 통과 | `feat/2026-12-31-multi-server-core` |
 | 2026-12-31 | OP-35 | `crates/server/tests/multi_server_e2e.rs`(실제 `libreomi-server` 2대 ↔ `libreomi_core::{Engine, Server}`: 1순위 과부하 `503 overloaded`/중지→2순위 전환, `DELETE` 정리, 1순위 무오염, `/v1/info` `queue` 조회) 추가, `docs/manual/server.md`·`README.md`(130줄) 갱신 | `test/2026-12-31-multi-server-e2e` |
+| 2026-12-31 | OP-33 | Android 다중 자체 서버 관리(추가·편집·토글·순서 이동·삭제·서버별 토큰/연결 시험·`QueueInfo`), 단계별 Fallback UI(클라우드 외부 전송·비용 안내·OD-4 안내), `privacy_sends_body`·`gaps()`·`Texts.kt` 보강, 영/한 문자열 및 `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터·APK 미실행) | `feat/2026-12-31-multi-server-ui` |

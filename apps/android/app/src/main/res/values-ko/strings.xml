@@ -64,12 +64,15 @@
 
     <!-- 실패 -->
     <string name="failure_retryable">네트워크나 서비스에 문제가 있습니다. 잠시 뒤 다시 시도하세요.</string>
+    <string name="failure_overloaded">서버 대기열이 과부하 상태입니다. 잠시 뒤 다시 시도하세요.</string>
+    <string name="failure_model_not_ready">서버 모델이 아직 준비되지 않았습니다. 잠시 뒤 다시 시도하세요.</string>
     <string name="failure_permanent">서비스가 요청을 거부했습니다. 키, 주소, 모델을 확인하세요.</string>
     <string name="failure_cancelled">취소했습니다</string>
     <string name="failure_not_configured">처리 구성에 빠진 것이 있습니다.</string>
     <string name="failure_no_key">고른 클라우드 서비스의 API 키가 없습니다.</string>
     <string name="failure_no_address">서버 주소가 없습니다.</string>
     <string name="failure_no_token">서버 토큰이 없습니다.</string>
+    <string name="failure_no_server_profile">고른 자체 서버 프로파일을 찾을 수 없습니다.</string>
     <string name="failure_no_model">모델 이름이 없습니다.</string>
     <string name="failure_no_stt_model">온디바이스 전사 모델을 아직 받지 않았습니다.</string>
     <string name="failure_no_llm_model">온디바이스 요약 모델을 아직 받지 않았습니다.</string>
@@ -398,7 +401,28 @@
     <string name="gap_stt_key">클라우드 전사에 쓸 API 키가 없습니다.</string>
     <string name="gap_llm_key">클라우드 요약에 쓸 API 키가 없습니다.</string>
     <string name="gap_llm_address">요약 서비스의 주소나 모델 이름이 없습니다.</string>
-    <string name="gap_llm_server">요약에 쓸 서버의 주소나 토큰이 없습니다.</string>
+    <string name="gap_llm_server">요약에 쓸 활성 서버의 주소나 토큰이 없습니다.</string>
+    <string name="gap_server_none_active">주소가 있는 활성 자체 서버가 없습니다.</string>
+    <string name="gap_server_partial_token">켜 둔 자체 서버 중 토큰이 없는 서버가 있습니다.</string>
+    <string name="gap_fallback_stt_model">예비 경로용 온디바이스 전사 모델을 아직 받지 않았습니다.</string>
+    <string name="gap_fallback_stt_key">예비 경로용 클라우드 전사 API 키가 없습니다.</string>
+    <string name="gap_fallback_llm_model">예비 경로용 온디바이스 요약 모델을 아직 받지 않았습니다.</string>
+    <string name="gap_fallback_llm_key">예비 경로용 클라우드 요약 API 키가 없습니다.</string>
+    <string name="gap_fallback_llm_address">예비 경로용 요약 서비스의 주소나 모델 이름이 없습니다.</string>
+    <string name="gap_fallback_server">예비 경로로 쓸 수 있는 자체 서버(활성·주소·토큰)가 없습니다.</string>
+    <string name="fallback_title">예비 처리 경로</string>
+    <string name="fallback_hint">기본값은 사용 안 함입니다. 앞선 경로가 실패·과부하·미준비일 때만 순서대로 전환합니다. 실시간 전사는 1순위 활성 서버에 고정되며, 끊기거나 과부하이면 로컬에 녹음한 뒤 대기열에서 이 경로를 순서대로 시도합니다.</string>
+    <string name="fallback_stt">전사 예비 경로</string>
+    <string name="fallback_llm">요약·답변 예비 경로</string>
+    <string name="fallback_none">없음(자동 전환 안 함)</string>
+    <string name="fallback_add">경로 추가</string>
+    <string name="fallback_add_title">예비 경로 추가</string>
+    <string name="fallback_remove">빼기</string>
+    <string name="fallback_move_up">위로 이동</string>
+    <string name="fallback_move_down">아래로 이동</string>
+    <string name="fallback_item_title">%1$d. %2$s</string>
+    <string name="fallback_cloud_warning">앞선 경로가 실패하거나 과부하이면 오디오나 전사문이 외부 클라우드 업체로 전송되고 비용이 발생할 수 있습니다.</string>
+    <string name="fallback_section_note">앞선 경로가 실패하거나 과부하일 때 예비 경로로 사용합니다.</string>
     <string name="url_invalid">https://나 http://로 시작하는 주소를 넣으세요</string>
     <string name="url_insecure">암호화되지 않은 주소입니다. 같은 네트워크의 다른 사람이 오디오와 전사문을 볼 수 있습니다.</string>
     <string name="secret_stored">저장되어 있습니다. 다시 보여 주지 않으며, 새로 넣으면 바뀝니다.</string>
@@ -414,6 +438,23 @@
     <string name="secret_saved">안전하게 저장했습니다</string>
     <string name="secret_delete_title">%1$s 항목을 삭제할까요?</string>
     <string name="secret_delete_body">다시 넣을 때까지 이것이 필요한 처리는 멈춥니다.</string>
+    <string name="server_section_hint">위에서 아래 순서로 시도합니다. 실시간 전사는 1순위 활성 서버에 고정됩니다.</string>
+    <string name="server_add">서버 추가</string>
+    <string name="server_add_title">자체 서버 추가</string>
+    <string name="server_name">서버 이름(선택)</string>
+    <string name="server_name_hint">비워 두면 주소의 호스트를 표시합니다</string>
+    <string name="server_empty">등록한 서버가 없습니다. 직접 운영하는 Mac이나 Linux 서버를 추가하세요.</string>
+    <string name="server_item_title">%1$d. %2$s</string>
+    <string name="server_status_primary_live">1순위 · 실시간</string>
+    <string name="server_status_enabled">활성</string>
+    <string name="server_status_disabled">비활성</string>
+    <string name="server_status_no_token">토큰 없음</string>
+    <string name="server_status_token_saved">토큰 있음</string>
+    <string name="server_enabled">이 서버 사용</string>
+    <string name="server_edit">편집</string>
+    <string name="server_hide_details">접기</string>
+    <string name="server_delete_title">%1$s 서버를 삭제할까요?</string>
+    <string name="server_delete_body">이 서버 항목과 저장된 토큰을 함께 지웁니다.</string>
     <string name="server_address">서버 주소</string>
     <string name="server_address_hint">예: https://mac.example:7443</string>
     <string name="server_token">서버 토큰</string>
@@ -424,6 +465,10 @@
     <string name="server_no_model">서버에서 모델을 고르지 않음</string>
     <string name="server_model_ready">%1$s, 준비됨</string>
     <string name="server_model_not_ready">%1$s, 준비되지 않음</string>
+    <string name="server_queue_status">대기열: 대기 %1$d건, 실행 중 %2$d건</string>
+    <string name="server_queue_status_audio">대기열: 대기 %1$d건, 실행 중 %2$d건 (오디오 %3$s)</string>
+    <string name="server_queue_overloaded">대기열 과부하: 대기 %1$d건, 실행 중 %2$d건</string>
+    <string name="server_queue_overloaded_audio">대기열 과부하: 대기 %1$d건, 실행 중 %2$d건 (오디오 %3$s)</string>
 
     <!-- 모델 -->
     <string name="models_title">온디바이스 모델</string>
@@ -514,6 +559,8 @@
     <string name="queue_waiting_count">대기 중인 작업 %1$d개</string>
     <string name="queue_held_reason">작업이 실패해 멈췄습니다.</string>
     <string name="queue_retry_reason">지난 시도가 실패했습니다.</string>
+    <string name="queue_overloaded_reason">서버 대기열이 과부하 상태여서 다시 시도하기를 기다립니다.</string>
+    <string name="queue_model_not_ready_reason">서버 모델이 준비되지 않아 다시 시도하기를 기다립니다.</string>
     <string name="queue_note_edited">앱 밖에서 고친 노트라 덮어쓰지 않았습니다.</string>
     <string name="queue_daily_markers">날짜 노트에 LibreOmi 표식이 없거나 짝이 맞지 않아 덮어쓰지 않았습니다. 표식 두 줄을 되돌리거나, 파일을 다른 곳으로 옮긴 뒤 전체 다시 내보내기를 하세요.</string>
     <string name="queue_daily_not_moved">날짜 노트를 있던 자리에서 고쳤습니다. 직접 적은 글이 있거나 새 자리에 다른 파일이 있어 옮기지 않았습니다. 옮기려면 파일을 직접 옮기세요.</string>
@@ -687,7 +734,7 @@
     <string name="privacy_collects">수집하는 정보</string>
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
-    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 오디오와 전사문을 보냅니다. 그 서버가 Claude Code, Codex, Antigravity로 요약하게 했다면 전사문이 그 업체로도 나갑니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_sends_body">LibreOmi에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 우선순위에 따라 오디오와 전사문을 보냅니다. libreomi-server는 기본이 로컬 전용이지만, 서버에서 클라우드 전사·LLM이나 에이전트(Claude Code, Codex, Antigravity)와 API 키를 직접 설정하면 오디오나 전사문이 해당 업체로도 나갈 수 있습니다.\n\n예비 처리 경로(Fallback): 기본은 없음(자동 전환 안 함)입니다. 클라우드 업체를 예비 경로로 직접 추가하면 앞선 경로가 실패·과부하·미준비일 때만 오디오나 전사문이 그 업체로 전송되고 비용이 발생할 수 있습니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
