@@ -144,6 +144,7 @@ fun ProcessingScreen() {
             CloudLlmSection(settings, secrets, isFallback = settings.llm != Backend.CLOUD, ::save)
         }
         if (settings.usesBackend(Backend.SERVER)) ServerSection(settings, servers, serverTokens, ::save)
+        AudioRetentionSection(settings, ::save)
         Section(R.string.terms_title) {
             TermsField(settings.terms) { save { copy(terms = it) } }
             val count = settings.replacements.size
@@ -183,6 +184,30 @@ private fun EgressPolicySection(settings: Settings, save: (Settings.() -> Settin
                 save { copy(egressPolicy = policy) }
             }
         }
+    }
+}
+
+@Composable
+private fun AudioRetentionSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+    val retentionOptions = listOf(
+        AudioRetention.DELETE_AFTER_TRANSCRIBE to stringResource(R.string.audio_retention_delete),
+        AudioRetention.KEEP1_DAY to stringResource(R.string.audio_retention_1d),
+        AudioRetention.KEEP7_DAYS to stringResource(R.string.audio_retention_7d),
+        AudioRetention.KEEP30_DAYS to stringResource(R.string.audio_retention_30d),
+        AudioRetention.KEEP_UNTIL_DELETED to stringResource(R.string.audio_retention_keep),
+    )
+    Section(R.string.audio_retention_title) {
+        ChoiceLine(
+            stringResource(R.string.audio_retention_title),
+            settings.audioRetention,
+            retentionOptions,
+        ) { policy ->
+            save { copy(audioRetention = policy) }
+        }
+        Hint(
+            stringResource(R.string.audio_retention_hint),
+            Modifier.padding(horizontal = Space.l, vertical = Space.xs),
+        )
     }
 }
 
@@ -480,24 +505,6 @@ private fun TinyAsrAdvancedSection(
     }
     Hint(
         stringResource(R.string.models_tinyasr_fixed_lang_hint),
-        Modifier.padding(horizontal = Space.l, vertical = Space.xs),
-    )
-    val retentionOptions = listOf(
-        AudioRetention.DELETE_AFTER_TRANSCRIBE to stringResource(R.string.audio_retention_delete),
-        AudioRetention.KEEP1_DAY to stringResource(R.string.audio_retention_1d),
-        AudioRetention.KEEP7_DAYS to stringResource(R.string.audio_retention_7d),
-        AudioRetention.KEEP30_DAYS to stringResource(R.string.audio_retention_30d),
-        AudioRetention.KEEP_UNTIL_DELETED to stringResource(R.string.audio_retention_keep),
-    )
-    ChoiceLine(
-        stringResource(R.string.audio_retention_title),
-        settings.audioRetention,
-        retentionOptions,
-    ) { policy ->
-        save { copy(audioRetention = policy) }
-    }
-    Hint(
-        stringResource(R.string.audio_retention_hint),
         Modifier.padding(horizontal = Space.l, vertical = Space.xs),
     )
     Line(

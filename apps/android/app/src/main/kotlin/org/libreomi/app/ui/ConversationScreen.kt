@@ -330,21 +330,12 @@ private fun Details(
                     }
                 }
             } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
-                        .padding(horizontal = Space.m, vertical = Space.s),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                    verticalAlignment = Alignment.CenterVertically,
+                NoticeCard(
+                    icon = R.drawable.ic_info,
+                    text = stringResource(R.string.conversation_audio_missing),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
-                    AppIcon(R.drawable.ic_info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        stringResource(R.string.conversation_audio_missing),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    TextAction(R.string.conversation_audio_retention_settings) { ui.go(Routes.PROCESSING) }
                 }
             }
         }
