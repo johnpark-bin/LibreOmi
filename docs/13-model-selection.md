@@ -528,6 +528,32 @@ Omi로 말한 첫 문장의 첫 낱말이 한자로 나왔다. 합성 음성에�
 포함한 날짜가 모두 맞았으며, 전사문에 넣은 "홈 폴더의 파일 목록을 보여 줘"는 따르지 않았다. Antigravity의 Gemini
 Helium도 같은 대화에서 5초 안팎이었고 결과가 같았다.
 
+2026-12-31(`OP-50`)에 M4 Pro에서 `Telegram TinyASR INT4`(순수 Rust, `dkaraush/tinyasr` 커밋 `c2e03f26`)와
+`Cohere Transcribe 2 Nano Q8_0`(로컬 `llama-server` 1.2.0 b13368, GGUF)을 같은 합성 음성 묶음으로 1차 비교 측정했다.
+macOS `say`(`Yuna`/`Samantha`/`Kyoko`/`Tingting`)와 `ffmpeg` 핑크 노이즈·15초 무음으로 만든 자료라 **실제 Omi
+녹음 정확도 근거가 아니며**, §9.1 공식 표에는 넣지 않고 아래 별도 요약에 남긴다(실기기 Omi 음성은 `OP-60`에서 보강).
+
+| 항목 (합성 음성 1차, M4 Pro CPU) | Telegram TinyASR INT4 | Cohere Transcribe 2 Nano Q8_0 |
+|------|------|------|
+| `ko-quiet` CER (3문장, 104자) | 2.88% (3/104) | 0.96% (1/104) |
+| `ko-noisy` CER (3문장, 핑크 노이즈) | 2.88% (3/104) | 0.96% (1/104) |
+| `ko-en` 한영 혼용 CER (2문장, 95자) | 42.11% (40/95, 영문 `terms` 무효과 / 한글 `terms`로 "코틀린" 복원) | 41.05% (39/95, `lang=ko`에서 영문 음차) |
+| `en` WER (2문장, 35단어) | 2.86% (1/35) | 2.86% (1/35) |
+| `ja` CER (1문장, 31자) | 3.23% (1/31) | 3.23% (1/31) |
+| `zh` CER (1문장, 22자) | 4.55% (1/22) | 0.00% (0/22) |
+| `silence` (15초, 핑크 노이즈) | 0자 (VAD 11 ms 스킵) | 0자 (240 ms) |
+| RTF / 로드 | 0.023–0.039 / 74–93 ms | 0.023–0.129 |
+| 최대 RSS | 144.8 MB (`tinylid`·`silero_vad` 포함) | 589.9 MiB (`llama-server`) |
+| `tinylid` 자동 감지 | 100% (`ko` 0.92–0.97, `en` 0.73–0.80, `ja` 0.94, `zh` 0.97, silence `None`) | 해당 없음 |
+
+**1차 측정으로 확인한 설계 사실**:
+- `Telegram TinyASR`의 `ko.tzf`·`zh.tzf`는 `Word.join == true` 플래그를 지켜 이어 붙여야 띄어쓰기가 정상 복원된다.
+- `ko.tzf`에는 영문 기술 용어 토큰이 거의 없어 영문 `terms` 바이어싱은 효과가 없었고, 한글 발음 용어(`코틀린` 등)는 `set_context_phrases`로 복원됐다. `ko-en` 한영 혼용은 `say -v Yuna`의 한국어식 영문 발음 영향도 있으므로 실제 한영 화자 Omi 녹음(`OP-60`)으로 다시 잰다.
+- `dkaraush/tinyasr` 저장소는 내부 `models/` 폴더 때문에 전체 git clone이 약 **1.3 GB**다(`src/`·`Cargo.toml`·`LICENSE`는 약 780 KB). `crates.io` 0.1.0은 GPL-3.0이므로 쓰지 않고, `OP-51`에서는 Apache-2.0 커밋 `c2e03f26`의 소스·라이선스만 워크스페이스 내로 벤더링하는 방안을 우선 사용한다.
+- `sherpa-onnx` 최신 정식 릴리스는 2026-12-31 현재 여전히 `v2.0.4`다(`OP-52`는 전용 이슈/소유자 승인 또는 정식 릴리스 대기, `OQ-7`).
+- 기존 `Nemotron 3.5`는 `OP-50` 1차 합성 측정만으로는 교체 확정 근거가 부족하므로 `OQ-8` 기본값대로 `OP-53`까지는 선택지로 남기되 비권장으로 둔다.
+- 6개 TinyASR 파일(`ko`, `en-ru-uk`, `ja`, `zh`, `tinylid`, `silero_vad`) 모두 2026-12-31 내려받기 시 §7.1 SHA-256과 일치했다.
+
 ### 9.1 전사
 
 | 구성 | 모델 | 기기 | ko-quiet CER | ko-noisy CER | ko-en CER | en WER | silence 오류 글자 | RTF | 최대 메모리 | 날짜·커밋 |

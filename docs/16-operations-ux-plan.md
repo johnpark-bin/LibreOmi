@@ -665,7 +665,7 @@ flowchart LR
 ### 8.6 E — 온디바이스 전사 이원화 (`Telegram TinyASR` + `Cohere Transcribe 2 Nano`)
 
 #### OP-50 · 온디바이스 전사 사전 실측 및 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**: [`13-model-selection.md`](13-model-selection.md) §8의 평가 절차로 `Telegram TinyASR`(`ko`/`en`/`ja`/`zh` +
   `tinylid`, `terms` 바이어싱 포함/제외)와 `Cohere Transcribe 2 Nano`(GGUF 또는 ONNX)의 한국어·소음·한영 혼용·
@@ -675,8 +675,8 @@ flowchart LR
   해제 기준)을 반영하고, `Nemotron` 유지·교체 방침(OQ-8)을 확정한다.
 - **완료 조건**: OAC-13. 스펙만으로 `OP-51`과 `OP-52`를 병렬 구현할 수 있다.
 - **검증**: 측정 스크립트(`score.py`) 실행 기록, 문서 검토 및 링크 확인(평가 음성·정답은 커밋 금지).
-- **검증 근거**: —
-- **남은 쟁점**: OQ-7, OQ-8. 실제 Omi 녹음 음성이 없으면 공개 한국어 대화·소음 샘플로 1차 측정하고 실기기 음성은 `OP-60`에서 보강한다.
+- **검증 근거**: 2026-12-31 M4 Pro 합성 음성 1차 비교(`say` + 핑크 노이즈·15초 무음, 평가 음성 미커밋) 결과를 `13-model-selection.md` §9에 기록(TinyASR 6개 파일 SHA-256 일치, `ko-quiet`/`ko-noisy` 2.88% vs Nano 0.96%, `ko-en` 42.11% vs 41.05%, `en` 2.86% 동일, `ja` 3.23% 동일, `zh` 4.55% vs 0.00%, `silence` 0자 동일, RTF 0.023–0.039/144.8 MB vs 0.023–0.129/589.9 MiB, `tinylid` 100%, `Word.join`·한글 `terms` 동작 확인). `specs/processing-backends.md` 온디바이스 이원화 계약 및 `dkaraush/tinyasr` 벤더링(원본 저장소 1.3 GB 회피) 기준 반영.
+- **남은 쟁점**: OQ-7 (`sherpa-onnx` 최신 정식 릴리스는 2026-12-31 여전히 `v2.0.4` → `OP-52` 승인 필요), OQ-8 (`Nemotron`은 `OP-53`까지 비권장 유지). 실제 Omi 녹음(특히 한영 혼용) 측정은 `OP-60`에서 보강한다.
 
 #### OP-51 · Rust 코어·FFI `Telegram TinyASR` 통합 (`ko`/`en`/`ja`/`zh` + `tinylid` + `terms`)
 - **상태**: 대기
@@ -785,3 +785,4 @@ flowchart LR
 | 2026-12-31 | — | 온디바이스 전사 이원화(`Telegram TinyASR` + `Cohere Transcribe 2 Nano`, OD-10–OD-12, OP-50–OP-53) 및 `13-model-selection.md` 평가 반영. 최종 통합 작업을 `OP-60`으로 조정 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | OP-40 | `docs/specs/button-actions.md` 작성, `05-omi-ble-protocol.md`·`03-architecture.md` §2·§4·`README.md` 문서 지도 갱신 | 이 작업을 담은 커밋 |
 | 2026-12-31 | OP-30 | 다중 자체 서버·Fallback·프로토콜 v1 과부하 확장(`queue`, `503 overloaded`, `/v1/stream` 내부 클라우드 전환)·`libreomi-server` `secrets.json`(0600)·OpenAI↔`LlmRequest` 어댑터·개인정보 고지 문안 스펙 확정(OP-50 예고 문구 유지) | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | OP-50 | M4 Pro 합성 음성 1차 비교(`Telegram TinyASR` vs `Cohere Transcribe 2 Nano Q8_0`), TinyASR 6개 파일 해시 검증, `Word.join`·한글 `terms`·1.3 GB 저장소 벤더링 기준 확인 및 `processing-backends.md` 이원화 계약 확정 | 이 갱신을 추가한 커밋 |

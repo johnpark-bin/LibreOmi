@@ -5,13 +5,14 @@
 
 ## 범위
 
-전사(실시간, 파일)와 LLM을 온디바이스, 클라우드, 자체 서버 중에서 단계마다 고른다. 현재 구현은 온디바이스 추론을
-플랫폼이 구현하고 나머지는 코어가 구현한다(순수 Rust 코어 내장 `Telegram TinyASR`와 `Cohere Transcribe 2 Nano`
-이원화 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-50–OP-52에서 개정 예정).
+전사(실시간, 파일)와 LLM을 온디바이스, 클라우드, 자체 서버 중에서 단계마다 고른다. 온디바이스 추론은
+**이원화 선택 운영**이다: 초경량·실시간 `Telegram TinyASR`은 순수 Rust로 코어(`crates/core`)에 내장하고,
+고정확도 `Cohere Transcribe 2 Nano`(및 현행 대안 `Nemotron 3.5`)와 온디바이스 LLM(`LiteRT-LM`)은 플랫폼이
+구현한다([`../13-model-selection.md`](../13-model-selection.md) §1·§9, [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OD-10–OD-12).
 
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
-| 온디바이스 | 플랫폼 (sherpa-onnx) | 같은 인식기에 파일을 흘려 넣는다 | 플랫폼 (LiteRT-LM) |
+| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 `sherpa-onnx` (`Cohere Nano` 발화 단위 / `Nemotron` 스트리밍) | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 `sherpa-onnx` | 플랫폼 (LiteRT-LM) |
 | 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
 | 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델, 에이전트(ACP), 설정된 클라우드로 처리한다 |
 
@@ -80,7 +81,8 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
     | Deepgram `nova-3`, `nova-3-*` (실시간, 파일) | 용어마다 `keyterm` 하나, 퍼센트 인코딩 | 합쳐 500토큰. 넘으면 요청이 거절되므로 앞에서부터 500바이트까지만 보낸다(한글 160자쯤) |
     | `gemini-transcribe-1` (파일) | `transcription_config.custom_vocabulary` | 1,000개 |
     | `gemini-transcribe-live-1` (실시간) | `inputAudioTranscription.customVocabulary` | 1,000개 |
-    | 온디바이스, 자체 서버 | 없음 (온디바이스 `Telegram TinyASR` context biasing 확장은 [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OP-50–OP-51에서 개정 예정) | — |
+    | 온디바이스 (`Telegram TinyASR`) | `ContextGraph` (`set_context_phrases`, Aho-Corasick context biasing; 기본 점수 `DEFAULT_CONTEXT_SCORE = 1.3`) | 한국어 팩(`ko.tzf`)은 한글 발음 표기 용어에 효과적이며, 영문 토큰이 없어 영문 단독 표기는 음차됨 |
+    | 온디바이스 (`sherpa-onnx`: `Cohere Nano`·`Nemotron`), 자체 서버 | 없음 | — |
 
     - Deepgram은 요청의 인자를 사용 기록에 남긴다. 용어를 보낼 때는 `redact_usage=true`를 함께 보내 가린다.
 13. 대화에는 실제로 처리한 구성을 남긴다. 구성을 바꿔도 대기 중인 작업은 남고, 새 구성으로 처리한다.
@@ -168,25 +170,46 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
   - SD 카드 등에서 `no speech was recognized` 뒤 사용자가 다시 시도해 `forget`을 먼저 부를 때는 활성 서버
     목록 전체에 최선 노력으로 보내고(404/204 모두 정상), 개별 실패는 경고 로그만 남기고 진행한다.
 
-## 온디바이스 (Android)
+## 온디바이스 (이원화: 코어 `TinyASR` + 플랫폼 `sherpa-onnx` / `LiteRT-LM`)
 
-코드는 `apps/android/app/src/main/kotlin/org/libreomi/app/inference/`에 있다.
+코어 내장 `TinyASR`은 `crates/core/src/backend/tinyasr.rs`에, 플랫폼 모델 내려받기·검증과 `sherpa-onnx`·`LiteRT-LM`
+추론은 `apps/android/app/src/main/kotlin/org/libreomi/app/inference/`에 둔다.
 
 1. **설치.** 모델은 앱 내부 저장소의 `models/<id>/`에 둔다. `models/.tmp/<id>/`에서 받고, 크기와 SHA-256을
-   확인하고, 목록에 적힌 항목만 풀고 나서 폴더 이름을 바꿔 넣는다. 실패하거나 취소하거나 도중에 꺼져도 설치된
-   모델은 그대로다. `..`, 절대 경로, 링크, 크기가 다른 항목이 있는 압축은 거부한다.
+   확인하고, 목록에 적힌 항목만 풀고(기존 `.tar.bz2`와 `TinyASR`용 단일 `.gz` 해제) 나서 폴더 이름을 바꿔 넣는다.
+   실패하거나 취소하거나 도중에 꺼져도 설치된 모델은 그대로다. `..`, 절대 경로, 링크, 크기가 다른 항목이 있는
+   압축은 거부한다.
 2. **내려받기.** WorkManager가 맡아 화면이나 프로세스가 사라져도 이어지고, 네트워크가 돌아오면 받은 곳부터
    잇는다. 한 바이트도 못 받고 네 번 실패하면 `NETWORK`다. 취소하면 받던 것을 지운다. 끝나지 않은 채 하루가
    지난 것도 지운다. 설치 뒤 1 GB가 남지 않으면 시작하지 않는다.
-3. **전사.** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를 돌리고 발화마다 조각 하나를 낸다.
-   쉬지 않는 말은 30초에서 끊는다. 시각은 청크의 `at`으로 맞추고, 1초 넘게 빠진 곳에서는 발화를 끊는다. 20초
-   밀리면 `overloaded`, 2초 아래로 따라잡으면 `ready`를 보낸다.
-4. **LLM.** GPU로 열고 실패하면 CPU로 연다. 드라이버가 프로세스를 죽였을 때도 다음에는 CPU를 쓴다. 컨텍스트는
+3. **전사 — 공통 및 플랫폼 (`sherpa-onnx`).** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를
+   돌리고 발화마다 조각 하나를 낸다. 쉬지 않는 말은 30초에서 끊는다. 시각은 청크의 `at`으로 맞추고, 1초 넘게
+   빠진 곳에서는 발화를 끊는다. 20초 밀리면 `overloaded`, 2초 아래로 따라잡으면 `ready`를 보낸다.
+   - `Cohere Transcribe 2 Nano` (`OfflineRecognizer`): 발화 종료 시 오프라인 디코딩한다. 모델 카드상 4초 미만
+     짧은 발화에서 `language=auto` 오류가 +2.29%p 커지므로, `Settings.speech_language`가 지정되면 명시 언어를
+     넘기고 자동 감지 시 짧은 발화 병합·완화 규칙을 적용한다.
+   - `Nemotron 3.5`: `OP-50` 1차 합성 측정만으로 교체 근거가 부족하므로 `OQ-8` 기본값대로 `OP-53`까지는 기존
+     설치 하위 호환을 위한 비권장 대안으로 유지한다.
+4. **전사 — 코어 내장 (`Telegram TinyASR`).**
+   - **의존성·라이선스**: `crates.io` 0.1.0(GPL-3.0)은 쓰지 않는다. Apache-2.0 커밋 `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`의
+     소스(`src/`, `Cargo.toml`, `LICENSE`, ~780 KB)만 사용한다(원본 저장소 전체 git clone은 `models/` 때문에 약 1.3 GB).
+     `#`![deny(unsafe_code)]` 및 `std` 기능만 켜 워크스페이스 `unsafe_code = "forbid"`와 충돌하지 않게 유지한다.
+   - **언어팩과 `tinylid`**: 1차 지원 팩은 `ko.tzf.gz`, `en-ru-uk.tzf.gz`, `ja.tzf.gz`, `zh.tzf.gz` 4종과
+     `tinylid.bin.gz`, `silero_vad.onnx.gz`다(SHA-256: [`../13-model-selection.md`](../13-model-selection.md) §7.1).
+     `Settings.speech_language`가 지정돼 있으면 해당 팩을 바로 열고(미설치 시 `NotConfigured("stt model")`),
+     자동 감지(`""`)면 설치된 팩이 1개일 때 바로 사용, 2개 이상일 때 `tinylid` 후보 목록으로 발화 초반 언어를 고른다.
+   - **실시간·파일·띄어쓰기·용어**: 실시간은 `tinyasr::Session`(스트리밍 부분 자막 + 침묵/발화 끝 2-pass 확정),
+     파일 전사는 `tinyasr::Transcription`(2-pass, 상수 RAM)을 사용한다. 출력 단어 결합 시 반드시 `Word.join`을
+     지켜 한국어·중국어 등에서 음절 사이 불필요한 공백을 넣지 않는다. `Settings.terms`가 있으면 `set_context_phrases`
+     (`ContextGraph`)로 context biasing을 켠다.
+   - **경로 전달**: 플랫폼이 모델 폴더 경로를 코어에 전달하고 추론은 코어가 직접 수행해 Android·iOS(빌드 호환)가
+     같은 코드를 공유한다.
+5. **LLM.** GPU로 열고 실패하면 CPU로 연다. 드라이버가 프로세스를 죽였을 때도 다음에는 CPU를 쓴다. 컨텍스트는
    입력과 출력을 합쳐 8,192토큰, 입력은 6,000자까지다. 한 번에 하나만 처리한다.
-5. **수명.** 모델은 처음 쓸 때 올리고 1분 쉬면 내린다. 쓰는 중에는 내리지 않는다. 비어 있는 메모리가 모델마다
-   정한 값보다 적으면 열지 않고 `Retryable`, 파일이 깨졌으면 `Permanent`다. 추론 도중 네이티브 코드가 메모리를
-   못 얻으면 프로세스가 끝날 수 있다.
-6. **모델 선택.** 설정이 비었거나 모르는 이름이면 기본 모델, 기본 모델이 없으면 받아 둔 모델을 쓴다. 설치가
+6. **수명.** 모델(`TinyASR` 포함)은 처음 쓸 때 올리고 1분 쉬면 내린다. 쓰는 중에는 내리지 않는다. 비어 있는
+   메모리가 모델마다 정한 값보다 적으면 열지 않고 `Retryable`, 파일이 깨졌으면 `Permanent`다. 추론 도중
+   네이티브 코드가 메모리를 못 얻으면 프로세스가 끝날 수 있다.
+7. **모델 선택.** 설정이 비었거나 모르는 이름이면 기본 모델, 기본 모델이 없으면 받아 둔 모델을 쓴다. 설치가
    끝나면 모델이 없어 멈춘 작업을 다시 한다.
 
 ## 수용 기준과 검증
