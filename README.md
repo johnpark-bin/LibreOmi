@@ -10,7 +10,7 @@ Omi 웨어러블(Friend / DevKit / CV 1)을 위한 Android 우선 앱입니다. 
 - **로컬 우선**: 기록의 원본은 앱 전용 저장소에 있습니다. JSON으로 내보내고 가져올 수 있습니다.
 - **고른 곳으로만 전송**: 오디오와 전사문은 사용자가 고른 업체나 자기 서버로만 나갑니다. 전사와 요약을 모두
   폰에서 하면 키도 네트워크도 필요 없습니다. 키는 Android Keystore로 보호합니다.
-- **Android 우선**: iOS는 빌드되는 상태만 유지합니다.
+- **Android·macOS 지원**: Android 앱이 운영 중이며 Rust·GPUI 기반 macOS 앱을 추가할 계획입니다([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)). iOS는 빌드되는 상태만 유지합니다.
 
 ## 현재 상태
 
@@ -19,6 +19,7 @@ Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코�
 | 구현 | 위치 | 상태 |
 |------|------|------|
 | Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중 |
+| macOS 앱 | `apps/macos`, `crates/core` | Rust·GPUI 기반 계획 확정([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)), 구현 대기 |
 | 자체 서버 | `crates/server` | Apple Silicon Mac·Linux에서 도는 선택 기능. 폰과 이어 확인했습니다 |
 | iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
 
@@ -88,6 +89,7 @@ mise trust && mise install
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정·온디바이스 전사 이원화 계획과 작업 상태(OP-nn) |
+| [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) | macOS(GPUI) 앱·전송 차단 보안 모드·회의 전사·캘린더 뷰·다화자 분리 계획과 작업 상태(DT-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|

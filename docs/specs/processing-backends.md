@@ -234,3 +234,4 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 - Gemini Live는 조각의 시각을 주지 않아 자막이 온 때로 어림한다.
 - 온디바이스의 메모리 기준값(전사 900 MB, LLM은 공개 수치)과 1분 유지는 폰에서 재고 고친다.
 - 측정에 따라 기본 모델이 바뀔 수 있다(RW-03, RW-24).
+- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-10`–`DT-11`): 3단계 전송 차단 정책(`EgressPolicy`: `Standard`/`PrivateOnly`/`DeviceOnly`)과 요약 끄기(`Disabled`, 전사 전용) 계약은 `DT-10`에서 본문에 반영한다.

@@ -5,17 +5,18 @@
 
 ## 1. 프로젝트와 고유 제약
 
-Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(온디바이스 `Telegram TinyASR`·`sherpa-onnx`, 클라우드 Gemini·Deepgram, 자체 서버)하고
-대화·메모리·태스크를 로컬 SQLite에 저장한다. 계정은 없다. Android가 지원 대상이고 iOS는 빌드
+Omi 웨어러블과 macOS 데스크톱을 위한 로컬 우선 녹음·전사 앱이다. BLE(Omi)나 기기 자체 오디오(마이크·시스템 오디오)로 받은 음성을 전사(온디바이스 `Telegram TinyASR`·`sherpa-onnx`, 클라우드 Gemini·Deepgram, 자체 서버)하고
+대화·메모리·태스크를 로컬 SQLite에 저장한다. 계정은 없다. Android와 macOS(계획 확정, [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md))가 지원 대상이고 iOS는 빌드
 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
 
-Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
+Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), macOS 앱(`apps/macos`, Rust·GPUI, 계획 확정), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
 Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작의 기준은
 [`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md)다. 재작성의 남은 작업과 상태는
 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 기능 확장(위젯, 기기 상태 표시, Markdown 구조, MCP,
 다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가,
 후속 운영·UX 개선(기록 타임라인 시분초, 대기열 진행률·ETA, 다중 자체 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화)은
-[`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가 기준이다. 세 문서의
+[`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가, macOS 데스크톱(GPUI)·회의 전사·전송 차단 보안 모드·캘린더 뷰·다화자 분리는
+[`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)가 기준이다. 네 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
 - 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
@@ -26,7 +27,7 @@ Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작
 - Android 앱의 문자열은 `apps/android/app/src/main/res/values/strings.xml`(영어)과
   `values-ko/strings.xml`에 함께 넣는다. 한쪽에만 있으면 린트가 실패한다.
 - 문서가 코드와 어긋나면 같은 PR에서 문서를 고친다.
-- 화면이나 조작 흐름을 바꿀 때는 먼저 앱 [`docs/11-ui-guide.md`](docs/11-ui-guide.md) 또는 서버 [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md)와 비슷한 기존 화면을 확인하고, 같은 동작의 용어·공통 컴포넌트·상태 표시·입력 방식을 맞춘다. 변경 뒤에는 기존 화면과 비교하고 지원하는 입력 방식(키보드·포커스, 마우스, 터치)을 점검한다.
+- 화면이나 조작 흐름을 바꿀 때는 먼저 앱 [`docs/11-ui-guide.md`](docs/11-ui-guide.md), 서버 [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md), 데스크톱 UI 가이드(`docs/18-desktop-ui-guide.md`, `DT-01` 작성 예정)와 비슷한 기존 화면을 확인하고, 같은 동작의 용어·공통 컴포넌트·상태 표시·입력 방식을 맞춘다. 변경 뒤에는 기존 화면과 비교하고 지원하는 입력 방식(키보드·포커스, 마우스, 터치)을 점검한다.
 - 버전 변경과 고객 배포 기준은 [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) §7.1·§7.4를 따른다. 개발 버전 갱신만으로 태그·게시·배포하지 않는다.
 
 ## 2. 금지와 승인 조건
@@ -65,6 +66,7 @@ mise trust && mise install        # 클론마다 한 번
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
 | 기록 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화 작업(OP-nn)을 할 때 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) |
+| macOS GPUI 앱, 전송 차단 보안 모드, 회의 세션·전체 복사, 캘린더 뷰, 다화자 분리 작업(DT-nn)을 할 때 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |

@@ -159,3 +159,4 @@
 ## 미결 사항
 
 - Q-4: 집 밖에서 서버에 닿는 방법. 지금은 주소를 직접 넣는다.
+- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-10`, `DT-12`): `PrivateOnly`(사설망·로컬 전용) 클라이언트 지원을 위한 `GET /v1/info`의 선택 `egress` 필드와 `X-LibreOmi-Local-Only: 1` 요청 헤더(`403 local_only_required` · 클라우드/ACP 차단) 하위 호환 확장은 `DT-10`에서 본문에 반영한다.

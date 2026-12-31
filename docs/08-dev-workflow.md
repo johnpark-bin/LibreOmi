@@ -87,9 +87,10 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
 1. 이슈나 스펙의 수용 기준을 충족했고 PR에 적었다. 재작성
    작업(RW-nn)은 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md), 기능 확장 작업(FX-nn)은
    [`15-feature-expansion-plan.md`](15-feature-expansion-plan.md), 운영·UX 개선 작업(OP-nn)은
-   [`16-operations-ux-plan.md`](16-operations-ux-plan.md)가 기준이고, 세
+   [`16-operations-ux-plan.md`](16-operations-ux-plan.md), macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 작업(DT-nn)은
+   [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)가 기준이고, 네
    문서에 있는 작업은 그 문서의 상태와 검증 근거까지 고쳐야 끝난다.
-2. `./build.sh test`가 통과했고, 화면이나 조작 흐름을 바꿨으면 [`11-ui-guide.md`](11-ui-guide.md) §9 또는 [`14-server-ui-guide.md`](14-server-ui-guide.md) §7을 확인했다.
+2. `./build.sh test`가 통과했고, 화면이나 조작 흐름을 바꿨으면 [`11-ui-guide.md`](11-ui-guide.md) §9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, 또는 데스크톱 UI 가이드(`18-desktop-ui-guide.md`, `DT-01` 작성 예정)를 확인했다.
 3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
 4. 의존성 버전을 범위로 열어 두지 않았다. Rust는 `Cargo.lock`, Gradle은 정확한 버전으로 고정한다.
 5. §7.1의 개발 버전 기준을 확인했다.
@@ -117,9 +118,11 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
 4. 소유자가 기기 스모크 체크리스트를 실행하고 결과를 PR에 붙인다.
 
 재작성 작업(RW-nn)은 이슈 본문 대신 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)의 작업
-항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장 작업(FX-nn)과 운영·UX 개선 작업(OP-nn)도
-[`15-feature-expansion-plan.md`](15-feature-expansion-plan.md)와
-[`16-operations-ux-plan.md`](16-operations-ux-plan.md)의 작업 항목과 §9를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
+항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장 작업(FX-nn), 운영·UX 개선 작업(OP-nn),
+macOS 데스크톱·회의 전사 작업(DT-nn)도
+[`15-feature-expansion-plan.md`](15-feature-expansion-plan.md),
+[`16-operations-ux-plan.md`](16-operations-ux-plan.md),
+[`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)의 작업 항목과 §9를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
 `adb logcat` 수집은 에이전트가 하고, 손으로 해야 하는 조작만 소유자가 한다.
 
 ## 5. 기기 스모크 체크리스트 (PR에 복사)
@@ -236,4 +239,4 @@ Play에는 배포하지 않는다(소유자 결정, 2026-12-25). GitHub Release�
   녹음하지 않을 때도 포그라운드 서비스와 알림으로 열어 둔다.
 - `allowBackup="false"`라 Android 자동 백업에 아무것도 들어가지 않는다. 기기 간 이전에서도
   `res/xml/data_extraction_rules.xml`로 모두 뺀다.
-- 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다.
+- 권한은 `apps/android/app/src/main/AndroidManifest.xml`과 대조한다. (예고: 3단계 전송 정책 차단 모드, 선택적 로컬 캘린더 읽기(`EventKit`/`READ_CALENDAR`, OAuth 없음·외부 미전송), macOS 시스템 오디오·Omi BLE·2차 음성 프로필 로컬 전용 고지는 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-10`·`DT-40`·`DT-60` 구현 시 본문에 반영한다.)
