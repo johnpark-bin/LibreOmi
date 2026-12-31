@@ -531,7 +531,7 @@ flowchart LR
 ### 8.4 C — 다중 자체 서버 우선순위와 처리 구성 Fallback
 
 #### OP-30 · 다중 서버·Fallback·프로토콜 v1 과부하 확장 스펙 확정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**: [`specs/processing-backends.md`](specs/processing-backends.md), [`specs/server-protocol.md`](specs/server-protocol.md),
   [`specs/server.md`](specs/server.md), [`08-dev-workflow.md`](08-dev-workflow.md) §8을 개정해 다음 계약을 확정한다:
@@ -544,8 +544,8 @@ flowchart LR
 - **완료 조건**: 스펙만으로 `OP-31`과 `OP-32`를 병렬 구현할 수 있고, OQ-1·OQ-2·OQ-3·OQ-6의 적용 규칙이
   명확히 적혀 있다.
 - **검증**: 문서 검토 및 링크 확인.
-- **검증 근거**: —
-- **남은 쟁점**: OQ-1, OQ-2, OQ-3, OQ-6.
+- **검증 근거**: `docs/specs/{processing-backends,server-protocol,server}.md`, `docs/08-dev-workflow.md` §8 개정(OP-50 예고 문구 유지). 상대 링크 검사 및 `git diff --check` 통과, `crates/core/src/backend/`·`crates/server/src/{api,config,live,queue,infer,admin}.rs` 시그니처·오류 코드 대조 완료.
+- **남은 쟁점**: OQ-1·OQ-2·OQ-3·OQ-6은 기본값으로 스펙에 확정했으며, 기본값 변경이 필요할 때만 소유자가 조정한다. `OP-31`·`OP-32` 구현 시점의 외부 업체 API 문서 변동은 각 작업에서 재확인한다.
 
 #### OP-31 · 코어·FFI 다중 자체 서버 프로파일 및 Fallback 실행 엔진
 - **상태**: 대기
@@ -784,3 +784,4 @@ flowchart LR
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(OD-1–OD-9) 반영, 기존 계획·지침 충돌 정리. 구현 없음 | 이 문서를 추가한 커밋 |
 | 2026-12-31 | — | 온디바이스 전사 이원화(`Telegram TinyASR` + `Cohere Transcribe 2 Nano`, OD-10–OD-12, OP-50–OP-53) 및 `13-model-selection.md` 평가 반영. 최종 통합 작업을 `OP-60`으로 조정 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | OP-40 | `docs/specs/button-actions.md` 작성, `05-omi-ble-protocol.md`·`03-architecture.md` §2·§4·`README.md` 문서 지도 갱신 | 이 작업을 담은 커밋 |
+| 2026-12-31 | OP-30 | 다중 자체 서버·Fallback·프로토콜 v1 과부하 확장(`queue`, `503 overloaded`, `/v1/stream` 내부 클라우드 전환)·`libreomi-server` `secrets.json`(0600)·OpenAI↔`LlmRequest` 어댑터·개인정보 고지 문안 스펙 확정(OP-50 예고 문구 유지) | 이 갱신을 추가한 커밋 |

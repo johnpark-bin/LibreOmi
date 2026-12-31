@@ -7,8 +7,10 @@
 
 ## 범위
 
-프로토콜 v1, 전사와 LLM 추론 프로세스 관리, 모델 내려받기, 토큰, 관리 화면(TUI). 대상은 Apple Silicon
-Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscale serve`가 맡는다), 계정, 외부 접근 경로, Whisper 대안 모델은 넣지 않는다.
+프로토콜 v1, 전사와 LLM 추론 프로세스 관리, 모델 내려받기, 토큰, 관리 화면(TUI·웹), 선택적 클라우드
+전사(Gemini·Deepgram)·클라우드 LLM(OpenAI·Gemini·Anthropic·Custom)과 역할별 Fallback, 과부하 상한. 대상은
+Apple Silicon Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscale serve`가 맡는다),
+계정, 외부 접근 경로, Whisper 대안 모델은 넣지 않는다. 클라우드 Fallback은 기본 꺼짐이다.
 
 ## 구성
 
@@ -20,7 +22,7 @@ Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscal
 | `acp` | 요약을 맡기는 에이전트의 클라이언트 |
 | `infer` | 추론 인터페이스 `Inference`와 `llama-server` 관리. 테스트는 이 인터페이스의 대역을 쓴다 |
 | `models` | 파일 목록과 내려받기 |
-| `config` | 설정과 토큰 |
+| `config` | 설정(`config.json`), 토큰, 비밀 저장소(`secrets.json`) |
 | `admin`, `tui` | 관리 소켓과 그 위의 화면 |
 | `web` | 브라우저 관리 화면 |
 
@@ -70,7 +72,9 @@ Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscal
   지어낼 수 있기 때문이다. 토큰은 받지 않는다.
 - `POST /admin/api`는 관리 소켓과 같은 명령과 답을 JSON으로 주고받는다. `X-LibreOmi-Admin` 헤더가 없으면 403이다. 다른
   사이트의 페이지는 CORS 허락 없이 이 헤더를 붙이지 못한다.
-- 주소, 사용자, `web`은 원격에서 바꿀 수 없다(403). 원격에서 권한을 넓히거나 스스로 막히지 않게 한다.
+- 주소, 사용자, `web`, 클라우드 API 키 입력·삭제는 원격에서 바꿀 수 없다(403). 원격에서 권한을 넓히거나
+  스스로 막히지 않게 한다(OQ-1 기본값). 웹에는 공급자별 `configured: bool` 상태와 우선순위·Fallback·모델·과부하
+  상한 설정만 둔다.
 - 화면은 실행 파일에 든 HTML과 스크립트 하나씩이다. CSP로 밖의 자원과 끼워 넣기를 막고, 서버가 준 글은
   `textContent`로만 넣는다.
 - 이 컴퓨터의 다른 프로그램은 헤더와 Host를 지어내 관리할 수 있다. 믿지 못하는 사용자와 함께 쓰는 컴퓨터에서는 켜지 않는다.
@@ -133,6 +137,63 @@ Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscal
     로그인이 풀렸거나 실패하면 503이고 이유를 관리 화면에 보인다. 에이전트가 준 오류 문장에는 전사 내용이
     섞일 수 있어 화면과 로그에 옮기지 않는다.
 
+### 비밀 저장 (`secrets.json`)
+
+- 클라우드 API 키는 `<서버 폴더>/secrets.json`(`0600`)에 따로 저장한다. 임시 파일에 `0600`으로 쓴 뒤 원자적으로
+  바꿔치기하고, 읽을 수 없으면 덮어쓰지 않고 시작을 거부한다(`config.json`과 같은 안전 규칙).
+- 내용은 공급자 키를 담은 평문 JSON 객체다(`gemini`, `deepgram`, `openai`, `anthropic`, `custom_llm`).
+  빈 값으로 저장하면 해당 항목을 지운다. `gemini` 키는 Gemini 전사와 Gemini LLM이 함께 쓴다.
+- `config.json`, `admin::Snapshot`, 로그, HTTP 응답·오류 문장에 키 원문을 절대 남기지 않는다. `Snapshot`에는
+  공급자별 설정 여부(`configured: bool`)만 싣는다.
+- API 키의 입력·교체·삭제는 TUI(로컬 유닉스 소켓 `admin.sock`)에서만 허용하고 `POST /admin/api`에서 키 변경
+  명령이 오면 `403`으로 거절한다(OQ-1 기본값).
+
+### 로컬·ACP·클라우드 우선순위와 Fallback
+
+- **역할별 백엔드 구성 (`config.json`, 모두 `#[serde(default)]`).**
+  - 기존 `stt_model`, `llm_model`은 그대로 유지한다(Fallback이 비어 있으면 기존 단일 로컬/ACP 동작과 같다).
+  - **전사(STT)**: `local`(`llama-server`), `gemini`, `deepgram` 가운데 1순위(`stt_primary`, 기본 `local`)와
+    선택적 Fallback 목록(`stt_fallbacks`, 기본 `[]`, 1순위·중복 제외)을 둔다. 클라우드 모델명이 비어 있으면
+    `libreomi_core::backend` 기본 모델(`gemini-transcribe-1`/`gemini-transcribe-live-1`, `nova-3`)을 쓴다.
+  - **요약(LLM)**: `local`(`llama-server`), `acp`(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`),
+    `openai`, `gemini`, `anthropic`, `custom`(직접 입력 OpenAI 호환 주소, OQ-6 기본값으로 포함) 가운데
+    1순위(`llm_primary`, 기본 `local`)와 선택적 Fallback 목록(`llm_fallbacks`, 기본 `[]`, 1순위·중복 제외)을 둔다.
+    클라우드 모델명이 비어 있으면 기본 모델(`gpt-6-luna`, `gemini-3.5-flash-lite`, `claude-haiku-5-5`)을 쓴다.
+    `custom`은 `custom_llm_url`과 `custom_llm_model`이 필수이고 키는 선택이다.
+- **클라우드 전송 고지.** 전사나 LLM의 1순위·Fallback에 클라우드 공급자가 들어 있으면 TUI와 웹 관리 화면에서
+  오디오나 전사문이 외부 업체로 전송되고 비용이 발생할 수 있음을 알린다. 사용자가 직접 고르고 키를 넣기
+  전에는 어떤 데이터도 외부로 나가지 않는다.
+- **과부하 임계값 (OQ-2 기본값).** `config.json`에 선택 필드 `max_queued_jobs: Option<u32>`(최대 대기
+  건수)와 `max_pending_audio_minutes: Option<u32>`(최대 대기·실행 오디오 분)를 둔다. 둘 다 기본값은
+  `None`(무제한)이며 `0`도 무제한으로 본다. 값이 설정되면 `queued >= max_queued_jobs` 또는
+  `pending_audio_ms >= max_pending_audio_minutes * 60_000`일 때 `/v1/info`의 `queue.overloaded`를 `true`로
+  돌리고 새 `PUT /v1/recordings/{id}`를 `503 overloaded`로 거절한다. 내부 Fallback과의 우선순위는
+  [`server-protocol.md`](server-protocol.md)를 따른다.
+
+### 코어 백엔드 재사용과 `/v1/chat/completions` 어댑터
+
+- `crates/server`는 이미 의존하는 `libreomi_core::backend::{gemini,deepgram,openai,anthropic}`를 직접
+  재사용한다. 중복 HTTP 클라이언트를 만들지 않고 실패 분류·시간 제한·취소 규칙을 공유한다.
+- **파일 전사.** 디스크 녹음 파일을 `RecordingFile`로 열어 `SttBackend::transcribe`에 넘긴다
+  (`SttOptions { input, language, terms: vec![] }`; 프로토콜 v1은 아직 `terms`를 받지 않는다).
+  `Retryable`·`NotConfigured`이면 다음 Fallback 후보를 시도하고, 모든 후보가 실패하면
+  `JobError { code: "inference_failed", retryable: true }`다. `Permanent` 입력 오류는 즉시 중단하고
+  `retryable: false`다. 완료·실패 뒤 오디오 삭제 규칙(계약 11)은 로컬과 같다.
+- **실시간 전사.** 클라우드 1순위면 `SttBackend::open_live` 직접 중계, 로컬 1순위 + 클라우드 Fallback이면
+  발화 단위 `SttBackend::transcribe`(메모리 PCM을 짧은 임시 `RecordingFile`로 넘긴 뒤 즉시 삭제)로 처리한다.
+  세부 전환 계약은 [`server-protocol.md`](server-protocol.md)를 따른다.
+- **`/v1/chat/completions` OpenAI JSON ↔ `LlmRequest` 어댑터.**
+  - 요청: `messages`의 `role: "system"`은 `LlmRequest.system`에(여러 개면 줄바꿈으로 연결), `"user"`는
+    `LlmMessage { from_user: true, text }`, `"assistant"`는 `LlmMessage { from_user: false, text }`로
+    변환한다. 문자열이 아닌 `content`나 알 수 없는 `role`은 `400 bad_request`다. `max_tokens`가 없으면
+    기본값 `4_096`을 쓴다. `response_format`이 `{"type": "json_schema", "json_schema": {"schema": S}}`이면
+    `LlmRequest.json_schema = Some(S)`, `{"type": "json_object"}`이거나 없으면 `None`이다. 그 밖의
+    `response_format`은 `400 bad_request`다. `stream: true`는 `400 no_streaming`, `model`은 무시한다.
+  - 응답: `LlmReply`를 `{"object": "chat.completion", "model": <실제 모델>, "choices": [{"index": 0, "message": {"role": "assistant", "content": reply.text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": input_tokens, "completion_tokens": output_tokens, "total_tokens": input_tokens + output_tokens}}`로 돌려준다.
+  - 오류: `Retryable`·`NotConfigured`이면 다음 LLM Fallback 후보를 시도하고, 모두 실패하면
+    `503 model_not_ready`다. `Permanent` 문맥 초과는 `400 context_too_long`, 그 밖의 거부된 요청은
+    `400 bad_request`다. 응답과 로그에는 키·전사 내용·오류 본문 원문을 남기지 않는다.
+
 ### 모델 내려받기
 
 26. 한 번에 하나씩 받는다. `.part`에 받고 크기와 SHA-256이 맞을 때만 제 이름으로 바꾼다. 해시가 다르면
@@ -154,7 +215,8 @@ Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS 종단(`tailscal
 | `server-protocol.md`의 수용 기준 | `crates/server/tests/protocol.rs`. 추론 대역과, 프로토콜을 직접 말하는 클라이언트 |
 | 자식 프로세스의 키, 재시작, 종료 | `infer`의 단위 테스트(가짜 `llama-server`, `python3` 필요), 실제 `llama-server`로 수동 확인 |
 | 이어받기, 해시 불일치, 취소, 공간 부족 | `models`의 단위 테스트 |
-| 토큰 해시, 파일 권한 | `config`의 단위 테스트 |
+| 토큰 해시, 파일 권한, `secrets.json`(0600)·`Snapshot`/로그 무노출·원격 키 변경 403 | `config`, `admin`, `web`의 단위 테스트 |
+| 로컬↔클라우드 STT/LLM Fallback, `overloaded` 임계값, OpenAI JSON ↔ `LlmRequest` 어댑터 | 대역 추론·대역 클라우드 HTTP 서버를 쓰는 `crates/server` 통합 테스트 |
 | 화면의 표시와 키 | `tui`의 `TestBackend` 테스트(60×16, 80×24, 120×40), 빈 폴더에서 실제로 띄워 확인 |
 | 상태 한 줄의 순서, 웹의 아이콘 | `admin`과 `web`의 단위 테스트 |
 | 웹의 모양과 동작 | `scripts/admin_preview.py`로 네 상태를 띄워 360px과 1280px에서 확인 |
