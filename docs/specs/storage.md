@@ -66,4 +66,8 @@ SQLite 파일은 이어받지 않는다(A-7). 비밀은 플랫폼의 비밀 저�
 
 - 검색은 전체를 훑는다. 데이터가 많아져 느려지면 전문 검색 색인을 넣는다. 1만 건에서 잰 값은
   [`mcp.md`](mcp.md)에 있다.
-- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-30`·`DT-40`·`DT-50`): 화자 이름(`speaker_names`), 회의 마커/메모, 캘린더 날짜 범위·일별 집계 쿼리, (2차) 선택적 오디오 보관 및 로컬 화자 음성 프로필 스키마 확장은 각 스펙 작업에서 본문에 반영한다.
+- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-30`–`DT-50`):
+  - DB 파일명은 [`rebranding.md`](rebranding.md)에 따라 `weft.db`로 전환하며 구 `libreomi.db`는 자동 이행한다.
+  - 화자 이름(`speaker_names`), 회의 마커/메모(`markers`), 전사 편집·`raw_text` 복원은 [`meeting-session.md`](meeting-session.md) 및 [`diarization.md`](diarization.md)를 따른다.
+  - 캘린더 날짜 범위·일별 집계 쿼리(`list_queries_use_indexes`)는 [`calendar-view.md`](calendar-view.md)를 따른다.
+  - (2차) 선택적 원본 오디오 보관(`AudioRetention`)과 로컬 화자 음성 프로필(`speaker_profiles`, 백업 제외)은 각 2차 구현 시 스키마 마이그레이션으로 덧붙인다.

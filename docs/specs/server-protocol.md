@@ -146,6 +146,25 @@
   대상 서버 규칙은 [`processing-backends.md`](processing-backends.md)를 따른다.
 - 결과는 원래 대화에 합치고 다시 요약한다. 화면에 대기 중인 녹음 수와 진행률을 보여 준다.
 
+## 로컬 전용 강제 확장 (`X-Weft-Local-Only: 1`, `DT-10`, `DT-12`)
+
+- `GET /v1/info` 응답에 선택 객체 `egress`를 추가한다(프로토콜 v1 하위 호환 확장):
+  ```json
+  "egress": {
+    "local_only_capable": true,
+    "stt_uses_external": false,
+    "llm_uses_external": false,
+    "llm_uses_acp": false
+  }
+  ```
+  - `local_only_capable`: 이 서버가 요청 단위 로컬 전용 헤더를 강제할 수 있음을 뜻한다(이 확장을 구현한 서버는 항상 `true`).
+  - `stt_uses_external`, `llm_uses_external`, `llm_uses_acp`: 현재 서버 설정상 각 단계에 클라우드 또는 ACP 경로가 켜져 있는지(1순위 또는 Fallback 포함).
+- **요청 헤더**: `X-Weft-Local-Only: 1` 또는 구 `X-LibreOmi-Local-Only: 1`.
+  - 둘 중 하나라도 `1`(또는 `true`)이면 서버는 해당 요청(파일 전사 `PUT /v1/recordings/{id}`, 실시간 `GET /v1/stream`, LLM `POST /v1/chat/completions`)에서 **로컬 `llama-server` 경로만** 사용한다.
+  - 클라우드 STT/LLM과 ACP(`claude`, `codex`, `antigravity`) 후보는 1순위든 Fallback이든 **절대 호출하지 않는다.**
+  - 로컬 경로가 설정되지 않아 실행할 수 없으면 `403 {"error": {"code": "local_only_required", "message": "..."}}`, 로컬 모델이 설정돼 있으나 로딩 중이면 `503 model_not_ready`를 반환한다.
+- **리브랜딩 헤더 듀얼 호환(`DT-03`)**: 서버는 `X-Weft-Protocol: 1` / `X-LibreOmi-Protocol: 1` 및 `X-Weft-Admin: 1` / `X-LibreOmi-Admin: 1`을 모두 수락한다. 클라이언트는 `name`이 `"weft-server"` 또는 `"libreomi-server"`이면 유효 서버로 인정한다.
+
 ## 수용 기준과 검증
 
 | 기준 | 검증 |
