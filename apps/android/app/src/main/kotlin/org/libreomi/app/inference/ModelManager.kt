@@ -12,6 +12,10 @@ data class ModelInfo(
     val downloadBytes: Long,
     /** 기본으로 권하는 모델. */
     val recommended: Boolean,
+    /** 실행 시 예상 메모리(바이트). LLM은 GPU 기준이며 0이면 미지정. */
+    val memoryBytes: Long = 0L,
+    /** LLM을 CPU로 돌릴 때의 예상 메모리(바이트). */
+    val cpuMemoryBytes: Long = memoryBytes,
 )
 
 sealed interface ModelState {
