@@ -18,7 +18,8 @@ pub use weft_core::{
     device::{DeviceStatus, DeviceStorage},
     engine::{ActiveJob, QueueProgress, Snapshot as SessionSnapshot, StageProgress, Topic},
     model::{
-        Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
+        Backend, ChatMessage, Conversation, ConversationSummary, DayBucket, Marker, MarkerKind,
+        Memory, Segment, Source, Task,
     },
     path_rule::{PathRuleError, PathRuleKind},
     replacements::{CorrectionSuggestion, ReplacementRule},
@@ -28,6 +29,7 @@ pub use weft_core::{
         ServerProfile, Settings,
     },
     store::Job,
+    transcript_format::{CopyOptions, CopyPreset},
 };
 
 #[uniffi::remote(Enum)]
@@ -58,6 +60,44 @@ pub enum AudioRetention {
     Keep7Days,
     Keep30Days,
     KeepUntilDeleted,
+}
+
+#[uniffi::remote(Enum)]
+pub enum MarkerKind {
+    Decision,
+    Action,
+    Question,
+    Bookmark,
+}
+
+#[uniffi::remote(Record)]
+pub struct Marker {
+    pub id: i64,
+    pub conversation_id: String,
+    pub at_ms: i64,
+    pub kind: MarkerKind,
+    pub note: String,
+    pub created_at: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct DayBucket {
+    pub day: String,
+    pub count: u64,
+    pub total_duration_ms: i64,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CopyPreset {
+    MeetingFull,
+    TranscriptOnly,
+}
+
+#[uniffi::remote(Record)]
+pub struct CopyOptions {
+    pub merge_consecutive_speaker: bool,
+    pub use_corrected_text: bool,
+    pub korean: bool,
 }
 
 #[uniffi::remote(Enum)]

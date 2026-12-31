@@ -625,4 +625,105 @@ impl Core {
         self.mcp.stop();
         self.engine.shutdown();
     }
+
+    // --- 마커, 전사 편집, 화자 이름/병합, 전체 복사, 캘린더 범위 ---
+
+    pub fn add_marker(
+        &self,
+        conversation_id: &str,
+        at_ms: i64,
+        kind: MarkerKind,
+        note: &str,
+    ) -> Result<Marker, CoreError> {
+        Ok(self.engine.add_marker(conversation_id, at_ms, kind, note)?)
+    }
+
+    pub fn markers_for(&self, conversation_id: &str) -> Result<Vec<Marker>, CoreError> {
+        Ok(self.engine.markers_for(conversation_id)?)
+    }
+
+    pub fn update_marker(&self, id: i64, kind: MarkerKind, note: &str) -> Result<bool, CoreError> {
+        Ok(self.engine.update_marker(id, kind, note)?)
+    }
+
+    pub fn delete_marker(&self, id: i64) -> Result<bool, CoreError> {
+        Ok(self.engine.delete_marker(id)?)
+    }
+
+    pub fn edit_segment_text(
+        &self,
+        conversation_id: &str,
+        index: u32,
+        new_text: &str,
+    ) -> Result<bool, CoreError> {
+        Ok(self
+            .engine
+            .edit_segment_text(conversation_id, index as usize, new_text)?)
+    }
+
+    pub fn restore_segment_raw_text(
+        &self,
+        conversation_id: &str,
+        index: u32,
+    ) -> Result<bool, CoreError> {
+        Ok(self
+            .engine
+            .restore_segment_raw_text(conversation_id, index as usize)?)
+    }
+
+    pub fn rename_speaker(
+        &self,
+        conversation_id: &str,
+        speaker_id: i64,
+        name: &str,
+    ) -> Result<bool, CoreError> {
+        Ok(self
+            .engine
+            .rename_speaker(conversation_id, speaker_id, name)?)
+    }
+
+    pub fn merge_speakers(
+        &self,
+        conversation_id: &str,
+        from_id: i64,
+        into_id: i64,
+    ) -> Result<u32, CoreError> {
+        Ok(self
+            .engine
+            .merge_speakers(conversation_id, from_id, into_id)? as u32)
+    }
+
+    pub fn format_transcript_for_copy(
+        &self,
+        conversation_id: &str,
+        preset: CopyPreset,
+        options: CopyOptions,
+        tz_offset_minutes: i32,
+    ) -> Result<String, CoreError> {
+        Ok(self.engine.format_transcript_for_copy(
+            conversation_id,
+            preset,
+            options,
+            tz_offset_minutes,
+        )?)
+    }
+
+    pub fn conversations_in_range(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+    ) -> Result<Vec<ConversationSummary>, CoreError> {
+        Ok(self.engine.conversations_in_range(from_ms, until_ms)?)
+    }
+
+    pub fn daily_conversation_stats(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+        tz_offset_minutes: i32,
+    ) -> Result<Vec<DayBucket>, CoreError> {
+        Ok(self
+            .engine
+            .daily_conversation_stats(from_ms, until_ms, tz_offset_minutes)?)
+    }
 }
