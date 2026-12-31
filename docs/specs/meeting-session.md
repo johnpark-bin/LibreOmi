@@ -69,9 +69,11 @@
 
 ### 6. 2차 확장 계약 (`DT-34`)
 
-- **원본 오디오 보관 정책(`AudioRetention`)**: `DeleteAfterTranscribe`(기본), `Keep7Days`, `Keep30Days`, `KeepUntilDeleted`.
-  - 기본값에서는 기존과 동일하게 전사 완료 즉시 삭제한다.
-  - 보관 중인 오디오는 대화 상세에서 "오디오 즉시 완전 삭제" 버튼으로 즉시 파기할 수 있다.
+- **원본 오디오 보관 정책(`AudioRetention`)**: `DeleteAfterTranscribe`, `Keep1Day`, `Keep7Days`(기본), `Keep30Days`, `KeepUntilDeleted`.
+  - 기본값(`Keep7Days`)으로 7일간 원음을 보관해 재전사와 기록 내 전체·구간(`▶ MM:SS`) 동기화 재생을 지원한다. `DeleteAfterTranscribe`를 고르면 전사 완료 즉시 삭제한다.
+  - 보관 중인 오디오는 대화 상세에서 "원음 삭제" 버튼으로 즉시 파기할 수 있고, 고정(`Pin`)한 대화는 자동 만료 삭제에서 제외된다.
+  - 기록 상세 재생 바는 원음이 없을 때도 빈 공간으로 숨기지 않고 사유와 보관 설정 바로가기를 보여 준다.
+  - 녹음 구간 타임스탬프와 원음 프레임 사이를 정확히 맞추기 위해 앵커(`stream_ms ↔ wall_ms`)를 저장하고, 앞 무음·일시중지 구간이 있어도 해당 발화 시작 시점으로 시크한다.
 - **대화 분할/병합**: `split_conversation(id, at_ms)`와 `merge_conversations(first_id, second_id)`는 한 트랜잭션으로 전사 조각·마커·화자 이름을 재정렬하고, 각 대화의 Markdown 노트를 재큐잉한다.
 - **화상회의 앱 감지 배너**: 기본 꺼짐(`DQ-8`). 켰을 때도 알림 배너만 띄우고 절대 자동 녹음하지 않는다.
 

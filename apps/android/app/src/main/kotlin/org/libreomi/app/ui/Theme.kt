@@ -19,105 +19,105 @@ import androidx.compose.ui.unit.sp
 
 /*
  * 색, 모서리, 간격은 여기에만 적고 화면은 이름으로 쓴다. 기준과 이유는 docs/11-ui-guide.md에 있다.
- * 색은 앱의 보라(#6C5CE7)에서 뽑은 Material 3 색조다. 대비는 ThemeTest가 확인한다.
+ * 색은 Catppuccin Latte(라이트) / Mocha(다크)와 Mauve 보라 강조다. 대비(AA 4.5:1)는 ThemeTest가 확인한다.
  */
 val LightColors = lightColorScheme(
-    primary = Color(0xFF5341CD),
+    primary = Color(0xFF7227D6),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE4DFFF),
-    onPrimaryContainer = Color(0xFF3A22B5),
-    inversePrimary = Color(0xFFC6BFFF),
-    secondary = Color(0xFF5F5C71),
+    primaryContainer = Color(0xFFE8DCF9),
+    onPrimaryContainer = Color(0xFF5C1CB8),
+    inversePrimary = Color(0xFFCBA6F7),
+    secondary = Color(0xFF5C5F77),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE4DFF9),
-    onSecondaryContainer = Color(0xFF474459),
-    tertiary = Color(0xFF7B5266),
+    secondaryContainer = Color(0xFFE4DDF4),
+    onSecondaryContainer = Color(0xFF4C4F69),
+    tertiary = Color(0xFF8B476E),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFD8E8),
-    onTertiaryContainer = Color(0xFF613B4E),
-    error = Color(0xFFBA1A1A),
+    tertiaryContainer = Color(0xFFF7D9EF),
+    onTertiaryContainer = Color(0xFF5E2B4B),
+    error = Color(0xFFB80D32),
     onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF93000A),
-    background = Color(0xFFFCF8FF),
-    onBackground = Color(0xFF1C1B20),
-    surface = Color(0xFFFCF8FF),
-    onSurface = Color(0xFF1C1B20),
-    surfaceVariant = Color(0xFFE5E1EC),
-    onSurfaceVariant = Color(0xFF47464F),
-    surfaceTint = Color(0xFF5341CD),
-    inverseSurface = Color(0xFF313036),
-    inverseOnSurface = Color(0xFFF4EFF7),
-    outline = Color(0xFF787680),
-    outlineVariant = Color(0xFFC9C5D0),
-    surfaceBright = Color(0xFFFCF8FF),
-    surfaceDim = Color(0xFFDDD8E0),
+    errorContainer = Color(0xFFF9D5DD),
+    onErrorContainer = Color(0xFF880925),
+    background = Color(0xFFEFF1F5),
+    onBackground = Color(0xFF4C4F69),
+    surface = Color(0xFFEFF1F5),
+    onSurface = Color(0xFF4C4F69),
+    surfaceVariant = Color(0xFFCCD0DA),
+    onSurfaceVariant = Color(0xFF5C5F77),
+    surfaceTint = Color(0xFF7227D6),
+    inverseSurface = Color(0xFF313244),
+    inverseOnSurface = Color(0xFFEFF1F5),
+    outline = Color(0xFF8C8FA1),
+    outlineVariant = Color(0xFFBCC0CC),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFDCE0E8),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF6F2FA),
-    surfaceContainer = Color(0xFFF1ECF4),
-    surfaceContainerHigh = Color(0xFFEBE6EF),
-    surfaceContainerHighest = Color(0xFFE5E1E9),
+    surfaceContainerLow = Color(0xFFE6E9EF),
+    surfaceContainer = Color(0xFFE6E9EF),
+    surfaceContainerHigh = Color(0xFFDCE0E8),
+    surfaceContainerHighest = Color(0xFFCCD0DA),
 )
 
 val DarkColors = darkColorScheme(
-    primary = Color(0xFFC6BFFF),
-    onPrimary = Color(0xFF2E295F),
-    primaryContainer = Color(0xFF3D2BA8),
-    onPrimaryContainer = Color(0xFFE4DFFF),
-    inversePrimary = Color(0xFF5341CD),
-    secondary = Color(0xFFC8C3DC),
-    onSecondary = Color(0xFF302E41),
-    secondaryContainer = Color(0xFF474459),
-    onSecondaryContainer = Color(0xFFE4DFF9),
-    tertiary = Color(0xFFECB8CF),
-    onTertiary = Color(0xFF482537),
-    tertiaryContainer = Color(0xFF613B4E),
-    onTertiaryContainer = Color(0xFFFFD8E8),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF131318),
-    onBackground = Color(0xFFE5E1E9),
-    surface = Color(0xFF131318),
-    onSurface = Color(0xFFE5E1E9),
-    surfaceVariant = Color(0xFF47464F),
-    onSurfaceVariant = Color(0xFFC9C5D0),
-    surfaceTint = Color(0xFFC6BFFF),
-    inverseSurface = Color(0xFFE5E1E9),
-    inverseOnSurface = Color(0xFF313036),
-    outline = Color(0xFF928F99),
-    outlineVariant = Color(0xFF47464F),
-    surfaceBright = Color(0xFF3A383E),
-    surfaceDim = Color(0xFF131318),
-    surfaceContainerLowest = Color(0xFF0E0E13),
-    surfaceContainerLow = Color(0xFF1C1B20),
-    surfaceContainer = Color(0xFF201F25),
-    surfaceContainerHigh = Color(0xFF2A292F),
-    surfaceContainerHighest = Color(0xFF35343A),
+    primary = Color(0xFFCBA6F7),
+    onPrimary = Color(0xFF11111B),
+    primaryContainer = Color(0xFF3D2C59),
+    onPrimaryContainer = Color(0xFFEFE2FE),
+    inversePrimary = Color(0xFF7227D6),
+    secondary = Color(0xFFBAC2DE),
+    onSecondary = Color(0xFF181825),
+    secondaryContainer = Color(0xFF45475A),
+    onSecondaryContainer = Color(0xFFCDD6F4),
+    tertiary = Color(0xFFF5C2E7),
+    onTertiary = Color(0xFF11111B),
+    tertiaryContainer = Color(0xFF52354C),
+    onTertiaryContainer = Color(0xFFFBE2F4),
+    error = Color(0xFFF38BA8),
+    onError = Color(0xFF11111B),
+    errorContainer = Color(0xFF562535),
+    onErrorContainer = Color(0xFFF9CBD7),
+    background = Color(0xFF1E1E2E),
+    onBackground = Color(0xFFCDD6F4),
+    surface = Color(0xFF1E1E2E),
+    onSurface = Color(0xFFCDD6F4),
+    surfaceVariant = Color(0xFF45475A),
+    onSurfaceVariant = Color(0xFFBAC2DE),
+    surfaceTint = Color(0xFFCBA6F7),
+    inverseSurface = Color(0xFFEFF1F5),
+    inverseOnSurface = Color(0xFF1E1E2E),
+    outline = Color(0xFF7F849C),
+    outlineVariant = Color(0xFF45475A),
+    surfaceBright = Color(0xFF45475A),
+    surfaceDim = Color(0xFF11111B),
+    surfaceContainerLowest = Color(0xFF11111B),
+    surfaceContainerLow = Color(0xFF181825),
+    surfaceContainer = Color(0xFF252636),
+    surfaceContainerHigh = Color(0xFF313244),
+    surfaceContainerHighest = Color(0xFF45475A),
 )
 
 private val ColorScheme.isLight get() = surface.luminance() > 0.5f
 
-/** Material에 없는 상태 색. 늘 문구나 아이콘과 함께 쓴다. */
-val ColorScheme.ok get() = if (isLight) Color(0xFF1B6E2D) else Color(0xFF7EDB8A)
-val ColorScheme.warn get() = if (isLight) Color(0xFF8A5100) else Color(0xFFFFB95C)
-val ColorScheme.warnContainer get() = if (isLight) Color(0xFFFFDDB8) else Color(0xFF5B3A00)
-val ColorScheme.onWarnContainer get() = if (isLight) Color(0xFF4A2A00) else Color(0xFFFFDDB8)
+/** Material에 없는 상태 색(Catppuccin Latte AA / Mocha). 늘 문구나 아이콘과 함께 쓴다. */
+val ColorScheme.ok get() = if (isLight) Color(0xFF266B1A) else Color(0xFFA6E3A1)
+val ColorScheme.warn get() = if (isLight) Color(0xFF805000) else Color(0xFFF9E2AF)
+val ColorScheme.warnContainer get() = if (isLight) Color(0xFFF7E4C2) else Color(0xFF4D3E24)
+val ColorScheme.onWarnContainer get() = if (isLight) Color(0xFF523300) else Color(0xFFF9E2AF)
 
-/** 녹음 중 표시와 멈춤 버튼에만 쓴다. */
-val ColorScheme.recording get() = Color(0xFFC62828)
+/** 녹음 중 표시와 멈춤 버튼에만 쓴다(Catppuccin Latte Red). */
+val ColorScheme.recording get() = Color(0xFFD20F39)
 val ColorScheme.onRecording get() = Color.White
 
-/** 화자 배지. 다섯 색을 돌려 쓰고 글자는 늘 [OnSpeaker]다. */
+/** 화자 배지(Catppuccin Mocha 파스텔). 다섯 색을 돌려 쓰고 글자는 늘 [OnSpeaker](Crust)다. */
 val SpeakerColors = listOf(
-    Color(0xFFB3A9FF),
-    Color(0xFF7ED08A),
-    Color(0xFFFFB95C),
-    Color(0xFF6CC9F5),
-    Color(0xFFF7A1C0),
+    Color(0xFFCBA6F7),
+    Color(0xFFA6E3A1),
+    Color(0xFFF9E2AF),
+    Color(0xFF89DCEB),
+    Color(0xFFF5C2E7),
 )
-val OnSpeaker = Color(0xFF1C1B20)
+val OnSpeaker = Color(0xFF11111B)
 
 /** 간격. 다른 값이 필요하면 가장 가까운 것을 쓴다. */
 object Space {

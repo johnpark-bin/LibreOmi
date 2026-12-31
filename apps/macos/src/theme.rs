@@ -1,5 +1,6 @@
-//! 라이트/다크 색 토큰 — Android `Theme.kt` 기준선 정렬(docs/11-ui-guide.md, docs/18-desktop-ui-guide.md).
-//! `recording`(#C62828)은 녹음 중 표시·중지 버튼에만 쓰고, `danger`(error)는 실패·삭제에만 쓴다.
+//! 라이트/다크 색 토큰 — Catppuccin Latte(라이트) / Mocha(다크) · Mauve 보라 강조.
+//! 기준: docs/11-ui-guide.md, docs/18-desktop-ui-guide.md.
+//! `recording`(#D20F39)은 녹음 중 표시·중지 버튼에만 쓰고, `danger`(error)는 실패·삭제에만 쓴다.
 
 use gpui::{Rgba, WindowAppearance, rgb};
 
@@ -22,6 +23,7 @@ pub struct Palette {
     pub danger: Rgba,
     pub warn: Rgba,
     pub ok: Rgba,
+    pub on_ok: Rgba,
 }
 
 pub fn palette(appearance: WindowAppearance) -> Palette {
@@ -30,44 +32,48 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     );
     if dark {
+        // Catppuccin Mocha + Mauve
         Palette {
-            bg: rgb(0x131318),
-            sidebar: rgb(0x1C1B20),
-            surface: rgb(0x201F25),
-            elevated: rgb(0x2A292F),
-            border: rgb(0x35343A),
-            text: rgb(0xE5E1E9),
-            muted: rgb(0xC9C5D0),
-            subtle: rgb(0x928F99),
-            accent: rgb(0xC6BFFF),
-            on_accent: rgb(0x2E295F),
-            accent_soft: rgb(0x3D2BA8),
-            on_accent_soft: rgb(0xE4DFFF),
-            recording: rgb(0xC62828),
+            bg: rgb(0x1E1E2E),
+            sidebar: rgb(0x181825),
+            surface: rgb(0x252636),
+            elevated: rgb(0x313244),
+            border: rgb(0x45475A),
+            text: rgb(0xCDD6F4),
+            muted: rgb(0xBAC2DE),
+            subtle: rgb(0xA6ADC8),
+            accent: rgb(0xCBA6F7),
+            on_accent: rgb(0x11111B),
+            accent_soft: rgb(0x3D2C59),
+            on_accent_soft: rgb(0xEFE2FE),
+            recording: rgb(0xD20F39),
             on_recording: rgb(0xFFFFFF),
-            danger: rgb(0xFFB4AB),
-            warn: rgb(0xFFB95C),
-            ok: rgb(0x7EDB8A),
+            danger: rgb(0xF38BA8),
+            warn: rgb(0xF9E2AF),
+            ok: rgb(0xA6E3A1),
+            on_ok: rgb(0x11111B),
         }
     } else {
+        // Catppuccin Latte (AA 4.5:1 보정) + Mauve
         Palette {
-            bg: rgb(0xFCF8FF),
-            sidebar: rgb(0xF1ECF4),
+            bg: rgb(0xEFF1F5),
+            sidebar: rgb(0xE6E9EF),
             surface: rgb(0xFFFFFF),
-            elevated: rgb(0xEBE6EF),
-            border: rgb(0xC9C5D0),
-            text: rgb(0x1C1B20),
-            muted: rgb(0x47464F),
-            subtle: rgb(0x787680),
-            accent: rgb(0x5341CD),
+            elevated: rgb(0xE6E9EF),
+            border: rgb(0xCCD0DA),
+            text: rgb(0x4C4F69),
+            muted: rgb(0x5C5F77),
+            subtle: rgb(0x6C6F85),
+            accent: rgb(0x7227D6),
             on_accent: rgb(0xFFFFFF),
-            accent_soft: rgb(0xE4DFFF),
-            on_accent_soft: rgb(0x3A22B5),
-            recording: rgb(0xC62828),
+            accent_soft: rgb(0xE8DCF9),
+            on_accent_soft: rgb(0x5C1CB8),
+            recording: rgb(0xD20F39),
             on_recording: rgb(0xFFFFFF),
-            danger: rgb(0xBA1A1A),
-            warn: rgb(0x8A5100),
-            ok: rgb(0x1B6E2D),
+            danger: rgb(0xB80D32),
+            warn: rgb(0x805000),
+            ok: rgb(0x266B1A),
+            on_ok: rgb(0xFFFFFF),
         }
     }
 }

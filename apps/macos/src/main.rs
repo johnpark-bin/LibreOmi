@@ -68,7 +68,10 @@ use crate::{
         model_download::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
-        retention::{find_retained_audio, sweep_expired_recordings},
+        retention::{
+            AudioTimelineSync, find_retained_audio, sweep_expired_recordings, wav_duration_seconds,
+            write_pcm_file_as_wav,
+        },
         system_audio::{
             CaptureMode, DualChannelMixer, ProcessTapCaptureHandle, process_tap_supported,
         },
@@ -182,14 +185,50 @@ fn settings_tab_description(tab: SettingsTab) -> &'static str {
     }
 }
 
-fn append_pcm_file(slot: &Arc<Mutex<Option<std::fs::File>>>, pcm: &[i16]) {
+struct SessionPcmRecorder {
+    file: std::fs::File,
+    sync: AudioTimelineSync,
+}
+
+struct PendingAudioSave {
+    origin_ms: i64,
+    wav_path: std::path::PathBuf,
+    sync: AudioTimelineSync,
+}
+
+struct SelectedAudioCache {
+    conversation_id: String,
+    path: std::path::PathBuf,
+    duration_s: Option<f64>,
+    sync: Option<AudioTimelineSync>,
+}
+
+fn append_pcm_and_sync(slot: &Arc<Mutex<Option<SessionPcmRecorder>>>, pcm: &[i16], wall_ms: i64) {
     use std::io::Write;
-    if let Ok(mut guard) = slot.lock()
-        && let Some(file) = guard.as_mut()
-    {
-        let _ = file.write_all(&weft_core::audio::pcm_to_bytes(pcm));
-        let _ = file.flush();
+    if pcm.is_empty() {
+        return;
     }
+    if let Ok(mut guard) = slot.lock()
+        && let Some(rec) = guard.as_mut()
+    {
+        let _ = rec.file.write_all(&weft_core::audio::pcm_to_bytes(pcm));
+        let _ = rec.file.flush();
+        rec.sync.record_chunk(pcm.len(), wall_ms);
+    }
+}
+
+fn segment_seek_seconds(
+    seg: &weft_core::model::Segment,
+    conv: &Conversation,
+    sync: Option<&AudioTimelineSync>,
+) -> f64 {
+    if let Some(at) = seg.start_at {
+        if let Some(secs) = sync.and_then(|s| s.stream_seconds_for_wall_ms(at)) {
+            return secs;
+        }
+        return ((at - conv.created_at) as f64 / 1_000.0).max(0.0);
+    }
+    seg.start.max(0.0)
 }
 
 fn retention_label(ret: weft_core::settings::AudioRetention) -> &'static str {
@@ -275,7 +314,12 @@ struct WeftView {
     ble_central: Option<OmiCentralManager>,
     audio_player: AudioPlayer,
     playing_conversation_id: Option<String>,
-    session_pcm_file: Arc<Mutex<Option<std::fs::File>>>,
+    playing_segment: Option<(String, usize)>,
+    selected_audio: Option<SelectedAudioCache>,
+    session_pcm_file: Arc<Mutex<Option<SessionPcmRecorder>>>,
+    active_recording_conv_id: Option<String>,
+    active_recording_started_at_ms: i64,
+    pending_audio_saves: Vec<PendingAudioSave>,
     audio_retention: weft_core::settings::AudioRetention,
     app_language: String,
     note_path_rule: String,
@@ -427,7 +471,7 @@ impl WeftView {
                 CloudLlm::Gemini,
                 String::new(),
                 String::new(),
-                weft_core::settings::AudioRetention::DeleteAfterTranscribe,
+                weft_core::settings::AudioRetention::Keep7Days,
                 String::new(),
                 Vec::new(),
                 false,
@@ -546,7 +590,12 @@ impl WeftView {
             ble_central: None,
             audio_player: AudioPlayer::default(),
             playing_conversation_id: None,
+            playing_segment: None,
+            selected_audio: None,
             session_pcm_file: Arc::new(Mutex::new(None)),
+            active_recording_conv_id: None,
+            active_recording_started_at_ms: 0,
+            pending_audio_saves: Vec::new(),
             audio_retention,
             app_language,
             note_path_rule,
@@ -677,6 +726,7 @@ impl WeftView {
         }
         if self.playing_conversation_id.is_some() && !self.audio_player.is_playing() {
             self.playing_conversation_id = None;
+            self.playing_segment = None;
             changed = true;
         }
         let (feed_err, feed_changed) = self
@@ -704,6 +754,9 @@ impl WeftView {
             }
             if let Some(engine) = &self.engine {
                 let snap = engine.snapshot();
+                if self.active_recording_conv_id.is_none() && !snap.conversation_id.is_empty() {
+                    self.active_recording_conv_id = Some(snap.conversation_id.clone());
+                }
                 if snap.partial != self.live_partial
                     || snap.segments.len() != self.live_segments.len()
                 {
@@ -817,6 +870,80 @@ impl WeftView {
         if let Ok(stats) = self.live_audio_stats.lock() {
             self.metrics.recorded_ms = stats.recorded_ms;
         }
+        self.resolve_pending_audio_saves();
+        self.refresh_selected_audio();
+    }
+
+    fn bind_retained_audio(
+        &self,
+        conv_id: &str,
+        src_wav: &std::path::Path,
+        sync: Option<&AudioTimelineSync>,
+    ) {
+        let rec_dir = state::app_data_dir().join("recordings");
+        let _ = std::fs::create_dir_all(&rec_dir);
+        let file_name = format!("{conv_id}.wav");
+        let dst = rec_dir.join(&file_name);
+        if src_wav != dst && std::fs::rename(src_wav, &dst).is_err() {
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| {
+                s.put(&format!("retained_audio:{conv_id}"), &file_name)?;
+                if let Some(sync_data) = sync {
+                    s.put(&format!("retained_audio_anchors:{conv_id}"), sync_data)?;
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn resolve_pending_audio_saves(&mut self) {
+        if self.pending_audio_saves.is_empty() {
+            return;
+        }
+        let pending_list = std::mem::take(&mut self.pending_audio_saves);
+        let mut remaining = Vec::new();
+        for pending in pending_list {
+            let matched = self.conversations.iter().find(|c| {
+                c.created_at >= pending.origin_ms.saturating_sub(5_000)
+                    && c.created_at <= pending.origin_ms.saturating_add(3_600_000)
+            });
+            if let Some(conv) = matched {
+                self.bind_retained_audio(&conv.id, &pending.wav_path, Some(&pending.sync));
+            } else {
+                remaining.push(pending);
+            }
+        }
+        self.pending_audio_saves = remaining;
+    }
+
+    fn refresh_selected_audio(&mut self) {
+        let Some(cid) = self.selected_conversation.as_ref().map(|c| c.id.clone()) else {
+            self.selected_audio = None;
+            return;
+        };
+        let path = self
+            .engine
+            .as_ref()
+            .and_then(|e| e.retained_audio_path(&cid).ok().flatten())
+            .or_else(|| find_retained_audio(&state::app_data_dir().join("recordings"), &cid));
+        self.selected_audio = path.map(|path| {
+            let duration_s = wav_duration_seconds(&path);
+            let sync = self.engine.as_ref().and_then(|e| {
+                e.with_store(|s| {
+                    s.get::<AudioTimelineSync>(&format!("retained_audio_anchors:{cid}"))
+                })
+                .ok()
+                .flatten()
+            });
+            SelectedAudioCache {
+                conversation_id: cid,
+                path,
+                duration_s,
+                sync,
+            }
+        });
     }
 
     fn toggle_recording(&mut self, cx: &mut Context<Self>) {
@@ -829,35 +956,70 @@ impl WeftView {
             if let Some(central) = &self.ble_central {
                 central.set_audio_callback(|_| {});
             }
+            // 정지 명령 전에 확정된 대화 ID를 확보해 비동기 저장 완료와 경합하지 않게 한다.
+            let known_conv_id = self.active_recording_conv_id.take().or_else(|| {
+                self.engine
+                    .as_ref()
+                    .map(|e| e.snapshot().conversation_id)
+                    .filter(|id| !id.is_empty())
+            });
+            let origin_ms = self.active_recording_started_at_ms;
+            self.active_recording_started_at_ms = 0;
+            let sync_snapshot = if let Ok(mut guard) = self.session_pcm_file.lock() {
+                guard.take().map(|rec| rec.sync)
+            } else {
+                None
+            };
             if let Some(engine) = &self.engine {
                 engine.stop();
             }
-            // 보관 정책이 즉시 삭제가 아니면 방금 녹음한 PCM을 recordings/<대화ID>.wav로 보존한다.
-            if let Ok(mut guard) = self.session_pcm_file.lock() {
-                drop(guard.take());
-            }
-            let raw_tmp = state::app_data_dir().join("recordings/.recovery_session.pcm");
-            self.refresh_data(cx);
+            // 보관 정책이 즉시 삭제가 아니거나 고정(Pin)된 대화면 방금 녹음한 PCM을 WAV로 보존한다.
+            let rec_dir = state::app_data_dir().join("recordings");
+            let raw_tmp = rec_dir.join(".recovery_session.pcm");
+            let is_pinned = known_conv_id
+                .as_deref()
+                .and_then(|id| {
+                    self.engine
+                        .as_ref()
+                        .and_then(|e| e.is_conversation_pinned(id).ok())
+                })
+                .unwrap_or(false);
+            let keep_audio = self.audio_retention
+                != weft_core::settings::AudioRetention::DeleteAfterTranscribe
+                || is_pinned;
+            let mut saved_audio = false;
             if raw_tmp.is_file() {
-                if self.audio_retention
-                    != weft_core::settings::AudioRetention::DeleteAfterTranscribe
-                    && let Some(latest) = self.conversations.first()
-                    && let Ok(pcm_bytes) = std::fs::read(&raw_tmp)
-                    && !pcm_bytes.is_empty()
-                {
-                    let wav_path = state::app_data_dir()
-                        .join("recordings")
-                        .join(format!("{}.wav", latest.id));
-                    let mut wav = weft_core::audio::wav_header(pcm_bytes.len() as u32).to_vec();
-                    wav.extend_from_slice(&pcm_bytes);
-                    let _ = std::fs::write(&wav_path, wav);
+                if keep_audio {
+                    if let Some(cid) = &known_conv_id {
+                        let wav_path = rec_dir.join(format!("{cid}.wav"));
+                        if write_pcm_file_as_wav(&raw_tmp, &wav_path).is_some() {
+                            self.bind_retained_audio(cid, &wav_path, sync_snapshot.as_ref());
+                            saved_audio = true;
+                        }
+                    } else {
+                        let pending_wav = rec_dir.join(format!(".pending-{origin_ms}.wav"));
+                        if write_pcm_file_as_wav(&raw_tmp, &pending_wav).is_some() {
+                            self.pending_audio_saves.push(PendingAudioSave {
+                                origin_ms,
+                                wav_path: pending_wav,
+                                sync: sync_snapshot.unwrap_or_default(),
+                            });
+                            saved_audio = true;
+                        }
+                    }
                 }
                 let _ = std::fs::remove_file(&raw_tmp);
             }
+            self.refresh_data(cx);
             self.recording = false;
             self.paused = false;
-            self.status_toast = Some("녹음을 종료하고 저장했습니다".into());
-            send_local_notification("Weft", "녹음을 종료하고 저장했습니다");
+            let msg = if saved_audio {
+                "녹음을 종료하고 저장했습니다 (원본 오디오 보관됨)"
+            } else {
+                "녹음을 종료하고 저장했습니다"
+            };
+            self.status_toast = Some(msg.into());
+            send_local_notification("Weft", msg);
         } else {
             let eng_opt = self.engine.clone();
             let stats = self.live_audio_stats.clone();
@@ -868,14 +1030,23 @@ impl WeftView {
             if let Ok(file) = std::fs::File::create(rec_dir.join(".recovery_session.pcm"))
                 && let Ok(mut guard) = pcm_slot.lock()
             {
-                *guard = Some(file);
+                *guard = Some(SessionPcmRecorder {
+                    file,
+                    sync: AudioTimelineSync::default(),
+                });
             }
             let source = match self.capture_mode {
                 CaptureMode::OmiBle => Source::Omi,
                 _ => Source::PhoneMic,
             };
+            self.active_recording_started_at_ms = now_ms();
+            self.active_recording_conv_id = None;
             if let Some(engine) = &self.engine {
                 let _ = engine.start(source, None);
+                let cid = engine.snapshot().conversation_id;
+                if !cid.is_empty() {
+                    self.active_recording_conv_id = Some(cid);
+                }
             }
             if let Ok(mut st) = self.live_audio_stats.lock() {
                 *st = LiveAudioStats::default();
@@ -899,7 +1070,7 @@ impl WeftView {
                                 st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                                 st.last_level = Some(pkt.level);
                             }
-                            append_pcm_file(&pcm_slot, &pkt.pcm);
+                            append_pcm_and_sync(&pcm_slot, &pkt.pcm, now_ms());
                             if let Some(engine) = &eng_opt {
                                 engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
                             }
@@ -932,7 +1103,7 @@ impl WeftView {
                             st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                             st.last_level = Some(level);
                         }
-                        append_pcm_file(&pcm_slot, &scratch);
+                        append_pcm_and_sync(&pcm_slot, &scratch, now_ms());
                         if let Some(engine) = &eng_opt {
                             engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&scratch));
                         }
@@ -964,6 +1135,9 @@ impl WeftView {
                     let mixer_sys = mixer;
                     let mic_eng = eng_opt.clone();
                     let mic_stats = stats.clone();
+                    let mic_pcm_slot = pcm_slot.clone();
+                    let mic_active = Arc::new(AtomicBool::new(false));
+                    let mic_active_tap = mic_active.clone();
                     let mic_res = MicCaptureHandle::start_with_sink(
                         preferred,
                         self.gain_db,
@@ -980,21 +1154,37 @@ impl WeftView {
                                 st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                                 st.last_level = Some(level);
                             }
-                            append_pcm_file(&pcm_slot, &pcm);
+                            append_pcm_and_sync(&mic_pcm_slot, &pcm, now_ms());
                             if let Some(engine) = &mic_eng {
                                 engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pcm));
                             }
                         },
                     );
+                    let mut tap_meter =
+                        weft_core::audio::MicDsp::new(weft_core::audio::MicDspConfig::default());
                     let tap_res = ProcessTapCaptureHandle::start_global_mono(move |pcm| {
-                        if let Ok(mut mx) = mixer_sys.lock() {
-                            mx.push_system(pcm);
-                        } else if let Some(engine) = &eng_opt {
-                            engine.mic_pcm(&weft_core::audio::pcm_to_bytes(pcm));
+                        if mic_active_tap.load(Ordering::Relaxed) {
+                            if let Ok(mut mx) = mixer_sys.lock() {
+                                mx.push_system(pcm);
+                            }
+                        } else {
+                            // 마이크 초기화 실패 시 시스템 탭 단독 경로에서도 원음·전사 데이터를 모두 남긴다.
+                            let chunk_ms = (pcm.len() as u64 * 1_000) / 16_000;
+                            let mut scratch = pcm.to_vec();
+                            let level = tap_meter.process_frame(&mut scratch);
+                            if let Ok(mut st) = stats.lock() {
+                                st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
+                                st.last_level = Some(level);
+                            }
+                            append_pcm_and_sync(&pcm_slot, &scratch, now_ms());
+                            if let Some(engine) = &eng_opt {
+                                engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&scratch));
+                            }
                         }
                     });
                     match (mic_res, tap_res) {
                         (Ok(mic), Ok(tap)) => {
+                            mic_active.store(true, Ordering::Relaxed);
                             self.mic_stop_flag.store(false, Ordering::Relaxed);
                             self.mic_handle = Some(mic);
                             self.tap_error = None;
@@ -1005,6 +1195,7 @@ impl WeftView {
                                 Some("마이크 + 시스템 오디오 녹음을 시작했습니다".into());
                         }
                         (Ok(mic), Err(tap_err)) => {
+                            mic_active.store(true, Ordering::Relaxed);
                             self.mic_stop_flag.store(false, Ordering::Relaxed);
                             self.mic_handle = Some(mic);
                             self.tap_error = Some(tap_err.clone());
@@ -1015,6 +1206,7 @@ impl WeftView {
                             ));
                         }
                         (Err(mic_err), Ok(tap)) => {
+                            mic_active.store(false, Ordering::Relaxed);
                             self.tap_error = None;
                             self.tap_handle = Some(tap);
                             self.recording = true;
@@ -1035,7 +1227,23 @@ impl WeftView {
                 CaptureMode::OmiBle => {
                     let central = self.ble_central.get_or_insert_with(OmiCentralManager::new);
                     let ble_eng = eng_opt;
+                    let ble_decoder =
+                        Arc::new(Mutex::new(weft_core::audio::OpusDecoder::new().ok()));
+                    let ble_stats = stats;
+                    let ble_pcm_slot = pcm_slot;
                     central.set_audio_callback(move |bytes| {
+                        let now = now_ms();
+                        if let Some(packet) = weft_core::protocol::parse_audio(bytes)
+                            && let Ok(mut guard) = ble_decoder.lock()
+                            && let Some(dec) = guard.as_mut()
+                            && let Ok(pcm) = dec.decode(packet.payload)
+                        {
+                            let chunk_ms = (pcm.len() as u64 * 1_000) / 16_000;
+                            if let Ok(mut st) = ble_stats.lock() {
+                                st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
+                            }
+                            append_pcm_and_sync(&ble_pcm_slot, &pcm, now);
+                        }
                         if let Some(engine) = &ble_eng {
                             engine.audio_packet(bytes);
                         }
@@ -1074,6 +1282,7 @@ impl WeftView {
             self.selected_conversation = engine.with_store(|s| s.conversation(id)).ok().flatten();
             self.selected_markers = engine.markers_for(id).unwrap_or_default();
         }
+        self.refresh_selected_audio();
         cx.notify();
     }
 
@@ -1122,10 +1331,27 @@ impl WeftView {
                 self.status_toast = Some(format!("오디오 디코딩 완료 ({}초, 16 kHz mono)", secs));
                 if let Some(engine) = &self.engine {
                     let _ = engine.start(Source::PhoneMic, None);
+                    let imported_conv_id = engine.snapshot().conversation_id;
                     for chunk in pcm.chunks(3_200) {
                         engine.mic_pcm(&weft_core::audio::pcm_to_bytes(chunk));
                     }
                     engine.stop();
+                    if self.audio_retention
+                        != weft_core::settings::AudioRetention::DeleteAfterTranscribe
+                        && !imported_conv_id.is_empty()
+                    {
+                        let rec_dir = state::app_data_dir().join("recordings");
+                        let _ = std::fs::create_dir_all(&rec_dir);
+                        let wav_path = rec_dir.join(format!("{imported_conv_id}.wav"));
+                        let pcm_bytes = weft_core::audio::pcm_to_bytes(&pcm);
+                        if let Ok(data_len) = u32::try_from(pcm_bytes.len()) {
+                            let mut wav = weft_core::audio::wav_header(data_len).to_vec();
+                            wav.extend_from_slice(&pcm_bytes);
+                            if std::fs::write(&wav_path, wav).is_ok() {
+                                self.bind_retained_audio(&imported_conv_id, &wav_path, None);
+                            }
+                        }
+                    }
                     self.refresh_data(cx);
                 }
             }
@@ -2204,6 +2430,18 @@ impl WeftView {
         let detail = if let Some(conv) = &self.selected_conversation {
             let conv_id = conv.id.clone();
             let conv_id_sp = conv.id.clone();
+            // 구간마다 SQLite/파일 시스템을 반복 조회하지 않도록 선택된 대화의 원음 메타를 한 번만 읽는다.
+            let retained_audio = self
+                .selected_audio
+                .as_ref()
+                .filter(|a| a.conversation_id == conv.id)
+                .map(|a| (a.path.clone(), a.duration_s, a.sync.clone()));
+            let is_playing_this = self.playing_conversation_id.as_deref() == Some(conv.id.as_str());
+            let active_seg_idx = self
+                .playing_segment
+                .as_ref()
+                .filter(|(cid, _)| cid == &conv.id)
+                .map(|(_, idx)| *idx);
             let mut panel = div()
                 .id("history-detail-scroll")
                 .flex()
@@ -2334,95 +2572,10 @@ impl WeftView {
                         })
                         .child({
                             let cid = conv.id.clone();
-                            let retained = self
-                                .engine
-                                .as_ref()
-                                .and_then(|e| e.retained_audio_path(&cid).ok().flatten())
-                                .or_else(|| {
-                                    find_retained_audio(
-                                        &state::app_data_dir().join("recordings"),
-                                        &cid,
-                                    )
-                                });
-                            let playing =
-                                self.playing_conversation_id.as_deref() == Some(cid.as_str());
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .when_some(retained, |d, audio_path| {
-                                    let cid_play = cid.clone();
-                                    let path_del = audio_path.clone();
-                                    d.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.))
-                                            .px(px(10.))
-                                            .py(px(4.))
-                                            .rounded(px(6.))
-                                            .border_1()
-                                            .border_color(if playing { p.accent } else { p.border })
-                                            .bg(if playing { p.accent_soft } else { p.bg })
-                                            .text_xs()
-                                            .text_color(if playing { p.accent } else { p.text })
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    if playing {
-                                                        this.audio_player.stop();
-                                                        this.playing_conversation_id = None;
-                                                    } else if let Err(err) =
-                                                        this.audio_player.play(&audio_path)
-                                                    {
-                                                        this.status_toast =
-                                                            Some(format!("재생 실패: {err}"));
-                                                    } else {
-                                                        this.playing_conversation_id =
-                                                            Some(cid_play.clone());
-                                                    }
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child(assets::icon(
-                                                if playing {
-                                                    "icons/square.svg"
-                                                } else {
-                                                    "icons/play.svg"
-                                                },
-                                                12.,
-                                                if playing { p.accent } else { p.text },
-                                            ))
-                                            .child(if playing {
-                                                "재생 중지"
-                                            } else {
-                                                "오디오 재생"
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(4.))
-                                            .rounded(px(6.))
-                                            .border_1()
-                                            .border_color(p.border)
-                                            .text_xs()
-                                            .text_color(p.muted)
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.audio_player.stop();
-                                                    this.playing_conversation_id = None;
-                                                    let _ = crate::platform::retention::delete_audio_immediately(&path_del);
-                                                    this.status_toast = Some("원본 오디오를 삭제했습니다".into());
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("원음 삭제"),
-                                    )
-                                })
                                 .child({
                                     let cid_pin = cid.clone();
                                     let pinned = self
@@ -2438,6 +2591,7 @@ impl WeftView {
                                         .border_color(if pinned { p.accent } else { p.border })
                                         .text_xs()
                                         .text_color(if pinned { p.accent } else { p.text })
+                                        .cursor_pointer()
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
                                             cx.listener(move |this, _, _, cx| {
@@ -2472,12 +2626,21 @@ impl WeftView {
                                         .border_color(p.danger)
                                         .text_xs()
                                         .text_color(p.danger)
+                                        .cursor_pointer()
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
                                             cx.listener(move |this, _, _, cx| {
                                                 if let Some(engine) = &this.engine {
+                                                    if this.playing_conversation_id.as_deref()
+                                                        == Some(cid.as_str())
+                                                    {
+                                                        this.audio_player.stop();
+                                                        this.playing_conversation_id = None;
+                                                        this.playing_segment = None;
+                                                    }
                                                     let _ = engine.delete_conversation(&cid);
                                                     this.selected_conversation = None;
+                                                    this.selected_audio = None;
                                                     this.selected_markers.clear();
                                                     this.refresh_data(cx);
                                                     this.status_toast =
@@ -2490,6 +2653,228 @@ impl WeftView {
                                 )
                         }),
                 )
+                .child({
+                    // 툴바 바로 아래 전용 오디오 재생 바(원음 유무와 관계없이 항상 표시해 혼동을 없앤다).
+                    if let Some((audio_path, duration_s, _)) = retained_audio.clone() {
+                        let cid_play = conv.id.clone();
+                        let cid_del = conv.id.clone();
+                        let path_del = audio_path.clone();
+                        let dur_text = duration_s
+                            .map(|d| format_clock_ms((d.max(0.0) * 1_000.0) as u64))
+                            .unwrap_or_else(|| {
+                                let fallback_ms = conv
+                                    .segments
+                                    .last()
+                                    .map(|s| (s.end.max(0.0) * 1_000.0) as u64)
+                                    .unwrap_or(0);
+                                format_clock_ms(fallback_ms)
+                            });
+                        let status_text = if let Some(sidx) = active_seg_idx {
+                            let seg_opt = conv.segments.get(sidx);
+                            let ts = seg_opt
+                                .map(|seg| {
+                                    format_clock_ms(
+                                        (segment_seek_seconds(
+                                            seg,
+                                            conv,
+                                            retained_audio.as_ref().and_then(|(_, _, s)| s.as_ref()),
+                                        ) * 1_000.0) as u64,
+                                    )
+                                })
+                                .unwrap_or_default();
+                            format!("구간 재생 중 · {ts} / {dur_text}")
+                        } else if is_playing_this {
+                            format!("전체 재생 중 · {dur_text}")
+                        } else {
+                            format!("원본 오디오 · {dur_text} (아래 ▶ MM:SS로 구간 재생)")
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(10.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(if is_playing_this { p.accent } else { p.border })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .bg(if is_playing_this {
+                                                p.danger
+                                            } else {
+                                                p.accent
+                                            })
+                                            .text_xs()
+                                            .text_color(if is_playing_this {
+                                                p.on_recording
+                                            } else {
+                                                p.on_accent
+                                            })
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    if is_playing_this {
+                                                        this.audio_player.stop();
+                                                        this.playing_conversation_id = None;
+                                                        this.playing_segment = None;
+                                                    } else if let Err(err) =
+                                                        this.audio_player.play(&audio_path)
+                                                    {
+                                                        this.status_toast =
+                                                            Some(format!("재생 실패: {err}"));
+                                                    } else {
+                                                        this.playing_conversation_id =
+                                                            Some(cid_play.clone());
+                                                        this.playing_segment = None;
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(assets::icon(
+                                                if is_playing_this {
+                                                    "icons/square.svg"
+                                                } else {
+                                                    "icons/play.svg"
+                                                },
+                                                12.,
+                                                if is_playing_this {
+                                                    p.on_recording
+                                                } else {
+                                                    p.on_accent
+                                                },
+                                            ))
+                                            .child(if is_playing_this {
+                                                "재생 중지"
+                                            } else {
+                                                "오디오 재생"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(if is_playing_this {
+                                                p.text
+                                            } else {
+                                                p.muted
+                                            })
+                                            .child(status_text),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.audio_player.stop();
+                                            this.playing_conversation_id = None;
+                                            this.playing_segment = None;
+                                            let _ = crate::platform::retention::delete_audio_immediately(&path_del);
+                                            if let Some(engine) = &this.engine {
+                                                let cid_clean = cid_del.clone();
+                                                let _ = engine.with_store(|s| {
+                                                    let _ = s.put::<Option<String>>(
+                                                        &format!("retained_audio:{cid_clean}"),
+                                                        &None,
+                                                    );
+                                                    let _ = s.put::<Option<String>>(
+                                                        &format!("retained_audio_anchors:{cid_clean}"),
+                                                        &None,
+                                                    );
+                                                    Ok(())
+                                                });
+                                            }
+                                            this.refresh_selected_audio();
+                                            this.status_toast =
+                                                Some("원본 오디오를 삭제했습니다".into());
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("원음 삭제"),
+                            )
+                    } else {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(10.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(p.border)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(assets::icon("icons/info.svg", 13., p.muted))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child("원본 오디오 없음 — 녹음 당시 '즉시 삭제' 정책이 적용되었거나 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_xs()
+                                    .text_color(p.accent)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.page = Page::Settings;
+                                            this.settings_tab = SettingsTab::General;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("보관 설정"),
+                            )
+                    }
+                })
                 .child(
                     div()
                         .flex()
@@ -2628,7 +3013,7 @@ impl WeftView {
                                             .rounded(px(6.))
                                             .bg(p.accent)
                                             .text_xs()
-                                            .text_color(gpui::rgb(0xFFFFFF))
+                                            .text_color(p.on_accent)
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(move |this, _, _, cx| {
@@ -2677,17 +3062,13 @@ impl WeftView {
                 } else {
                     let initial_text = seg.text.clone();
                     let cid_edit = cid.clone();
-                    let seg_start = seg
-                        .start_at
-                        .map(|at| ((at - conv.created_at) as f64 / 1_000.0).max(0.0))
-                        .unwrap_or_else(|| seg.start.max(0.0));
-                    let seg_audio = self
-                        .engine
-                        .as_ref()
-                        .and_then(|e| e.retained_audio_path(&cid).ok().flatten())
-                        .or_else(|| {
-                            find_retained_audio(&state::app_data_dir().join("recordings"), &cid)
-                        });
+                    let seg_start = segment_seek_seconds(
+                        seg,
+                        conv,
+                        retained_audio.as_ref().and_then(|(_, _, s)| s.as_ref()),
+                    );
+                    let seg_audio = retained_audio.as_ref().map(|(path, _, _)| path.clone());
+                    let is_seg_playing = is_playing_this && active_seg_idx == Some(idx);
                     let ts_label = format_clock_ms((seg_start * 1_000.0) as u64);
                     panel = panel.child(
                         div()
@@ -2721,38 +3102,75 @@ impl WeftView {
                                                 .px(px(6.))
                                                 .py(px(2.))
                                                 .rounded(px(4.))
-                                                .bg(p.accent_soft)
+                                                .bg(if is_seg_playing {
+                                                    p.accent
+                                                } else {
+                                                    p.accent_soft
+                                                })
                                                 .text_xs()
-                                                .text_color(p.on_accent_soft)
+                                                .text_color(if is_seg_playing {
+                                                    p.on_accent
+                                                } else {
+                                                    p.on_accent_soft
+                                                })
                                                 .cursor_pointer()
                                                 .on_mouse_down(
                                                     gpui::MouseButton::Left,
                                                     cx.listener(move |this, _, _, cx| {
-                                                        match this
-                                                            .audio_player
-                                                            .play_from(&audio_path, seg_start)
-                                                        {
-                                                            Ok(()) => {
-                                                                this.playing_conversation_id =
-                                                                    Some(cid_jump.clone());
-                                                                this.status_toast = Some(format!(
-                                                                    "{ts_toast}부터 오디오 재생"
-                                                                ));
-                                                            }
-                                                            Err(err) => {
-                                                                this.status_toast = Some(format!(
-                                                                    "구간 재생 실패: {err}"
-                                                                ));
+                                                        if is_seg_playing {
+                                                            this.audio_player.stop();
+                                                            this.playing_conversation_id = None;
+                                                            this.playing_segment = None;
+                                                        } else {
+                                                            match this
+                                                                .audio_player
+                                                                .play_from(&audio_path, seg_start)
+                                                            {
+                                                                Ok(()) => {
+                                                                    this.playing_conversation_id =
+                                                                        Some(cid_jump.clone());
+                                                                    this.playing_segment =
+                                                                        Some((cid_jump.clone(), idx));
+                                                                    this.status_toast = Some(format!(
+                                                                        "{ts_toast}부터 오디오 재생"
+                                                                    ));
+                                                                }
+                                                                Err(err) => {
+                                                                    this.status_toast = Some(format!(
+                                                                        "구간 재생 실패: {err}"
+                                                                    ));
+                                                                }
                                                             }
                                                         }
                                                         cx.notify();
                                                     }),
                                                 )
                                                 .child(assets::icon(
-                                                    "icons/play.svg",
+                                                    if is_seg_playing {
+                                                        "icons/square.svg"
+                                                    } else {
+                                                        "icons/play.svg"
+                                                    },
                                                     10.,
-                                                    p.on_accent_soft,
+                                                    if is_seg_playing {
+                                                        p.on_accent
+                                                    } else {
+                                                        p.on_accent_soft
+                                                    },
                                                 ))
+                                                .child(ts_label.clone()),
+                                        )
+                                    })
+                                    .when(retained_audio.is_none(), |d| {
+                                        d.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px(px(6.))
+                                                .py(px(2.))
+                                                .rounded(px(4.))
+                                                .bg(p.elevated)
+                                                .text_xs()
+                                                .text_color(p.muted)
                                                 .child(ts_label.clone()),
                                         )
                                     })
@@ -3036,7 +3454,7 @@ impl WeftView {
                                                 .rounded(px(999.))
                                                 .bg(p.accent)
                                                 .text_xs()
-                                                .text_color(gpui::rgb(0xFFFFFF))
+                                                .text_color(p.on_accent)
                                                 .child(format!("{rec_count}")),
                                         )
                                     })
@@ -3048,7 +3466,7 @@ impl WeftView {
                                                 .rounded(px(999.))
                                                 .bg(p.ok)
                                                 .text_xs()
-                                                .text_color(gpui::rgb(0xFFFFFF))
+                                                .text_color(p.on_ok)
                                                 .child(format!("·{ev_count}")),
                                         )
                                     }),
@@ -3484,7 +3902,7 @@ impl WeftView {
                             (weft_core::settings::AudioRetention::Keep1Day, "1일"),
                             (
                                 weft_core::settings::AudioRetention::Keep7Days,
-                                "7일 (권장)",
+                                "7일 (기본·권장)",
                             ),
                             (weft_core::settings::AudioRetention::Keep30Days, "30일"),
                             (
@@ -4614,7 +5032,7 @@ impl WeftView {
                                     .rounded(px(6.))
                                     .bg(p.accent)
                                     .text_xs()
-                                    .text_color(gpui::rgb(0xFFFFFF))
+                                    .text_color(p.on_accent)
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -4679,7 +5097,7 @@ impl WeftView {
                                     .rounded(px(6.))
                                     .bg(p.accent)
                                     .text_xs()
-                                    .text_color(gpui::rgb(0xFFFFFF))
+                                    .text_color(p.on_accent)
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -5145,7 +5563,7 @@ impl WeftView {
                         .rounded(px(6.))
                         .bg(p.accent)
                         .text_xs()
-                        .text_color(gpui::rgb(0xFFFFFF))
+                        .text_color(p.on_accent)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, _, cx| this.export_backup_via_dialog(cx)),
@@ -5439,11 +5857,7 @@ impl Render for WeftView {
             .rounded(px(8.))
             .bg(p.accent)
             .flex_shrink_0()
-            .child(assets::icon(
-                "icons/weft-mark.svg",
-                17.,
-                gpui::rgb(0xFFFFFF),
-            ));
+            .child(assets::icon("icons/weft-mark.svg", 17., p.on_accent));
 
         let toggle_btn = div()
             .flex()
@@ -5924,7 +6338,7 @@ impl Render for WeftView {
                                                     d.child(assets::icon(
                                                         "icons/check.svg",
                                                         11.,
-                                                        gpui::rgb(0xFFFFFF),
+                                                        p.on_accent,
                                                     ))
                                                 }),
                                         )
@@ -6291,7 +6705,7 @@ impl Render for WeftView {
                                             .rounded(px(6.))
                                             .bg(p.accent)
                                             .text_sm()
-                                            .text_color(gpui::rgb(0xFFFFFF))
+                                            .text_color(p.on_accent)
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(|this, _, _, cx| {

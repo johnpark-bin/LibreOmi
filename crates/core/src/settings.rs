@@ -40,14 +40,14 @@ pub enum EgressPolicy {
     DeviceOnly,
 }
 
-/// 원본 오디오 보관 정책(DQ-3). 기본값은 전사 완료 후 즉시 삭제.
+/// 원본 오디오 보관 정책(DQ-3). 기본값은 재전사·구간 재생 여유를 위해 7일 보관.
 /// 마이크·시스템 소리·Omi BLE·파일 가져오기 등 모든 수집원에 공통 적용된다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioRetention {
-    #[default]
     DeleteAfterTranscribe,
     Keep1Day,
+    #[default]
     Keep7Days,
     Keep30Days,
     KeepUntilDeleted,
@@ -199,7 +199,7 @@ pub struct Settings {
     pub use_calendar_context_for_summary: bool,
     /// 수동 회의 세션에서 무음 알림까지의 시간(ms). 0이면 끔.
     pub session_idle_reminder_ms: i64,
-    /// 원본 오디오 보관 정책(기본 즉시 삭제).
+    /// 원본 오디오 보관 정책(기본 7일 보관).
     pub audio_retention: AudioRetention,
     /// 전사 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
     pub stt_fallbacks: Vec<Backend>,
@@ -270,7 +270,7 @@ impl Default for Settings {
             visible_calendar_ids: Vec::new(),
             use_calendar_context_for_summary: false,
             session_idle_reminder_ms: DEFAULT_IDLE_REMINDER_MS,
-            audio_retention: AudioRetention::DeleteAfterTranscribe,
+            audio_retention: AudioRetention::Keep7Days,
             stt_fallbacks: Vec::new(),
             llm_fallbacks: Vec::new(),
             speech_language: String::new(),
@@ -733,5 +733,30 @@ mod tests {
         assert!((usage.cost(&settings).unwrap() - 2.388).abs() < 1e-9);
         Usage::reset(&store).unwrap();
         assert_eq!(Usage::load(&store).unwrap(), Usage::default());
+    }
+
+    #[test]
+    fn audio_retention_defaults_to_keep_7_days_and_roundtrips() {
+        assert_eq!(AudioRetention::default(), AudioRetention::Keep7Days);
+        assert_eq!(
+            Settings::default().audio_retention,
+            AudioRetention::Keep7Days
+        );
+        let json = serde_json::to_string(&AudioRetention::Keep7Days).unwrap();
+        assert_eq!(json, "\"keep7_days\"");
+        assert_eq!(
+            serde_json::from_str::<AudioRetention>(&json).unwrap(),
+            AudioRetention::Keep7Days
+        );
+        let store = Store::open_in_memory().unwrap();
+        let settings = Settings {
+            audio_retention: AudioRetention::DeleteAfterTranscribe,
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        assert_eq!(
+            Settings::load(&store).unwrap().audio_retention,
+            AudioRetention::DeleteAfterTranscribe
+        );
     }
 }
