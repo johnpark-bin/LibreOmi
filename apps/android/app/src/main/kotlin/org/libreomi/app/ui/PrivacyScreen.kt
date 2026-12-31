@@ -57,6 +57,7 @@ private fun Notice() {
     for ((title, body) in listOf(
         R.string.privacy_collects to R.string.privacy_collects_body,
         R.string.privacy_sends to R.string.privacy_sends_body,
+        R.string.privacy_egress to R.string.privacy_egress_body,
         R.string.privacy_stores to R.string.privacy_stores_body,
         R.string.privacy_control to R.string.privacy_control_body,
     )) {

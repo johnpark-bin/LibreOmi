@@ -28,6 +28,7 @@ import uniffi.weft.Backend
 import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
 import uniffi.weft.CoreException
+import uniffi.weft.EgressPolicy
 import uniffi.weft.SecretKey
 import uniffi.weft.ServerProfile
 import uniffi.weft.Settings
@@ -59,6 +60,8 @@ enum class Gap(@param:StringRes val text: Int, val blocksSpeech: Boolean) {
     FALLBACK_LLM_KEY(R.string.gap_fallback_llm_key, false),
     FALLBACK_LLM_ADDRESS(R.string.gap_fallback_llm_address, false),
     FALLBACK_SERVER(R.string.gap_fallback_server, false),
+    STT_BLOCKED_BY_POLICY(R.string.gap_stt_blocked_by_policy, true),
+    LLM_BLOCKED_BY_POLICY(R.string.gap_llm_blocked_by_policy, false),
 }
 
 /** 고른 모델. 고르지 않았거나 모르는 이름이면 권장 모델, 그것도 없으면 같은 종류의 첫 모델이다. */
@@ -179,20 +182,62 @@ fun List<ServerProfile>.removeServer(id: String): List<ServerProfile> =
 fun List<ServerProfile>.moveServer(id: String, delta: Int): List<ServerProfile> =
     moveItem(id, delta) { it.id }
 
+// --- 3단계 전송 정책과 백엔드 선택지 ------------------------------------------
+
+fun sttBackendChoices(): List<Backend> = listOf(Backend.ON_DEVICE, Backend.CLOUD, Backend.SERVER)
+
+fun llmBackendChoices(): List<Backend> =
+    listOf(Backend.ON_DEVICE, Backend.CLOUD, Backend.SERVER, Backend.DISABLED)
+
+fun EgressPolicy.allowsBackend(backend: Backend): Boolean = when (this) {
+    EgressPolicy.STANDARD -> true
+    EgressPolicy.PRIVATE_ONLY -> backend != Backend.CLOUD
+    EgressPolicy.DEVICE_ONLY -> backend == Backend.ON_DEVICE || backend == Backend.DISABLED
+}
+
+@StringRes
+fun EgressPolicy.backendLockReason(backend: Backend): Int? = when {
+    this == EgressPolicy.PRIVATE_ONLY && backend == Backend.CLOUD -> R.string.egress_locked_private_only
+    this == EgressPolicy.DEVICE_ONLY && backend == Backend.CLOUD -> R.string.egress_locked_device_only_cloud
+    this == EgressPolicy.DEVICE_ONLY && backend == Backend.SERVER -> R.string.egress_locked_device_only_server
+    else -> null
+}
+
+@StringRes
+fun EgressPolicy.label(): Int = when (this) {
+    EgressPolicy.STANDARD -> R.string.egress_standard
+    EgressPolicy.PRIVATE_ONLY -> R.string.egress_private_only
+    EgressPolicy.DEVICE_ONLY -> R.string.egress_device_only
+}
+
+@StringRes
+fun EgressPolicy.hint(): Int = when (this) {
+    EgressPolicy.STANDARD -> R.string.egress_standard_hint
+    EgressPolicy.PRIVATE_ONLY -> R.string.egress_private_only_hint
+    EgressPolicy.DEVICE_ONLY -> R.string.egress_device_only_hint
+}
+
+@StringRes
+fun EgressPolicy.badgeLabel(): Int = when (this) {
+    EgressPolicy.STANDARD -> R.string.egress_standard
+    EgressPolicy.PRIVATE_ONLY -> R.string.egress_badge_private_only
+    EgressPolicy.DEVICE_ONLY -> R.string.egress_badge_device_only
+}
+
 // --- 단계별 Fallback ----------------------------------------------------------
 
-/** 1순위와 중복 항목을 제거하고 사용자가 정한 순서를 유지한다. */
+/** 1순위·`Disabled`·중복 항목을 제거하고 사용자가 정한 순서를 유지한다. */
 fun cleanFallbacks(primary: Backend, fallbacks: List<Backend>): List<Backend> {
     val out = mutableListOf<Backend>()
     for (backend in fallbacks) {
-        if (backend != primary && backend !in out) out.add(backend)
+        if (backend != primary && backend != Backend.DISABLED && backend !in out) out.add(backend)
     }
     return out
 }
 
 fun availableFallbacks(primary: Backend, current: List<Backend>): List<Backend> {
     val cleaned = cleanFallbacks(primary, current)
-    return Backend.entries.filter { it != primary && it !in cleaned }
+    return sttBackendChoices().filter { it != primary && it !in cleaned }
 }
 
 fun List<Backend>.moveFallback(backend: Backend, delta: Int): List<Backend> =
@@ -200,7 +245,12 @@ fun List<Backend>.moveFallback(backend: Backend, delta: Int): List<Backend> =
 
 fun Settings.sttCandidates(): List<Backend> = listOf(stt) + cleanFallbacks(stt, sttFallbacks)
 
-fun Settings.llmCandidates(): List<Backend> = listOf(llm) + cleanFallbacks(llm, llmFallbacks)
+fun Settings.llmCandidates(): List<Backend> =
+    if (llm == Backend.DISABLED) {
+        listOf(Backend.DISABLED)
+    } else {
+        listOf(llm) + cleanFallbacks(llm, llmFallbacks)
+    }
 
 fun Settings.usesBackend(backend: Backend): Boolean = backend in sttCandidates() || backend in llmCandidates()
 
@@ -255,35 +305,54 @@ fun gaps(
     tinyAsrStatus: TinyAsrStatus? = null,
     ready: (ModelKind) -> Boolean,
 ): List<Gap> = buildList {
+    val policy = settings.egressPolicy
     val allServers = effectiveServers(settings)
     val activeServers = allServers.activeServers()
     val hasActiveWithToken = activeServers.any { it.id in serverTokens }
 
-    when (settings.stt) {
-        Backend.ON_DEVICE -> onDeviceSttGap(settings.onDeviceSttModel, tinyAsrStatus, fallback = false, ready)?.let(::add)
-        Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.STT_KEY)
-        Backend.SERVER -> when {
-            allServers.isEmpty() -> add(Gap.SERVER_ADDRESS)
-            activeServers.isEmpty() -> add(Gap.SERVER_NONE_ACTIVE)
-            !hasActiveWithToken -> add(Gap.SERVER_TOKEN)
+    val sttAllowed = settings.sttCandidates().any { policy.allowsBackend(it) }
+    val llmDisabled = settings.llm == Backend.DISABLED
+    val llmAllowed = llmDisabled || settings.llmCandidates().any { policy.allowsBackend(it) }
+
+    if (!sttAllowed) {
+        add(Gap.STT_BLOCKED_BY_POLICY)
+    } else if (policy.allowsBackend(settings.stt)) {
+        when (settings.stt) {
+            Backend.ON_DEVICE -> onDeviceSttGap(settings.onDeviceSttModel, tinyAsrStatus, fallback = false, ready)?.let(::add)
+            Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.STT_KEY)
+            Backend.SERVER -> when {
+                allServers.isEmpty() -> add(Gap.SERVER_ADDRESS)
+                activeServers.isEmpty() -> add(Gap.SERVER_NONE_ACTIVE)
+                !hasActiveWithToken -> add(Gap.SERVER_TOKEN)
+            }
+            Backend.DISABLED -> Unit
         }
     }
-    when (settings.llm) {
-        Backend.ON_DEVICE -> if (!ready(ModelKind.LLM)) add(Gap.LLM_MODEL)
-        Backend.CLOUD -> when (settings.cloudLlm) {
-            // 직접 입력한 주소는 키가 없어도 된다.
-            CloudLlm.CUSTOM ->
-                if (settings.customLlmUrl.isBlank() || settings.customLlmModel.isBlank()) add(Gap.LLM_ADDRESS)
-            else -> if (settings.cloudLlm.secret() !in secrets) add(Gap.LLM_KEY)
-        }
-        // 전사도 서버면 위에서 이미 알렸다.
-        Backend.SERVER -> if (settings.stt != Backend.SERVER && !hasActiveWithToken) {
-            add(Gap.LLM_SERVER)
+
+    if (!llmDisabled) {
+        if (!llmAllowed) {
+            add(Gap.LLM_BLOCKED_BY_POLICY)
+        } else if (policy.allowsBackend(settings.llm)) {
+            when (settings.llm) {
+                Backend.ON_DEVICE -> if (!ready(ModelKind.LLM)) add(Gap.LLM_MODEL)
+                Backend.CLOUD -> when (settings.cloudLlm) {
+                    // 직접 입력한 주소는 키가 없어도 된다.
+                    CloudLlm.CUSTOM ->
+                        if (settings.customLlmUrl.isBlank() || settings.customLlmModel.isBlank()) add(Gap.LLM_ADDRESS)
+                    else -> if (settings.cloudLlm.secret() !in secrets) add(Gap.LLM_KEY)
+                }
+                // 전사도 서버면 위에서 이미 알렸다.
+                Backend.SERVER -> if (settings.stt != Backend.SERVER && !hasActiveWithToken) {
+                    add(Gap.LLM_SERVER)
+                }
+                Backend.DISABLED -> Unit
+            }
         }
     }
 
     var addedFallbackServer = false
     for (fallback in cleanFallbacks(settings.stt, settings.sttFallbacks)) {
+        if (!policy.allowsBackend(fallback)) continue
         when (fallback) {
             Backend.ON_DEVICE -> onDeviceSttGap(settings.onDeviceSttModel, tinyAsrStatus, fallback = true, ready)?.let(::add)
             Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.FALLBACK_STT_KEY)
@@ -291,22 +360,31 @@ fun gaps(
                 add(Gap.FALLBACK_SERVER)
                 addedFallbackServer = true
             }
+            Backend.DISABLED -> Unit
         }
     }
-    for (fallback in cleanFallbacks(settings.llm, settings.llmFallbacks)) {
-        when (fallback) {
-            Backend.ON_DEVICE -> if (!ready(ModelKind.LLM)) add(Gap.FALLBACK_LLM_MODEL)
-            Backend.CLOUD -> if (!cloudLlmComplete(settings, secrets)) {
-                add(if (settings.cloudLlm == CloudLlm.CUSTOM) Gap.FALLBACK_LLM_ADDRESS else Gap.FALLBACK_LLM_KEY)
-            }
-            Backend.SERVER -> if (!hasActiveWithToken && !addedFallbackServer) {
-                add(Gap.FALLBACK_SERVER)
-                addedFallbackServer = true
+    if (!llmDisabled) {
+        for (fallback in cleanFallbacks(settings.llm, settings.llmFallbacks)) {
+            if (!policy.allowsBackend(fallback)) continue
+            when (fallback) {
+                Backend.ON_DEVICE -> if (!ready(ModelKind.LLM)) add(Gap.FALLBACK_LLM_MODEL)
+                Backend.CLOUD -> if (!cloudLlmComplete(settings, secrets)) {
+                    add(if (settings.cloudLlm == CloudLlm.CUSTOM) Gap.FALLBACK_LLM_ADDRESS else Gap.FALLBACK_LLM_KEY)
+                }
+                Backend.SERVER -> if (!hasActiveWithToken && !addedFallbackServer) {
+                    add(Gap.FALLBACK_SERVER)
+                    addedFallbackServer = true
+                }
+                Backend.DISABLED -> Unit
             }
         }
     }
 
-    if (settings.usesBackend(Backend.SERVER) && hasActiveWithToken && activeServers.any { it.id !in serverTokens }) {
+    if (policy.allowsBackend(Backend.SERVER) &&
+        settings.usesBackend(Backend.SERVER) &&
+        hasActiveWithToken &&
+        activeServers.any { it.id !in serverTokens }
+    ) {
         add(Gap.SERVER_PARTIAL_TOKEN)
     }
 }

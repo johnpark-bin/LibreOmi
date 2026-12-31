@@ -175,7 +175,7 @@ object DemoSession : SessionController {
                     delay(700)
                     snapshot.update { it?.copy(partial = text.take(text.length / 2)) }
                     delay(700)
-                    val segment = Segment(text, speaker, at, at + 3, false, null, null, null)
+                    val segment = Segment(text, speaker, at, at + 3, false, null, null, null, userEdited = false)
                     at += 4
                     snapshot.update { it?.copy(partial = "", segments = it.segments + segment) }
                 }

@@ -52,6 +52,7 @@ import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
 import uniffi.weft.Core
 import uniffi.weft.CoreException
+import uniffi.weft.EgressPolicy
 import uniffi.weft.ModelStatus
 import uniffi.weft.SecretKey
 import uniffi.weft.ServerProfile
@@ -67,11 +68,27 @@ fun ProcessingScreen() {
     val gaps = rememberGaps()
     fun save(change: Settings.() -> Settings) = ui.act.run { ui.data.updateSettings(change) }
     val stages = listOf(settings.stt, settings.llm)
+    val policy = settings.egressPolicy
 
     CardScreen(stringResource(R.string.processing_title)) {
+        EgressPolicySection(settings, ::save)
         Section(R.string.processing_preset) {
             for (preset in Preset.entries) {
-                RadioLine(stringResource(preset.label), stringResource(preset.hint), stages == listOf(preset.stt, preset.llm)) {
+                val lockReason = listOfNotNull(
+                    policy.backendLockReason(preset.stt),
+                    policy.backendLockReason(preset.llm),
+                ).distinct().firstOrNull()
+                val subtitle = if (lockReason != null) {
+                    stringResource(lockReason)
+                } else {
+                    stringResource(preset.hint)
+                }
+                RadioLine(
+                    stringResource(preset.label),
+                    subtitle,
+                    stages == listOf(preset.stt, preset.llm),
+                    enabled = lockReason == null,
+                ) {
                     save {
                         copy(
                             stt = preset.stt,
@@ -84,13 +101,28 @@ fun ProcessingScreen() {
             }
         }
         for (gap in gaps) NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(gap.text))
-        val backends = Backend.entries.map { it to stringResource(it.label()) }
         Section(R.string.processing_stages) {
-            ChoiceLine(stringResource(R.string.processing_stt), settings.stt, backends) { next ->
+            BackendChoiceLine(
+                title = stringResource(R.string.processing_stt),
+                value = settings.stt,
+                choices = sttBackendChoices(),
+                policy = policy,
+            ) { next ->
                 save { copy(stt = next, sttFallbacks = cleanFallbacks(next, sttFallbacks)) }
             }
-            ChoiceLine(stringResource(R.string.processing_llm), settings.llm, backends) { next ->
+            BackendChoiceLine(
+                title = stringResource(R.string.processing_llm),
+                value = settings.llm,
+                choices = llmBackendChoices(),
+                policy = policy,
+            ) { next ->
                 save { copy(llm = next, llmFallbacks = cleanFallbacks(next, llmFallbacks)) }
+            }
+            if (settings.llm == Backend.DISABLED) {
+                Hint(
+                    stringResource(R.string.egress_llm_disabled_hint),
+                    Modifier.padding(horizontal = Space.l, vertical = Space.s),
+                )
             }
             ChoiceLine(
                 stringResource(R.string.processing_language),
@@ -104,8 +136,12 @@ fun ProcessingScreen() {
         }
         FallbackSection(settings, ::save)
         if (settings.usesBackend(Backend.ON_DEVICE)) OnDeviceSection(settings, ::save)
-        if (settings.usesCloudStt()) CloudSttSection(settings, secrets, isFallback = settings.stt != Backend.CLOUD, ::save)
-        if (settings.usesCloudLlm()) CloudLlmSection(settings, secrets, isFallback = settings.llm != Backend.CLOUD, ::save)
+        if (settings.usesCloudStt()) {
+            CloudSttSection(settings, secrets, isFallback = settings.stt != Backend.CLOUD, ::save)
+        }
+        if (settings.usesCloudLlm()) {
+            CloudLlmSection(settings, secrets, isFallback = settings.llm != Backend.CLOUD, ::save)
+        }
         if (settings.usesBackend(Backend.SERVER)) ServerSection(settings, servers, serverTokens, ::save)
         Section(R.string.terms_title) {
             TermsField(settings.terms) { save { copy(terms = it) } }
@@ -135,11 +171,83 @@ private enum class Preset(val label: Int, val hint: Int, val stt: Backend, val l
 }
 
 @Composable
+private fun EgressPolicySection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+    Section(R.string.egress_title) {
+        for (policy in EgressPolicy.entries) {
+            RadioLine(
+                title = stringResource(policy.label()),
+                subtitle = stringResource(policy.hint()),
+                selected = settings.egressPolicy == policy,
+            ) {
+                save { copy(egressPolicy = policy) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackendChoiceLine(
+    title: String,
+    value: Backend,
+    choices: List<Backend>,
+    policy: EgressPolicy,
+    onPick: (Backend) -> Unit,
+) {
+    var open by rememberSaveable(title) { mutableStateOf(false) }
+    val currentLock = policy.backendLockReason(value)
+    val subtitle = if (currentLock != null) {
+        "${stringResource(value.label())} · ${stringResource(currentLock)}"
+    } else {
+        stringResource(value.label())
+    }
+    Line(title, subtitle, onClick = { open = true })
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (option in choices) {
+                        val lockReason = policy.backendLockReason(option)
+                        RadioLine(
+                            title = stringResource(option.label()),
+                            subtitle = lockReason?.let { stringResource(it) },
+                            selected = option == value,
+                            enabled = lockReason == null,
+                        ) {
+                            open = false
+                            onPick(option)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextAction(R.string.common_cancel, onClick = { open = false }) },
+        )
+    }
+}
+
+@Composable
+private fun PolicyLockBanner(reason: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+        verticalAlignment = Alignment.Top,
+    ) {
+        AppIcon(R.drawable.ic_shield_check, null, tint = MaterialTheme.colorScheme.warn)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.hair)) {
+            Hint(stringResource(reason), color = MaterialTheme.colorScheme.onSurface)
+            Hint(stringResource(R.string.egress_section_locked))
+        }
+    }
+}
+
+@Composable
 private fun FallbackSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+    val policy = settings.egressPolicy
     Section(R.string.fallback_title) {
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
             Hint(stringResource(R.string.fallback_hint))
-            if (settings.hasCloudFallback()) {
+            if (policy.allowsBackend(Backend.CLOUD) && settings.hasCloudFallback()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.Top) {
                     AppIcon(R.drawable.ic_triangle_exclamation_point, null, tint = MaterialTheme.colorScheme.warn)
                     Hint(stringResource(R.string.fallback_cloud_warning), color = MaterialTheme.colorScheme.onSurface)
@@ -150,12 +258,16 @@ private fun FallbackSection(settings: Settings, save: (Settings.() -> Settings) 
             title = R.string.fallback_stt,
             primary = settings.stt,
             fallbacks = cleanFallbacks(settings.stt, settings.sttFallbacks),
+            policy = policy,
         ) { next -> save { copy(sttFallbacks = cleanFallbacks(stt, next)) } }
-        FallbackStageEditor(
-            title = R.string.fallback_llm,
-            primary = settings.llm,
-            fallbacks = cleanFallbacks(settings.llm, settings.llmFallbacks),
-        ) { next -> save { copy(llmFallbacks = cleanFallbacks(llm, next)) } }
+        if (settings.llm != Backend.DISABLED) {
+            FallbackStageEditor(
+                title = R.string.fallback_llm,
+                primary = settings.llm,
+                fallbacks = cleanFallbacks(settings.llm, settings.llmFallbacks),
+                policy = policy,
+            ) { next -> save { copy(llmFallbacks = cleanFallbacks(llm, next)) } }
+        }
     }
 }
 
@@ -164,6 +276,7 @@ private fun FallbackStageEditor(
     title: Int,
     primary: Backend,
     fallbacks: List<Backend>,
+    policy: EgressPolicy,
     onChange: (List<Backend>) -> Unit,
 ) {
     var adding by rememberSaveable(title) { mutableStateOf(false) }
@@ -184,15 +297,27 @@ private fun FallbackStageEditor(
         }
         fallbacks.forEachIndexed { index, backend ->
             key(backend) {
+                val lockReason = policy.backendLockReason(backend)
+                val locked = lockReason != null
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        stringResource(R.string.fallback_item_title, index + 1, stringResource(backend.label())),
-                        Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.fallback_item_title, index + 1, stringResource(backend.label())),
+                            color = if (locked) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        if (locked) {
+                            Hint(stringResource(lockReason))
+                            Hint(stringResource(R.string.egress_fallback_locked))
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconAction(
                             R.drawable.ic_chevron_right,
@@ -221,8 +346,18 @@ private fun FallbackStageEditor(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (option in choices) {
-                        val warning = if (option == Backend.CLOUD) stringResource(R.string.fallback_cloud_warning) else null
-                        RadioLine(stringResource(option.label()), warning, selected = false) {
+                        val lockReason = policy.backendLockReason(option)
+                        val subtitle = when {
+                            lockReason != null -> stringResource(lockReason)
+                            option == Backend.CLOUD -> stringResource(R.string.fallback_cloud_warning)
+                            else -> null
+                        }
+                        RadioLine(
+                            title = stringResource(option.label()),
+                            subtitle = subtitle,
+                            selected = false,
+                            enabled = lockReason == null,
+                        ) {
                             adding = false
                             onChange(fallbacks + option)
                         }
@@ -357,6 +492,7 @@ private fun CloudSttSection(
     isFallback: Boolean,
     save: (Settings.() -> Settings) -> Unit,
 ) = Section(R.string.processing_cloud_stt) {
+    settings.egressPolicy.backendLockReason(Backend.CLOUD)?.let { PolicyLockBanner(it) }
     if (isFallback) Hint(stringResource(R.string.fallback_section_note), Modifier.padding(horizontal = Space.l, vertical = Space.s))
     ChoiceLine(
         stringResource(R.string.processing_provider),
@@ -380,6 +516,7 @@ private fun CloudLlmSection(
     isFallback: Boolean,
     save: (Settings.() -> Settings) -> Unit,
 ) = Section(R.string.processing_cloud_llm) {
+    settings.egressPolicy.backendLockReason(Backend.CLOUD)?.let { PolicyLockBanner(it) }
     if (isFallback) Hint(stringResource(R.string.fallback_section_note), Modifier.padding(horizontal = Space.l, vertical = Space.s))
     ChoiceLine(
         stringResource(R.string.processing_provider),
@@ -437,6 +574,7 @@ private fun ServerSection(
     val primaryActiveId = servers.firstOrNull { it.isActive() }?.id
 
     Section(R.string.backend_server) {
+        settings.egressPolicy.backendLockReason(Backend.SERVER)?.let { PolicyLockBanner(it) }
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
             Hint(stringResource(R.string.server_section_hint))
             SideButton(R.string.server_add, Modifier.fillMaxWidth()) { adding = true }

@@ -41,6 +41,7 @@
     <string name="backend_on_device">온디바이스</string>
     <string name="backend_cloud">클라우드</string>
     <string name="backend_server">자체 서버</string>
+    <string name="backend_disabled">사용 안 함(전사 전용)</string>
 
     <!-- 날짜와 길이 -->
     <string name="date_today">오늘</string>
@@ -69,6 +70,7 @@
     <string name="failure_overloaded">서버 대기열이 과부하 상태입니다. 잠시 뒤 다시 시도하세요.</string>
     <string name="failure_model_not_ready">서버 모델이 아직 준비되지 않았습니다. 잠시 뒤 다시 시도하세요.</string>
     <string name="failure_permanent">서비스가 요청을 거부했습니다. 키, 주소, 모델을 확인하세요.</string>
+    <string name="failure_blocked_by_policy">현재 전송 정책으로 차단되었습니다.</string>
     <string name="failure_cancelled">취소했습니다</string>
     <string name="failure_not_configured">처리 구성에 빠진 것이 있습니다.</string>
     <string name="failure_no_key">고른 클라우드 서비스의 API 키가 없습니다.</string>
@@ -419,6 +421,23 @@
     <string name="gap_fallback_llm_key">예비 경로용 클라우드 요약 API 키가 없습니다.</string>
     <string name="gap_fallback_llm_address">예비 경로용 요약 서비스의 주소나 모델 이름이 없습니다.</string>
     <string name="gap_fallback_server">예비 경로로 쓸 수 있는 자체 서버(활성·주소·토큰)가 없습니다.</string>
+    <string name="gap_stt_blocked_by_policy">현재 전송 정책으로 전사가 차단되어 있습니다. 허용된 경로를 고르거나 정책을 바꾸세요.</string>
+    <string name="gap_llm_blocked_by_policy">현재 전송 정책으로 요약이 차단되어 있습니다. 허용된 경로를 고르거나 요약을 끄거나 정책을 바꾸세요.</string>
+    <string name="egress_title">전송 정책</string>
+    <string name="egress_standard">표준</string>
+    <string name="egress_standard_hint">단계별 설정에 따라 온디바이스·자체 서버·클라우드를 모두 허용합니다.</string>
+    <string name="egress_private_only">비공개 전용(클라우드 차단)</string>
+    <string name="egress_private_only_hint">외부 클라우드를 차단합니다. 자체 서버는 로컬 전용이 확인된 경우에만 허용합니다(X-Weft-Local-Only: 1).</string>
+    <string name="egress_device_only">기기 전용(오프라인)</string>
+    <string name="egress_device_only_hint">클라우드와 자체 서버를 차단합니다. 모든 전사와 요약이 이 휴대폰에서만 처리됩니다.</string>
+    <string name="egress_locked_private_only">비공개 전용 모드에서 잠김(클라우드 차단)</string>
+    <string name="egress_locked_device_only_cloud">기기 전용 모드에서 잠김(클라우드 차단)</string>
+    <string name="egress_locked_device_only_server">기기 전용 모드에서 잠김(자체 서버 차단)</string>
+    <string name="egress_fallback_locked">현재 전송 정책에서 차단되어 건너뜁니다.</string>
+    <string name="egress_section_locked">현재 전송 정책으로 차단되어 이 경로는 사용하지 않습니다.</string>
+    <string name="egress_badge_private_only">비공개 전용 · 클라우드 차단</string>
+    <string name="egress_badge_device_only">기기 전용 · 오프라인</string>
+    <string name="egress_llm_disabled_hint">전사 전용 모드: 요약 없이 전사문과 Markdown 노트만 저장합니다.</string>
     <string name="fallback_title">예비 처리 경로</string>
     <string name="fallback_hint">기본값은 사용 안 함입니다. 앞선 경로가 실패·과부하·미준비일 때만 순서대로 전환합니다. 실시간 전사는 1순위 활성 서버에 고정되며, 끊기거나 과부하이면 로컬에 녹음한 뒤 대기열에서 이 경로를 순서대로 시도합니다.</string>
     <string name="fallback_stt">전사 예비 경로</string>
@@ -798,6 +817,8 @@
     <string name="privacy_collects_body">녹음하는 동안에만 Omi나 휴대폰 마이크로 오디오를 모읍니다. 그 오디오로 전사문, 요약, 메모리, 태스크를 만듭니다.</string>
     <string name="privacy_sends">보내는 곳</string>
     <string name="privacy_sends_body">Weft에는 계정도 자체 서비스도 없습니다. 어디서 처리할지는 직접 고릅니다.\n\n온디바이스: 아무것도 휴대폰 밖으로 나가지 않습니다. 모델만 내려받습니다.\n클라우드: 본인의 키로 전사 서비스에는 오디오를, 요약 서비스에는 전사문을 보냅니다.\n자체 서버: 직접 넣은 주소로 우선순위에 따라 오디오와 전사문을 보냅니다. weft-server는 기본이 로컬 전용이지만, 서버에서 클라우드 전사·LLM이나 에이전트(Claude Code, Codex, Antigravity)와 API 키를 직접 설정하면 오디오나 전사문이 해당 업체로도 나갈 수 있습니다.\n\n예비 처리 경로(Fallback): 기본은 없음(자동 전환 안 함)입니다. 클라우드 업체를 예비 경로로 직접 추가하면 앞선 경로가 실패·과부하·미준비일 때만 오디오나 전사문이 그 업체로 전송되고 비용이 발생할 수 있습니다.\n\nAI 도구 연결: 직접 켜야만 열리고, 끌 때까지 녹음하지 않아도 열려 있습니다. 켜면 토큰을 가진 AI 도구가 Tailscale 망으로 대화, 메모리, 할 일을 읽을 수 있고, 읽은 내용은 그 도구를 만든 업체로 나갑니다.\n\n직접 적은 이름과 용어는 요약을 처리하는 곳으로 함께 보냅니다. Deepgram이나 Gemini로 전사하면 그곳으로도 보냅니다.\n\n질문은 최근 메모리, 대화 요약과 함께 요약을 처리하는 곳으로 보냅니다.</string>
+    <string name="privacy_egress">전송 정책과 요약 끄기</string>
+    <string name="privacy_egress_body">처리 구성에서 3단계 전송 정책을 고를 수 있습니다.\n\n표준: 단계별 설정과 예비 경로를 그대로 따릅니다.\n비공개 전용: 외부 클라우드를 차단하고, 자체 서버에는 X-Weft-Local-Only: 1 헤더를 붙여 로컬 전용이 확인된 서버만 허용합니다.\n기기 전용: 클라우드와 자체 서버를 모두 차단해 이 휴대폰에서만 처리합니다.\n\n요약 끄기(전사 전용): 요약과 답변을 ‘사용 안 함’으로 두면 키 누락 경고 없이 요약을 건너뛰고 전사문·시분초·Markdown 노트만 저장합니다.</string>
     <string name="privacy_stores">저장하는 곳</string>
     <string name="privacy_stores_body">대화, 메모리, 태스크, 질문은 앱 전용 저장 공간에 있습니다. 전사를 기다리는 오디오도 거기에 두었다가 전사한 뒤 지웁니다. 키와 토큰은 Android 키 저장소를 벗어나지 않는 키로 암호화합니다.\n\n노트 폴더를 고르면 대화를 그 폴더에도 일반 글로 씁니다. 다른 앱이 읽을 수 있습니다.\n\nAndroid 자동 백업에는 아무것도 넣지 않습니다.</string>
     <string name="privacy_control">직접 할 수 있는 일</string>
