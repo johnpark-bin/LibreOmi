@@ -31,7 +31,7 @@ Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작
 - Android 앱의 문자열은 `apps/android/app/src/main/res/values/strings.xml`(영어)과
   `values-ko/strings.xml`에 함께 넣는다. 한쪽에만 있으면 린트가 실패한다.
 - 문서가 코드와 어긋나면 같은 PR에서 문서를 고친다.
-- 화면이나 조작 흐름을 바꿀 때는 먼저 앱 [`docs/11-ui-guide.md`](docs/11-ui-guide.md), 서버 [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md), 데스크톱 UI 가이드([`docs/18-desktop-ui-guide.md`](docs/18-desktop-ui-guide.md))와 비슷한 기존 화면을 확인하고, 같은 동작의 용어·공통 컴포넌트·상태 표시·입력 방식을 맞춘다. 변경 뒤에는 기존 화면과 비교하고 지원하는 입력 방식(키보드·포커스, 마우스, 터치)을 점검한다.
+- 화면이나 조작 흐름을 바꿀 때는 먼저 **공통 가이드라인**([`docs/11-ui-guide.md`](docs/11-ui-guide.md) 기준선, 데스크톱 [`docs/18-desktop-ui-guide.md`](docs/18-desktop-ui-guide.md), 서버 [`docs/14-server-ui-guide.md`](docs/14-server-ui-guide.md))을 교정한 뒤, 모든 플랫폼(Android·macOS·Server)의 기능·용어·레이아웃 문법·아이콘(Lucide)·입력 방식이 **동등하게** 맞도록 구현한다. 플랫폼 간 기능 차이가 불가피하면 해당 가이드에 명확한 이유와 대안을 적는다. 변경 뒤에는 기존 화면과 비교하고 실제 렌더링(스크린샷)과 지원하는 입력 방식(키보드·포커스, 마우스, 터치)을 점검한다.
 - 버전 변경과 고객 배포 기준은 [`docs/08-dev-workflow.md`](docs/08-dev-workflow.md) §7.1·§7.4를 따른다. 개발 버전 갱신만으로 태그·게시·배포하지 않는다.
 
 ## 2. 금지와 승인 조건

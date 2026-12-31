@@ -48,17 +48,27 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 - **간격(4pt 배수)**: `4` / `8` / `12` / `16` / `20` / `24` / `32` px.
 - **확대/축소(`Cmd+=`/`Cmd+-`/`Cmd+0`)**: `window.set_rem_size(px(16.0 * zoom_level))` (`0.8` ~ `1.6`, 기본 `1.0`)으로 앱 전체 타이포·행간이 **실시간 비례 확대·축소**되어야 한다.
 
-## 3. 화면별 TO-BE 구조
+## 3. 화면별 TO-BE 구조 및 통일 Right Pane 문법
+
+모든 우측 패널(Right Pane)은 고정 좁은 폭으로 좌측에 쏠리지 않게 **`w_full()` 유동 레이아웃 + 일관된 페이지 헤더(20px Lucide 아이콘 + 제목 + 1줄 설명 + 우측 보조 액션)** 문법을 따른다.
 
 | 화면 | TO-BE 레이아웃 (macOS) | 교차 플랫폼 정렬 (`Android` / `Server`) |
 |------|------------------------|-----------------------------------------|
-| **공통 프레임** | 좌측 220px 톤 사이드바(Lucide 아이콘, 활성 항목만 `accent_soft`), 상단 52px 단일 헤더(현재 소스 + 보안 모드 배지 + 상태), 우측 `min_h_0().overflow_y_scroll()` | Android 하단 탭/레일, Server 상단 상태바 |
-| **실시간 (`Live`)** | 최대폭 720px 중앙 정렬. 미설치 모델 경고 배너(1클릭 다운로드 CTA) → 히어로 타이머·단일 `녹음 시작`/`중지` 알약 버튼·미세 레벨 미터 → 세그먼트 입력 소스 바 → 헤어라인 마이크 선택 카드(`cpal` 실목록 + 새로고침) | Android `LiveScreen` 단일 주 동작 원칙 동일 |
-| **기록 (`History`)** | macOS Notes/Mail 2단 분할: 좌측 300px 독립 스크롤 목록(검색창 + 제목·시각·길이·Pin 아이콘) / 우측 독립 스크롤 읽기 캔버스(문서 제목, 컴팩트 Lucide 툴바, 마커 칩, 클릭형 `▶ MM:SS` 원음 점프 재생 전사문) | Android `HistoryScreen` + `ConversationScreen` |
-| **메모리·태스크** | 최대폭 720px 단일 에디토리얼 컬럼. 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 보조 삭제 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
-| **질문하기 (`Chat`)** | 중앙 대화 스트림(사용자 `accent_soft` 우측 정렬, 응답 `card` 좌측 정렬) + 하단 고정 컴포저 | Android `ChatScreen` |
-| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `자동화 · 연결` / `데이터 · 앱`) + 우측 최대폭 640px 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 액션 버튼**) | Android `SettingsScreen`도 동일 4그룹 명칭·1줄 설명 유지 |
-| **정보 (`About`)** | 중앙 정렬 카드: Weft 아이콘, 버전/빌드 코드/커밋/일자/환경, `전체 복사`, 오픈소스 라이선스 | Android `AboutScreen` |
+| **공통 프레임** | 좌측 220px 톤 사이드바(Lucide 아이콘, 활성 항목만 `accent_soft`), 상단 52px 단일 헤더(현재 소스 + 보안 모드 배지 + 상태), 우측 `w_full().min_h_0().overflow_y_scroll()` | Android 하단 탭/레일, Server 상단 상태바 |
+| **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 미설치 언어 모델 경고 배너(`tinyasr_installed` 실검사, 1클릭 다운로드 CTA) → 세그먼트 입력 소스 바 → 히어로 타이머·단일 `녹음 시작`/`중지` 알약 버튼·레벨 미터 → 헤어라인 마이크 선택 카드(`cpal` 실목록 + 새로고침) | Android `LiveScreen` 단일 주 동작 원칙 동일 |
+| **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
+| **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
+| **질문하기 (`Chat`)** | 통일 유동 폭(`w_full()`). 대화 스트림(사용자 `accent_soft` 우측 정렬, 응답 `card` 좌측 정렬) + 입력 컴포저 | Android `ChatScreen` |
+| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `자동화 · 연결` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**) | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
+| **로컬 캘린더 선택** | `[✓]`/`[ ]` ASCII 텍스트 체크 금지. EventKit 권한 배지 + `source_name`별 `inset_group` + 행마다 **실제 슬라이딩 `toggle_switch`** | Android `PrivacyScreen`/`HistoryCalendar` 캘린더 필터 동일 |
+| **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
+| **화자 프로필** | 상단 사용 안내(동작 방식·백업/외부 전송 제외·`DQ-2` 자동 임베딩 실측 대기 고지) + 수동 프로필 등록/이름 변경/샘플 수·삭제/`전체 삭제` | Android 화자 관리(`SpeakersDialog`)와 개념 일치 |
+| **정보 (`About`)** | 통일 헤더 + 카드: Weft 아이콘, 버전/빌드 코드/커밋/일자/환경, `전체 복사`, 오픈소스 라이선스 | Android `AboutScreen` |
+
+### 3.1 플랫폼 간 의도된 차이 (사유 기록)
+
+- **Android `Nemotron 3.5` / `LiteRT-LM`**: Android 전용 `sherpa-onnx` AAR·GPU 런타임으로 동작하며 macOS에는 포함되지 않는다(macOS는 `TinyASR` 38개 언어 실시간 전사 + `DQ-1` `whisper.cpp`/Metal 평가 대기).
+- **화자 프로필 자동 음성 임베딩 추출**: DB 스키마·수동 이름 등록/변경/삭제·외부 전송 제외 경계는 완료됐으며, 자동 임베딩 매칭 런타임은 `DQ-2`(`speakrs` CoreML vs `sherpa-onnx`) 한국어 평가 후 연결한다.
 
 ## 4. 핵심 인터랙션·안정성 규칙
 

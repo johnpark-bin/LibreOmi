@@ -47,10 +47,10 @@ pub fn merge_dual_channel_segments(mic: Vec<Segment>, system: Vec<Segment>) -> V
 }
 
 pub fn tinyasr_models_dir(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join("models").join("tinyasr")
+    app_data_dir.join("models")
 }
 
-/// `DeviceOnly` 모드에서는 별도 일시 해제 스위치 없이 모델 다운로드를 차단한다(DA-7).
+/// `DeviceOnly` 모드에서는 자동 다운로드를 막고, 사용자 명시 요청(`allow_download_in_device_only = true`)만 허용한다.
 pub fn can_download_tinyasr(
     policy: weft_core::settings::EgressPolicy,
     allow_download_in_device_only: bool,
@@ -61,12 +61,36 @@ pub fn can_download_tinyasr(
     }
 }
 
-pub fn tinyasr_installed(app_data_dir: &Path) -> bool {
-    let dir = tinyasr_models_dir(app_data_dir);
-    dir.is_dir()
-        && std::fs::read_dir(dir)
-            .ok()
-            .is_some_and(|mut it| it.next().is_some())
+/// `models_root`(예: `.../Weft/models`) 또는 구 레이아웃(`models/tinyasr/`) 안에
+/// 언어 모델(`.tzf`)이 하나 이상 설치됐는지 정확히 확인한다.
+pub fn tinyasr_language_pack_count(models_root: &Path) -> usize {
+    let mut count = 0usize;
+    let Ok(entries) = std::fs::read_dir(models_root) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("tzf") {
+            count += 1;
+            continue;
+        }
+        if path.is_dir()
+            && let Ok(sub) = std::fs::read_dir(&path)
+        {
+            for item in sub.flatten() {
+                let p = item.path();
+                if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("tzf") {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+/// 언어 전사 모델(`.tzf`)이 설치돼 있는지 확인한다.
+pub fn tinyasr_installed(models_root: &Path) -> bool {
+    tinyasr_language_pack_count(models_root) > 0
 }
 
 pub fn format_clock_ms(ms: u64) -> String {
@@ -97,6 +121,25 @@ mod tests {
             raw_text: None,
             user_edited: false,
         }
+    }
+
+    #[test]
+    fn detects_tinyasr_language_packs_in_store_and_flat_layouts() {
+        let dir = std::env::temp_dir().join(format!("weft-tiny-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ko_dir = dir.join("tinyasr-ko");
+        std::fs::create_dir_all(&ko_dir).unwrap();
+        assert!(!tinyasr_installed(&dir));
+        // 기능성 모델(silero_vad.onnx)만 있으면 언어 모델 미설치로 판정한다.
+        let vad_dir = dir.join("tinyasr-vad");
+        std::fs::create_dir_all(&vad_dir).unwrap();
+        std::fs::write(vad_dir.join("silero_vad.onnx"), b"vad").unwrap();
+        assert!(!tinyasr_installed(&dir));
+        // 한국어 모델(.tzf) 설치 즉시 인식한다.
+        std::fs::write(ko_dir.join("ko.tzf"), b"ko").unwrap();
+        assert!(tinyasr_installed(&dir));
+        assert_eq!(tinyasr_language_pack_count(&dir), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
