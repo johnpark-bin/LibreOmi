@@ -285,7 +285,7 @@ private fun Details(
                 if (estimated) Hint(stringResource(R.string.conversation_time_estimated))
                 Hint(
                     listOfNotNull(
-                        resources.duration(durationMs),
+                        TimeFormats.formatDurationCompact(durationMs),
                         conversation.source?.let { stringResource(it.label()) },
                     ).joinToString(" · "),
                 )
@@ -451,7 +451,7 @@ private fun Details(
                                     IconAction(R.drawable.ic_flag, R.string.marker_add) {
                                         addingMarkerAtMs = item.atMs ?: conversation.createdAt
                                     }
-                                    IconAction(R.drawable.ic_pencil, R.string.replacements_add_from_segment) {
+                                    IconAction(R.drawable.ic_arrow_left_right, R.string.replacements_add_from_segment) {
                                         addingRuleFrom = rawText ?: segment.text
                                     }
                                     IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) {

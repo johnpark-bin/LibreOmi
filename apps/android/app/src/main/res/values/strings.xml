@@ -535,9 +535,10 @@
     <string name="models_selected_for_stt">Selected for transcription</string>
     <string name="models_use_for_llm">Use for summaries</string>
     <string name="models_selected_for_llm">Selected for summaries</string>
+    <string name="models_selected_for_llm_missing">Selected (download required)</string>
     <string name="models_filter_all">All</string>
-    <string name="models_filter_stt">Speech (STT)</string>
-    <string name="models_filter_llm">Summary (LLM)</string>
+    <string name="models_filter_stt">Speech</string>
+    <string name="models_filter_llm">Summary</string>
     <string name="models_summary_line">STT: %1$s · LLM: %2$s</string>
     <string name="models_summary_stt_ready">%1$s (%2$d packs)</string>
     <string name="models_summary_stt_ready_single">%1$s (ready)</string>
@@ -546,8 +547,8 @@
     <string name="models_summary_llm_recommended">%1$s (recommended, not installed)</string>
     <string name="models_summary_none">None</string>
     <string name="models_llm_quick_title">Local summary model (LLM)</string>
-    <string name="models_llm_quick_hint">Gemma 4 runs offline for summaries and chat without sending transcripts to the cloud.</string>
-    <string name="models_llm_view_all">View summary models</string>
+    <string name="models_llm_quick_hint">Runs offline for summaries and chat without sending transcripts to the cloud.</string>
+    <string name="models_llm_view_all">View all</string>
     <string name="models_llm_quick_install">Install %1$s</string>
     <string name="models_llm_quick_use">Use %1$s</string>
     <string name="models_llm_memory_gpu_cpu">GPU %1$s · CPU %2$s RAM</string>
@@ -591,7 +592,7 @@
     <string name="models_cohere_nano_name">Cohere Transcribe 2 Nano</string>
     <string name="models_cohere_nano_badge">Coming soon · High accuracy · Code-switching</string>
     <string name="models_cohere_nano_specs">516 MB download (~900 MB installed) · Utterance-level · 14 languages · No term biasing</string>
-    <string name="models_cohere_nano_pending">Waiting for sherpa-onnx release update / approval (OP-52). Not included in this build yet.</string>
+    <string name="models_cohere_nano_pending">Waiting for a sherpa-onnx release update supporting this model. Not included in this build yet.</string>
     <string name="models_nemotron_badge">Not recommended (legacy) · Streaming · No term biasing</string>
     <string name="models_nemotron_specs">475 MB download (~683 MB installed) · ~900 MB RAM</string>
     <string name="models_nemotron_legacy_note">Kept for backward compatibility with existing installations.</string>

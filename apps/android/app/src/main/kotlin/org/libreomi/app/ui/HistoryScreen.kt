@@ -181,6 +181,10 @@ fun HistoryScreen() {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (!selecting && !searching) {
+                val segmentColors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
                 SingleChoiceSegmentedButtonRow(
                     Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
                 ) {
@@ -188,12 +192,14 @@ fun HistoryScreen() {
                         selected = viewMode == HistoryViewMode.LIST,
                         onClick = { viewMode = HistoryViewMode.LIST },
                         shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        colors = segmentColors,
                         icon = { AppIcon(R.drawable.ic_list, null, Modifier.size(Sizes.iconSmall)) },
                     ) { Text(stringResource(R.string.history_view_list)) }
                     SegmentedButton(
                         selected = viewMode == HistoryViewMode.CALENDAR,
                         onClick = { viewMode = HistoryViewMode.CALENDAR },
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        colors = segmentColors,
                         icon = { AppIcon(R.drawable.ic_calendar, null, Modifier.size(Sizes.iconSmall)) },
                     ) { Text(stringResource(R.string.history_view_calendar)) }
                 }
