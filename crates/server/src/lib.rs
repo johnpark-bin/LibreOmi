@@ -40,6 +40,27 @@ pub const BUILD: &str = env!("WEFT_BUILD");
 /// 본문 상한. docs/specs/server-protocol.md의 2 GiB.
 pub const MAX_UPLOAD: u64 = 2 * 1024 * 1024 * 1024;
 
+/// 로컬 전용 요청 시 로컬 `llama-server` 경로의 사용 가능 상태.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalAvailability {
+    Ready,
+    NotReady,
+    NotConfigured,
+}
+
+/// LLM 채팅 요청 실패 원인(로컬 전용 정책 위반 포함).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatError {
+    LocalOnlyRequired,
+    Infer(InferError),
+}
+
+impl From<InferError> for ChatError {
+    fn from(err: InferError) -> Self {
+        Self::Infer(err)
+    }
+}
+
 pub struct Service {
     pub store: Arc<Store>,
     pub queue: Queue,
@@ -140,11 +161,61 @@ impl Service {
         self.role_status(Role::Stt).ready
     }
 
+    /// 현재 설정에서 해당 역할의 로컬 `llama-server` 경로가 설정·준비돼 있는지 확인한다.
+    /// 클라우드 전용이거나 구 ACP 슬롯(`llm_model_is_acp()`)이면 `NotConfigured`다.
+    pub fn local_availability(&self, role: Role) -> LocalAvailability {
+        let config = self.store.get();
+        let has_local_in_chain = match role {
+            Role::Stt => config.stt_chain().contains(&SttProvider::Local),
+            Role::Llm => {
+                config.llm_chain().contains(&LlmProvider::Local) && !config.llm_model_is_acp()
+            }
+        };
+        if !has_local_in_chain {
+            return LocalAvailability::NotConfigured;
+        }
+        let status = self.infer.status(role);
+        if status.model.is_none() {
+            LocalAvailability::NotConfigured
+        } else if status.ready {
+            LocalAvailability::Ready
+        } else {
+            LocalAvailability::NotReady
+        }
+    }
+
     /// LLM 요청을 우선순위·Fallback 체인에 따라 실행한다.
     /// 성공하면 `(실제 처리한 공급자 이름, OpenAI Chat Completions JSON)`을 돌려준다.
     pub fn complete_chat(&self, raw_body: &Value) -> Result<(&'static str, Value), InferError> {
+        self.complete_chat_with_policy(raw_body, false)
+            .map_err(|err| match err {
+                ChatError::LocalOnlyRequired => InferError::Unavailable,
+                ChatError::Infer(e) => e,
+            })
+    }
+
+    /// `local_only == true`이면 로컬 `llama-server` 경로만 사용하고 클라우드·ACP 후보는 절대 호출하지 않는다.
+    pub fn complete_chat_with_policy(
+        &self,
+        raw_body: &Value,
+        local_only: bool,
+    ) -> Result<(&'static str, Value), ChatError> {
         let config = self.store.get();
-        let chain = config.llm_chain();
+        let chain = if local_only {
+            if !config.llm_chain().contains(&LlmProvider::Local) || config.llm_model_is_acp() {
+                return Err(ChatError::LocalOnlyRequired);
+            }
+            let status = self.infer.status(Role::Llm);
+            if status.model.is_none() {
+                return Err(ChatError::LocalOnlyRequired);
+            }
+            if !status.ready {
+                return Err(ChatError::Infer(InferError::Unavailable));
+            }
+            vec![LlmProvider::Local]
+        } else {
+            config.llm_chain()
+        };
         let has_cloud = chain.iter().any(|p| p.is_cloud());
         let llm_request = if has_cloud {
             Some(cloud::to_llm_request(raw_body).map_err(InferError::Rejected)?)
@@ -188,7 +259,9 @@ impl Service {
                                 }),
                             ));
                         }
-                        Err(InferError::Rejected(code)) => return Err(InferError::Rejected(code)),
+                        Err(InferError::Rejected(code)) => {
+                            return Err(ChatError::Infer(InferError::Rejected(code)));
+                        }
                         Err(InferError::Unavailable) => {
                             log::info!("event=chat_fallback provider=local reason=unavailable");
                         }
@@ -196,7 +269,7 @@ impl Service {
                 }
                 LlmProvider::Acp => {
                     let _guard = self.acp_lock.lock().unwrap();
-                    match cloud::complete_acp(&config, &self.store, &forward) {
+                    match self.cloud.acp_complete(&config, &self.store, &forward) {
                         Ok((model, reply)) => {
                             let choice = &reply["choices"][0];
                             return Ok((
@@ -216,7 +289,9 @@ impl Service {
                                 }),
                             ));
                         }
-                        Err(InferError::Rejected(code)) => return Err(InferError::Rejected(code)),
+                        Err(InferError::Rejected(code)) => {
+                            return Err(ChatError::Infer(InferError::Rejected(code)));
+                        }
                         Err(InferError::Unavailable) => {
                             log::info!("event=chat_fallback provider=acp reason=unavailable");
                         }
@@ -243,7 +318,9 @@ impl Service {
                             ));
                         }
                         Err(err) => match cloud::map_llm_backend_error(&err) {
-                            InferError::Rejected(code) => return Err(InferError::Rejected(code)),
+                            InferError::Rejected(code) => {
+                                return Err(ChatError::Infer(InferError::Rejected(code)));
+                            }
                             InferError::Unavailable => {
                                 log::info!(
                                     "event=chat_fallback provider={} reason=unavailable",
@@ -255,7 +332,7 @@ impl Service {
                 }
             }
         }
-        Err(InferError::Unavailable)
+        Err(ChatError::Infer(InferError::Unavailable))
     }
 
     /// 설정된 주소로 HTTP를 연다. 주소가 바뀌면 다시 열고, 열지 못하면 계속 다시 해 본다.

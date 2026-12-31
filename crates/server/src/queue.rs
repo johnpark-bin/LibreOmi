@@ -119,6 +119,9 @@ pub struct Job {
     /// 추정 오디오 길이(밀리초). 구 버전 `<id>.json`에는 없으므로 0이 기본값이다.
     #[serde(default)]
     pub duration_ms: u64,
+    /// `X-Weft-Local-Only` / `X-LibreOmi-Local-Only` 요청 여부. 참이면 로컬 `llama-server`만 사용한다.
+    #[serde(default)]
+    pub local_only: bool,
     #[serde(skip)]
     pub progress: f32,
     #[serde(skip)]
@@ -138,6 +141,7 @@ impl Job {
             segments: Vec::new(),
             error: None,
             duration_ms: 0,
+            local_only: false,
             progress: 0.0,
             cancel: Cancel::default(),
         }
@@ -334,30 +338,41 @@ impl Queue {
         }
     }
 
-    fn stt_ready(infer: &dyn Inference, store: &Store, cloud: &dyn CloudFactory) -> bool {
+    fn cloud_stt_ready(store: &Store, cloud: &dyn CloudFactory) -> bool {
         let config = store.get();
         config
             .stt_chain()
             .into_iter()
             .any(|provider| match provider {
-                SttProvider::Local => infer.status(Role::Stt).ready,
+                SttProvider::Local => false,
                 other => cloud.stt(other, &config, store, false).is_some(),
             })
     }
 
     /// 사용 가능한 STT 경로가 하나라도 있고 할 일이 있으면 가장 오래된 것을 꺼낸다. 없으면 잠시 기다린다.
+    /// `local_only` 작업은 로컬 `llama-server`가 준비된 경우에만 꺼낸다.
     fn next(&self, infer: &dyn Inference, store: &Store, cloud: &dyn CloudFactory) -> Option<Job> {
-        let ready = Self::stt_ready(infer, store, cloud);
+        let local_ready = infer.status(Role::Stt).ready;
+        let any_ready = local_ready || Self::cloud_stt_ready(store, cloud);
         let mut jobs = self.jobs.lock().unwrap();
         let oldest = jobs
             .values_mut()
-            .filter(|j| ready && j.status == Status::Queued)
+            .filter(|j| {
+                j.status == Status::Queued && if j.local_only { local_ready } else { any_ready }
+            })
             .min_by_key(|j| j.created_at);
         if let Some(job) = oldest {
             job.status = Status::Running;
             return Some(job.clone());
         }
-        let wait = if ready { 1_000 } else { 200 };
+        let has_local_only_waiting = jobs
+            .values()
+            .any(|j| j.status == Status::Queued && j.local_only);
+        let wait = if !any_ready || (has_local_only_waiting && !local_ready) {
+            200
+        } else {
+            1_000
+        };
         drop(self.added.wait_timeout(jobs, Duration::from_millis(wait)));
         None
     }
@@ -377,7 +392,18 @@ impl Queue {
             started_at: job.started_at,
         };
         let config = store.get();
-        let chain = config.stt_chain();
+        let chain = if job.local_only {
+            if !config.stt_chain().contains(&SttProvider::Local) {
+                return Err(failure(
+                    "local_only_required",
+                    "local-only mode requires a configured local model",
+                    false,
+                ));
+            }
+            vec![SttProvider::Local]
+        } else {
+            config.stt_chain()
+        };
         let has_fallback = chain.len() > 1;
 
         for (index, &provider) in chain.iter().enumerate() {
@@ -836,5 +862,28 @@ mod tests {
         assert!(queue.stats(&cfg).overloaded);
         cfg.max_pending_audio_minutes = Some(2);
         assert!(!queue.stats(&cfg).overloaded);
+    }
+
+    #[test]
+    fn job_local_only_defaults_false_for_legacy_json() {
+        let legacy = json!({
+            "id": "legacy-1",
+            "codec": "pcm16",
+            "language": "ko",
+            "started_at": 0,
+            "created_at": 0,
+            "status": "queued",
+            "finished_at": null,
+            "segments": [],
+            "error": null
+        });
+        let job: Job = serde_json::from_value(legacy).unwrap();
+        assert!(!job.local_only);
+
+        let mut local_job = Job::new("local-1".into(), AudioFormat::Pcm16, "ko".into(), 0);
+        local_job.local_only = true;
+        let roundtrip: Job =
+            serde_json::from_slice(&serde_json::to_vec(&local_job).unwrap()).unwrap();
+        assert!(roundtrip.local_only);
     }
 }

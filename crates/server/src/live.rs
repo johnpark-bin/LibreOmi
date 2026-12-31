@@ -25,7 +25,7 @@ use weft_core::{
 };
 
 use crate::{
-    Service, api,
+    LocalAvailability, Service, api,
     config::SttProvider,
     infer::InferError,
     models::Role,
@@ -110,7 +110,27 @@ impl Session {
         service: &Arc<Service>,
         codec: AudioFormat,
         language: String,
+        local_only: bool,
     ) -> Result<(Self, bool), Failure> {
+        if local_only {
+            match service.local_availability(Role::Stt) {
+                LocalAvailability::NotConfigured => {
+                    return Err(Failure(
+                        "local_only_required",
+                        "local-only mode requires a configured local model",
+                        false,
+                    ));
+                }
+                LocalAvailability::NotReady => {
+                    return Err(Failure("model_not_ready", "the model is not ready", true));
+                }
+                LocalAvailability::Ready => {}
+            }
+            let session =
+                UtteranceSession::start(service, codec, language, vec![SttProvider::Local])?;
+            return Ok((Self::Utterances(session), true));
+        }
+
         let config = service.store.get();
         let chain = config.stt_chain();
         let primary = chain[0];
@@ -255,6 +275,11 @@ impl Session {
                             BackendError::Permanent(_) => {
                                 Failure("rejected_by_model", "the model rejected the audio", false)
                             }
+                            BackendError::BlockedByPolicy(_) => Failure(
+                                "local_only_required",
+                                "external provider blocked by local-only policy",
+                                false,
+                            ),
                             BackendError::Retryable(msg)
                                 if msg.to_ascii_lowercase().contains("overload") =>
                             {
@@ -459,11 +484,16 @@ fn transcribe_with_chain(
     Err(InferError::Unavailable)
 }
 
-pub async fn run(mut socket: WebSocket, service: Arc<Service>, caller: api::Caller) {
+pub async fn run(
+    mut socket: WebSocket,
+    service: Arc<Service>,
+    caller: api::Caller,
+    local_only: bool,
+) {
     let started = now_ms();
-    log::info!("event=stream_opened");
+    log::info!("event=stream_opened local_only={local_only}");
     service.live.fetch_add(1, Ordering::Relaxed);
-    let result = serve(&mut socket, &service, &caller).await;
+    let result = serve(&mut socket, &service, &caller, local_only).await;
     service.live.fetch_sub(1, Ordering::Relaxed);
     log::info!(
         "event=stream_closed result={} run_ms={}",
@@ -492,6 +522,7 @@ async fn serve(
     socket: &mut WebSocket,
     service: &Arc<Service>,
     caller: &api::Caller,
+    local_only: bool,
 ) -> Result<(), Failure> {
     let opened = service.store.get();
     let mut ping = interval(PING);
@@ -508,7 +539,8 @@ async fn serve(
                             let codec = api::codec(&codec)
                                 .filter(|_| api::language(&language))
                                 .ok_or(Failure("bad_start", "unknown codec or language", false))?;
-                            let (started, send_ready) = Session::start(service, codec, language)?;
+                            let (started, send_ready) =
+                                Session::start(service, codec, language, local_only)?;
                             *session = Some(started);
                             if send_ready {
                                 send(socket, json!({"type": "ready"})).await

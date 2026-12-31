@@ -175,6 +175,15 @@ impl Secrets {
     }
 }
 
+/// `/v1/info`의 선택 `egress` 객체 및 `admin::Snapshot` 외부 전송 상태 요약.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EgressStatus {
+    pub local_only_capable: bool,
+    pub stt_uses_external: bool,
+    pub llm_uses_external: bool,
+    pub llm_uses_acp: bool,
+}
+
 /// 관리 화면(`Snapshot`)에 싣는 키 설정 여부. 원문은 절대 포함하지 않는다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretsStatus {
@@ -304,6 +313,22 @@ impl Config {
 
     pub fn has_cloud_llm(&self) -> bool {
         self.llm_chain().into_iter().any(LlmProvider::is_cloud)
+    }
+
+    /// LLM 체인에 ACP 에이전트가 포함돼 있는지(구 설정 `llm_primary == Local && llm_model_is_acp()` 포함).
+    pub fn has_acp_llm(&self) -> bool {
+        let chain = self.llm_chain();
+        chain.contains(&LlmProvider::Acp)
+            || (chain.contains(&LlmProvider::Local) && self.llm_model_is_acp())
+    }
+
+    pub fn egress_status(&self) -> EgressStatus {
+        EgressStatus {
+            local_only_capable: true,
+            stt_uses_external: self.has_cloud_stt(),
+            llm_uses_external: self.has_cloud_llm(),
+            llm_uses_acp: self.has_acp_llm(),
+        }
     }
 
     pub fn has_cloud(&self) -> bool {
@@ -577,5 +602,59 @@ mod tests {
         cfg.max_queued_jobs = Some(0);
         cfg.max_pending_audio_minutes = Some(15);
         assert_eq!(cfg.overload_limits(), (None, Some(15 * 60_000)));
+    }
+
+    #[test]
+    fn egress_status_tracks_cloud_and_acp_in_active_chains() {
+        let mut cfg = Config::default();
+        assert_eq!(
+            cfg.egress_status(),
+            EgressStatus {
+                local_only_capable: true,
+                stt_uses_external: false,
+                llm_uses_external: false,
+                llm_uses_acp: false,
+            }
+        );
+
+        // 구 설정: llm_primary=Local + llm_model=claude-haiku
+        cfg.llm_model = Some("claude-haiku".into());
+        assert!(cfg.has_acp_llm());
+        assert_eq!(
+            cfg.egress_status(),
+            EgressStatus {
+                local_only_capable: true,
+                stt_uses_external: false,
+                llm_uses_external: false,
+                llm_uses_acp: true,
+            }
+        );
+
+        // llm_primary=Openai이고 Local/ACP가 체인에 없으면 구 llm_model은 활성화되지 않는다.
+        cfg.llm_primary = LlmProvider::Openai;
+        cfg.llm_fallbacks = vec![];
+        assert!(!cfg.has_acp_llm());
+        assert_eq!(
+            cfg.egress_status(),
+            EgressStatus {
+                local_only_capable: true,
+                stt_uses_external: false,
+                llm_uses_external: true,
+                llm_uses_acp: false,
+            }
+        );
+
+        // Fallback에 클라우드 STT와 ACP를 추가한 경우
+        cfg.stt_fallbacks = vec![SttProvider::Deepgram];
+        cfg.llm_fallbacks = vec![LlmProvider::Acp];
+        assert_eq!(
+            cfg.egress_status(),
+            EgressStatus {
+                local_only_capable: true,
+                stt_uses_external: true,
+                llm_uses_external: true,
+                llm_uses_acp: true,
+            }
+        );
     }
 }

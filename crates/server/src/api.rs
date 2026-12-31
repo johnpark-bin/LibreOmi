@@ -18,7 +18,7 @@ use tokio::io::AsyncWriteExt;
 use weft_core::backend::AudioFormat;
 
 use crate::{
-    Service,
+    ChatError, LocalAvailability, Service,
     infer::InferError,
     live,
     models::Role,
@@ -59,6 +59,11 @@ const NOT_READY: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
     "model_not_ready",
     "the model is not ready",
+);
+const LOCAL_ONLY_REQUIRED: ApiError = ApiError(
+    StatusCode::FORBIDDEN,
+    "local_only_required",
+    "local-only mode requires a configured local model",
 );
 const OVERLOADED: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
@@ -145,6 +150,19 @@ async fn authorize(
     Ok(next.run(request).await)
 }
 
+/// 요청 헤더 `X-Weft-Local-Only` 또는 구 `X-LibreOmi-Local-Only`가 `1`/`true`(공백·대소문자 무시)인지 본다.
+pub fn is_local_only(headers: &HeaderMap) -> bool {
+    ["x-weft-local-only", "x-libreomi-local-only"]
+        .into_iter()
+        .any(|name| {
+            headers
+                .get_all(name)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .any(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+        })
+}
+
 async fn info(State(service): State<Arc<Service>>) -> Json<Value> {
     let config = service.store.get();
     let role = |role| {
@@ -152,6 +170,7 @@ async fn info(State(service): State<Arc<Service>>) -> Json<Value> {
         json!({"model": status.model, "ready": status.ready})
     };
     let queue = service.queue.stats(&config);
+    let egress = config.egress_status();
     Json(json!({
         "name": env!("CARGO_PKG_NAME"),
         "version": env!("CARGO_PKG_VERSION"),
@@ -159,6 +178,7 @@ async fn info(State(service): State<Arc<Service>>) -> Json<Value> {
         "stt": role(Role::Stt),
         "llm": role(Role::Llm),
         "queue": queue,
+        "egress": egress,
     }))
 }
 
@@ -219,6 +239,15 @@ async fn upload(
         receive(body, service.max_upload, None).await?;
         return Ok(Json(view).into_response());
     }
+    let local_only = is_local_only(&headers);
+    if local_only {
+        // 본문 수신 전에 거절해 `Expect: 100-continue`를 보낸 앱이 오디오를 올리지 않게 한다.
+        match service.local_availability(Role::Stt) {
+            LocalAvailability::NotConfigured => return Err(LOCAL_ONLY_REQUIRED),
+            LocalAvailability::NotReady => return Err(NOT_READY),
+            LocalAvailability::Ready => {}
+        }
+    }
     let config = service.store.get();
     // 본문 수신 전에 거절해 `Expect: 100-continue`를 보낸 앱이 오디오를 올리지 않게 한다.
     if service.queue.is_overloaded(&config) {
@@ -231,7 +260,8 @@ async fn upload(
     file.flush().await.map_err(storage)?;
     file.sync_all().await.map_err(storage)?;
 
-    let job = Job::new(id, codec, language.into(), started_at);
+    let mut job = Job::new(id, codec, language.into(), started_at);
+    job.local_only = local_only;
     let config = service.store.get();
     match service
         .queue
@@ -288,19 +318,32 @@ async fn remove(
 async fn stream(
     State(service): State<Arc<Service>>,
     axum::Extension(caller): axum::Extension<Caller>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    if !service.has_ready_stt() {
+    let local_only = is_local_only(&headers);
+    if local_only {
+        match service.local_availability(Role::Stt) {
+            LocalAvailability::NotConfigured => return Err(LOCAL_ONLY_REQUIRED),
+            LocalAvailability::NotReady => return Err(NOT_READY),
+            LocalAvailability::Ready => {}
+        }
+    } else if !service.has_ready_stt() {
         return Err(NOT_READY);
     }
     Ok(upgrade
         .max_message_size(live::MAX_MESSAGE)
-        .on_upgrade(move |socket| live::run(socket, service, caller)))
+        .on_upgrade(move |socket| live::run(socket, service, caller, local_only)))
 }
 
 // --- LLM ----------------------------------------------------------------------
 
-async fn chat(State(service): State<Arc<Service>>, body: Body) -> Result<Json<Value>, ApiError> {
+async fn chat(
+    State(service): State<Arc<Service>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Json<Value>, ApiError> {
+    let local_only = is_local_only(&headers);
     let bytes = to_bytes(body, MAX_CHAT_BODY).await.map_err(|_| TOO_LARGE)?;
     let request: Value =
         serde_json::from_slice(&bytes).map_err(|_| bad("bad_json", "the body is not JSON"))?;
@@ -313,20 +356,22 @@ async fn chat(State(service): State<Arc<Service>>, body: Body) -> Result<Json<Va
     // ponytail: 폰이 연결을 끊어도 추론은 끝까지(최대 2분) 돈다. 버려진 요청이 모델을 막으면 취소를 넘긴다.
     let worker = service.clone();
     let started = std::time::Instant::now();
-    let reply = tokio::task::spawn_blocking(move || worker.complete_chat(&request))
-        .await
-        .unwrap_or(Err(InferError::Unavailable));
+    let reply =
+        tokio::task::spawn_blocking(move || worker.complete_chat_with_policy(&request, local_only))
+            .await
+            .unwrap_or(Err(ChatError::Infer(InferError::Unavailable)));
     let (ok, provider) = match &reply {
         Ok((provider, _)) => (true, *provider),
         Err(_) => (false, "none"),
     };
     log::info!(
-        "event=chat ok={ok} provider={provider} run_ms={}",
+        "event=chat ok={ok} provider={provider} local_only={local_only} run_ms={}",
         started.elapsed().as_millis()
     );
     let (_, body) = reply.map_err(|e| match e {
-        InferError::Unavailable => NOT_READY,
-        InferError::Rejected(code) => bad(code, "the model rejected the request"),
+        ChatError::LocalOnlyRequired => LOCAL_ONLY_REQUIRED,
+        ChatError::Infer(InferError::Unavailable) => NOT_READY,
+        ChatError::Infer(InferError::Rejected(code)) => bad(code, "the model rejected the request"),
     })?;
     Ok(Json(body))
 }

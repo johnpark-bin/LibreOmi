@@ -212,11 +212,28 @@ const confirmed = (question, command) => async () => {
   if (await ask(question)) await send(command);
 };
 
+function egressInfo(s) {
+  const e = s.egress ?? {
+    local_only_capable: false,
+    stt_uses_external: Boolean(s.cloud_enabled),
+    llm_uses_external: Boolean(s.cloud_enabled),
+    llm_uses_acp: false,
+  };
+  const parts = [];
+  if (e.stt_uses_external) parts.push("전사 외부");
+  if (e.llm_uses_external) parts.push("요약 외부");
+  if (e.llm_uses_acp) parts.push("ACP");
+  const external = parts.length ? parts.join(" · ") : "없음 (로컬 전용)";
+  const localOnly = e.local_only_capable ? "로컬 전용 지원" : "로컬 전용 미지원";
+  return { e, hasExternal: parts.length > 0, external, localOnly, text: `외부 전송: ${external} · ${localOnly}` };
+}
+
 function show() {
   const s = snapshot;
   const { config, download } = s;
   const q = s.queue ?? { queued: 0, running: 0, pending_audio_ms: 0, overloaded: false };
   const cloud = Boolean(s.cloud_enabled);
+  const egress = egressInfo(s);
   const secrets = s.secrets ?? { gemini: false, deepgram: false, openai: false, anthropic: false, custom_llm: false };
   health(s.health);
   $("status-cloud").hidden = !cloud;
@@ -233,9 +250,9 @@ function show() {
 
   const seen = Math.max(0, ...s.last_seen);
   const queueFact = `대기 ${q.queued} · 실행 ${q.running} · 오디오 ${formatAudio(q.pending_audio_ms)}${q.overloaded ? " (과부하)" : ""}`;
-  draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length, queueFact, cloud], () =>
+  draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length, queueFact, egress.text], () =>
     [["주소", `http://${config.listen}`], ["사용자", config.users.join(", ")], ["폰", `토큰 ${config.tokens.length}개, 마지막 요청 ${ago(seen)}`],
-      ["대기열", queueFact], ["클라우드", cloud ? "활성 (외부 전송 가능)" : "꺼짐 (로컬 전용)"],
+      ["대기열", queueFact], ["외부 전송", `${egress.external} · ${egress.localOnly}`],
       ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
   draw("models", [s.models, config.stt_model, config.llm_model, s.active_runtime, download], () =>
@@ -264,17 +281,23 @@ function show() {
   draw("jobs", s.jobs.map((j) => [j, ago(j.created_at)]), () =>
     s.jobs.length ? s.jobs.map(jobRow) : [empty("list-checks", "처리할 녹음이 없습니다. 폰이 보내면 여기에 나옵니다.")]);
 
-  showRouting(config, q, cloud, secrets);
+  showRouting(config, q, cloud, secrets, egress);
   showLogs();
 }
 
-function showRouting(config, q, cloud, secrets) {
+function showRouting(config, q, cloud, secrets, egress) {
   const banner = $("routing-cloud");
   banner.dataset.level = cloud ? "warn" : "off";
   banner.querySelector("use").setAttribute("href", `#i-${ICONS[cloud ? "warn" : "off"]}`);
   banner.querySelector("span").textContent = cloud
     ? "클라우드가 활성화돼 있습니다. 오디오나 전사문이 외부 업체로 전송되고 비용이 발생할 수 있습니다."
     : "로컬 전용입니다. 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다.";
+  const egressBox = $("routing-egress");
+  egressBox.hidden = false;
+  egressBox.replaceChildren(
+    make("span", {}, `외부 전송: ${egress.external}`),
+    state(egress.e.local_only_capable ? (egress.hasExternal ? "warn" : "ok") : "off", egress.localOnly),
+  );
 
   const sttForm = $("stt-form");
   if (!dirty.stt && !sttForm.contains(document.activeElement)) {

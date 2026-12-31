@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BUILD, Service, VERSION, acp,
     config::{
-        Config, LlmProvider, SecretKey, SecretsStatus, SttProvider, dedup_chain, normalize_optional,
+        Config, EgressStatus, LlmProvider, SecretKey, SecretsStatus, SttProvider, dedup_chain,
+        normalize_optional,
     },
     infer::RoleStatus,
     logs,
@@ -229,6 +230,9 @@ pub struct Snapshot {
     /// STT 또는 LLM 경로에 클라우드 공급자가 포함됐는지 여부(고지 표시용).
     #[serde(default)]
     pub cloud_enabled: bool,
+    /// 외부 전송 여부와 로컬 전용 헤더 지원 상태.
+    #[serde(default)]
+    pub egress: EgressStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -264,6 +268,7 @@ impl Service {
         let preferred_runtime = config.runtime.as_deref();
         let queue = self.queue.stats(&config);
         let cloud_enabled = config.has_cloud();
+        let egress = config.egress_status();
         Snapshot {
             version: VERSION.into(),
             build: BUILD.into(),
@@ -309,6 +314,7 @@ impl Service {
             secrets: self.store.secrets_status(),
             queue,
             cloud_enabled,
+            egress,
             config,
         }
     }
