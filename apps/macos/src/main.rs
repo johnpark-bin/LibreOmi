@@ -1147,6 +1147,46 @@ impl WeftView {
         cx.notify();
     }
 
+    fn start_pack_download(
+        &mut self,
+        spec: &'static crate::platform::model_download::ModelPackSpec,
+        cx: &mut Context<Self>,
+    ) {
+        if self.downloading_pack.is_some() {
+            return;
+        }
+        let root = state::app_data_dir().join("models");
+        let eng = self.engine.clone();
+        let tx = self.download_tx.clone();
+        let policy = self.egress_policy;
+        let pack_id = spec.id.to_owned();
+        self.downloading_pack = Some(pack_id.clone());
+        self.status_toast = Some(if policy == EgressPolicy::DeviceOnly {
+            format!(
+                "{} 다운로드 시작 (음성 전송 없이 공개 모델만 SHA-256 검증)…",
+                spec.id
+            )
+        } else {
+            format!("{} 다운로드 시작 (SHA-256 검증)…", spec.id)
+        });
+        std::thread::spawn(move || {
+            // 사용자 명시 클릭 시 DeviceOnly 모드에서도 공개 오픈웨이트 모델 다운로드를 허용한다.
+            let res = download_pack_verified(spec, &root, policy, true);
+            if res.is_ok()
+                && let Some(e) = eng
+            {
+                e.set_tinyasr_dir(Some(root));
+            }
+            let _ = tx.send((pack_id, res));
+        });
+        cx.notify();
+    }
+
+    fn has_any_on_device_stt_model(&self) -> bool {
+        let root = state::app_data_dir().join("models");
+        transcribe::tinyasr_installed(&root)
+    }
+
     fn render_live(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tr = |k: Key| t(self.lang, k);
         let rt_text = match self.metrics.realtime_factor() {
@@ -1160,10 +1200,13 @@ impl WeftView {
             .map(|d| d.name.clone())
             .unwrap_or_else(|| "시스템 기본 입력".into());
         let tap_status = if process_tap_supported() {
-            "Process Tap 지원 (화면 녹화 권한 불필요)"
+            "Process Tap 지원"
         } else {
-            "macOS 14.4 이상 필요"
+            "macOS 14.4+ 필요"
         };
+        let missing_model =
+            self.stt_backend == Backend::OnDevice && !self.has_any_on_device_stt_model();
+        let ko_downloading = self.downloading_pack.as_deref() == Some("tinyasr-ko");
         let level_opt = self
             .live_audio_stats
             .lock()
@@ -1191,44 +1234,91 @@ impl WeftView {
                     .child(assets::icon("icons/mic.svg", 20., p.accent))
                     .child(div().text_xl().text_color(p.text).child(tr(Key::NavLive))),
             )
-            .child(
-                div().flex().flex_wrap().gap(px(6.)).children(
-                    [
-                        CaptureMode::MicOnly,
-                        CaptureMode::SystemOnly,
-                        CaptureMode::MicAndSystem,
-                        CaptureMode::OmiBle,
-                    ]
-                    .into_iter()
-                    .map(|mode| {
-                        let active = self.capture_mode == mode;
-                        let icon_color = if active { p.accent } else { p.muted };
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(12.))
-                            .py(px(7.))
-                            .rounded(px(999.))
-                            .border_1()
-                            .border_color(if active { p.accent } else { p.border })
-                            .bg(if active { p.accent_soft } else { p.surface })
-                            .text_xs()
-                            .text_color(if active { p.accent } else { p.text })
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.capture_mode = mode;
-                                    this.sync_widget_snapshot();
-                                    cx.notify();
-                                }),
-                            )
-                            .child(assets::icon(source_icon(mode), 14., icon_color))
-                            .child(tr(source_label_key(mode)))
-                    }),
-                ),
-            )
+            .child({
+                let mut track = ui::components::segmented_track(p);
+                for mode in [
+                    CaptureMode::MicOnly,
+                    CaptureMode::SystemOnly,
+                    CaptureMode::MicAndSystem,
+                    CaptureMode::OmiBle,
+                ] {
+                    let active = self.capture_mode == mode;
+                    track = track.child(ui::components::segmented_item(
+                        tr(source_label_key(mode)),
+                        Some(source_icon(mode)),
+                        active,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.capture_mode = mode;
+                            this.sync_widget_snapshot();
+                            cx.notify();
+                        }),
+                    ));
+                }
+                track
+            })
+            .when(missing_model, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .rounded(px(12.))
+                        .bg(p.accent_soft)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .child("온디바이스 전사 모델(한국어)이 설치되지 않았습니다"),
+                                )
+                                .child(div().text_xs().text_color(p.muted).child(if ko_downloading {
+                                    "공개 모델(ko.tzf, 36 MiB)을 SHA-256 검증하며 내려받는 중입니다…"
+                                } else {
+                                    "모델을 받지 않고 녹음하면 전사가 대기 상태로 남습니다. 음성 전송 없이 공개 모델만 받습니다."
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .flex_shrink_0()
+                                .child(ui::components::primary_button(
+                                    if ko_downloading {
+                                        "받는 중…"
+                                    } else {
+                                        "한국어 모델 받기"
+                                    },
+                                    Some("icons/download.svg"),
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.start_pack_download(&TINYASR_CORE_PACKS[0], cx);
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "모델 관리",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.page = Page::Settings;
+                                        this.settings_tab = SettingsTab::Models;
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                )
+            })
             // 녹음 주 동작 히어로 카드
             .child(
                 div()
@@ -2290,19 +2380,15 @@ impl WeftView {
             }
             panel.into_any_element()
         } else {
-            div()
+            ui::components::inset_group(p)
                 .flex_1()
-                .p(px(14.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child("목록에서 대화를 선택하세요."),
-                )
+                .justify_center()
+                .child(ui::components::empty_state(
+                    "icons/file-text.svg",
+                    "목록에서 대화를 선택하세요",
+                    "왼쪽 목록에서 대화를 누르면 요약·마커·전사문·원음 재생을 확인할 수 있습니다.",
+                    p,
+                ))
                 .into_any_element()
         };
 
@@ -2556,29 +2642,26 @@ impl WeftView {
                 ],
             ),
         ];
-        let mut tab_bar = div().flex().flex_col().gap(px(8.));
+        let mut nav_pane = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .w(px(200.))
+            .flex_shrink_0();
         for (group_title, items) in groups {
-            let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).child(
-                div()
-                    .w(px(92.))
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(group_title),
-            );
+            nav_pane = nav_pane.child(ui::components::section_label(group_title, p));
             for &(tab, label, icon_path) in items {
                 let active = self.settings_tab == tab;
-                row = row.child(
+                nav_pane = nav_pane.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.))
+                        .gap(px(8.))
                         .px(px(10.))
-                        .py(px(6.))
+                        .py(px(7.))
                         .rounded(px(8.))
-                        .border_1()
-                        .border_color(if active { p.accent } else { p.border })
-                        .bg(if active { p.accent_soft } else { p.surface })
-                        .text_xs()
+                        .bg(if active { p.accent_soft } else { p.bg })
+                        .text_sm()
                         .text_color(if active { p.accent } else { p.text })
                         .cursor_pointer()
                         .on_mouse_down(
@@ -2591,14 +2674,19 @@ impl WeftView {
                         )
                         .child(assets::icon(
                             icon_path,
-                            13.,
+                            14.,
                             if active { p.accent } else { p.muted },
                         ))
                         .child(label),
                 );
             }
-            tab_bar = tab_bar.child(row);
         }
+        let tab_title = groups
+            .iter()
+            .flat_map(|(_, items)| items.iter())
+            .find(|(t, _, _)| *t == self.settings_tab)
+            .map(|(_, label, _)| *label)
+            .unwrap_or("설정");
         let tab_desc = settings_tab_description(self.settings_tab);
 
         let content = match self.settings_tab {
@@ -2733,27 +2821,23 @@ impl WeftView {
                                     .child(tr(Key::PolicyDeviceOnly)),
                             ),
                     )
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.border)
-                            .text_xs()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.set_llm_disabled(!this.llm_disabled, cx);
-                                }),
-                            )
-                            .child(if self.llm_disabled {
-                                "요약: 사용 안 함(전사 전용) — 클릭하여 켜기"
-                            } else {
-                                "요약: 켜짐 — 클릭하여 끄기(전사 전용)"
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "대화 자동 요약",
+                        if self.llm_disabled {
+                            "꺼짐 — 전사문만 저장하고 요약/LLM 호출을 하지 않습니다."
+                        } else {
+                            "켜짐 — 녹음이 끝나면 선택한 LLM 엔진으로 제목·요약을 만듭니다."
+                        },
+                        ui::components::toggle_switch(
+                            !self.llm_disabled,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_llm_disabled(!this.llm_disabled, cx);
                             }),
-                    )
+                        ),
+                        p,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -3483,114 +3567,72 @@ impl WeftView {
             SettingsTab::Models => {
                 let data_dir = state::app_data_dir();
                 let models_root = data_dir.join("models");
-                let can_dl = transcribe::can_download_tinyasr(self.egress_policy, false);
                 let mut col = div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(12.))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(p.text)
-                            .child(format!("TinyASR 모델 폴더: {}", models_root.display())),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "다운로드 정책: {}",
-                        if can_dl {
-                            "허용 (SHA-256 검증)"
-                        } else {
-                            "차단됨(기기 내 완결 모드)"
-                        }
-                    )));
-                for spec in TINYASR_CORE_PACKS {
-                    let installed = pack_installed(&models_root, spec);
-                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
-                    let root_clone = models_root.clone();
-                    let policy = self.egress_policy;
-                    let eng_opt = self.engine.clone();
-                    let tx = self.download_tx.clone();
-                    col = col.child(
-                        div()
                             .flex()
-                            .justify_between()
-                            .items_center()
-                            .p(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.border)
-                            .text_xs()
-                            .text_color(p.text)
-                            .child(format!(
-                                "{} — {}",
-                                spec.label,
-                                if is_downloading {
-                                    "다운로드 중…"
-                                } else if installed {
-                                    "설치됨"
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_xs().text_color(p.muted).child(
+                                if self.egress_policy == EgressPolicy::DeviceOnly {
+                                    "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다."
                                 } else {
-                                    "미설치"
-                                }
+                                    "모든 언어팩은 SHA-256 해시를 검증한 뒤 로컬 폴더에 원자적으로 설치됩니다."
+                                },
                             ))
                             .child(
                                 div()
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(4.))
-                                    .bg(if installed || !can_dl || is_downloading {
-                                        p.bg
-                                    } else {
-                                        p.accent
-                                    })
-                                    .text_color(if installed || !can_dl || is_downloading {
-                                        p.muted
-                                    } else {
-                                        gpui::rgb(0xFFFFFF)
-                                    })
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if !can_dl {
-                                                this.status_toast = Some(
-                                                    "기기 내 완결 모드에서 다운로드가 차단되었습니다".into(),
-                                                );
-                                                cx.notify();
-                                                return;
-                                            }
-                                            if this.downloading_pack.is_some() {
-                                                return;
-                                            }
-                                            let root = root_clone.clone();
-                                            let eng = eng_opt.clone();
-                                            let tx = tx.clone();
-                                            let pack_id = spec.id.to_owned();
-                                            this.downloading_pack = Some(pack_id.clone());
-                                            this.status_toast = Some(format!(
-                                                "{} 다운로드 시작(백그라운드)…",
-                                                spec.id
-                                            ));
-                                            std::thread::spawn(move || {
-                                                let res = download_pack_verified(
-                                                    spec, &root, policy, false,
-                                                );
-                                                if res.is_ok()
-                                                    && let Some(e) = eng
-                                                {
-                                                    e.set_tinyasr_dir(Some(root));
-                                                }
-                                                let _ = tx.send((pack_id, res));
-                                            });
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(if is_downloading {
-                                        "받는 중…"
-                                    } else if installed {
-                                        "재설치"
-                                    } else {
-                                        "다운로드"
-                                    }),
+                                    .text_xs()
+                                    .text_color(p.subtle)
+                                    .child(format!("저장 위치: {}", models_root.display())),
                             ),
                     );
+                for (i, spec) in TINYASR_CORE_PACKS.iter().enumerate() {
+                    let installed = pack_installed(&models_root, spec);
+                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+                    if i > 0 {
+                        col = col.child(ui::components::hairline(p));
+                    }
+                    col = col.child(ui::components::setting_row(
+                        spec.label,
+                        if is_downloading {
+                            "SHA-256 검증하며 내려받는 중…"
+                        } else if installed {
+                            "설치됨 · 기기 안에서 바로 사용 가능"
+                        } else {
+                            "미설치"
+                        },
+                        if installed && !is_downloading {
+                            ui::components::soft_button(
+                                "재설치",
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.start_pack_download(spec, cx);
+                                }),
+                            )
+                            .into_any_element()
+                        } else {
+                            ui::components::primary_button(
+                                if is_downloading {
+                                    "받는 중…"
+                                } else {
+                                    "다운로드"
+                                },
+                                Some("icons/download.svg"),
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.start_pack_download(spec, cx);
+                                }),
+                            )
+                            .into_any_element()
+                        },
+                        p,
+                    ));
                 }
                 col
             }
@@ -4080,47 +4122,41 @@ impl WeftView {
 
         div()
             .flex()
-            .flex_col()
-            .gap(px(12.))
-            .max_w(px(760.))
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(p.text)
-                    .child(tr(Key::NavSettings)),
-            )
-            .child(tab_bar)
+            .gap(px(28.))
+            .max_w(px(940.))
+            .child(nav_pane)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .p(px(16.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(div().text_xs().text_color(p.muted).child(tab_desc))
-                    .child(content),
-            )
-            .child(
-                div()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .text_sm()
-                    .text_color(p.text)
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
+                    .gap(px(14.))
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(680.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_xl().text_color(p.text).child(tab_title))
+                            .child(div().text_xs().text_color(p.muted).child(tab_desc)),
+                    )
+                    .child(
+                        ui::components::inset_group(p)
+                            .p(px(18.))
+                            .gap(px(10.))
+                            .child(content),
+                    )
+                    .child(ui::components::soft_button(
+                        tr(Key::NavAbout),
+                        Some("icons/info.svg"),
+                        false,
+                        p,
                         cx.listener(|this, _, _, cx| {
                             this.page = Page::About;
                             cx.notify();
                         }),
-                    )
-                    .child(tr(Key::NavAbout)),
+                    )),
             )
             .into_any_element()
     }
@@ -4267,91 +4303,116 @@ impl Render for WeftView {
             Page::History => self.render_history(p, cx),
             Page::Calendar => self.render_calendar(p, cx),
             Page::Memories => {
-                let mut col = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_xl()
-                            .text_color(p.text)
-                            .child(tr(Key::NavMemories)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(div().flex_1().child(self.memory_input.clone()))
-                            .child(
-                                div()
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .bg(p.accent)
-                                    .text_xs()
-                                    .text_color(gpui::rgb(0xFFFFFF))
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            let content = this
-                                                .memory_input
-                                                .read(cx)
-                                                .value()
-                                                .trim()
-                                                .to_owned();
-                                            if let Some(engine) = &this.engine
-                                                && !content.is_empty()
-                                            {
-                                                let mem = Memory {
-                                                    id: new_id(),
-                                                    content,
-                                                    category: "fact".into(),
-                                                    created_at: now_ms(),
-                                                    source_conversation_id: None,
-                                                };
-                                                let _ = engine.with_store(|s| s.save_memory(&mem));
-                                                this.memory_input.update(cx, |i, cx| i.clear(cx));
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("추가"),
-                            ),
-                    );
-                for mem in &self.memories {
-                    let mid = mem.id.clone();
-                    col = col.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .p(px(10.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface)
-                            .text_sm()
-                            .text_color(p.text)
-                            .child(mem.content.clone())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.danger)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                let _ =
-                                                    engine.with_store(|s| s.delete_memory(&mid));
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("삭제"),
-                            ),
-                    );
+                let mut col =
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .max_w(px(720.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(assets::icon("icons/lightbulb.svg", 20., p.accent))
+                                        .child(
+                                            div()
+                                                .text_xl()
+                                                .text_color(p.text)
+                                                .child(tr(Key::NavMemories)),
+                                        ),
+                                )
+                                .child(div().text_xs().text_color(p.muted).child(
+                                    "대화에서 추출되거나 직접 저장한 핵심 사실·맥락입니다.",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(div().flex_1().child(self.memory_input.clone()))
+                                .child(ui::components::primary_button(
+                                    "추가",
+                                    Some("icons/plus.svg"),
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let content =
+                                            this.memory_input.read(cx).value().trim().to_owned();
+                                        if let Some(engine) = &this.engine
+                                            && !content.is_empty()
+                                        {
+                                            let mem = Memory {
+                                                id: new_id(),
+                                                content,
+                                                category: "fact".into(),
+                                                created_at: now_ms(),
+                                                source_conversation_id: None,
+                                            };
+                                            let _ = engine.with_store(|s| s.save_memory(&mem));
+                                            this.memory_input.update(cx, |i, cx| i.clear(cx));
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                        );
+                if self.memories.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/lightbulb.svg",
+                            "저장된 메모리가 없습니다",
+                            "위 입력란에 기억할 사실을 적거나 대화를 녹음해 보세요.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    let mut group = ui::components::inset_group(p);
+                    for (i, mem) in self.memories.iter().enumerate() {
+                        let mid = mem.id.clone();
+                        if i > 0 {
+                            group = group.child(ui::components::hairline(p));
+                        }
+                        group = group.child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .gap(px(12.))
+                                .px(px(16.))
+                                .py(px(12.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(mem.content.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .p(px(6.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine {
+                                                    let _ = engine
+                                                        .with_store(|s| s.delete_memory(&mid));
+                                                    this.refresh_data(cx);
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                        .child(assets::icon("icons/trash.svg", 14., p.subtle)),
+                                ),
+                        );
+                    }
+                    col = col.child(group);
                 }
                 col.into_any_element()
             }
@@ -4359,106 +4420,161 @@ impl Render for WeftView {
                 let mut col = div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .child(div().text_xl().text_color(p.text).child(tr(Key::NavTasks)))
+                    .gap(px(16.))
+                    .max_w(px(720.))
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
-                            .child(div().flex_1().child(self.task_input.clone()))
+                            .flex_col()
+                            .gap(px(4.))
                             .child(
                                 div()
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .bg(p.accent)
-                                    .text_xs()
-                                    .text_color(gpui::rgb(0xFFFFFF))
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            let title =
-                                                this.task_input.read(cx).value().trim().to_owned();
-                                            if let Some(engine) = &this.engine
-                                                && !title.is_empty()
-                                            {
-                                                let now = now_ms();
-                                                let task = Task {
-                                                    id: new_id(),
-                                                    title,
-                                                    description: None,
-                                                    due_date: None,
-                                                    created_at: now,
-                                                    source_conversation_id: None,
-                                                    is_completed: false,
-                                                    notification_id:
-                                                        weft_core::model::notification_id_for(now),
-                                                };
-                                                let _ = engine.with_store(|s| s.save_task(&task));
-                                                this.task_input.update(cx, |i, cx| i.clear(cx));
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("추가"),
-                            ),
-                    );
-                for task in &self.tasks {
-                    let id = task.id.clone();
-                    let del_id = task.id.clone();
-                    let done = task.is_completed;
-                    col = col.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .p(px(10.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface)
-                            .text_sm()
-                            .text_color(if done { p.muted } else { p.text })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                let _ = engine.with_store(|s| {
-                                                    s.set_task_completed(&id, !done)
-                                                });
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child(format!(
-                                        "{} {}",
-                                        if done { "[x]" } else { "[ ]" },
-                                        task.title
-                                    )),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(assets::icon("icons/list-checks.svg", 20., p.accent))
+                                    .child(
+                                        div().text_xl().text_color(p.text).child(tr(Key::NavTasks)),
+                                    ),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(p.danger)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                let _ =
-                                                    engine.with_store(|s| s.delete_task(&del_id));
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("삭제"),
+                                    .text_color(p.muted)
+                                    .child("회의나 기록에서 나온 할 일을 체크하며 관리합니다."),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().flex_1().child(self.task_input.clone()))
+                            .child(ui::components::primary_button(
+                                "추가",
+                                Some("icons/plus.svg"),
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let title = this.task_input.read(cx).value().trim().to_owned();
+                                    if let Some(engine) = &this.engine
+                                        && !title.is_empty()
+                                    {
+                                        let now = now_ms();
+                                        let task = Task {
+                                            id: new_id(),
+                                            title,
+                                            description: None,
+                                            due_date: None,
+                                            created_at: now,
+                                            source_conversation_id: None,
+                                            is_completed: false,
+                                            notification_id: weft_core::model::notification_id_for(
+                                                now,
+                                            ),
+                                        };
+                                        let _ = engine.with_store(|s| s.save_task(&task));
+                                        this.task_input.update(cx, |i, cx| i.clear(cx));
+                                        this.refresh_data(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            )),
                     );
+                if self.tasks.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/list-checks.svg",
+                            "등록된 태스크가 없습니다",
+                            "위 입력란에 할 일을 추가하거나 대화를 요약해 보세요.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    let mut group = ui::components::inset_group(p);
+                    for (i, task) in self.tasks.iter().enumerate() {
+                        let id = task.id.clone();
+                        let del_id = task.id.clone();
+                        let done = task.is_completed;
+                        if i > 0 {
+                            group = group.child(ui::components::hairline(p));
+                        }
+                        group = group.child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .gap(px(12.))
+                                .px(px(16.))
+                                .py(px(12.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.))
+                                        .flex_1()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine {
+                                                    let _ = engine.with_store(|s| {
+                                                        s.set_task_completed(&id, !done)
+                                                    });
+                                                    this.refresh_data(cx);
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .w(px(18.))
+                                                .h(px(18.))
+                                                .rounded(px(999.))
+                                                .bg(if done { p.accent } else { p.elevated })
+                                                .border_1()
+                                                .border_color(if done {
+                                                    p.accent
+                                                } else {
+                                                    p.border
+                                                })
+                                                .when(done, |d| {
+                                                    d.child(assets::icon(
+                                                        "icons/check.svg",
+                                                        11.,
+                                                        gpui::rgb(0xFFFFFF),
+                                                    ))
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(if done { p.subtle } else { p.text })
+                                                .child(task.title.clone()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .p(px(6.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine {
+                                                    let _ = engine
+                                                        .with_store(|s| s.delete_task(&del_id));
+                                                    this.refresh_data(cx);
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                        .child(assets::icon("icons/trash.svg", 14., p.subtle)),
+                                ),
+                        );
+                    }
+                    col = col.child(group);
                 }
                 col.into_any_element()
             }
@@ -4466,55 +4582,82 @@ impl Render for WeftView {
                 let mut col = div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .child(div().text_xl().text_color(p.text).child(tr(Key::NavChat)))
+                    .gap(px(16.))
+                    .max_w(px(720.))
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
-                            .child(div().flex_1().child(self.chat_input.clone()))
+                            .flex_col()
+                            .gap(px(4.))
                             .child(
                                 div()
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .rounded(px(6.))
-                                    .bg(p.accent)
-                                    .text_xs()
-                                    .text_color(gpui::rgb(0xFFFFFF))
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            let q =
-                                                this.chat_input.read(cx).value().trim().to_owned();
-                                            if let Some(engine) = &this.engine
-                                                && !q.is_empty()
-                                            {
-                                                let _ = engine.ask(&q);
-                                                this.chat_input.update(cx, |i, cx| i.clear(cx));
-                                                this.refresh_data(cx);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("질문"),
-                            ),
-                    );
-                for msg in &self.chat_messages {
-                    col = col.child(
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(assets::icon("icons/message-circle.svg", 20., p.accent))
+                                    .child(
+                                        div().text_xl().text_color(p.text).child(tr(Key::NavChat)),
+                                    ),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(
+                                "저장된 대화·메모리를 바탕으로 질문하고 답변을 확인합니다.",
+                            )),
+                    )
+                    .child(
                         div()
-                            .p(px(10.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(if msg.is_user {
-                                p.accent_soft
-                            } else {
-                                p.surface
-                            })
-                            .text_sm()
-                            .text_color(p.text)
-                            .child(msg.text.clone()),
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().flex_1().child(self.chat_input.clone()))
+                            .child(ui::components::primary_button(
+                                "질문",
+                                Some("icons/message-circle.svg"),
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let q = this.chat_input.read(cx).value().trim().to_owned();
+                                    if let Some(engine) = &this.engine
+                                        && !q.is_empty()
+                                    {
+                                        let _ = engine.ask(&q);
+                                        this.chat_input.update(cx, |i, cx| i.clear(cx));
+                                        this.refresh_data(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            )),
                     );
+                if self.chat_messages.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/message-circle.svg",
+                            "아직 대화가 없습니다",
+                            "지난 회의 내용이나 기억해 둔 정보를 자유롭게 물어보세요.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    for msg in &self.chat_messages {
+                        col = col.child(
+                            div()
+                                .flex()
+                                .w_full()
+                                .when(msg.is_user, |d| d.justify_end())
+                                .child(
+                                    div()
+                                        .max_w(px(560.))
+                                        .px(px(14.))
+                                        .py(px(10.))
+                                        .rounded(px(12.))
+                                        .bg(if msg.is_user {
+                                            p.accent_soft
+                                        } else {
+                                            p.surface
+                                        })
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(msg.text.clone()),
+                                ),
+                        );
+                    }
                 }
                 col.into_any_element()
             }
@@ -4529,18 +4672,21 @@ impl Render for WeftView {
             .h_full()
             .bg(p.bg)
             .text_color(p.text)
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
                 this.zoom_level = (this.zoom_level + 0.1).min(1.6);
+                window.set_rem_size(px(16.0 * this.zoom_level));
                 this.status_toast = Some(format!("화면 크기: {:.0}%", this.zoom_level * 100.0));
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
                 this.zoom_level = (this.zoom_level - 0.1).max(0.8);
+                window.set_rem_size(px(16.0 * this.zoom_level));
                 this.status_toast = Some(format!("화면 크기: {:.0}%", this.zoom_level * 100.0));
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+            .on_action(cx.listener(|this, _: &ZoomReset, window, cx| {
                 this.zoom_level = 1.0;
+                window.set_rem_size(px(16.0));
                 this.status_toast = Some("화면 크기: 100%".into());
                 cx.notify();
             }))

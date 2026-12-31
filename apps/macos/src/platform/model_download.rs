@@ -30,7 +30,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ko",
         label: "한국어 (ko.tzf, 36 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/ko.tzf.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ko.tzf.gz",
         sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
         gz_file: "ko.tzf.gz",
         final_file: "ko.tzf",
@@ -38,7 +38,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-en",
         label: "영어 (en-ru-uk.tzf, 32 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/en-ru-uk.tzf.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz",
         sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
         gz_file: "en-ru-uk.tzf.gz",
         final_file: "en-ru-uk.tzf",
@@ -46,7 +46,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ja",
         label: "일본어 (ja.tzf, 37 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/ja.tzf.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ja.tzf.gz",
         sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
         gz_file: "ja.tzf.gz",
         final_file: "ja.tzf",
@@ -54,7 +54,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-zh",
         label: "중국어 (zh.tzf, 36 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/zh.tzf.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/zh.tzf.gz",
         sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
         gz_file: "zh.tzf.gz",
         final_file: "zh.tzf",
@@ -62,7 +62,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-lid",
         label: "언어 감지 (tinylid.bin, 3.7 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/tinylid.bin.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
         sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
         gz_file: "tinylid.bin.gz",
         final_file: "tinylid.bin",
@@ -70,7 +70,7 @@ pub const TINYASR_CORE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-vad",
         label: "VAD (silero_vad.onnx, 1.8 MiB)",
-        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0/models/silero_vad.onnx.gz",
+        url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
         sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
         gz_file: "silero_vad.onnx.gz",
         final_file: "silero_vad.onnx",
@@ -182,6 +182,15 @@ mod tests {
         };
         let err = download_pack_verified(&spec, &dir, EgressPolicy::DeviceOnly, false).unwrap_err();
         assert!(err.contains("blocked"));
+        assert!(can_download_tinyasr(EgressPolicy::DeviceOnly, true));
+        for pack in TINYASR_CORE_PACKS {
+            assert!(
+                pack.url
+                    .contains("0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/"),
+                "invalid commit hash in {}",
+                pack.url
+            );
+        }
 
         let empty = dir.join("empty.bin");
         fs::write(&empty, b"").unwrap();
