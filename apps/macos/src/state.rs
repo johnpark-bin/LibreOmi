@@ -6,7 +6,6 @@ use weft_core::{
     backend::{BackendError, BackendResult, LlmBackend, SttBackend},
     engine::{Engine, EngineError, Platform},
     platform::OnDevice,
-    settings::{EgressPolicy, Settings},
 };
 
 use crate::platform::{keychain::KeychainSecrets, vault::LocalVault};
@@ -41,11 +40,4 @@ pub fn open_engine() -> Result<Engine, EngineError> {
         listener: Box::new(|_| {}),
     };
     Engine::open(&dir, platform)
-}
-
-pub fn load_egress_policy(engine: &Engine) -> EgressPolicy {
-    engine
-        .settings()
-        .map(|s: Settings| s.egress_policy)
-        .unwrap_or(EgressPolicy::Standard)
 }
