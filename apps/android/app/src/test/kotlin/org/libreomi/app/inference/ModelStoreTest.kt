@@ -7,6 +7,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -246,6 +247,68 @@ class ModelStoreTest {
         // 목록이 잘못 적혀도 압축 파일 밖에 쓰지 않는다.
         val listed = packed(archive("../w.onnx" to weights), wanted = "../w.onnx")
         assertEquals(ModelState.Failed(ModelFailure.CORRUPT), store(listed).install("m"))
+        assertEquals(listOf("models"), base.list()!!.toList())
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
+    }
+
+    private fun gzipped(
+        archive: ByteArray,
+        targetName: String = "ko.tzf",
+        unpackedBytes: Long = weights.size.toLong(),
+        sha256: String = sha(archive),
+    ): CatalogModel {
+        server.files["/ko.tzf.gz"] = archive
+        return model(
+            RemoteFile("${server.url}/ko.tzf.gz", archive.size.toLong(), sha256, mapOf(targetName to unpackedBytes)),
+        )
+    }
+
+    @Test
+    fun `단일 gz 파일을 검증해 원자적으로 푼다`() = runBlocking {
+        val packed = gzip(weights)
+        val model = gzipped(packed)
+        assertEquals(ModelState.Ready, store(model).install("m"))
+        assertArrayEquals(weights, installed("ko.tzf").readBytes())
+        assertTrue(leftovers().isEmpty())
+        assertEquals(listOf("ko.tzf"), root.resolve("m").list()!!.toList())
+    }
+
+    @Test
+    fun `gz 해시 불일치와 손상·경로 이탈·크기 불일치를 거부한다`() = runBlocking {
+        val packed = gzip(weights)
+        // 해시 불일치
+        assertEquals(
+            ModelState.Failed(ModelFailure.CORRUPT),
+            store(gzipped(packed, sha256 = sha(weights))).install("m"),
+        )
+        assertFalse(root.resolve("m").exists())
+
+        // 손상된 gzip 바이트
+        assertEquals(ModelState.Failed(ModelFailure.CORRUPT), store(gzipped(weights)).install("m"))
+        assertFalse(root.resolve("m").exists())
+
+        // 크기 불일치(실제보다 작음 / 큼)
+        for (wrongSize in listOf(weights.size - 1L, weights.size + 1L)) {
+            assertEquals(
+                ModelState.Failed(ModelFailure.CORRUPT),
+                store(gzipped(packed, unpackedBytes = wrongSize)).install("m"),
+            )
+            assertFalse(root.resolve("m").exists())
+        }
+
+        // 경로 이탈 시도
+        for (badName in listOf("../evil", "/etc/passwd", "sub/file.tzf", "..")) {
+            assertEquals(
+                ModelState.Failed(ModelFailure.CORRUPT),
+                store(gzipped(packed, targetName = badName)).install("m"),
+            )
+            assertFalse(root.resolve("m").exists())
+        }
         assertEquals(listOf("models"), base.list()!!.toList())
     }
 
