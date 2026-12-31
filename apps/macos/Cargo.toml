@@ -20,14 +20,18 @@ sha2 = "0.11"
 ureq = "3"
 log = "0.4"
 objc2 = "0.6"
+block2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSDate",
+    "NSError",
     "NSObject",
     "NSPredicate",
     "NSString",
     "NSThread",
+    "NSUUID",
+    "NSValue",
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -38,8 +42,15 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSStatusItem",
     "NSWindow",
 ] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioHardware",
+    "objc2",
+    "objc2-foundation",
+] }
 objc2-event-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2",
     "EKCalendar",
     "EKCalendarItem",
     "EKEvent",
@@ -50,5 +61,7 @@ objc2-event-kit = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CBCentralManager",
     "CBManager",
+    "CBUUID",
 ] }

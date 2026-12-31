@@ -51,7 +51,7 @@ use crate::{
         ble::{OmiBleAdapter, bluetooth_auth_state, omi_gatt_ids},
         calendar::{
             CalendarAuthState, CalendarEvent, LocalCalendar, filter_events, list_local_calendars,
-            query_calendar_auth_state, query_events_safe,
+            query_calendar_auth_state, query_events_safe, request_calendar_access,
         },
         keychain::KeychainSecrets,
         menubar::{QueueCounts, StatusBarItem, WidgetSnapshot},
@@ -1587,6 +1587,53 @@ impl WeftView {
                     "Omi BLE UUID: {} (상태: {:?})",
                     ids.omi_service, self.ble.state
                 )))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .child(div().text_xs().text_color(p.muted).child("오디오 보관:"))
+                        .children(
+                            [
+                                (
+                                    weft_core::settings::AudioRetention::DeleteAfterTranscribe,
+                                    "즉시 삭제",
+                                ),
+                                (weft_core::settings::AudioRetention::Keep7Days, "7일"),
+                                (weft_core::settings::AudioRetention::Keep30Days, "30일"),
+                                (
+                                    weft_core::settings::AudioRetention::KeepUntilDeleted,
+                                    "직접 삭제",
+                                ),
+                            ]
+                            .into_iter()
+                            .map(|(ret, label)| {
+                                div()
+                                    .px(px(8.))
+                                    .py(px(3.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine
+                                                && let Ok(mut s) = engine.settings()
+                                            {
+                                                s.audio_retention = ret;
+                                                let _ = engine.save_settings(&s);
+                                                this.status_toast =
+                                                    Some(format!("오디오 보관 정책: {label}"));
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(label)
+                            }),
+                        ),
+                )
             }
             SettingsTab::Models => {
                 let data_dir = state::app_data_dir();
@@ -1688,12 +1735,34 @@ impl WeftView {
                 col
             }
             SettingsTab::Calendar => {
-                let mut col = div().flex().flex_col().gap(px(6.)).child(
-                    div().text_sm().text_color(p.text).child(format!(
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().text_sm().text_color(p.text).child(format!(
                         "EventKit 권한: {:?} (읽기 전용·외부 미전송)",
                         self.calendar_auth
-                    )),
-                );
+                    )))
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .bg(p.accent)
+                            .text_xs()
+                            .text_color(gpui::rgb(0xFFFFFF))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    request_calendar_access();
+                                    this.status_toast = Some(
+                                        "캘린더 접근 권한을 요청했습니다(허용 후 새로고침)".into(),
+                                    );
+                                    cx.notify();
+                                }),
+                            )
+                            .child("캘린더 권한 요청 / 다시 확인"),
+                    );
                 for cal in &self.local_calendars {
                     let cid = cal.id.clone();
                     let active = self.visible_calendar_ids.contains(&cid);

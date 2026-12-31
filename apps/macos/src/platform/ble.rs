@@ -1,8 +1,10 @@
 #![allow(dead_code)]
-//! macOS 직접 Omi BLE 어댑터(DT-22).
+//! macOS 직접 Omi BLE 어댑터(`objc2-core-bluetooth`, DT-22).
 //! GATT UUID 상수와 패킷 파싱은 반드시 `weft_core::protocol` 단일 원본을 재사용한다.
 
-use objc2_core_bluetooth::CBManagerAuthorization;
+use objc2::{AnyThread, rc::Retained};
+use objc2_core_bluetooth::{CBCentralManager, CBManagerAuthorization, CBUUID};
+use objc2_foundation::{NSArray, NSString};
 use weft_core::protocol;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,46 @@ pub fn bluetooth_auth_state() -> BleAuthState {
         a if a == CBManagerAuthorization::NotDetermined => BleAuthState::NotDetermined,
         a if a == CBManagerAuthorization::Restricted => BleAuthState::Restricted,
         _ => BleAuthState::Denied,
+    }
+}
+
+/// `weft_core::protocol::OMI_SERVICE`를 대상으로 스캔하는 실제 CoreBluetooth 중앙 매니저.
+pub struct OmiCentralManager {
+    manager: Retained<CBCentralManager>,
+}
+
+impl OmiCentralManager {
+    pub fn new() -> Self {
+        // SAFETY: 델리게이트 없는 기본 CBCentralManager 인스턴스를 안전하게 초기화한다.
+        #[allow(unsafe_code)]
+        let manager: Retained<CBCentralManager> =
+            unsafe { objc2::msg_send![CBCentralManager::alloc(), init] };
+        Self { manager }
+    }
+
+    pub fn start_scan(&self) {
+        // SAFETY: `weft_core::protocol::OMI_SERVICE` 유효 UUID로 CoreBluetooth 스캔을 시작한다.
+        #[allow(unsafe_code)]
+        unsafe {
+            let uuid = CBUUID::UUIDWithString(&NSString::from_str(protocol::OMI_SERVICE));
+            let services = NSArray::from_retained_slice(&[uuid]);
+            self.manager
+                .scanForPeripheralsWithServices_options(Some(&services), None);
+        }
+    }
+
+    pub fn stop_scan(&self) {
+        // SAFETY: 진행 중인 CoreBluetooth 스캔을 안전하게 중지한다.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.manager.stopScan();
+        }
+    }
+}
+
+impl Drop for OmiCentralManager {
+    fn drop(&mut self) {
+        self.stop_scan();
     }
 }
 

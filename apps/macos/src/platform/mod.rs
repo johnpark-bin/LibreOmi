@@ -3,6 +3,7 @@
 pub mod audio_capture;
 pub mod audio_import;
 pub mod audio_input;
+pub mod audio_player;
 pub mod ble;
 pub mod calendar;
 pub mod keychain;

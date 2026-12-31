@@ -2,6 +2,11 @@
 //! macOS 14.4+ Core Audio Process Tap 시스템 오디오 캡처 어댑터(DT-21, DA-4).
 //! 화면 녹화 권한 없이 `NSAudioCaptureUsageDescription`만 사용한다.
 
+use objc2::AnyThread;
+use objc2_core_audio::{
+    AudioHardwareCreateProcessTap, AudioHardwareDestroyProcessTap, AudioObjectID, CATapDescription,
+};
+use objc2_foundation::{NSArray, NSString};
 use weft_core::audio::{AudioLevel, MicDsp, MicDspConfig, suppress_crosstalk};
 
 /// 캡처 소스 모드.
@@ -21,6 +26,54 @@ pub fn process_tap_supported() -> bool {
     let major = parts.next().unwrap_or(0);
     let minor = parts.next().unwrap_or(0);
     major > 14 || (major == 14 && minor >= 4)
+}
+
+/// macOS 14.4+ Core Audio Process Tap 실핸들(`Drop` 시 OS 탭 자동 해제).
+pub struct ProcessTapHandle {
+    pub tap_id: AudioObjectID,
+    pub tap_uuid: String,
+}
+
+impl ProcessTapHandle {
+    /// 시스템 전체 출력 오디오 모노 탭을 생성한다(화면 녹화 권한 불필요).
+    pub fn create_global_mono_tap() -> Result<Self, String> {
+        if !process_tap_supported() {
+            return Err("macOS 14.4+ required for Core Audio Process Tap".into());
+        }
+        // SAFETY: CATapDescription 생성 및 AudioHardwareCreateProcessTap 호출은
+        // 공식 CoreAudio API 계약에 따르며, 반환된 tap_id는 Drop에서 해제된다.
+        #[allow(unsafe_code)]
+        unsafe {
+            let empty = NSArray::new();
+            let desc = CATapDescription::initMonoGlobalTapButExcludeProcesses(
+                CATapDescription::alloc(),
+                &empty,
+            );
+            desc.setName(&NSString::from_str("Weft System Audio Tap"));
+            let tap_uuid = desc.UUID().UUIDString().to_string();
+            let mut tap_id: AudioObjectID = 0;
+            let status = AudioHardwareCreateProcessTap(Some(&desc), &mut tap_id);
+            if status != 0 || tap_id == 0 {
+                return Err(format!(
+                    "AudioHardwareCreateProcessTap failed: OSStatus {status}"
+                ));
+            }
+            Ok(Self { tap_id, tap_uuid })
+        }
+    }
+}
+
+impl Drop for ProcessTapHandle {
+    fn drop(&mut self) {
+        if self.tap_id != 0 {
+            // SAFETY: create_global_mono_tap에서 성공적으로 생성한 유효 tap_id만 한 번 해제한다.
+            #[allow(unsafe_code)]
+            unsafe {
+                let _ = AudioHardwareDestroyProcessTap(self.tap_id);
+            }
+            self.tap_id = 0;
+        }
+    }
 }
 
 /// 마이크·시스템 오디오 프레임 처리기(Gain·리미터·AGC·크로스톡 억제).
