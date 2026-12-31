@@ -64,12 +64,14 @@ fn server() -> Server {
                 start_at: None,
                 end_at: None,
                 raw_text: None,
+                user_edited: false,
             }],
             source: None,
             stt_backend: None,
             llm_backend: None,
             topics: vec![],
             fragment: false,
+            speaker_names: Default::default(),
         })
         .unwrap();
     let secrets = Arc::new(Secrets::default());

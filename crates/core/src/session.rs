@@ -20,6 +20,17 @@ pub const STOP_WAIT_MS: i64 = 10_000;
 /// 쉬는 중의 싱글탭은 플랫폼에 시작을 부탁한다. 이보다 늦게 시작된 세션은 그 탭과 무관하다.
 const ASK_ON_START_MS: i64 = 30_000;
 
+/// 기본 장시간 무음 알림 시간(15분, 수동 세션 전용).
+pub const DEFAULT_IDLE_REMINDER_MS: i64 = 15 * 60_000;
+
+/// 세션 분할 모드. Omi 기본값은 `AutoSilence`, macOS 회의 기본값은 `Manual`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SessionMode {
+    #[default]
+    AutoSilence,
+    Manual,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Idle,
@@ -75,6 +86,10 @@ pub enum Effect {
     RequestStart,
     /// 녹음 시작/중단(일시 중지 토글)을 플랫폼에 부탁한다.
     ToggleRecording,
+    /// 수동 세션에서 장시간 무음이 이어졌다(세션은 자르지 않는다).
+    IdleRecordingReminder {
+        elapsed_ms: i64,
+    },
     /// 상태나 조각이 바뀌었다.
     Changed,
 }
@@ -84,6 +99,11 @@ pub struct Session {
     state: State,
     link: Link,
     source: Source,
+    mode: SessionMode,
+    paused: bool,
+    idle_reminder_ms: i64,
+    idle_reminder_at: Option<i64>,
+    last_activity_at: Option<i64>,
     conversation_id: String,
     segments: Vec<Segment>,
     question: String,
@@ -105,6 +125,11 @@ impl Default for Session {
             state: State::Idle,
             link: Link::Connecting,
             source: Source::Omi,
+            mode: SessionMode::AutoSilence,
+            paused: false,
+            idle_reminder_ms: DEFAULT_IDLE_REMINDER_MS,
+            idle_reminder_at: None,
+            last_activity_at: None,
             conversation_id: new_id(),
             segments: Vec::new(),
             question: String::new(),
@@ -133,6 +158,50 @@ impl Session {
         self.source
     }
 
+    pub fn mode(&self) -> SessionMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: SessionMode) {
+        self.mode = mode;
+        if mode == SessionMode::Manual {
+            self.silence_at = None;
+        } else {
+            self.paused = false;
+            self.idle_reminder_at = None;
+        }
+    }
+
+    pub fn set_idle_reminder_ms(&mut self, ms: i64) {
+        self.idle_reminder_ms = ms.max(0);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// 수동 세션에서 같은 대화 ID를 유지한 채 녹음 입력만 일시 중지한다.
+    pub fn pause(&mut self, _now: i64) -> bool {
+        if self.mode != SessionMode::Manual || self.state != State::Listening || self.paused {
+            return false;
+        }
+        self.paused = true;
+        self.idle_reminder_at = None;
+        self.out.push(Effect::Changed);
+        true
+    }
+
+    /// 일시 중지된 수동 세션을 같은 대화 ID로 재개한다.
+    pub fn resume(&mut self, now: i64) -> bool {
+        if !self.paused || self.state != State::Listening {
+            return false;
+        }
+        self.paused = false;
+        self.schedule_idle_reminder(now);
+        self.out.push(Effect::Changed);
+        true
+    }
+
     pub fn conversation_id(&self) -> &str {
         &self.conversation_id
     }
@@ -141,12 +210,13 @@ impl Session {
         &self.segments
     }
 
-    /// 지금 들어온 오디오를 전사할 것인가. 답변하는 동안은 전사하지 않는다.
+    /// 지금 들어온 오디오를 전사할 것인가. 답변 중이거나 수동 일시 중지 중이면 전사하지 않는다.
     pub fn wants_audio(&self) -> bool {
-        matches!(
-            self.state,
-            State::Starting | State::Listening | State::Asking
-        )
+        !self.paused
+            && matches!(
+                self.state,
+                State::Starting | State::Listening | State::Asking
+            )
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -155,10 +225,15 @@ impl Session {
 
     /// 가장 이른 시간 제한. 이때 `tick`을 부른다.
     pub fn deadline(&self) -> Option<i64> {
-        [self.silence_at, self.ask_until, self.stop_at]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.silence_at,
+            self.idle_reminder_at,
+            self.ask_until,
+            self.stop_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// 쉬는 중이 아니면 `false`이고 아무 일도 하지 않는다.
@@ -178,6 +253,11 @@ impl Session {
     pub fn opened(&mut self, now: i64) {
         if self.state != State::Starting {
             return;
+        }
+        self.paused = false;
+        self.last_activity_at = Some(now);
+        if self.mode == SessionMode::Manual {
+            self.schedule_idle_reminder(now);
         }
         self.enter(State::Listening);
         if self
@@ -211,6 +291,8 @@ impl Session {
 
     pub fn stop(&mut self, now: i64) {
         self.ask_on_start = None;
+        self.paused = false;
+        self.idle_reminder_at = None;
         match self.state {
             State::Idle | State::Stopping => {}
             // 아직 전사기가 없다. 늦게 열리면 엔진이 버린다.
@@ -262,7 +344,12 @@ impl Session {
             }
         }
         if self.state != State::Stopping {
-            self.silence_at = Some(now + SILENCE_MS);
+            if self.mode == SessionMode::AutoSilence {
+                self.silence_at = Some(now + SILENCE_MS);
+            } else {
+                self.last_activity_at = Some(now);
+                self.schedule_idle_reminder(now);
+            }
         }
         self.out.push(Effect::KeepSegment(
             self.conversation_id.clone(),
@@ -385,12 +472,21 @@ impl Session {
                 self.enter(State::Listening);
             }
         }
-        if due(&mut self.silence_at) {
+        if due(&mut self.silence_at) && self.mode == SessionMode::AutoSilence {
             self.save_now();
+        }
+        if due(&mut self.idle_reminder_at) && self.mode == SessionMode::Manual && !self.paused {
+            let elapsed_ms = now.saturating_sub(self.last_activity_at.unwrap_or(now));
+            self.out.push(Effect::IdleRecordingReminder { elapsed_ms });
         }
         if due(&mut self.stop_at) {
             self.end();
         }
+    }
+
+    fn schedule_idle_reminder(&mut self, now: i64) {
+        self.idle_reminder_at = (self.mode == SessionMode::Manual && self.idle_reminder_ms > 0)
+            .then_some(now + self.idle_reminder_ms);
     }
 
     fn begin_question(&mut self) {
@@ -415,6 +511,8 @@ impl Session {
         self.conversation_id = new_id();
         self.segments.clear();
         self.silence_at = None;
+        self.idle_reminder_at = None;
+        self.paused = false;
     }
 
     fn clear_question(&mut self) {
@@ -454,6 +552,7 @@ mod tests {
             start_at: Some(at),
             end_at: Some(at + 1_000),
             raw_text: None,
+            user_edited: false,
         }
     }
 
@@ -924,5 +1023,54 @@ mod tests {
         let texts: Vec<_> = s.segments().iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, ["하나", "셋", "넷"]);
         assert_eq!(s.deadline(), Some(30_000 + SILENCE_MS));
+    }
+
+    #[test]
+    fn manual_mode_does_not_split_on_silence_supports_pause_and_reminds_once() {
+        let mut s = Session::default();
+        s.set_mode(SessionMode::Manual);
+        s.set_idle_reminder_ms(15 * 60_000);
+        assert!(s.start(Source::PhoneMic));
+        s.opened(0);
+        let conv_id = s.conversation_id().to_owned();
+        s.take_effects();
+
+        s.segment(segment("첫 발화", 1_000), 1_000);
+        assert_eq!(s.deadline(), Some(1_000 + 15 * 60_000));
+        // 2분 침묵이 지나도 절대 대화를 분할하지 않는다.
+        s.tick(1_000 + SILENCE_MS + 10_000);
+        assert_eq!(s.conversation_id(), conv_id);
+        assert_eq!(s.segments().len(), 1);
+        assert!(
+            !s.take_effects()
+                .iter()
+                .any(|e| matches!(e, Effect::SaveConversation(..)))
+        );
+
+        // 일시 중지/재개 시 같은 대화 ID 유지 및 wants_audio 토글.
+        assert!(s.pause(200_000));
+        assert!(s.is_paused());
+        assert!(!s.wants_audio());
+        assert_eq!(s.conversation_id(), conv_id);
+        assert!(s.resume(300_000));
+        assert!(!s.is_paused());
+        assert!(s.wants_audio());
+
+        // 무음 알림은 1회만 방출되며 대화를 자르지 않는다.
+        s.tick(300_000 + 15 * 60_000);
+        let effects = s.take_effects();
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::IdleRecordingReminder { .. }))
+        );
+        assert_eq!(s.conversation_id(), conv_id);
+        s.tick(300_000 + 30 * 60_000);
+        assert!(s.take_effects().is_empty());
+
+        // 일시 중지 상태에서 Stop 호출 시 정상 마무리.
+        assert!(s.pause(400_000));
+        s.stop(401_000);
+        assert!(!s.is_paused());
     }
 }

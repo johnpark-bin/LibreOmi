@@ -619,6 +619,7 @@ mod tests {
             start_at: Some(created_at + i as i64 * 1_000),
             end_at: Some(created_at + i as i64 * 1_000 + 1_000),
             raw_text: None,
+            user_edited: false,
         };
         Conversation {
             id: id.into(),
@@ -631,6 +632,7 @@ mod tests {
             llm_backend: None,
             topics: vec!["부엌 공사".into()],
             fragment: false,
+            speaker_names: Default::default(),
         }
     }
 

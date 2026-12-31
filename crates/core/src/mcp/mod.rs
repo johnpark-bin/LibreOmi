@@ -293,6 +293,7 @@ mod tests {
             start_at: None,
             end_at: None,
             raw_text: None,
+            user_edited: false,
         };
         Conversation {
             id: id.to_string(),
@@ -305,6 +306,7 @@ mod tests {
             llm_backend: None,
             topics: vec![],
             fragment: false,
+            speaker_names: Default::default(),
         }
     }
 

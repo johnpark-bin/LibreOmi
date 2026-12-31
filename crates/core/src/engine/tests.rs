@@ -56,6 +56,7 @@ fn segment(text: &str, at: i64) -> Segment {
         start_at: Some(at),
         end_at: Some(at + 500),
         raw_text: None,
+        user_edited: false,
     }
 }
 
@@ -2359,6 +2360,7 @@ fn reapply_and_suggestions_lifecycle_and_delete_cleanup() {
         llm_backend: None,
         topics: vec![],
         fragment: false,
+        speaker_names: Default::default(),
     };
     rig.engine
         .with_store(|s| s.save_conversation(&conv))
