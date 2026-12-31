@@ -468,6 +468,13 @@ impl Queue {
                                 false,
                             ));
                         }
+                        Err(BackendError::BlockedByPolicy(_)) => {
+                            return Err(failure(
+                                "local_only_required",
+                                "external provider blocked by local-only policy",
+                                false,
+                            ));
+                        }
                         Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
                             log::info!(
                                 "event=job_stt_fallback id={} from={} reason=unavailable",
@@ -710,6 +717,9 @@ pub(crate) fn transcribe_utterance_cloud(
                 return Err(InferError::Rejected("rejected_by_model"));
             }
             Err(BackendError::Cancelled) => return Err(InferError::Unavailable),
+            Err(BackendError::BlockedByPolicy(_)) => {
+                return Err(InferError::Rejected("local_only_required"));
+            }
             Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
                 log::info!(
                     "event=utterance_stt_fallback from={} reason=unavailable",
