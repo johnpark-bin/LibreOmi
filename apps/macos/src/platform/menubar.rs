@@ -34,6 +34,7 @@ pub struct WidgetSnapshot {
     pub elapsed_seconds: u64,
     pub egress_policy: &'static str,
     pub input_source: &'static str,
+    pub app_language: &'static str,
     pub queue: QueueCounts,
 }
 
@@ -277,6 +278,7 @@ impl WidgetSnapshot {
         elapsed_seconds: u64,
         policy: EgressPolicy,
         input_source: &'static str,
+        app_language: Lang,
         queue: QueueCounts,
     ) -> Self {
         let egress_policy = match policy {
@@ -284,12 +286,17 @@ impl WidgetSnapshot {
             EgressPolicy::PrivateOnly => "private_only",
             EgressPolicy::DeviceOnly => "device_only",
         };
+        let app_language = match app_language {
+            Lang::Ko => "ko",
+            Lang::En => "en",
+        };
         Self {
             recording,
             paused,
             elapsed_seconds,
             egress_policy,
             input_source,
+            app_language,
             queue,
         }
     }
@@ -307,6 +314,7 @@ mod tests {
             125,
             EgressPolicy::DeviceOnly,
             "mic",
+            Lang::Ko,
             QueueCounts {
                 active: 1,
                 queued: 2,
@@ -315,6 +323,7 @@ mod tests {
         );
         let json = serde_json::to_string(&snap).unwrap();
         assert!(json.contains("\"device_only\""));
+        assert!(json.contains("\"app_language\":\"ko\""));
         assert!(!json.contains("transcript"));
         assert!(!json.contains("title"));
         assert!(!json.contains("summary"));
