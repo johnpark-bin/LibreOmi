@@ -129,4 +129,17 @@ mod tests {
             assert!(used, "쓰지 않는 아이콘 {icon}");
         }
     }
+
+    /// OQ-1: 웹 화면에는 클라우드 API 키 입력·삭제 UI가 없어야 한다.
+    #[test]
+    fn web_assets_have_no_secret_mutation_or_password_inputs() {
+        let html = include_str!("../web/admin.html");
+        let js = include_str!("../web/admin.js");
+        assert!(!html.contains("type=\"password\""));
+        assert!(!js.contains("set_secret"));
+        assert!(html.contains("data-view=\"routing\""));
+        assert!(js.contains("set_stt_routing"));
+        assert!(js.contains("set_llm_routing"));
+        assert!(js.contains("set_overload_limits"));
+    }
 }

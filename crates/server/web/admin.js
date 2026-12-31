@@ -71,6 +71,55 @@ function ago(ms) {
 
 const size = (bytes) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
 const percent = (ratio) => `${Math.floor(ratio * 100)}%`;
+const formatAudio = (ms = 0) => {
+  const secs = Math.floor(ms / 1000);
+  if (secs < 60) return `${secs}초`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins < 60) return `${mins}분 ${rem}초`;
+  return `${Math.floor(mins / 60)}시간 ${mins % 60}분`;
+};
+const optValue = (id) => {
+  const trimmed = $(id).value.trim();
+  return trimmed === "" ? null : trimmed;
+};
+const STT_PROVIDERS = ["local", "gemini", "deepgram"];
+const LLM_PROVIDERS = ["local", "acp", "openai", "gemini", "anthropic", "custom"];
+const dirty = { stt: false, llm: false, limits: false };
+
+function parseProviderList(text, allowed, label) {
+  const out = [];
+  for (const raw of text.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+    if (!allowed.includes(raw)) throw new Error(`알 수 없는 ${label} 공급자: ${raw}`);
+    if (!out.includes(raw)) out.push(raw);
+  }
+  return out;
+}
+
+function dedupChain(primary, fallbacks) {
+  return [primary, ...fallbacks.filter((p) => p !== primary)].filter((v, i, a) => a.indexOf(v) === i);
+}
+
+function showFieldError(id, text) {
+  const el = $(id);
+  el.hidden = !text;
+  el.textContent = text ?? "";
+}
+
+function updateChainPreviews() {
+  try {
+    const stt = dedupChain($("stt-primary").value, parseProviderList($("stt-fallbacks").value, STT_PROVIDERS, "전사"));
+    $("stt-chain-preview").textContent = `실행 순서: ${stt.join(" → ")}`;
+  } catch (e) {
+    $("stt-chain-preview").textContent = e.message;
+  }
+  try {
+    const llm = dedupChain($("llm-primary").value, parseProviderList($("llm-fallbacks").value, LLM_PROVIDERS, "요약"));
+    $("llm-chain-preview").textContent = `실행 순서: ${llm.join(" → ")}`;
+  } catch (e) {
+    $("llm-chain-preview").textContent = e.message;
+  }
+}
 
 async function copy(text, node) {
   const label = node.querySelector("span");
@@ -143,9 +192,11 @@ async function send(command) {
         text: "지금만 볼 수 있습니다. 폰의 설정 → 처리 구성에 옮긴 뒤 닫으세요.",
       });
     }
+    return !reply.error;
   } catch (error) {
     // 네트워크가 끊기면 fetch는 TypeError를 던진다. 마지막으로 읽은 내용은 남긴다.
     health({ level: "error", text: error instanceof TypeError ? "서버와 끊겼습니다. 다시 연결하는 중" : error.message });
+    return false;
   }
 }
 
@@ -164,7 +215,11 @@ const confirmed = (question, command) => async () => {
 function show() {
   const s = snapshot;
   const { config, download } = s;
+  const q = s.queue ?? { queued: 0, running: 0, pending_audio_ms: 0, overloaded: false };
+  const cloud = Boolean(s.cloud_enabled);
+  const secrets = s.secrets ?? { gemini: false, deepgram: false, openai: false, anthropic: false, custom_llm: false };
   health(s.health);
+  $("status-cloud").hidden = !cloud;
   const count = (status) => s.jobs.filter((j) => j.status === status).length;
   const named = (id) => s.models.find((m) => m.id === id)?.name ?? id ?? "고르지 않음";
 
@@ -177,8 +232,10 @@ function show() {
       make("div", { level: name === "실패" && n ? "error" : "off" }, make("dt", {}, name), make("dd", {}, String(n)))));
 
   const seen = Math.max(0, ...s.last_seen);
-  draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length], () =>
+  const queueFact = `대기 ${q.queued} · 실행 ${q.running} · 오디오 ${formatAudio(q.pending_audio_ms)}${q.overloaded ? " (과부하)" : ""}`;
+  draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length, queueFact, cloud], () =>
     [["주소", `http://${config.listen}`], ["사용자", config.users.join(", ")], ["폰", `토큰 ${config.tokens.length}개, 마지막 요청 ${ago(seen)}`],
+      ["대기열", queueFact], ["클라우드", cloud ? "활성 (외부 전송 가능)" : "꺼짐 (로컬 전용)"],
       ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
   draw("models", [s.models, config.stt_model, config.llm_model, s.active_runtime, download], () =>
@@ -195,10 +252,69 @@ function show() {
       }, { revoke_token: t.hash }), { className: "danger" }),
     })) : [empty("key-round", "아직 토큰이 없습니다. 위에서 폰에 넣을 토큰을 만드세요.")]);
 
+  const maxJobsText = config.max_queued_jobs ? `${config.max_queued_jobs}건` : "무제한";
+  const maxAudioText = config.max_pending_audio_minutes ? `${config.max_pending_audio_minutes}분` : "무제한";
+  const summaryBox = $("queue-summary");
+  summaryBox.hidden = false;
+  summaryBox.replaceChildren(
+    make("span", {}, `대기 ${q.queued} (상한 ${maxJobsText}) · 실행 ${q.running} · 오디오 ${formatAudio(q.pending_audio_ms)} (상한 ${maxAudioText})`),
+    state(q.overloaded ? "warn" : "ok", q.overloaded ? "과부하" : "정상"),
+  );
+
   draw("jobs", s.jobs.map((j) => [j, ago(j.created_at)]), () =>
     s.jobs.length ? s.jobs.map(jobRow) : [empty("list-checks", "처리할 녹음이 없습니다. 폰이 보내면 여기에 나옵니다.")]);
 
+  showRouting(config, q, cloud, secrets);
   showLogs();
+}
+
+function showRouting(config, q, cloud, secrets) {
+  const banner = $("routing-cloud");
+  banner.dataset.level = cloud ? "warn" : "off";
+  banner.querySelector("use").setAttribute("href", `#i-${ICONS[cloud ? "warn" : "off"]}`);
+  banner.querySelector("span").textContent = cloud
+    ? "클라우드가 활성화돼 있습니다. 오디오나 전사문이 외부 업체로 전송되고 비용이 발생할 수 있습니다."
+    : "로컬 전용입니다. 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다.";
+
+  const sttForm = $("stt-form");
+  if (!dirty.stt && !sttForm.contains(document.activeElement)) {
+    $("stt-primary").value = config.stt_primary ?? "local";
+    $("stt-fallbacks").value = (config.stt_fallbacks ?? []).join(", ");
+    $("gemini-stt-model").value = config.gemini_stt_model ?? "";
+    $("deepgram-model").value = config.deepgram_model ?? "";
+  }
+  const llmForm = $("llm-form");
+  if (!dirty.llm && !llmForm.contains(document.activeElement)) {
+    $("llm-primary").value = config.llm_primary ?? "local";
+    $("llm-fallbacks").value = (config.llm_fallbacks ?? []).join(", ");
+    $("openai-model").value = config.openai_model ?? "";
+    $("gemini-llm-model").value = config.gemini_llm_model ?? "";
+    $("anthropic-model").value = config.anthropic_model ?? "";
+    $("custom-llm-url").value = config.custom_llm_url ?? "";
+    $("custom-llm-model").value = config.custom_llm_model ?? "";
+    $("acp-model").value = config.acp_model ?? "";
+  }
+  const limitsForm = $("limits-form");
+  if (!dirty.limits && !limitsForm.contains(document.activeElement)) {
+    $("max-queued-jobs").value = config.max_queued_jobs ? String(config.max_queued_jobs) : "";
+    $("max-pending-audio-minutes").value = config.max_pending_audio_minutes ? String(config.max_pending_audio_minutes) : "";
+  }
+  $("limits-status").textContent = `현재 대기 ${q.queued}건 · 실행 ${q.running}건 · 오디오 ${formatAudio(q.pending_audio_ms)} · ${q.overloaded ? "과부하" : "정상"}`;
+  updateChainPreviews();
+
+  const items = [
+    ["gemini", "Gemini (전사·요약 공용)", secrets.gemini],
+    ["deepgram", "Deepgram (전사)", secrets.deepgram],
+    ["openai", "OpenAI (요약)", secrets.openai],
+    ["anthropic", "Anthropic (요약)", secrets.anthropic],
+    ["custom_llm", "Custom LLM (선택)", secrets.custom_llm],
+  ];
+  draw("secrets", items, () =>
+    items.map(([key, label, ok]) => row(label, {
+      detail: `키 이름: ${key}`,
+      level: ok ? "ok" : "off",
+      text: ok ? "설정됨" : "미설정",
+    })));
 }
 
 function modelRow(m) {
@@ -285,6 +401,92 @@ $("issue").onsubmit = async (event) => {
   if (!name) return;
   $("name").value = "";
   await send({ issue_token: name });
+};
+for (const [formId, key] of [["stt-form", "stt"], ["llm-form", "llm"], ["limits-form", "limits"]]) {
+  $(formId).addEventListener("input", () => {
+    dirty[key] = true;
+    updateChainPreviews();
+  });
+  $(formId).addEventListener("change", () => {
+    dirty[key] = true;
+    updateChainPreviews();
+  });
+}
+$("stt-form").onsubmit = async (event) => {
+  event.preventDefault();
+  showFieldError("stt-error");
+  try {
+    const primary = $("stt-primary").value;
+    const fallbacks = parseProviderList($("stt-fallbacks").value, STT_PROVIDERS, "전사");
+    const ok = await send({
+      set_stt_routing: {
+        primary,
+        fallbacks,
+        gemini_model: optValue("gemini-stt-model"),
+        deepgram_model: optValue("deepgram-model"),
+      },
+    });
+    if (ok) {
+      dirty.stt = false;
+      show();
+    }
+  } catch (e) {
+    showFieldError("stt-error", e.message);
+  }
+};
+$("llm-form").onsubmit = async (event) => {
+  event.preventDefault();
+  showFieldError("llm-error");
+  try {
+    const primary = $("llm-primary").value;
+    const fallbacks = parseProviderList($("llm-fallbacks").value, LLM_PROVIDERS, "요약");
+    const customUrl = optValue("custom-llm-url");
+    if (customUrl && !(customUrl.startsWith("http://") || customUrl.startsWith("https://"))) {
+      throw new Error("Custom LLM 주소는 http:// 또는 https://로 시작해야 합니다");
+    }
+    const ok = await send({
+      set_llm_routing: {
+        primary,
+        fallbacks,
+        openai_model: optValue("openai-model"),
+        gemini_model: optValue("gemini-llm-model"),
+        anthropic_model: optValue("anthropic-model"),
+        custom_url: customUrl,
+        custom_model: optValue("custom-llm-model"),
+        acp_model: optValue("acp-model"),
+      },
+    });
+    if (ok) {
+      dirty.llm = false;
+      show();
+    }
+  } catch (e) {
+    showFieldError("llm-error", e.message);
+  }
+};
+function parseLimitInput(id) {
+  const raw = $(id).value.trim();
+  if (raw === "") return null;
+  if (!/^\d+$/.test(raw)) throw new Error("0 이상의 정수를 입력하세요");
+  const value = Number(raw);
+  return value > 0 ? value : null;
+}
+$("limits-form").onsubmit = async (event) => {
+  event.preventDefault();
+  showFieldError("limits-error");
+  try {
+    const max_queued_jobs = parseLimitInput("max-queued-jobs");
+    const max_pending_audio_minutes = parseLimitInput("max-pending-audio-minutes");
+    const ok = await send({
+      set_overload_limits: { max_queued_jobs, max_pending_audio_minutes },
+    });
+    if (ok) {
+      dirty.limits = false;
+      show();
+    }
+  } catch (e) {
+    showFieldError("limits-error", e.message);
+  }
 };
 addEventListener("hashchange", () => showView(true));
 
