@@ -1,15 +1,24 @@
 #![allow(dead_code)]
-//! Apple macOS HIG 기본 텍스트 편집 동작 및 한글 IME(`EntityInputHandler`) 버퍼(DT-32, DD-16).
+//! Apple macOS HIG 기본 텍스트 편집 동작 및 한글 IME(`EntityInputHandler`) 위젯(DT-32, DD-16).
 
 use std::ops::Range;
+
+use gpui::{
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, Render,
+    Styled, UTF16Selection, Window, div, px,
+};
+
+use crate::{
+    menus::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    theme::palette,
+};
 
 /// UTF-8 문자열과 UTF-16 인덱스(macOS IME 계약) 변환 + Undo/Redo + 단어/줄 이동을 지원하는 순수 버퍼.
 #[derive(Debug, Clone, Default)]
 pub struct TextBuffer {
     pub text: String,
-    /// UTF-8 바이트 오프셋 기준 선택 구간.
     pub selected: Range<usize>,
-    /// 한글 IME 등 조합 중인 구간(UTF-8 바이트 오프셋).
     pub marked: Option<Range<usize>>,
     undo_stack: Vec<(String, Range<usize>)>,
     redo_stack: Vec<(String, Range<usize>)>,
@@ -34,6 +43,12 @@ impl TextBuffer {
         self.text = next;
         self.selected = end..end;
         self.marked = None;
+    }
+
+    pub fn clear(&mut self) {
+        if !self.text.is_empty() {
+            self.set_text(String::new());
+        }
     }
 
     pub fn selected_text(&self) -> &str {
@@ -66,7 +81,6 @@ impl TextBuffer {
         self.marked = None;
     }
 
-    /// 한글 IME 조합 텍스트 갱신(`replace_and_mark_text_in_range`).
     pub fn replace_and_mark_utf16(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -119,6 +133,16 @@ impl TextBuffer {
         self.replace_utf8(start..self.selected.end, "");
     }
 
+    pub fn move_left(&mut self) {
+        let pos = prev_char_boundary(&self.text, self.selected.start);
+        self.selected = pos..pos;
+    }
+
+    pub fn move_right(&mut self) {
+        let pos = next_char_boundary(&self.text, self.selected.end);
+        self.selected = pos..pos;
+    }
+
     pub fn move_word_left(&mut self) {
         let pos = word_boundary_left(&self.text, self.selected.start);
         self.selected = pos..pos;
@@ -127,6 +151,15 @@ impl TextBuffer {
     pub fn move_word_right(&mut self) {
         let pos = word_boundary_right(&self.text, self.selected.end);
         self.selected = pos..pos;
+    }
+
+    pub fn move_home(&mut self) {
+        self.selected = 0..0;
+    }
+
+    pub fn move_end(&mut self) {
+        let end = self.text.len();
+        self.selected = end..end;
     }
 
     pub fn undo(&mut self) -> bool {
@@ -163,6 +196,291 @@ impl TextBuffer {
     }
 }
 
+/// 실제 포커스·한글 IME 조합·복사/붙여넣기/잘라내기/Undo/Redo를 지원하는 GPUI 텍스트 입력 위젯.
+pub struct TextInput {
+    pub buffer: TextBuffer,
+    pub placeholder: String,
+    pub masked: bool,
+    pub focus_handle: FocusHandle,
+}
+
+impl TextInput {
+    pub fn new(placeholder: impl Into<String>, masked: bool, cx: &mut Context<Self>) -> Self {
+        Self {
+            buffer: TextBuffer::default(),
+            placeholder: placeholder.into(),
+            masked,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub fn value(&self) -> &str {
+        &self.buffer.text
+    }
+
+    pub fn set_value(&mut self, value: String, cx: &mut Context<Self>) {
+        self.buffer.set_text(value);
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.buffer.clear();
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        if mods.platform {
+            match key {
+                "left" => {
+                    self.buffer.move_home();
+                    cx.notify();
+                }
+                "right" => {
+                    self.buffer.move_end();
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.buffer.replace_utf8(0..self.buffer.selected.end, "");
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if mods.alt {
+            match key {
+                "left" => {
+                    self.buffer.move_word_left();
+                    cx.notify();
+                }
+                "right" => {
+                    self.buffer.move_word_right();
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.buffer.delete_word_backward();
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+        match key {
+            "backspace" => {
+                self.buffer.backspace();
+                cx.notify();
+            }
+            "left" => {
+                self.buffer.move_left();
+                cx.notify();
+            }
+            "right" => {
+                self.buffer.move_right();
+                cx.notify();
+            }
+            "home" => {
+                self.buffer.move_home();
+                cx.notify();
+            }
+            "end" => {
+                self.buffer.move_end();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Focusable for TextInput {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl EntityInputHandler for TextInput {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.buffer.utf16_to_utf8(range_utf16);
+        *actual_range = Some(self.buffer.utf8_to_utf16(range.clone()));
+        self.buffer.text.get(range).map(str::to_owned)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.buffer.utf8_to_utf16(self.buffer.selected.clone()),
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.buffer
+            .marked
+            .clone()
+            .map(|r| self.buffer.utf8_to_utf16(r))
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.unmark();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = range_utf16
+            .map(|r| self.buffer.utf16_to_utf8(r))
+            .or_else(|| self.buffer.marked.clone())
+            .unwrap_or_else(|| self.buffer.selected.clone());
+        self.buffer.replace_utf8(target, new_text);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_utf16: Option<Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.buffer
+            .replace_and_mark_utf16(range_utf16, new_text, new_selected_utf16);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(utf16_len(&self.buffer.text))
+    }
+}
+
+impl Render for TextInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(window.appearance());
+        let focused = self.focus_handle.is_focused(window);
+        let entity = cx.entity().clone();
+        let display = if self.buffer.text.is_empty() {
+            self.placeholder.clone()
+        } else if self.masked {
+            "•".repeat(self.buffer.text.chars().count().min(32))
+        } else if focused {
+            format!("{}|", self.buffer.text)
+        } else {
+            self.buffer.text.clone()
+        };
+
+        let text_color = if self.buffer.text.is_empty() {
+            p.muted
+        } else {
+            p.text
+        };
+
+        // macOS IME 등록(현재 창 영역을 기준으로 조합 팝업 위치 바인딩)
+        let focus_handle = self.focus_handle.clone();
+        let bounds = Bounds::new(Point::new(px(0.), px(0.)), gpui::size(px(280.), px(32.)));
+        window.handle_input(&focus_handle, ElementInputHandler::new(bounds, entity), cx);
+
+        div()
+            .track_focus(&self.focus_handle)
+            .flex()
+            .items_center()
+            .w_full()
+            .min_h(px(32.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(if focused { p.accent } else { p.border })
+            .bg(p.bg)
+            .text_sm()
+            .text_color(text_color)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                // 마스킹(API 키·토큰) 입력란은 저장 원문 복사를 막는다(DD-16).
+                if !this.masked {
+                    let s = if this.buffer.selected.is_empty() {
+                        this.buffer.text.as_str()
+                    } else {
+                        this.buffer.selected_text()
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(s.to_owned()));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| {
+                if !this.masked {
+                    let s = this.buffer.selected_text().to_owned();
+                    cx.write_to_clipboard(ClipboardItem::new_string(s));
+                }
+                this.buffer.replace_utf8(this.buffer.selected.clone(), "");
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| {
+                if let Some(item) = cx.read_from_clipboard()
+                    && let Some(text) = item.text()
+                {
+                    let clean = text.replace(['\r', '\n'], " ");
+                    this.buffer
+                        .replace_utf8(this.buffer.selected.clone(), &clean);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                this.buffer.select_all();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| {
+                this.buffer.undo();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                this.buffer.redo();
+                cx.notify();
+            }))
+            .child(display)
+    }
+}
+
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
@@ -195,6 +513,17 @@ fn prev_char_boundary(s: &str, idx: usize) -> usize {
         }
     }
     0
+}
+
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut p = idx.min(s.len());
+    if p < s.len() {
+        p += 1;
+        while p < s.len() && !s.is_char_boundary(p) {
+            p += 1;
+        }
+    }
+    p
 }
 
 fn word_boundary_left(s: &str, idx: usize) -> usize {

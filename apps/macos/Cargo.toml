@@ -10,9 +10,45 @@ unsafe_code = "deny"
 
 [dependencies]
 weft-core.workspace = true
+cpal = "0.18.2"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 security-framework = "3.7.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+ureq = "3"
 log = "0.4"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSDate",
+    "NSObject",
+    "NSPredicate",
+    "NSString",
+    "NSThread",
+] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSResponder",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSWindow",
+] }
+objc2-event-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "EKCalendar",
+    "EKCalendarItem",
+    "EKEvent",
+    "EKEventStore",
+    "EKObject",
+    "EKSource",
+    "EKTypes",
+] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CBManager",
+] }
