@@ -78,6 +78,8 @@ private fun failure(kind: FailureKind, message: String): Problem = when (kind) {
         "server profile" -> Problem(R.string.failure_no_server_profile)
         "model" -> Problem(R.string.failure_no_model)
         "stt model" -> Problem(R.string.failure_no_stt_model)
+        "stt vad model" -> Problem(R.string.failure_no_stt_vad_model)
+        "tinylid model" -> Problem(R.string.failure_no_tinylid_model)
         "llm model" -> Problem(R.string.failure_no_llm_model)
         "vault folder" -> Problem(R.string.failure_no_folder)
         "note path rule" -> Problem(R.string.failure_path_rule)

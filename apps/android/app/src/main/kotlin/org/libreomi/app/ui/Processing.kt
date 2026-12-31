@@ -13,6 +13,17 @@ import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.TINYASR_EN_ID
+import org.libreomi.app.inference.TINYASR_JA_ID
+import org.libreomi.app.inference.TINYASR_KO_ID
+import org.libreomi.app.inference.TINYASR_LANGUAGE_PACK_IDS
+import org.libreomi.app.inference.TINYASR_LID_ID
+import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TINYASR_VAD_ID
+import org.libreomi.app.inference.TINYASR_ZH_ID
+import org.libreomi.app.inference.TinyAsrStatus
+import org.libreomi.app.inference.isTinyAsrModelId
+import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.libreomi.Backend
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
@@ -27,6 +38,9 @@ const val DEFAULT_SERVER_ID = "default"
 /** 고른 구성에 아직 없는 것. 전사를 막는 것과 요약·답변·예비 경로만 막는 것을 나눈다. */
 enum class Gap(@param:StringRes val text: Int, val blocksSpeech: Boolean) {
     STT_MODEL(R.string.failure_no_stt_model, true),
+    STT_VAD_MODEL(R.string.failure_no_stt_vad_model, true),
+    STT_LID_MODEL(R.string.failure_no_tinylid_model, true),
+    STT_LANGUAGE_UNSUPPORTED(R.string.gap_stt_language_unsupported, true),
     STT_KEY(R.string.gap_stt_key, true),
     SERVER_ADDRESS(R.string.failure_no_address, true),
     SERVER_NONE_ACTIVE(R.string.gap_server_none_active, true),
@@ -37,6 +51,9 @@ enum class Gap(@param:StringRes val text: Int, val blocksSpeech: Boolean) {
     LLM_ADDRESS(R.string.gap_llm_address, false),
     LLM_SERVER(R.string.gap_llm_server, false),
     FALLBACK_STT_MODEL(R.string.gap_fallback_stt_model, false),
+    FALLBACK_STT_VAD_MODEL(R.string.gap_fallback_stt_vad_model, false),
+    FALLBACK_STT_LID_MODEL(R.string.gap_fallback_stt_lid_model, false),
+    FALLBACK_STT_LANGUAGE_UNSUPPORTED(R.string.gap_fallback_stt_language_unsupported, false),
     FALLBACK_STT_KEY(R.string.gap_fallback_stt_key, false),
     FALLBACK_LLM_MODEL(R.string.gap_fallback_llm_model, false),
     FALLBACK_LLM_KEY(R.string.gap_fallback_llm_key, false),
@@ -44,9 +61,47 @@ enum class Gap(@param:StringRes val text: Int, val blocksSpeech: Boolean) {
     FALLBACK_SERVER(R.string.gap_fallback_server, false),
 }
 
-/** 고른 모델. 고르지 않았으면 플랫폼이 쓰는 권장 모델이다. */
+/** 고른 모델. 고르지 않았거나 모르는 이름이면 권장 모델, 그것도 없으면 같은 종류의 첫 모델이다. */
 fun List<ModelInfo>.chosen(kind: ModelKind, id: String): ModelInfo? =
-    find { it.kind == kind && it.id == id } ?: find { it.kind == kind && it.recommended }
+    find { it.kind == kind && it.id == id }
+        ?: find { it.kind == kind && it.recommended }
+        ?: firstOrNull { it.kind == kind }
+
+/** 말하는 언어 선택지(자동 감지 + 한/영/일/중). */
+val SPOKEN_LANGUAGE_CHOICES: List<Pair<String, Int>> = listOf(
+    "" to R.string.processing_language_auto,
+    "ko" to R.string.language_korean,
+    "en" to R.string.language_english,
+    "ja" to R.string.language_japanese,
+    "zh" to R.string.language_chinese,
+)
+
+/** 현재 `onDeviceSttModel`이 UI에서 가리키는 실효 모델 ID(`tinyasr` 또는 플랫폼 모델 ID). */
+fun effectiveOnDeviceSttId(platformModels: List<ModelInfo>, id: String): String =
+    if (isTinyAsrModelId(id)) TINYASR_MODEL_ID else platformModels.chosen(ModelKind.STT, id)?.id ?: id
+
+@StringRes
+fun tinyAsrPackDescription(id: String): Int? = when (id) {
+    TINYASR_KO_ID -> R.string.models_tinyasr_pack_ko
+    TINYASR_EN_ID -> R.string.models_tinyasr_pack_en
+    TINYASR_JA_ID -> R.string.models_tinyasr_pack_ja
+    TINYASR_ZH_ID -> R.string.models_tinyasr_pack_zh
+    TINYASR_LID_ID -> R.string.models_tinyasr_pack_lid
+    TINYASR_VAD_ID -> R.string.models_tinyasr_pack_vad
+    else -> null
+}
+
+fun readyTinyAsrPackCount(states: Map<String, ModelState>): Int =
+    TINYASR_LANGUAGE_PACK_IDS.values.count { states[it] == ModelState.Ready }
+
+@StringRes
+fun TinyAsrStatus.choiceLabel(): Int = when (this) {
+    TinyAsrStatus.READY -> R.string.models_tinyasr_choice_recommended
+    TinyAsrStatus.MISSING_PACK -> R.string.models_tinyasr_choice_missing
+    TinyAsrStatus.MISSING_VAD -> R.string.models_tinyasr_choice_vad_missing
+    TinyAsrStatus.MISSING_LID -> R.string.models_tinyasr_choice_lid_missing
+    TinyAsrStatus.UNSUPPORTED_LANGUAGE -> R.string.models_tinyasr_choice_unsupported
+}
 
 fun CloudStt.secret(): SecretKey = when (this) {
     CloudStt.GEMINI -> SecretKey.GEMINI
@@ -174,10 +229,30 @@ fun cloudLlmComplete(settings: Settings, secrets: Set<SecretKey>): Boolean = whe
 
 // --- 설정 누락 경고 -----------------------------------------------------------
 
+private fun onDeviceSttGap(
+    modelId: String,
+    tinyAsrStatus: TinyAsrStatus?,
+    fallback: Boolean,
+    ready: (ModelKind) -> Boolean,
+): Gap? {
+    if (isTinyAsrModelId(modelId) && tinyAsrStatus != null) {
+        return when (tinyAsrStatus) {
+            TinyAsrStatus.READY -> null
+            TinyAsrStatus.MISSING_PACK -> if (fallback) Gap.FALLBACK_STT_MODEL else Gap.STT_MODEL
+            TinyAsrStatus.MISSING_VAD -> if (fallback) Gap.FALLBACK_STT_VAD_MODEL else Gap.STT_VAD_MODEL
+            TinyAsrStatus.MISSING_LID -> if (fallback) Gap.FALLBACK_STT_LID_MODEL else Gap.STT_LID_MODEL
+            TinyAsrStatus.UNSUPPORTED_LANGUAGE ->
+                if (fallback) Gap.FALLBACK_STT_LANGUAGE_UNSUPPORTED else Gap.STT_LANGUAGE_UNSUPPORTED
+        }
+    }
+    return if (ready(ModelKind.STT)) null else if (fallback) Gap.FALLBACK_STT_MODEL else Gap.STT_MODEL
+}
+
 fun gaps(
     settings: Settings,
     secrets: Set<SecretKey>,
     serverTokens: Set<String> = if (SecretKey.SERVER_TOKEN in secrets) setOf(DEFAULT_SERVER_ID) else emptySet(),
+    tinyAsrStatus: TinyAsrStatus? = null,
     ready: (ModelKind) -> Boolean,
 ): List<Gap> = buildList {
     val allServers = effectiveServers(settings)
@@ -185,7 +260,7 @@ fun gaps(
     val hasActiveWithToken = activeServers.any { it.id in serverTokens }
 
     when (settings.stt) {
-        Backend.ON_DEVICE -> if (!ready(ModelKind.STT)) add(Gap.STT_MODEL)
+        Backend.ON_DEVICE -> onDeviceSttGap(settings.onDeviceSttModel, tinyAsrStatus, fallback = false, ready)?.let(::add)
         Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.STT_KEY)
         Backend.SERVER -> when {
             allServers.isEmpty() -> add(Gap.SERVER_ADDRESS)
@@ -210,7 +285,7 @@ fun gaps(
     var addedFallbackServer = false
     for (fallback in cleanFallbacks(settings.stt, settings.sttFallbacks)) {
         when (fallback) {
-            Backend.ON_DEVICE -> if (!ready(ModelKind.STT)) add(Gap.FALLBACK_STT_MODEL)
+            Backend.ON_DEVICE -> onDeviceSttGap(settings.onDeviceSttModel, tinyAsrStatus, fallback = true, ready)?.let(::add)
             Backend.CLOUD -> if (settings.cloudStt.secret() !in secrets) add(Gap.FALLBACK_STT_KEY)
             Backend.SERVER -> if (!hasActiveWithToken && !addedFallbackServer) {
                 add(Gap.FALLBACK_SERVER)
@@ -236,8 +311,16 @@ fun gaps(
     }
 }
 
-fun ModelManager.isReady(kind: ModelKind, id: String, states: Map<String, ModelState>): Boolean =
+fun ModelManager.isReady(
+    kind: ModelKind,
+    id: String,
+    states: Map<String, ModelState>,
+    speechLanguage: String = "",
+): Boolean = if (kind == ModelKind.STT && isTinyAsrModelId(id)) {
+    tinyAsrStatus(speechLanguage, states) == TinyAsrStatus.READY
+} else {
     models.chosen(kind, id)?.let { states[it.id] } == ModelState.Ready
+}
 
 /** 불러온 모델 목록. 서버가 알려 주지 않아도 지금 쓰는 모델은 고를 수 있어야 한다. */
 fun modelChoices(current: String, found: List<String>): List<String> =
@@ -281,10 +364,13 @@ fun rememberGaps(): List<Gap> {
     // 다 읽기 전에는 없다고 말하지 않는다.
     val secrets = rememberSecrets().valueOrNull() ?: return emptyList()
     val serverTokens = rememberServerTokens(effectiveServers(settings)) ?: return emptyList()
-    return remember(settings, states, secrets, serverTokens) {
-        gaps(settings, secrets, serverTokens) { kind ->
+    val tinyAsr = remember(settings.speechLanguage, states) {
+        tinyAsrStatus(settings.speechLanguage, states)
+    }
+    return remember(settings, states, secrets, serverTokens, tinyAsr) {
+        gaps(settings, secrets, serverTokens, tinyAsrStatus = tinyAsr) { kind ->
             val id = if (kind == ModelKind.STT) settings.onDeviceSttModel else settings.onDeviceLlmModel
-            ui.services.models.isReady(kind, id, states)
+            ui.services.models.isReady(kind, id, states, settings.speechLanguage)
         }
     }
 }

@@ -55,8 +55,15 @@ import org.libreomi.app.R
 import org.libreomi.app.demo.Demo
 import org.libreomi.app.demo.DemoActivity
 import org.libreomi.app.demo.DemoDevice
+import org.libreomi.app.demo.DemoModels
 import org.libreomi.app.demo.DemoSession
 import org.libreomi.app.demo.demoBackup
+import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.TINYASR_EN_ID
+import org.libreomi.app.inference.TINYASR_KO_ID
+import org.libreomi.app.inference.TINYASR_LID_ID
+import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TINYASR_VAD_ID
 import org.libreomi.app.platform.McpService
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
@@ -1017,5 +1024,102 @@ class ScreensTest {
         } finally {
             runBlocking { data.updateSettings { before } }
         }
+    }
+
+    @Test
+    fun processingScreenSwitchesTinyAsrAndSupportsJaZhAndPendingNotice() {
+        val before = data.settings.value
+        runBlocking {
+            data.updateSettings {
+                copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = "", speechLanguage = "")
+            }
+        }
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("On-device models"))
+            compose.onAllNodesWithText("Processing").onLast().performClick()
+
+            // 말하는 언어에 일본어(日本語)·중국어(中文)가 포함된다.
+            compose.onNodeWithText("Spoken language").performScrollTo().performClick()
+            waitFor(hasText("日本語") and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("日本語") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.speechLanguage == "ja" }
+
+            compose.onNodeWithText("Spoken language").performScrollTo().performClick()
+            waitFor(hasText("中文") and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("中文") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.speechLanguage == "zh" }
+
+            // 온디바이스 전사 모델에서 Telegram TinyASR을 고를 수 있고 Cohere Nano는 대기 안내만 표시한다.
+            compose.onNodeWithText("Transcription model").performScrollTo().performClick()
+            waitFor(hasText("Telegram TinyASR", substring = true) and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("Telegram TinyASR", substring = true) and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.onDeviceSttModel == TINYASR_MODEL_ID }
+
+            compose.onNodeWithText("OP-52", substring = true).performScrollTo().assertIsDisplayed()
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
+    fun modelsScreenShowsTinyAsrPacksAuxStatusBundledConfirmAndCoherePending() {
+        val before = data.settings.value
+        DemoModels.showTinyAsr = true
+        DemoModels.resetStatesForTest()
+        DemoModels.setStateForTest(TINYASR_KO_ID, ModelState.Ready)
+        DemoModels.setStateForTest(TINYASR_EN_ID, ModelState.Ready)
+        runBlocking {
+            data.updateSettings {
+                copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = TINYASR_MODEL_ID, speechLanguage = "")
+            }
+        }
+        try {
+            open()
+            tab("Settings")
+            tap("On-device models")
+
+            waitFor(hasText("Telegram TinyASR"))
+            compose.onNodeWithText("Selected for transcription").assertIsDisplayed()
+            compose.onNodeWithText("TinyASR language packs").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("TinyASR Korean").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("TinyASR Japanese").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("TinyASR Chinese").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("TinyLID (Language ID)").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Silero VAD (TinyASR)").performScrollTo().assertIsDisplayed()
+
+            // Cohere Nano는 가짜 버튼 없이 대기 안내만 표시한다.
+            compose.onNodeWithText("Cohere Transcribe 2 Nano").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("OP-52", substring = true).performScrollTo().assertIsDisplayed()
+
+            // 자동 감지 + 언어팩 2개 이상 + VAD/LID 없음 → 일본어 팩 내려받기 확인 창에 보조 파일이 함께 안내된다.
+            compose.onAllNodesWithText("Download").onFirst().performScrollTo().performClick()
+            waitFor(hasText("Also downloads required helper files:", substring = true))
+            compose.onNode(hasText("Silero VAD (TinyASR)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            compose.onNode(hasText("TinyLID (Language ID)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            tap("Cancel")
+
+            // VAD와 LID를 설치 완료로 두면 사용 가능 상태가 표시된다.
+            DemoModels.setStateForTest(TINYASR_VAD_ID, ModelState.Ready)
+            DemoModels.setStateForTest(TINYASR_LID_ID, ModelState.Ready)
+            waitFor(hasText("Ready (2 language packs installed)"))
+        } finally {
+            DemoModels.showTinyAsr = false
+            DemoModels.resetStatesForTest()
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
+    fun aboutScreenOpensTinyAsrApacheLicenseNotice() {
+        open()
+        tab("Settings")
+        waitFor(hasText("About LibreOmi"))
+        compose.onNodeWithText("About LibreOmi").performScrollTo().performClick()
+        waitFor(hasText("Licenses and model notices"))
+        compose.onNodeWithText("Telegram TinyASR").performScrollTo().performClick()
+        waitFor(hasText("Apache License", substring = true) and hasAnyAncestor(isDialog()))
+        tap("Close")
     }
 }

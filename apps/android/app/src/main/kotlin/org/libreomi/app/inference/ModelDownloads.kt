@@ -40,17 +40,18 @@ class ModelDownloads(
     /** 모델이 없어 멈춘 작업을 다시 하게 한다. */
     private val onInstalled: () -> Unit,
 ) : ModelManager {
-    private val store = ModelStore(modelRoot(context))
+    private val store = ModelStore(modelRoot(context), DOWNLOAD_CATALOG)
     private val work get() = WorkManager.getInstance(context)
 
     override val models = CATALOG.map { it.info }
+    override val tinyAsrPacks = TINYASR_CATALOG.map { it.info }
     override val states = store.states
     override val orphans = store.orphans
 
     init {
         scope.launch {
             store.restore(
-                CATALOG.map { it.id }.filterTo(mutableSetOf()) { id ->
+                DOWNLOAD_CATALOG.map { it.id }.filterTo(mutableSetOf()) { id ->
                     work.getWorkInfosForUniqueWorkFlow(workName(id)).first().any { !it.state.isFinished }
                 },
             )
@@ -93,7 +94,7 @@ private const val KEY_ID = "id"
 private const val CHANNEL = "model_download"
 
 class ModelDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    private val model = CATALOG.find { it.id == inputData.getString(KEY_ID) }
+    private val model = DOWNLOAD_CATALOG.find { it.id == inputData.getString(KEY_ID) }
 
     override suspend fun doWork(): Result = coroutineScope {
         val id = model?.id ?: return@coroutineScope Result.failure()
@@ -135,7 +136,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
-        val notificationId = NOTIFICATION_BASE + CATALOG.indexOf(model)
+        val notificationId = NOTIFICATION_BASE + DOWNLOAD_CATALOG.indexOf(model)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {

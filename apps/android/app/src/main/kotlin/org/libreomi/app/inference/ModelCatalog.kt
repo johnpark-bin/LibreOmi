@@ -50,15 +50,97 @@ private const val TINYASR =
 
 /** 코어 내장 Telegram TinyASR을 `onDeviceSttModel`에서 고를 때 쓰는 ID. */
 const val TINYASR_MODEL_ID = "tinyasr"
+const val TINYASR_KO_ID = "tinyasr-ko"
+const val TINYASR_EN_ID = "tinyasr-en"
+const val TINYASR_JA_ID = "tinyasr-ja"
+const val TINYASR_ZH_ID = "tinyasr-zh"
+const val TINYASR_LID_ID = "tinyasr-lid"
+const val TINYASR_VAD_ID = "tinyasr-vad"
+const val NEMOTRON_MODEL_ID = "nemotron-3.5-streaming-560ms"
+
+/** 1차 지원 TinyASR 언어팩(표시 순서). */
+val TINYASR_LANGUAGE_PACK_IDS: Map<String, String> = linkedMapOf(
+    "ko" to TINYASR_KO_ID,
+    "en" to TINYASR_EN_ID,
+    "ja" to TINYASR_JA_ID,
+    "zh" to TINYASR_ZH_ID,
+)
+
+val TINYASR_AUX_IDS: Set<String> = setOf(TINYASR_LID_ID, TINYASR_VAD_ID)
+
+fun isTinyAsrModelId(id: String): Boolean =
+    id.trim().let { it == TINYASR_MODEL_ID || it.startsWith("tinyasr-") }
+
+fun normalizeSpeechLanguage(raw: String): String =
+    raw.trim().lowercase().substringBefore('-').substringBefore('_')
+
+/** `speech_language`에 맞는 TinyASR 언어팩 ID. 미지원 언어이면 `null`. */
+fun tinyAsrPackIdForLanguage(language: String): String? = when (normalizeSpeechLanguage(language)) {
+    "ko" -> TINYASR_KO_ID
+    "en", "ru", "uk" -> TINYASR_EN_ID
+    "ja" -> TINYASR_JA_ID
+    "zh" -> TINYASR_ZH_ID
+    else -> null
+}
+
+/** 코어 `tinyasr.rs`의 `resolve_selection`과 같은 준비 상태 판정. */
+enum class TinyAsrStatus {
+    READY,
+    MISSING_PACK,
+    MISSING_VAD,
+    MISSING_LID,
+    UNSUPPORTED_LANGUAGE,
+}
+
+fun tinyAsrStatus(speechLanguage: String, states: Map<String, ModelState>): TinyAsrStatus {
+    val readyPacks = TINYASR_LANGUAGE_PACK_IDS.values.filter { states[it] == ModelState.Ready }
+    val hasVad = states[TINYASR_VAD_ID] == ModelState.Ready
+    val hasLid = states[TINYASR_LID_ID] == ModelState.Ready
+    val lang = normalizeSpeechLanguage(speechLanguage)
+    if (lang.isNotEmpty()) {
+        val needed = tinyAsrPackIdForLanguage(lang) ?: return TinyAsrStatus.UNSUPPORTED_LANGUAGE
+        if (states[needed] != ModelState.Ready) return TinyAsrStatus.MISSING_PACK
+        if (!hasVad) return TinyAsrStatus.MISSING_VAD
+        return TinyAsrStatus.READY
+    }
+    if (readyPacks.isEmpty()) return TinyAsrStatus.MISSING_PACK
+    if (!hasVad) return TinyAsrStatus.MISSING_VAD
+    if (readyPacks.size >= 2 && !hasLid) return TinyAsrStatus.MISSING_LID
+    return TinyAsrStatus.READY
+}
+
+/**
+ * TinyASR 언어팩을 받을 때 함께 필요한 보조 파일(미설치·미진행 항목만).
+ * - 모든 언어팩: `tinyasr-vad`
+ * - 자동 감지(`""`)이고 설치(예정 포함) 언어팩이 2개 이상: `tinyasr-lid`
+ */
+fun requiredTinyAsrExtras(
+    packId: String,
+    states: Map<String, ModelState>,
+    speechLanguage: String,
+): List<String> {
+    if (packId !in TINYASR_LANGUAGE_PACK_IDS.values) return emptyList()
+    fun pendingOrReady(id: String) = when (states[id]) {
+        ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
+        else -> false
+    }
+    return buildList {
+        if (!pendingOrReady(TINYASR_VAD_ID)) add(TINYASR_VAD_ID)
+        val activePackCount = TINYASR_LANGUAGE_PACK_IDS.values.count { it == packId || pendingOrReady(it) }
+        if (normalizeSpeechLanguage(speechLanguage).isEmpty() && activePackCount >= 2 && !pendingOrReady(TINYASR_LID_ID)) {
+            add(TINYASR_LID_ID)
+        }
+    }
+}
 
 /**
  * 코어 내장 Telegram TinyASR 팩 목록(OP-51, docs/13-model-selection.md §7.1).
  * `LocalInference`(sherpa-onnx)가 `.tzf` 폴더를 잘못 열지 않도록 `CATALOG`와 분리해 둔다.
- * OP-53 UI·다운로드 통합 시 `ModelStore(root, TINYASR_CATALOG)`로 관리하고 코어에는 `modelRoot(context)`를 넘긴다.
+ * 내려받기·삭제·상태 조회·고아 정리는 `DOWNLOAD_CATALOG`를 통해 `ModelDownloads`가 함께 맡는다.
  */
 val TINYASR_CATALOG = listOf(
     tinyAsrPack(
-        id = "tinyasr-ko",
+        id = TINYASR_KO_ID,
         name = "TinyASR Korean",
         file = "ko.tzf",
         gzBytes = 37_771_646,
@@ -67,7 +149,7 @@ val TINYASR_CATALOG = listOf(
         memoryBytes = 120_000_000,
     ),
     tinyAsrPack(
-        id = "tinyasr-en",
+        id = TINYASR_EN_ID,
         name = "TinyASR English (en-ru-uk)",
         file = "en-ru-uk.tzf",
         gzBytes = 33_400_935,
@@ -76,7 +158,7 @@ val TINYASR_CATALOG = listOf(
         memoryBytes = 120_000_000,
     ),
     tinyAsrPack(
-        id = "tinyasr-ja",
+        id = TINYASR_JA_ID,
         name = "TinyASR Japanese",
         file = "ja.tzf",
         gzBytes = 38_764_152,
@@ -85,7 +167,7 @@ val TINYASR_CATALOG = listOf(
         memoryBytes = 120_000_000,
     ),
     tinyAsrPack(
-        id = "tinyasr-zh",
+        id = TINYASR_ZH_ID,
         name = "TinyASR Chinese",
         file = "zh.tzf",
         gzBytes = 37_248_428,
@@ -94,7 +176,7 @@ val TINYASR_CATALOG = listOf(
         memoryBytes = 120_000_000,
     ),
     tinyAsrPack(
-        id = "tinyasr-lid",
+        id = TINYASR_LID_ID,
         name = "TinyLID (Language ID)",
         file = "tinylid.bin",
         gzBytes = 3_877_996,
@@ -103,7 +185,7 @@ val TINYASR_CATALOG = listOf(
         memoryBytes = 40_000_000,
     ),
     tinyAsrPack(
-        id = "tinyasr-vad",
+        id = TINYASR_VAD_ID,
         name = "Silero VAD (TinyASR)",
         file = "silero_vad.onnx",
         gzBytes = 1_936_861,
@@ -145,10 +227,10 @@ val VAD = RemoteFile(
 
 val CATALOG = listOf(
     CatalogModel(
-        id = "nemotron-3.5-streaming-560ms",
+        id = NEMOTRON_MODEL_ID,
         kind = ModelKind.STT,
         name = "Nemotron 3.5 ASR Streaming 0.6B",
-        recommended = true,
+        recommended = false,
         files = listOf(
             RemoteFile(
                 "$SHERPA/$NEMOTRON.tar.bz2",
@@ -197,3 +279,9 @@ val CATALOG = listOf(
         cpuMemoryBytes = 3_283_000_000,
     ),
 )
+
+/**
+ * `ModelDownloads`가 내려받기·삭제·상태 조회·고아 정리 시 관리하는 전체 목록.
+ * `LocalInference`는 계속 `CATALOG`만 읽어 `.tzf` 폴더를 잘못 열지 않는다.
+ */
+val DOWNLOAD_CATALOG: List<CatalogModel> = CATALOG + TINYASR_CATALOG
