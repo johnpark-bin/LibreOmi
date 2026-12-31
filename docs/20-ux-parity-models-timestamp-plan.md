@@ -77,6 +77,10 @@
 | UXD-6 | macOS 앱 구성을 검토해 모바일(Android) 편의성을 높이는 항목을 가이드라인 보완 후 적용한다 | 2027-01-01 소유자 요청 |
 | UXD-7 | 구현 완료 후 **독립 검수 에이전트 기반 최소 3회 재귀 검수·개선 사이클**(Top 3 + 가치 있는 초과 항목 허용 + 사소한 수정 미산입)을 수행한다 | 2027-01-01 소유자 요청 |
 | UXD-8 | GitHub 원격 저장소 정본은 **`johnpark-bin/Weft`**다 | 2027-01-01 완료(`2ea5231`) |
+| UXD-9 | **UXQ-1 확정**: macOS 고정확도 오프라인 모델(`Cohere Transcribe 2 2B Q8`, `Gemma 4 12B/26B-A4B QAT Q4`)은 설치 제안 + 공용 저장소 공유 + 로컬 `llama-server` 자동 감지 안내까지 포함한다(런타임 번들링/직접 실행은 후속 작업) | 2027-01-01 소유자 확정 |
+| UXD-10 | **UXQ-2 확정**: `Live`·`History` 타임스탬프는 헤더 `YYYY-MM-DD HH:mm:ss`, 전사 줄 `HH:mm:ss (+MM:SS)` 동시 표기로 고정한다(토글 없음) | 2027-01-01 소유자 확정 |
+| UXD-11 | **UXQ-3 확정**: macOS 재기동 영속화 범위는 `selected_mic_uid/name`, `capture_mode`, `gain_db`, `sidebar_open`, `zoom_level`, `show_omi_diagnostics`로 하고 시작 화면은 `Live`로 고정한다 | 2027-01-01 소유자 확정 |
+| UXD-12 | **UXQ-4 확정**: 완료 후 로컬 `main` 병합 + 이 머신 `/Applications/Weft.app`·연결 Android 설치까지 수행한다. **서버 코드(`crates/server`)가 변경돼 재배포가 필요하면 로컬·`darkshire` 서버까지 재배포**하고, `origin/main` `push`는 별도 요청 시에만 수행한다 | 2027-01-01 소유자 확정 |
 
 ### 3.3 가정 (별도 반대가 없으면 실행 세션이 따르는 기본안)
 
@@ -88,14 +92,16 @@
 | UXA-4 | Android `ModelsScreen`은 `ModelCatalog.kt`의 기존 `gemma-4-e2b`/`gemma-4-e4b`를 상단 `전체 \| 전사(STT) \| 요약(LLM)` 세그먼트 및 요약 배지로 즉시 노출한다(`TinyASR` 기본 권장 유지, `OQ-8`) | 기존 LiteRT-LM 코드·해시 검증본 재사용, 새 의존성 0 |
 | UXA-5 | 매 사이클 검수는 구현 문맥과 분리된 새 `research` 읽기 전용 서브에이전트가 수행한다 | 구현자 편향 최소화 |
 
-### 3.4 미결 사항 (소유자 확인 필요)
+### 3.4 미결 사항
 
-| ID | 질문 | 기본안(미답변 시) | 영향 작업 |
-|----|------|-------------------|-----------|
-| UXQ-1 | macOS에서 고정확도 오프라인 모델(`Cohere 2B Q8`, `Gemma 4 12B/26B-A4B QAT Q4`)을 **다운로드·설치 제안 + 공용 저장소 공유(`weft-server` 연동)**까지만 포함할까요, 아니면 **앱 내 직접 로컬 `llama-server` 실행 런타임 통합**까지 포함할까요? | 다운로드·설치 제안 + 공용 저장소 공유 및 로컬 `llama-server` 자동 감지 안내(런타임 번들링/직접 실행은 별도 후속 작업) | UX-03 |
-| UXQ-2 | `Live`·`History` 전사 줄의 시각을 **`HH:mm:ss (+MM:SS)` 동시 표기**로 기본 고정할까요, 아니면 상대/절대 전환 토글을 둘까요? | 헤더 `YYYY-MM-DD HH:mm:ss`, 전사 줄 `HH:mm:ss (+MM:SS)` 동시 표기(토글 없음, 단순 유지) | UX-01, UX-05 |
-| UXQ-3 | macOS 재기동 시 영속화 범위에 **`sidebar_open`·`zoom_level`·마지막 탭(`page`/`settings_tab`)**까지 넣을까요? | `selected_mic_uid/name`, `capture_mode`, `gain_db`, `sidebar_open`, `zoom_level`, `show_omi_diagnostics` 영속화(시작 화면은 `Live` 고정) | UX-02 |
-| UXQ-4 | 3회 재귀 검수 완료 후 **로컬 `main` 병합·이 머신 앱/연결 Android 설치**까지만 할까요, 아니면 **`origin/main` `push` 및 서버(`darkshire`/로컬) 재배포**까지 진행할까요? | 로컬 `main` 병합 + 이 머신 `/Applications/Weft.app`·연결 Android 설치까지만 수행(`push`·서버 재배포는 별도 요청 시) | UX-10 |
+**현재 미결 사항 없음** — `UXQ-1`–`UXQ-4`는 모두 2027-01-01 소유자 답변으로 확정돼 §3.2(`UXD-9`–`UXD-12`)로 승격했다.
+
+| ID | 질문 | 확정 결과 | 영향 작업 |
+|----|------|-----------|-----------|
+| UXQ-1 | macOS 고정확도 오프라인 모델 범위 | 확정(`UXD-9`): 설치 제안 + 공용 저장소 공유 + 로컬 `llama-server` 자동 감지 안내 | UX-03 |
+| UXQ-2 | `Live`·`History` 시각 표기 방식 | 확정(`UXD-10`): 헤더 `YYYY-MM-DD HH:mm:ss`, 전사 줄 `HH:mm:ss (+MM:SS)` 동시 표기 | UX-01, UX-05 |
+| UXQ-3 | macOS 재기동 영속화 범위 | 확정(`UXD-11`): `selected_mic_uid/name`·`capture_mode`·`gain_db`·`sidebar_open`·`zoom_level`·`show_omi_diagnostics`(시작 화면 `Live` 고정) | UX-02 |
+| UXQ-4 | 완료 시 병합·배포 범위 | 확정(`UXD-12`): 로컬 `main` 병합 + 이 머신 앱/연결 Android 설치, 서버 코드 변경 시에만 로컬·`darkshire` 서버 재배포(`push`는 별도 요청 시) | UX-10 |
 
 ---
 
@@ -302,7 +308,7 @@ flowchart TD
 #### UX-10 — 최종 전체 검증·설치 및 소유자 플레이 준비
 - **선행**: `UX-09`
 - **상태**: `대기`
-- **범위**: §7 전체 검증 실행, 이 머신 `/Applications/Weft.app` 릴리스 설치·`codesign`·실행 확인, 연결된 Android 기기 dev APK `adb install -r --user 0` 설치(`UXQ-4` 승인 시에만 `push`·원격 서버 재배포), 소유자 플레이 체크리스트 정리.
+- **범위**: §7 전체 검증 실행, 이 머신 `/Applications/Weft.app` 릴리스 설치·`codesign`·실행 확인, 연결된 Android 기기 dev APK `adb install -r --user 0` 설치, `crates/server` 코드 변경이 있으면 로컬(`org.weft.server`)·`darkshire`(`weft-server.service`) 재배포(`UXD-12`), 소유자 플레이 체크리스트 정리(`push`는 별도 요청 시).
 - **완료 조건**: `UXAC-7`, `UXAC-8` 충족, `git status` 클린, `main` 병합 완료.
 - **검증 근거**: _(작업 시 기록)_
 - **남은 쟁점**: _(작업 시 기록)_
@@ -330,3 +336,4 @@ flowchart TD
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `2ea5231` 기준 실측(`selected_mic_name` uid/name 불일치, `capture_mode`/`gain_db`/`sidebar_open`/`zoom_level` 미영속, `Live`/`History` 시작 날짜·시각 및 KST 하드코딩, macOS 고정확도 모델 제안 부재, Android `Gemma 4 E2B/E4B` 15행 하단 매몰, `SettingsScreen` 4그룹 가이드 drift) 기반 `UX-01`–`UX-10` 계획 작성 및 가이드(`docs/11`·`18`)·목차(`AGENTS.md`·`README.md`) 연결 | `docs/2027-01-01-ux-parity-models-timestamp-plan` |
+| 2027-01-01 | 결정 확정 | `UXQ-1`–`UXQ-4` 소유자 답변 반영(`UXD-9`–`UXD-12`로 승격; 서버 코드 변경 시에만 로컬·`darkshire` 재배포, `push`는 별도 요청 시) | `docs/2027-01-01-ux-confirm-decisions` |
