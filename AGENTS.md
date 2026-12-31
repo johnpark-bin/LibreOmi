@@ -11,16 +11,17 @@
 1차 핵심 수집원이며, 로컬 캘린더·수동 메모/마커 및 향후 다른 생활 기록 수집원으로 확장할 수 있게 설계한다.
 기록은 로컬 SQLite에 저장하고 계정은 없다. Android와 macOS(계획 확정, [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md))가
 지원 대상이고 iOS는 빌드 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
-단계적 리브랜딩 작업(`DT-02`–`DT-04`) 완료 전까지 기존 코드의 크레이트·패키지·프로토콜 식별자(`libreomi-*`, `org.libreomi.app`, `X-LibreOmi-*`)는 현행을 유지한다.
+리브랜딩 1차 전환(`weft-*`, `org.weft.app`, `X-Weft-*`)은 완료됐으며, 하위 호환을 위해 Android Kotlin 네임스페이스(`org.libreomi.app`)와 구 프로토콜·DB·Obsidian 마커 수용 경로만 유지한다.
 
-Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), macOS 앱(`apps/macos`, Rust·GPUI, 계획 확정), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
+Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), macOS 앱(`apps/macos`, Rust·GPUI), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
 Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작의 기준은
 [`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md)다. 재작성의 남은 작업과 상태는
 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 기능 확장(위젯, 기기 상태 표시, Markdown 구조, MCP,
 다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가,
 후속 운영·UX 개선(기록 타임라인 시분초, 대기열 진행률·ETA, 다중 자체 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화)은
 [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가, Weft 리브랜딩·확장 이벤트 아키텍처·macOS 데스크톱(GPUI)·회의 전사·전송 차단 보안 모드·캘린더 뷰·다화자 분리는
-[`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)가 기준이다. 네 문서의
+[`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)가, 전 플랫폼 완성도 보완과 재귀적 검수·개선 루프는
+[`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md)가 기준이다. 다섯 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
 - 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
@@ -71,6 +72,7 @@ mise trust && mise install        # 클론마다 한 번
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
 | 기록 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화 작업(OP-nn)을 할 때 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) |
 | Weft 리브랜딩·확장 이벤트 아키텍처, macOS GPUI 앱, 전송 차단 보안 모드, 회의 세션·전체 복사, 캘린더 뷰, 다화자 분리 작업(DT-nn)을 할 때 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) |
+| 전 플랫폼 완성도 보완 및 최소 3회 재귀적 검수·개선 루프 작업(PL-nn)을 할 때 | [`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |

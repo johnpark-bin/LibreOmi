@@ -119,7 +119,7 @@ Rust와 GPUI 기반의 macOS 데스크톱 앱(`apps/macos`, `Weft.app`), 회의�
 |----|------|--------|---------------|
 | DQ-1 | macOS 온디바이스 고정확도 2차 전사 엔진(`TinyASR` 외 대안)으로 무엇을 채택할지 | `DT-24`에서 `whisper.cpp`(Metal, `whisper-large-v3-turbo` Q5/Q8), `Cohere Transcribe 2 Nano`(ONNX/GGUF), `llama-server` 내장 호출을 M4 Pro 기준으로 실측 비교해 확정. 1차 기본 실시간 엔진은 코어 내장 `Telegram TinyASR`로 즉시 가동 | DT-23, DT-24 |
 | DQ-2 | macOS 로컬 화자 분리 런타임으로 `speakrs`(CoreML 가속)와 `sherpa-onnx`(ONNX Runtime) 중 무엇을 쓸지 | `DT-50`에서 한국어 회의 녹음 실측(DER, RTF, 메모리, 라이선스, `unsafe`/빌드 난이도) 후 확정 | DT-50, DT-51 |
-| DQ-3 | 회의 원본 오디오 보관 정책의 기본값 | 기본값은 기존과 같은 **전사 완료 후 즉시 삭제**(`DeleteAfterTranscribe`). 사용자가 설정에서 `7일 보관` / `30일 보관` / `직접 삭제할 때까지 보관`(Opus 압축)을 선택할 수 있고 대화 상세에 "오디오 즉시 완전 삭제" 버튼을 둔다 | DT-34 |
+| DQ-3 | 회의 원본 오디오 보관 정책의 기본값 | 기본값은 **`Keep7Days`(7일 보관 권장)**(2027-01-01 확정 반영). 사용자가 설정에서 `즉시 삭제` / `1일` / `7일` / `30일` / `직접 삭제`를 선택할 수 있고 대화별 고정(`Pin`)으로 자동 삭제 예외를 지정하며, 대화 상세에 "원음 삭제" 버튼과 전체·구간(`▶ MM:SS`) 재생 바를 둔다 | DT-34 |
 | DQ-4 | macOS 글로벌 단축키 기본 키맵 및 접근성 권한 필요 여부 | 기본은 macOS HIG 표준 단축키(`Cmd+C`/`V`/`X`/`A`/`Z`/`F`/`W`/`M`/`H`/`Q`/`,`)를 절대 덮어쓰지 않는 앱 포커스 단축키(`Cmd+Shift+R` 녹음 시작/중단, `Cmd+Shift+P` 일시 중지/재개, `Cmd+Shift+M` 북마크/메모, `Cmd+Shift+C` 전체 대화 복사)를 제공하고, 글로벌 단축키(다른 앱 위에서 동작)는 macOS Carbon HotKey API(접근성 권한 불필요)로 선택 활성화(기본 꺼짐) | DT-32, DT-61 |
 | DQ-5 | 캘린더 일정에 포함된 참석자 이름을 대화 화자 이름 후보(자동완성 드롭다운)로 제안할지 | 로컬 화면의 화자 이름 편집 드롭다운에서만 선택 후보로 제안하고(자동 확정·DB 저장·외부 전송 안 함), 설정으로 끌 수 있게 둔다 | DT-42, DT-51 |
 | DQ-6 | macOS `.app` 배포 패키지 형식(`--format dmg`, 공증/서명) 및 WidgetKit 서명 방식 | 로컬 개발·사용은 Ad-hoc 서명(`.app` 번들, 메뉴 막대 위젯 항상 동작)을 기본으로 하고, WidgetKit `.appex` 실행·검증에는 소유자 Apple Developer 로컬 서명 팀(환경변수, 커밋 금지)을 사용한다. `--format dmg`·공증은 소유자가 배포를 요청할 때 추가 | DT-20, DT-62 |
