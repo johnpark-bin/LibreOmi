@@ -16,7 +16,7 @@ pub use libreomi_core::{
     backend::server::{ModelStatus, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
-    engine::{Snapshot as SessionSnapshot, Topic},
+    engine::{ActiveJob, QueueProgress, Snapshot as SessionSnapshot, StageProgress, Topic},
     model::{
         Backend, ChatMessage, Conversation, ConversationSummary, Memory, Segment, Source, Task,
     },
@@ -225,6 +225,38 @@ pub struct Job {
 }
 
 #[uniffi::remote(Record)]
+pub struct StageProgress {
+    pub completed: u32,
+    pub active: u32,
+    pub queued: u32,
+    pub held: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct ActiveJob {
+    pub id: String,
+    pub kind: String,
+    pub target: String,
+    pub started_at: i64,
+    pub progress: Option<f32>,
+    pub duration_ms: Option<i64>,
+}
+
+#[uniffi::remote(Record)]
+pub struct QueueProgress {
+    pub completed: u32,
+    pub active: u32,
+    pub queued: u32,
+    pub held: u32,
+    pub progress: Option<f32>,
+    pub eta_ms: Option<i64>,
+    pub transcribe: StageProgress,
+    pub summarize: StageProgress,
+    pub note: StageProgress,
+    pub active_jobs: Vec<ActiveJob>,
+}
+
+#[uniffi::remote(Record)]
 pub struct SessionSnapshot {
     pub state: State,
     pub link: Link,
@@ -375,14 +407,17 @@ pub struct WaitingRecording {
     pub source: Source,
     /// SD 카드면 추정한 값이다.
     pub started_at: i64,
+    /// 오디오 길이(밀리초). 파일이 없거나 읽을 수 없으면 `None`.
+    pub duration_ms: Option<i64>,
 }
 
-impl From<Recording> for WaitingRecording {
-    fn from(r: Recording) -> Self {
+impl WaitingRecording {
+    pub fn from_recording(r: Recording, duration_ms: Option<i64>) -> Self {
         Self {
             id: r.id,
             source: r.source,
             started_at: r.started_at,
+            duration_ms,
         }
     }
 }

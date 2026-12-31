@@ -424,10 +424,18 @@ impl Core {
         Ok(self.engine.with_store(|s| s.jobs())?)
     }
 
+    /// 대기열 진행률과 예상 남은 시간 스냅샷.
+    pub fn queue_progress(&self) -> Result<QueueProgress, CoreError> {
+        Ok(self.engine.queue_progress()?)
+    }
+
     /// 아직 전사하지 않은 녹음. `transcribe` 작업의 `target`이 `id`다.
     pub fn recordings(&self) -> Result<Vec<WaitingRecording>, CoreError> {
-        let recordings = self.engine.with_store(|s| s.recordings())?;
-        Ok(recordings.into_iter().map(Into::into).collect())
+        let recordings = self.engine.recordings_with_duration()?;
+        Ok(recordings
+            .into_iter()
+            .map(|(r, duration_ms)| WaitingRecording::from_recording(r, duration_ms))
+            .collect())
     }
 
     /// 전사하지 않고 지운다. 되돌릴 수 없다.

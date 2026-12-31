@@ -2,11 +2,15 @@
 
 mod audio;
 mod jobs;
+mod progress;
 mod providers;
 #[cfg(test)]
 mod tests;
 
+pub use progress::{ActiveJob, QueueProgress, StageProgress};
+
 use std::{
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -31,6 +35,7 @@ use crate::{
     path_rule::{self, PathRuleError, PathRuleKind},
     platform::{OnDevice, SecretStore, VaultFolder},
     protocol::{Codec, parse_audio, parse_button, parse_storage_list},
+    recording::DurationCache,
     ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
     session::{Effect, Haptic, Link, Notice, SILENCE_MS, Session, State},
@@ -149,6 +154,8 @@ pub(crate) struct Shared {
     platform: Platform,
     recordings: PathBuf,
     snapshot: Mutex<Snapshot>,
+    progress: progress::Tracker,
+    durations: Mutex<DurationCache>,
     /// 대기열이 바뀔 때마다 오른다. 작업 스레드가 놓친 신호 없이 잠든다.
     wake: (Mutex<u64>, Condvar),
     shutdown: Cancel,
@@ -214,6 +221,8 @@ impl Engine {
             platform,
             recordings,
             snapshot: Mutex::new(snapshot(&session, "", 0)),
+            progress: progress::Tracker::default(),
+            durations: Mutex::new(DurationCache::default()),
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
         });
@@ -493,8 +502,35 @@ impl Engine {
         if old.vault_folder != settings.vault_folder {
             // 폴더를 껐으면 작업 스레드가 보고 그냥 지운다.
             vault::prepare_export(&mut store, true, now_ms())?;
+            self.shared.progress.reset_note_rate();
         }
         drop(store);
+        let stt_key = |s: &Settings| {
+            (
+                s.stt,
+                s.cloud_stt,
+                s.cloud_stt_model.clone(),
+                s.server_url.clone(),
+                s.on_device_stt_model.clone(),
+            )
+        };
+        if stt_key(&old) != stt_key(settings) {
+            self.shared.progress.reset_stt_rate();
+        }
+        let llm_key = |s: &Settings| {
+            (
+                s.llm,
+                s.cloud_llm,
+                s.cloud_llm_model.clone(),
+                s.custom_llm_url.clone(),
+                s.custom_llm_model.clone(),
+                s.server_url.clone(),
+                s.on_device_llm_model.clone(),
+            )
+        };
+        if llm_key(&old) != llm_key(settings) {
+            self.shared.progress.reset_llm_rate();
+        }
         self.jobs_changed();
         Ok(())
     }
@@ -511,6 +547,46 @@ impl Engine {
         self.shared.store().release_jobs(now_ms())?;
         self.jobs_changed();
         Ok(())
+    }
+
+    /// 대기열 배치 진행률과 예상 남은 시간 스냅샷.
+    pub fn queue_progress(&self) -> store::Result<QueueProgress> {
+        let (jobs, recordings) = {
+            let store = self.shared.store();
+            (store.jobs()?, store.recordings()?)
+        };
+        let durations = self.recording_durations(&recordings);
+        Ok(self.shared.progress.snapshot(&jobs, &durations, now_ms()))
+    }
+
+    /// 아직 전사하지 않은 녹음과 캐시된 오디오 길이(ms).
+    pub fn recordings_with_duration(&self) -> store::Result<Vec<(Recording, Option<i64>)>> {
+        let recordings = self.shared.store().recordings()?;
+        let durations = self.recording_durations(&recordings);
+        Ok(recordings
+            .into_iter()
+            .map(|r| {
+                let dur = durations.get(&r.id).copied();
+                (r, dur)
+            })
+            .collect())
+    }
+
+    fn recording_durations(&self, recordings: &[Recording]) -> HashMap<String, i64> {
+        let mut cache = lock(&self.shared.durations);
+        let mut live = HashSet::with_capacity(recordings.len());
+        let mut out = HashMap::with_capacity(recordings.len());
+        for recording in recordings {
+            let path = self.shared.recordings.join(&recording.path);
+            if let Some(format) = AudioFormat::parse(&recording.codec)
+                && let Some(ms) = cache.get(&path, format)
+            {
+                out.insert(recording.id.clone(), ms);
+            }
+            live.insert(path);
+        }
+        cache.retain(&live);
+        out
     }
 
     /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다. 화면 스레드에서 부르지 않는다.
