@@ -4,6 +4,7 @@ mod assets;
 mod i18n;
 mod menus;
 mod platform;
+mod prefs;
 mod state;
 mod theme;
 mod transcribe;
@@ -26,7 +27,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use weft_core::{
-    audio::{AudioLevel, MAX_GAIN_DB, MIN_GAIN_DB},
+    audio::AudioLevel,
     backup::{self, ImportMode},
     diarization::SpeakerProfile,
     engine::Engine,
@@ -615,22 +616,35 @@ impl WeftView {
         }
 
         let input_devices = list_cpal_input_devices();
-        let saved_mic = engine
-            .as_ref()
-            .and_then(|e| {
-                e.with_store(|s| s.get::<String>("selected_mic_name"))
-                    .ok()
-                    .flatten()
-            })
-            .filter(|name| input_devices.iter().any(|d| &d.name == name));
-        let selected_device_uid = saved_mic
-            .or_else(|| {
-                input_devices
-                    .iter()
-                    .find(|d| d.is_default)
-                    .map(|d| d.uid.clone())
-            })
-            .or_else(|| input_devices.first().map(|d| d.uid.clone()));
+        let saved_mic_uid = engine.as_ref().and_then(|e| {
+            e.with_store(|s| s.get::<String>(prefs::KEY_SELECTED_MIC_UID))
+                .ok()
+                .flatten()
+        });
+        let saved_mic_name = engine.as_ref().and_then(|e| {
+            e.with_store(|s| s.get::<String>(prefs::KEY_SELECTED_MIC_NAME))
+                .ok()
+                .flatten()
+        });
+        let mic_res = prefs::resolve_input_device(
+            &input_devices,
+            saved_mic_uid.as_deref(),
+            saved_mic_name.as_deref(),
+        );
+        let selected_device_uid = mic_res.selected_uid;
+        let mic_fallback_toast = mic_res.fell_back_from.map(|missing| {
+            let fallback_name = mic_res
+                .selected_name
+                .unwrap_or_else(|| i18n::tr(lang, "시스템 기본 입력", "System Default Input").into());
+            match lang {
+                Lang::Ko => format!(
+                    "이전 입력 장치({missing})를 찾을 수 없어 기본 장치({fallback_name})로 전환했습니다"
+                ),
+                Lang::En => format!(
+                    "Previous input device ({missing}) is unavailable; switched to {fallback_name}"
+                ),
+            }
+        });
         let calendar_auth = query_calendar_auth_state();
         let local_calendars = list_local_calendars();
         let local_events =
@@ -833,6 +847,41 @@ impl WeftView {
             state::app_data_dir().join(weft_core::store::FILE_NAME),
             Arc::new(KeychainSecrets::default()),
         );
+        let zoom_level = prefs::clamp_zoom_level(engine.as_ref().and_then(|e| {
+            e.with_store(|s| s.get::<f32>(prefs::KEY_ZOOM_LEVEL))
+                .ok()
+                .flatten()
+        }));
+        let sidebar_open = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<bool>(prefs::KEY_SIDEBAR_OPEN))
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(true);
+        let show_omi_diagnostics = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<bool>(prefs::KEY_SHOW_OMI_DIAGNOSTICS))
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(false);
+        let capture_mode = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<String>(prefs::KEY_CAPTURE_MODE))
+                    .ok()
+                    .flatten()
+            })
+            .map(|raw| prefs::capture_mode_from_key(&raw))
+            .unwrap_or(CaptureMode::MicOnly);
+        let gain_db = prefs::clamp_gain_db(engine.as_ref().and_then(|e| {
+            e.with_store(|s| s.get::<f32>(prefs::KEY_GAIN_DB))
+                .ok()
+                .flatten()
+        }));
         let mut view = Self {
             engine,
             engine_feed,
@@ -875,13 +924,13 @@ impl WeftView {
             settings_tab: SettingsTab::Processing,
             lang,
             root_focus: cx.focus_handle(),
-            zoom_level: 1.0,
-            sidebar_open: true,
+            zoom_level,
+            sidebar_open,
             hide_screen_share: false,
-            show_omi_diagnostics: false,
+            show_omi_diagnostics,
             recording: false,
             paused: false,
-            capture_mode: CaptureMode::MicOnly,
+            capture_mode,
             egress_policy,
             stt_backend,
             llm_backend,
@@ -890,7 +939,7 @@ impl WeftView {
             cloud_llm,
             custom_llm_url,
             custom_llm_model,
-            gain_db: 0.0,
+            gain_db,
             input_devices,
             selected_device_uid,
             ble: OmiBleAdapter::default(),
@@ -914,7 +963,7 @@ impl WeftView {
             local_calendars,
             local_events,
             calendar_auth,
-            status_toast: recovered_linked_toast.or_else(|| {
+            status_toast: recovered_linked_toast.or(mic_fallback_toast).or_else(|| {
                 (swept > 0).then(|| match lang {
                     Lang::Ko => format!("만료된 로컬 오디오 {swept}건을 자동 삭제했습니다"),
                     Lang::En => {
@@ -1708,10 +1757,44 @@ impl WeftView {
     }
 
     fn adjust_gain(&mut self, delta_db: f32, cx: &mut Context<Self>) {
-        self.gain_db = (self.gain_db + delta_db).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+        self.gain_db = prefs::clamp_gain_db(Some(self.gain_db + delta_db));
         if let Some(handle) = &self.mic_handle {
             handle.set_gain_db(self.gain_db);
         }
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| s.put(prefs::KEY_GAIN_DB, &self.gain_db));
+        }
+        cx.notify();
+    }
+
+    fn set_capture_mode(&mut self, mode: CaptureMode, cx: &mut Context<Self>) {
+        self.capture_mode = mode;
+        if let Some(engine) = &self.engine {
+            let key = prefs::capture_mode_to_key(mode);
+            let _ = engine.with_store(|s| s.put(prefs::KEY_CAPTURE_MODE, &key));
+        }
+        self.sync_widget_snapshot();
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_open = !self.sidebar_open;
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| s.put(prefs::KEY_SIDEBAR_OPEN, &self.sidebar_open));
+        }
+        cx.notify();
+    }
+
+    fn set_zoom_level(&mut self, next: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_level = prefs::clamp_zoom_level(Some(next));
+        window.set_rem_size(px(16.0 * self.zoom_level));
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| s.put(prefs::KEY_ZOOM_LEVEL, &self.zoom_level));
+        }
+        self.status_toast = Some(match self.lang {
+            Lang::Ko => format!("화면 크기: {:.0}%", self.zoom_level * 100.0),
+            Lang::En => format!("Zoom: {:.0}%", self.zoom_level * 100.0),
+        });
         cx.notify();
     }
 
@@ -2023,38 +2106,74 @@ impl WeftView {
 
     fn select_input_device(&mut self, uid: String, cx: &mut Context<Self>) {
         let lang = self.lang;
+        let display_name = self
+            .input_devices
+            .iter()
+            .find(|d| d.uid == uid)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| uid.clone());
         self.selected_device_uid = Some(uid.clone());
         if let Some(engine) = &self.engine {
-            let _ = engine.with_store(|s| s.put("selected_mic_name", &uid));
+            let _ = engine.with_store(|s| {
+                s.put(prefs::KEY_SELECTED_MIC_UID, &uid)?;
+                s.put(prefs::KEY_SELECTED_MIC_NAME, &display_name)
+            });
         }
         self.status_toast = Some(match lang {
-            Lang::Ko => format!("입력 장치 선택됨: {uid}"),
-            Lang::En => format!("Input device selected: {uid}"),
+            Lang::Ko => format!("입력 장치 선택됨: {display_name}"),
+            Lang::En => format!("Input device selected: {display_name}"),
         });
         cx.notify();
     }
 
     fn refresh_input_devices(&mut self, cx: &mut Context<Self>) {
         let lang = self.lang;
-        self.input_devices = list_cpal_input_devices();
-        let still_present = self
-            .selected_device_uid
+        let prev_uid = self.selected_device_uid.clone();
+        let prev_name = prev_uid
             .as_deref()
-            .is_some_and(|u| self.input_devices.iter().any(|d| d.uid == u));
-        if !still_present {
-            self.selected_device_uid = self
-                .input_devices
-                .iter()
-                .find(|d| d.is_default)
-                .or_else(|| self.input_devices.first())
-                .map(|d| d.uid.clone());
-        }
-        self.status_toast = Some(match lang {
-            Lang::Ko => format!(
-                "입력 장치 {}개를 다시 조회했습니다",
-                self.input_devices.len()
-            ),
-            Lang::En => format!("Refreshed {} input device(s)", self.input_devices.len()),
+            .and_then(|u| self.input_devices.iter().find(|d| d.uid == u))
+            .map(|d| d.name.clone());
+        self.input_devices = list_cpal_input_devices();
+        let saved_uid = prev_uid.or_else(|| {
+            self.engine.as_ref().and_then(|e| {
+                e.with_store(|s| s.get::<String>(prefs::KEY_SELECTED_MIC_UID))
+                    .ok()
+                    .flatten()
+            })
+        });
+        let saved_name = prev_name.or_else(|| {
+            self.engine.as_ref().and_then(|e| {
+                e.with_store(|s| s.get::<String>(prefs::KEY_SELECTED_MIC_NAME))
+                    .ok()
+                    .flatten()
+            })
+        });
+        let resolved = prefs::resolve_input_device(
+            &self.input_devices,
+            saved_uid.as_deref(),
+            saved_name.as_deref(),
+        );
+        self.selected_device_uid = resolved.selected_uid;
+        self.status_toast = Some(if let Some(missing) = resolved.fell_back_from {
+            let fallback_name = resolved.selected_name.unwrap_or_else(|| {
+                i18n::tr(lang, "시스템 기본 입력", "System Default Input").into()
+            });
+            match lang {
+                Lang::Ko => format!(
+                    "입력 장치({missing})가 사라져 기본 장치({fallback_name})로 전환했습니다"
+                ),
+                Lang::En => {
+                    format!("Input device ({missing}) disconnected; switched to {fallback_name}")
+                }
+            }
+        } else {
+            match lang {
+                Lang::Ko => format!(
+                    "입력 장치 {}개를 다시 조회했습니다",
+                    self.input_devices.len()
+                ),
+                Lang::En => format!("Refreshed {} input device(s)", self.input_devices.len()),
+            }
         });
         cx.notify();
     }
@@ -2180,12 +2299,19 @@ impl WeftView {
                     .child(div().text_xl().text_color(p.text).child(tr(Key::NavLive))),
             )
             .child({
-                let mut track = ui::components::segmented_track(p);
+                let mut track = ui::components::segmented_track(p).flex_wrap();
+                track = track.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(6.))
+                        .text_xs()
+                        .text_color(p.subtle)
+                        .child(i18n::tr(lang, "Mac 오디오", "Mac Audio")),
+                );
                 for mode in [
                     CaptureMode::MicOnly,
                     CaptureMode::SystemOnly,
                     CaptureMode::MicAndSystem,
-                    CaptureMode::OmiBle,
                 ] {
                     let active = self.capture_mode == mode;
                     track = track.child(ui::components::segmented_item(
@@ -2194,12 +2320,36 @@ impl WeftView {
                         active,
                         p,
                         cx.listener(move |this, _, _, cx| {
-                            this.capture_mode = mode;
-                            this.sync_widget_snapshot();
-                            cx.notify();
+                            this.set_capture_mode(mode, cx);
                         }),
                     ));
                 }
+                track = track
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(1.))
+                            .h(px(18.))
+                            .mx(px(8.))
+                            .bg(p.border),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(6.))
+                            .text_xs()
+                            .text_color(p.subtle)
+                            .child(i18n::tr(lang, "외부 기기", "External")),
+                    )
+                    .child(ui::components::segmented_item(
+                        tr(source_label_key(CaptureMode::OmiBle)),
+                        Some(source_icon(CaptureMode::OmiBle)),
+                        self.capture_mode == CaptureMode::OmiBle,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_capture_mode(CaptureMode::OmiBle, cx);
+                        }),
+                    ));
                 track
             })
             .when_some(self.recovered_wav_path.clone(), |d, rec_path| {
@@ -5673,6 +5823,14 @@ impl WeftView {
                                     p,
                                     cx.listener(|this, _, _, cx| {
                                         this.show_omi_diagnostics = !this.show_omi_diagnostics;
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.with_store(|s| {
+                                                s.put(
+                                                    prefs::KEY_SHOW_OMI_DIAGNOSTICS,
+                                                    &this.show_omi_diagnostics,
+                                                )
+                                            });
+                                        }
                                         cx.notify();
                                     }),
                                 ),
@@ -7459,8 +7617,7 @@ impl Render for WeftView {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.sidebar_open = !this.sidebar_open;
-                    cx.notify();
+                    this.toggle_sidebar(cx);
                 }),
             )
             .child(assets::icon(
@@ -8079,29 +8236,13 @@ impl Render for WeftView {
             .bg(p.bg)
             .text_color(p.text)
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
-                this.zoom_level = (this.zoom_level + 0.1).min(1.6);
-                window.set_rem_size(px(16.0 * this.zoom_level));
-                this.status_toast = Some(match this.lang {
-                    Lang::Ko => format!("화면 크기: {:.0}%", this.zoom_level * 100.0),
-                    Lang::En => format!("Zoom: {:.0}%", this.zoom_level * 100.0),
-                });
-                cx.notify();
+                this.set_zoom_level(this.zoom_level + 0.1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
-                this.zoom_level = (this.zoom_level - 0.1).max(0.8);
-                window.set_rem_size(px(16.0 * this.zoom_level));
-                this.status_toast = Some(match this.lang {
-                    Lang::Ko => format!("화면 크기: {:.0}%", this.zoom_level * 100.0),
-                    Lang::En => format!("Zoom: {:.0}%", this.zoom_level * 100.0),
-                });
-                cx.notify();
+                this.set_zoom_level(this.zoom_level - 0.1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomReset, window, cx| {
-                this.zoom_level = 1.0;
-                window.set_rem_size(px(16.0));
-                this.status_toast =
-                    Some(i18n::tr(this.lang, "화면 크기: 100%", "Zoom: 100%").into());
-                cx.notify();
+                this.set_zoom_level(1.0, window, cx);
             }))
             .on_action(cx.listener(|this, _: &About, _, cx| {
                 this.page = Page::About;
@@ -8157,8 +8298,7 @@ impl Render for WeftView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.sidebar_open = !this.sidebar_open;
-                cx.notify();
+                this.toggle_sidebar(cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleScreenShareHide, _, cx| {
                 this.hide_screen_share = !this.hide_screen_share;
@@ -8186,24 +8326,16 @@ impl Render for WeftView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SourceMicOnly, _, cx| {
-                this.capture_mode = CaptureMode::MicOnly;
-                this.sync_widget_snapshot();
-                cx.notify();
+                this.set_capture_mode(CaptureMode::MicOnly, cx);
             }))
             .on_action(cx.listener(|this, _: &SourceSystemOnly, _, cx| {
-                this.capture_mode = CaptureMode::SystemOnly;
-                this.sync_widget_snapshot();
-                cx.notify();
+                this.set_capture_mode(CaptureMode::SystemOnly, cx);
             }))
             .on_action(cx.listener(|this, _: &SourceMicAndSystem, _, cx| {
-                this.capture_mode = CaptureMode::MicAndSystem;
-                this.sync_widget_snapshot();
-                cx.notify();
+                this.set_capture_mode(CaptureMode::MicAndSystem, cx);
             }))
             .on_action(cx.listener(|this, _: &SourceOmiBle, _, cx| {
-                this.capture_mode = CaptureMode::OmiBle;
-                this.sync_widget_snapshot();
-                cx.notify();
+                this.set_capture_mode(CaptureMode::OmiBle, cx);
             }))
             .on_action(cx.listener(|this, _: &PolicyStandard, _, cx| {
                 this.set_policy(EgressPolicy::Standard, cx);
@@ -8470,6 +8602,8 @@ fn main() {
             },
             |window, cx| {
                 let view = cx.new(WeftView::new);
+                let zoom = view.read(cx).zoom_level;
+                window.set_rem_size(px(16.0 * zoom));
                 let fh = view.read(cx).root_focus.clone();
                 window.focus(&fh, cx);
                 cx.activate(true);
