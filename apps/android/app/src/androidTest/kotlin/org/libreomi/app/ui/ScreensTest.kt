@@ -920,14 +920,32 @@ class ScreensTest {
     @Test
     fun multiServerProfilesAddReorderToggleTestAndDelete() {
         val before = data.settings.value
-        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/info") { ex ->
-            val body = """{"name":"mac-mini","version":"0.2.0","protocol":1,"stt":{"model":"whisper","ready":true},"llm":{"model":"qwen","ready":false},"queue":{"queued":2,"running":1,"pending_audio_ms":65000,"overloaded":true}}""".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.start()
-        val macUrl = "http://127.0.0.1:${server.address.port}"
+        val body = """{"name":"mac-mini","version":"0.2.0","protocol":1,"stt":{"model":"whisper","ready":true},"llm":{"model":"qwen","ready":false},"queue":{"queued":2,"running":1,"pending_audio_ms":65000,"overloaded":true}}""".toByteArray()
+        val socket = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = Thread {
+            while (running.get()) {
+                try {
+                    socket.accept().use { client ->
+                        client.soTimeout = 2_000
+                        val reader = client.getInputStream().bufferedReader()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()
+                        client.getOutputStream().apply {
+                            write(header)
+                            write(body)
+                            flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val macUrl = "http://127.0.0.1:${socket.localPort}"
         try {
             runBlocking {
                 data.updateSettings {
@@ -951,15 +969,16 @@ class ScreensTest {
             compose.onNode(hasSetTextAction() and hasText("Server token")).performScrollTo().performTextInput("tok-mac")
             compose.onNodeWithText("Save").performScrollTo().performClick()
             waitFor(hasText("Saved. It is not shown again", substring = true))
-            compose.onNodeWithText("Test connection").performScrollTo().performClick()
+            waitFor(hasText("Test connection") and androidx.compose.ui.test.isEnabled())
+            compose.onNodeWithText("Test connection").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             waitFor(hasText("Connected to mac-mini (0.2.0)"))
             waitFor(hasText("Queue overloaded: waiting 2, running 1 (audio 1m 5s)", substring = true))
 
             // 2순위 Linux 서버를 추가한 뒤 위로 올려 순서를 바꾼다.
             compose.onNodeWithText("Add server").performScrollTo().performClick()
             waitFor(hasText("Add own server"))
-            compose.onNode(hasSetTextAction() and hasText("Server name (optional)")).performTextInput("Linux")
-            compose.onNode(hasSetTextAction() and hasText("Server address")).performTextInput("https://linux.example:7443")
+            compose.onNode(hasSetTextAction() and hasText("Server name (optional)") and hasAnyAncestor(isDialog())).performTextInput("Linux")
+            compose.onNode(hasSetTextAction() and hasText("Server address") and hasAnyAncestor(isDialog())).performTextInput("https://linux.example:7443")
             compose.onNode(hasText("Add server") and hasAnyAncestor(isDialog())).performClick()
             waitFor(hasText("2. Linux"))
 
@@ -977,7 +996,9 @@ class ScreensTest {
             compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { data.settings.value.servers.map { it.name } == listOf("Mac mini") }
         } finally {
-            server.stop(0)
+            running.set(false)
+            runCatching { socket.close() }
+            serverThread.join(1_000)
             val ids = data.settings.value.servers.map { it.id }
             runBlocking {
                 ids.forEach { data.io { setServerToken(it, "") } }

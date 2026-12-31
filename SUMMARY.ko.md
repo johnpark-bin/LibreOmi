@@ -27,7 +27,7 @@
 | 폰의 Obsidian에서 노트 확인 | RW-25, FX-23 | `09` §12.8 |
 | 실제 Tailscale로 MCP 연결 | FX-33 | `09` §12.9 |
 | 전체 동등성 점검, 그다음 앱 id에서 `.next`를 뗄지 결정 | RW-40 | 위가 끝난 뒤. 떼면 기록을 JSON으로 옮겨야 합니다 |
-| 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(TinyASR·Cohere Nano) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 |
+| 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(`TinyASR` 1차) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 (`OP-52` `Cohere Nano`는 `sherpa-onnx` 승인 대기, 실기기 확인은 `09` §13) |
 
 ## 3. 소유자가 정하거나 알려 줄 것
 
@@ -36,6 +36,7 @@
 | 데스크톱 클라이언트를 만드나 | 만들지 않음 | Q-1 |
 | Google AI Ultra의 등급과 Claude 요금제 | 모름. 월간 크레딧이 달라집니다 | RW-03 |
 | Omi의 펌웨어를 3.0.23 이상으로 올릴까 | 올리지 않음. 먼저 밀린 녹음을 모두 옮깁니다 | [`upstream-features`](docs/specs/upstream-features.md) C-3 |
+| `sherpa-onnx`를 `v2.0.4` 이상으로 올릴까 (`Cohere Transcribe 2 Nano`, `OP-52`) | 정식 릴리스 대기(전용 이슈·소유자 승인 전까지 미변경) | [`16`](docs/16-operations-ux-plan.md) OQ-7 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관
 ([`08`](docs/08-dev-workflow.md) §7.2), 폰과 Omi의 손 조작, 태그와 릴리스 요청.
