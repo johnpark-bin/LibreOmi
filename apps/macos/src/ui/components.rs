@@ -26,11 +26,11 @@ pub fn inset_group(p: Palette) -> Div {
         .flex()
         .flex_col()
         .w_full()
+        .min_w_0()
         .rounded(px(14.))
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
-        .overflow_hidden()
 }
 
 /// 그룹 내부 1px 헤어라인 구분선.
@@ -50,6 +50,8 @@ pub fn setting_row(
         .flex()
         .items_center()
         .justify_between()
+        .w_full()
+        .min_w_0()
         .gap(px(16.))
         .px(px(18.))
         .py(px(14.))

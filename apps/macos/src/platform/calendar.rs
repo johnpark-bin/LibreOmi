@@ -177,9 +177,84 @@ pub fn filter_events(
     out
 }
 
+/// 윤년 판정.
+pub fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+/// 지정한 연·월의 일수.
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+/// Civil date -> days since 1970-01-01 (Howard Hinnant algorithm).
+pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = i64::from(y) - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let d = i64::from(d);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Unix ms + tz_offset_min -> `(year, month, day)`.
+pub fn civil_from_unix_ms(ms: i64, tz_offset_min: i32) -> (i32, u32, u32) {
+    let z = (ms.div_euclid(1_000) + i64::from(tz_offset_min) * 60).div_euclid(86_400) + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    ((y + i64::from(m <= 2)) as i32, m as u32, d as u32)
+}
+
+/// 해당 월의 1일 요일(0=일..6=토)과 일자를 7열 달력 셀 벡터(앞뒤 빈 칸 `None`)로 돌려준다.
+pub fn month_grid_cells(year: i32, month: u32) -> Vec<Option<u32>> {
+    let first_days = days_from_civil(year, month, 1);
+    // 1970-01-01은 목요일(4). 일요일=0으로 맞춘다.
+    let start_wd = (first_days + 4).rem_euclid(7) as usize;
+    let total = days_in_month(year, month);
+    let mut cells = vec![None; start_wd];
+    for day in 1..=total {
+        cells.push(Some(day));
+    }
+    while !cells.len().is_multiple_of(7) {
+        cells.push(None);
+    }
+    cells
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_accurate_monthly_grid_cells() {
+        assert_eq!(civil_from_unix_ms(0, 0), (1970, 1, 1));
+        let cells = month_grid_cells(2027, 1);
+        // 2027-01-01은 금요일(5)
+        assert_eq!(cells.len() % 7, 0);
+        assert_eq!(cells[5], Some(1));
+        assert!(cells.contains(&Some(31)));
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2027, 2), 28);
+    }
 
     #[test]
     fn filters_only_selected_calendars_within_range() {

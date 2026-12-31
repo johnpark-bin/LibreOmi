@@ -59,12 +59,15 @@ use crate::{
         audio_player::AudioPlayer,
         ble::{OmiBleAdapter, OmiCentralManager, bluetooth_auth_state, omi_gatt_ids},
         calendar::{
-            CalendarAuthState, CalendarEvent, LocalCalendar, filter_events, list_local_calendars,
-            query_calendar_auth_state, query_events_safe, request_calendar_access,
+            CalendarAuthState, CalendarEvent, LocalCalendar, civil_from_unix_ms, filter_events,
+            list_local_calendars, month_grid_cells, query_calendar_auth_state, query_events_safe,
+            request_calendar_access,
         },
         keychain::KeychainSecrets,
         menubar::{MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot, parse_weft_url},
-        model_download::{TINYASR_CORE_PACKS, download_pack_verified, pack_installed},
+        model_download::{
+            TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
+        },
         retention::{find_retained_audio, sweep_expired_recordings},
         system_audio::{
             CaptureMode, DualChannelMixer, ProcessTapCaptureHandle, process_tap_supported,
@@ -229,6 +232,9 @@ struct LiveAudioStats {
 
 struct WeftView {
     engine: Option<Arc<Engine>>,
+    engine_feed: Option<Arc<Mutex<state::EngineEventFeed>>>,
+    live_partial: String,
+    live_segments: Vec<weft_core::model::Segment>,
     status_item: Option<StatusBarItem>,
     mic_handle: Option<MicCaptureHandle>,
     tap_handle: Option<ProcessTapCaptureHandle>,
@@ -238,6 +244,10 @@ struct WeftView {
     playing_conversation_id: Option<String>,
     session_pcm_file: Arc<Mutex<Option<std::fs::File>>>,
     audio_retention: weft_core::settings::AudioRetention,
+    speech_language: String,
+    cal_year: i32,
+    cal_month: u32,
+    cal_selected_day: u32,
     download_tx: mpsc::Sender<(String, Result<(), String>)>,
     download_rx: mpsc::Receiver<(String, Result<(), String>)>,
     downloading_pack: Option<String>,
@@ -302,6 +312,8 @@ struct WeftView {
     term_input: Entity<TextInput>,
     repl_from_input: Entity<TextInput>,
     repl_to_input: Entity<TextInput>,
+    model_search_input: Entity<TextInput>,
+    speaker_profile_name_input: Entity<TextInput>,
     build_info: BuildInfo,
     about_copied: bool,
     quit_confirm_open: bool,
@@ -309,11 +321,11 @@ struct WeftView {
 
 impl WeftView {
     fn new(cx: &mut Context<Self>) -> Self {
-        let engine = match state::open_engine() {
-            Ok(e) => Some(Arc::new(e)),
+        let (engine, engine_feed) = match state::open_engine() {
+            Ok((e, f)) => (Some(Arc::new(e)), Some(f)),
             Err(err) => {
                 log::error!("event=engine_open_failed error={err}");
-                None
+                (None, None)
             }
         };
         let (
@@ -326,6 +338,7 @@ impl WeftView {
             custom_llm_url,
             custom_llm_model,
             audio_retention,
+            speech_language,
             visible_calendar_ids,
             servers,
             terms,
@@ -346,6 +359,7 @@ impl WeftView {
                     s.custom_llm_url,
                     s.custom_llm_model,
                     s.audio_retention,
+                    s.speech_language,
                     s.visible_calendar_ids,
                     s.servers,
                     s.terms,
@@ -364,6 +378,7 @@ impl WeftView {
                 String::new(),
                 String::new(),
                 weft_core::settings::AudioRetention::DeleteAfterTranscribe,
+                String::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
@@ -436,9 +451,17 @@ impl WeftView {
         let term_input = cx.new(|cx| TextInput::new("용어/고유명사 추가…", false, cx));
         let repl_from_input = cx.new(|cx| TextInput::new("교정 전 표현 (예: 위프트)", false, cx));
         let repl_to_input = cx.new(|cx| TextInput::new("교정 후 표현 (예: Weft)", false, cx));
+        let model_search_input =
+            cx.new(|cx| TextInput::new("언어 이름·코드 검색 (예: 한국어, en, ar)…", false, cx));
+        let speaker_profile_name_input =
+            cx.new(|cx| TextInput::new("등록할 화자 이름 (예: 홍길동)…", false, cx));
+        let (cal_year, cal_month, cal_selected_day) = civil_from_unix_ms(now, 9 * 60);
 
         let mut view = Self {
             engine,
+            engine_feed,
+            live_partial: String::new(),
+            live_segments: Vec::new(),
             status_item,
             mic_handle: None,
             tap_handle: None,
@@ -448,6 +471,10 @@ impl WeftView {
             playing_conversation_id: None,
             session_pcm_file: Arc::new(Mutex::new(None)),
             audio_retention,
+            speech_language,
+            cal_year,
+            cal_month,
+            cal_selected_day,
             download_tx,
             download_rx,
             downloading_pack: None,
@@ -512,6 +539,8 @@ impl WeftView {
             term_input,
             repl_from_input,
             repl_to_input,
+            model_search_input,
+            speaker_profile_name_input,
             build_info: BuildInfo::current(),
             about_copied: false,
             quit_confirm_open: false,
@@ -566,10 +595,37 @@ impl WeftView {
             self.playing_conversation_id = None;
             changed = true;
         }
+        let (feed_err, feed_changed) = self
+            .engine_feed
+            .as_ref()
+            .and_then(|feed| feed.lock().ok())
+            .map(|mut f| {
+                let err = f.last_error.take();
+                let chg = std::mem::take(&mut f.data_changed);
+                (err, chg)
+            })
+            .unwrap_or((None, false));
+        if let Some(err) = feed_err {
+            self.status_toast = Some(err);
+            changed = true;
+        }
+        if feed_changed {
+            self.refresh_data(cx);
+            changed = true;
+        }
         if self.recording {
             let prev_sec = self.metrics.recorded_ms / 1_000;
             if let Ok(stats) = self.live_audio_stats.lock() {
                 self.metrics.recorded_ms = stats.recorded_ms;
+            }
+            if let Some(engine) = &self.engine {
+                let snap = engine.snapshot();
+                if snap.partial != self.live_partial
+                    || snap.segments.len() != self.live_segments.len()
+                {
+                    self.live_partial = snap.partial;
+                    self.live_segments = snap.segments;
+                }
             }
             if self.metrics.recorded_ms / 1_000 != prev_sec {
                 self.sync_widget_snapshot();
@@ -662,6 +718,7 @@ impl WeftView {
             self.custom_llm_url = s.custom_llm_url;
             self.custom_llm_model = s.custom_llm_model;
             self.audio_retention = s.audio_retention;
+            self.speech_language = s.speech_language;
             self.servers = s.servers;
             self.terms = s.terms;
             self.replacements = s.replacements;
@@ -1176,6 +1233,12 @@ impl WeftView {
                 && let Some(e) = eng
             {
                 e.set_tinyasr_dir(Some(root));
+                if let Ok(mut s) = e.settings()
+                    && s.on_device_stt_model.trim().is_empty()
+                {
+                    s.on_device_stt_model = weft_core::backend::tinyasr::MODEL_ID.to_owned();
+                    let _ = e.save_settings(&s);
+                }
             }
             let _ = tx.send((pack_id, res));
         });
@@ -1225,7 +1288,7 @@ impl WeftView {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .max_w(px(760.))
+            .w_full()
             .child(
                 div()
                     .flex()
@@ -1302,7 +1365,12 @@ impl WeftView {
                                     Some("icons/download.svg"),
                                     p,
                                     cx.listener(|this, _, _, cx| {
-                                        this.start_pack_download(&TINYASR_CORE_PACKS[0], cx);
+                                        if let Some(ko) = TINYASR_LANGUAGE_PACKS
+                                            .iter()
+                                            .find(|p| p.key == "ko")
+                                        {
+                                            this.start_pack_download(ko, cx);
+                                        }
                                     }),
                                 ))
                                 .child(ui::components::soft_button(
@@ -1712,6 +1780,40 @@ impl WeftView {
                     .child(div().text_xs().text_color(p.muted).child(tap_status)),
             );
             root = root.child(mic_card);
+        }
+
+        // 실시간 자막 스트림 카드 (녹음 중이거나 조각이 도착했을 때 표시)
+        if self.recording || !self.live_segments.is_empty() || !self.live_partial.is_empty() {
+            let mut tr_card = ui::components::inset_group(p).p(px(16.)).gap(px(8.)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(assets::icon("icons/audio-lines.svg", 14., p.accent))
+                    .child(div().text_sm().text_color(p.text).child("실시간 전사")),
+            );
+            if self.live_segments.is_empty() && self.live_partial.is_empty() {
+                tr_card = tr_card.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("말소리를 듣는 중입니다… 잠시 후 여기에 전사문이 표시됩니다."),
+                );
+            } else {
+                for seg in &self.live_segments {
+                    tr_card =
+                        tr_card.child(div().text_sm().text_color(p.text).child(seg.text.clone()));
+                }
+                if !self.live_partial.is_empty() {
+                    tr_card = tr_card.child(
+                        div()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .child(self.live_partial.clone()),
+                    );
+                }
+            }
+            root = root.child(tr_card);
         }
 
         root.into_any_element()
@@ -2406,30 +2508,36 @@ impl WeftView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xl()
-                            .text_color(p.text)
-                            .child(tr(Key::NavHistory)),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/history.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(tr(Key::NavHistory)),
+                            ),
                     )
                     .child(
-                        div().flex().gap(px(6.)).child(
-                            div()
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .bg(p.surface)
-                                .border_1()
-                                .border_color(p.border)
-                                .text_xs()
-                                .text_color(p.text)
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.page = Page::Calendar;
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(tr(Key::HistoryCalendar)),
-                        ),
+                        ui::components::segmented_track(p)
+                            .child(ui::components::segmented_item(
+                                tr(Key::HistoryList),
+                                Some("icons/file-text.svg"),
+                                true,
+                                p,
+                                cx.listener(|_, _, _, _| {}),
+                            ))
+                            .child(ui::components::segmented_item(
+                                tr(Key::HistoryCalendar),
+                                Some("icons/calendar.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.page = Page::Calendar;
+                                    cx.notify();
+                                }),
+                            )),
                     ),
             )
             .child(
@@ -2470,60 +2578,230 @@ impl WeftView {
 
     fn render_calendar(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tr = |k: Key| t(self.lang, k);
-        let events = filter_events(
+        let year = self.cal_year;
+        let month = self.cal_month;
+        let selected_day = self.cal_selected_day;
+        let selected_iso = format!("{year:04}-{month:02}-{selected_day:02}");
+        let (today_y, today_m, today_d) = civil_from_unix_ms(now_ms(), 9 * 60);
+
+        let all_events = filter_events(
             &self.local_events,
             &self.visible_calendar_ids,
-            now_ms() - 30 * 86_400_000,
-            now_ms() + 86_400_000,
+            now_ms() - 365 * 86_400_000,
+            now_ms() + 365 * 86_400_000,
         );
-        let mut grid = div().flex().flex_col().gap(px(8.));
-        for ev in &events {
-            grid = grid.child(
+        let cells = month_grid_cells(year, month);
+        let weekdays = ["일", "월", "화", "수", "목", "금", "토"];
+
+        let mut month_grid = div().flex().flex_col().gap(px(6.));
+        let mut wd_row = div().flex().gap(px(6.));
+        for (i, wd) in weekdays.iter().enumerate() {
+            wd_row = wd_row.child(
                 div()
-                    .p(px(10.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(p.accent)
-                    .bg(p.accent_soft)
-                    .text_sm()
-                    .text_color(p.accent)
-                    .child(format!("[로컬 일정] {}", ev.title)),
+                    .flex_1()
+                    .text_center()
+                    .text_xs()
+                    .text_color(if i == 0 { p.danger } else { p.subtle })
+                    .child(*wd),
             );
         }
-        if self.day_buckets.is_empty() && events.is_empty() {
-            grid = grid.child(
+        month_grid = month_grid.child(wd_row);
+
+        for week in cells.chunks(7) {
+            let mut row = div().flex().gap(px(6.));
+            for (wd_idx, cell) in week.iter().enumerate() {
+                if let Some(day) = *cell {
+                    let iso = format!("{year:04}-{month:02}-{day:02}");
+                    let rec_count = self
+                        .day_buckets
+                        .iter()
+                        .find(|b| b.day == iso)
+                        .map(|b| b.count)
+                        .unwrap_or(0);
+                    let ev_count = all_events
+                        .iter()
+                        .filter(|ev| civil_from_unix_ms(ev.start_at, 9 * 60) == (year, month, day))
+                        .count();
+                    let is_selected = day == selected_day;
+                    let is_today = (year, month, day) == (today_y, today_m, today_d);
+                    row = row.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .flex_1()
+                            .h(px(68.))
+                            .p(px(8.))
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(if is_selected {
+                                p.accent
+                            } else if is_today {
+                                p.warn
+                            } else {
+                                p.border
+                            })
+                            .bg(if is_selected {
+                                p.accent_soft
+                            } else {
+                                p.surface
+                            })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.cal_selected_day = day;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if is_selected {
+                                        p.accent
+                                    } else if wd_idx == 0 {
+                                        p.danger
+                                    } else {
+                                        p.text
+                                    })
+                                    .child(day.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(4.))
+                                    .when(rec_count > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .px(px(5.))
+                                                .py(px(1.))
+                                                .rounded(px(999.))
+                                                .bg(p.accent)
+                                                .text_xs()
+                                                .text_color(gpui::rgb(0xFFFFFF))
+                                                .child(format!("{rec_count}")),
+                                        )
+                                    })
+                                    .when(ev_count > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .px(px(5.))
+                                                .py(px(1.))
+                                                .rounded(px(999.))
+                                                .bg(p.ok)
+                                                .text_xs()
+                                                .text_color(gpui::rgb(0xFFFFFF))
+                                                .child(format!("·{ev_count}")),
+                                        )
+                                    }),
+                            ),
+                    );
+                } else {
+                    row = row.child(div().flex_1().h(px(68.)));
+                }
+            }
+            month_grid = month_grid.child(row);
+        }
+
+        let day_convs: Vec<_> = self
+            .conversations
+            .iter()
+            .filter(|c| civil_from_unix_ms(c.created_at, 9 * 60) == (year, month, selected_day))
+            .cloned()
+            .collect();
+        let day_events: Vec<_> = all_events
+            .iter()
+            .filter(|ev| civil_from_unix_ms(ev.start_at, 9 * 60) == (year, month, selected_day))
+            .cloned()
+            .collect();
+
+        let mut agenda = ui::components::inset_group(p)
+            .id("calendar-agenda-scroll")
+            .w(px(340.))
+            .flex_shrink_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(16.))
+            .gap(px(10.))
+            .child(
                 div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("최근 30일 기록이 없습니다."),
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_sm().text_color(p.text).child(selected_iso))
+                    .child(div().text_xs().text_color(p.muted).child(format!(
+                        "녹음 {}건 · 선택된 로컬 일정 {}건",
+                        day_convs.len(),
+                        day_events.len()
+                    ))),
             );
+        if day_convs.is_empty() && day_events.is_empty() {
+            agenda = agenda.child(ui::components::empty_state(
+                "icons/calendar.svg",
+                "선택한 날짜에 기록이 없습니다",
+                "녹음을 남기거나 설정 → 로컬 캘린더에서 표시할 캘린더를 켜세요.",
+                p,
+            ));
         } else {
-            for b in &self.day_buckets {
-                grid = grid.child(
+            for ev in day_events {
+                agenda = agenda.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(p.elevated)
+                        .child(assets::icon("icons/calendar.svg", 13., p.ok))
+                        .child(div().flex_1().text_xs().text_color(p.text).child(ev.title)),
+                );
+            }
+            for c in day_convs {
+                let cid = c.id.clone();
+                let title = if c.title.trim().is_empty() {
+                    "(제목 없음)".into()
+                } else {
+                    c.title
+                };
+                agenda = agenda.child(
                     div()
                         .flex()
                         .justify_between()
-                        .p(px(10.))
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .py(px(8.))
                         .rounded(px(8.))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.surface)
-                        .child(div().text_sm().text_color(p.text).child(b.day.clone()))
-                        .child(div().text_xs().text_color(p.muted).child(format!(
-                            "{}건 · {}",
-                            b.count,
-                            format_clock_ms(b.total_duration_ms.max(0) as u64)
-                        ))),
+                        .bg(p.accent_soft)
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.page = Page::History;
+                                this.select_conversation(&cid, cx);
+                            }),
+                        )
+                        .child(div().text_xs().text_color(p.text).child(title))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.accent)
+                                .child(format_clock_ms(c.duration_ms.max(0) as u64)),
+                        ),
                 );
             }
         }
+
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(12.))
             .flex_1()
             .min_h_0()
             .h_full()
+            .w_full()
             .child(
                 div()
                     .flex()
@@ -2531,71 +2809,147 @@ impl WeftView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xl()
-                            .text_color(p.text)
-                            .child(tr(Key::HistoryCalendar)),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/calendar.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(tr(Key::HistoryCalendar)),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .items_center()
+                            .gap(px(8.))
+                            .child(ui::components::soft_button(
+                                "새로고침",
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.calendar_auth = query_calendar_auth_state();
+                                    this.local_calendars = list_local_calendars();
+                                    let n = now_ms();
+                                    this.local_events = query_events_safe(
+                                        this.calendar_auth,
+                                        n - 365 * 86_400_000,
+                                        n + 365 * 86_400_000,
+                                    );
+                                    this.status_toast =
+                                        Some("로컬 캘린더를 새로고침했습니다".into());
+                                    cx.notify();
+                                }),
+                            ))
                             .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .bg(p.surface)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.calendar_auth = query_calendar_auth_state();
-                                            this.local_calendars = list_local_calendars();
-                                            let n = now_ms();
-                                            this.local_events = query_events_safe(
-                                                this.calendar_auth,
-                                                n - 30 * 86_400_000,
-                                                n + 86_400_000,
-                                            );
-                                            this.status_toast =
-                                                Some("로컬 캘린더를 새로고침했습니다".into());
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child("새로고침"),
-                            )
-                            .child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .bg(p.surface)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
+                                ui::components::segmented_track(p)
+                                    .child(ui::components::segmented_item(
+                                        tr(Key::HistoryList),
+                                        Some("icons/file-text.svg"),
+                                        false,
+                                        p,
                                         cx.listener(|this, _, _, cx| {
                                             this.page = Page::History;
                                             cx.notify();
                                         }),
-                                    )
-                                    .child(tr(Key::HistoryList)),
+                                    ))
+                                    .child(ui::components::segmented_item(
+                                        tr(Key::HistoryCalendar),
+                                        Some("icons/calendar.svg"),
+                                        true,
+                                        p,
+                                        cx.listener(|_, _, _, _| {}),
+                                    )),
                             ),
                     ),
             )
-            .child(div().text_xs().text_color(p.muted).child(format!(
-                "EventKit 권한: {:?} · 로컬 캘린더 {}개 · 선택 {}개 · 표시 일정 {}건",
-                self.calendar_auth,
-                self.local_calendars.len(),
-                self.visible_calendar_ids.len(),
-                events.len()
-            )))
-            .child(grid)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::components::soft_button(
+                                "이전 달",
+                                None,
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.cal_month == 1 {
+                                        this.cal_year -= 1;
+                                        this.cal_month = 12;
+                                    } else {
+                                        this.cal_month -= 1;
+                                    }
+                                    this.cal_selected_day = 1;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .px(px(10.))
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(format!("{year}년 {month}월")),
+                            )
+                            .child(ui::components::soft_button(
+                                "다음 달",
+                                None,
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.cal_month == 12 {
+                                        this.cal_year += 1;
+                                        this.cal_month = 1;
+                                    } else {
+                                        this.cal_month += 1;
+                                    }
+                                    this.cal_selected_day = 1;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(ui::components::soft_button(
+                                "오늘",
+                                None,
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.cal_year = today_y;
+                                    this.cal_month = today_m;
+                                    this.cal_selected_day = today_d;
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(format!(
+                        "파란 배지 = 녹음 건수 · 초록 배지 = 로컬 일정 ({}개 캘린더 표시 중)",
+                        self.visible_calendar_ids.len()
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .id("calendar-grid-scroll")
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(month_grid),
+                    )
+                    .child(agenda),
+            )
             .into_any_element()
     }
 
@@ -3567,43 +3921,95 @@ impl WeftView {
             SettingsTab::Models => {
                 let data_dir = state::app_data_dir();
                 let models_root = data_dir.join("models");
+                let query = self.model_search_input.read(cx).value().trim().to_owned();
+                let installed_lang_count = TINYASR_LANGUAGE_PACKS
+                    .iter()
+                    .filter(|s| pack_installed(&models_root, s))
+                    .count();
+                let mut filtered_langs: Vec<_> = TINYASR_LANGUAGE_PACKS
+                    .iter()
+                    .filter(|s| s.matches_query(&query))
+                    .collect();
+                filtered_langs
+                    .sort_by_key(|s| (!pack_installed(&models_root, s), !s.is_primary, s.key));
+
                 let mut col = div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().text_xs().text_color(p.muted).child(
-                                if self.egress_policy == EgressPolicy::DeviceOnly {
-                                    "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다."
-                                } else {
-                                    "모든 언어팩은 SHA-256 해시를 검증한 뒤 로컬 폴더에 원자적으로 설치됩니다."
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.subtle)
-                                    .child(format!("저장 위치: {}", models_root.display())),
-                            ),
-                    );
-                for (i, spec) in TINYASR_CORE_PACKS.iter().enumerate() {
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(div().text_xs().text_color(p.muted).w_full().min_w_0().child(format!(
+                        "{} · 저장 위치: {}",
+                        if self.egress_policy == EgressPolicy::DeviceOnly {
+                            "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다."
+                        } else {
+                            "Android 카탈로그와 동일한 전체 38개 언어팩 + 2개 기능성 모델을 SHA-256 검증으로 설치합니다."
+                        },
+                        models_root.display()
+                    )))
+                    .child(ui::components::section_label(
+                        "전사 언어 고정 (TinyASR)",
+                        p,
+                    ))
+                    .child({
+                        let mut track = ui::components::segmented_track(p);
+                        for (code, label) in [
+                            ("", "자동 감지"),
+                            ("ko", "한국어"),
+                            ("en", "English"),
+                            ("ja", "日本語"),
+                            ("zh", "中文"),
+                        ] {
+                            let active = self.speech_language == code;
+                            let code_owned = code.to_owned();
+                            track = track.child(ui::components::segmented_item(
+                                label,
+                                None,
+                                active,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = &this.engine
+                                        && let Ok(mut s) = engine.settings()
+                                    {
+                                        s.speech_language = code_owned.clone();
+                                        let _ = engine.save_settings(&s);
+                                        this.speech_language = code_owned.clone();
+                                        this.status_toast = Some(if code_owned.is_empty() {
+                                            "전사 언어: 자동 감지 (TinyLID 사용)".into()
+                                        } else {
+                                            format!("전사 언어 고정: {label}")
+                                        });
+                                        cx.notify();
+                                    }
+                                }),
+                            ));
+                        }
+                        track
+                    })
+                    .child(div().text_xs().text_color(p.subtle).child(
+                        "자동 감지가 부정확할 때 특정 언어를 고정하면 TinyLID 오판 없이 더 정확하게 전사합니다.",
+                    ))
+                    .child(ui::components::section_label(
+                        "필수 · 보조 기능성 모델 (언어팩 아님)",
+                        p,
+                    ));
+
+                let mut helper_card = ui::components::inset_group(p);
+                for (i, spec) in TINYASR_HELPER_PACKS.iter().enumerate() {
                     let installed = pack_installed(&models_root, spec);
                     let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
                     if i > 0 {
-                        col = col.child(ui::components::hairline(p));
+                        helper_card = helper_card.child(ui::components::hairline(p));
                     }
-                    col = col.child(ui::components::setting_row(
+                    helper_card = helper_card.child(ui::components::setting_row(
                         spec.label,
                         if is_downloading {
                             "SHA-256 검증하며 내려받는 중…"
                         } else if installed {
-                            "설치됨 · 기기 안에서 바로 사용 가능"
+                            "설치됨"
                         } else {
-                            "미설치"
+                            spec.description
                         },
                         if installed && !is_downloading {
                             ui::components::soft_button(
@@ -3621,7 +4027,7 @@ impl WeftView {
                                 if is_downloading {
                                     "받는 중…"
                                 } else {
-                                    "다운로드"
+                                    "설치"
                                 },
                                 Some("icons/download.svg"),
                                 p,
@@ -3634,74 +4040,186 @@ impl WeftView {
                         p,
                     ));
                 }
-                col
+                col = col
+                    .child(helper_card)
+                    .child(ui::components::section_label(
+                        format!(
+                            "언어 전사 모델 (설치 {installed_lang_count} / 전체 {}개)",
+                            TINYASR_LANGUAGE_PACKS.len()
+                        ),
+                        p,
+                    ))
+                    .child(self.model_search_input.clone());
+
+                let mut lang_card = ui::components::inset_group(p);
+                if filtered_langs.is_empty() {
+                    lang_card = lang_card.child(ui::components::empty_state(
+                        "icons/search.svg",
+                        "일치하는 언어팩이 없습니다",
+                        "다른 언어 이름이나 ISO 코드(예: ko, en, de, fr, ar)로 검색해 보세요.",
+                        p,
+                    ));
+                } else {
+                    for (i, spec) in filtered_langs.into_iter().enumerate() {
+                        let installed = pack_installed(&models_root, spec);
+                        let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+                        if i > 0 {
+                            lang_card = lang_card.child(ui::components::hairline(p));
+                        }
+                        lang_card = lang_card.child(ui::components::setting_row(
+                            spec.label,
+                            if is_downloading {
+                                "SHA-256 검증하며 내려받는 중…"
+                            } else if installed {
+                                "설치됨 · 기기 안에서 바로 사용 가능"
+                            } else {
+                                spec.description
+                            },
+                            if installed && !is_downloading {
+                                ui::components::soft_button(
+                                    "재설치",
+                                    Some("icons/refresh-cw.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.start_pack_download(spec, cx);
+                                    }),
+                                )
+                                .into_any_element()
+                            } else {
+                                ui::components::primary_button(
+                                    if is_downloading {
+                                        "받는 중…"
+                                    } else {
+                                        "다운로드"
+                                    },
+                                    Some("icons/download.svg"),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.start_pack_download(spec, cx);
+                                    }),
+                                )
+                                .into_any_element()
+                            },
+                            p,
+                        ));
+                    }
+                }
+                col.child(lang_card).child(div().text_xs().text_color(p.subtle).child(
+                    "참고: Nemotron 3.5는 Android 전용(sherpa-onnx)이며, Cohere Transcribe 2 Nano는 정식 릴리스 대기 중(OP-52)입니다. macOS 고정확도 2차 엔진(whisper.cpp Metal 등)은 DQ-1 실측 후 추가 예정입니다.",
+                ))
             }
             SettingsTab::Calendar => {
+                let auth_label = match self.calendar_auth {
+                    CalendarAuthState::Authorized => "허용됨 (읽기 전용)",
+                    CalendarAuthState::Denied => "거부됨 — 시스템 설정에서 허용 필요",
+                    CalendarAuthState::NotDetermined => "아직 요청하지 않음",
+                };
+                let auth_color = match self.calendar_auth {
+                    CalendarAuthState::Authorized => p.ok,
+                    CalendarAuthState::Denied => p.danger,
+                    CalendarAuthState::NotDetermined => p.warn,
+                };
                 let mut col = div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_sm().text_color(p.text).child(format!(
-                        "EventKit 권한: {:?} (읽기 전용·외부 미전송)",
-                        self.calendar_auth
-                    )))
-                    .child(
+                    .gap(px(14.))
+                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
+                        format!("EventKit 권한 · {auth_label}"),
+                        "선택한 캘린더 일정은 이 기기 안에서만 타임라인에 표시되며 외부로 전송되지 않습니다.",
                         div()
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .bg(p.accent)
-                            .text_xs()
-                            .text_color(gpui::rgb(0xFFFFFF))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().w(px(8.)).h(px(8.)).rounded(px(999.)).bg(auth_color))
+                            .child(ui::components::primary_button(
+                                "권한 요청 / 새로고침",
+                                Some("icons/refresh-cw.svg"),
+                                p,
                                 cx.listener(|this, _, _, cx| {
                                     request_calendar_access();
-                                    this.status_toast = Some(
-                                        "캘린더 접근 권한을 요청했습니다(허용 후 새로고침)".into(),
+                                    this.calendar_auth = query_calendar_auth_state();
+                                    this.local_calendars = list_local_calendars();
+                                    let n = now_ms();
+                                    this.local_events = query_events_safe(
+                                        this.calendar_auth,
+                                        n - 365 * 86_400_000,
+                                        n + 365 * 86_400_000,
                                     );
+                                    this.status_toast =
+                                        Some("캘린더 권한과 목록을 다시 확인했습니다".into());
                                     cx.notify();
                                 }),
-                            )
-                            .child("캘린더 권한 요청 / 다시 확인"),
-                    );
-                for cal in &self.local_calendars {
-                    let cid = cal.id.clone();
-                    let active = self.visible_calendar_ids.contains(&cid);
-                    col = col.child(
-                        div()
-                            .p(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(if active { p.accent } else { p.border })
-                            .text_xs()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(engine) = &this.engine
-                                        && let Ok(mut s) = engine.settings()
-                                    {
-                                        if let Some(pos) =
-                                            s.visible_calendar_ids.iter().position(|x| x == &cid)
-                                        {
-                                            s.visible_calendar_ids.remove(pos);
-                                        } else {
-                                            s.visible_calendar_ids.push(cid.clone());
-                                        }
-                                        let _ = engine.save_settings(&s);
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .child(format!(
-                                "{} {} ({})",
-                                if active { "[✓]" } else { "[ ]" },
-                                cal.title,
-                                cal.source_name
                             )),
-                    );
+                        p,
+                    )));
+
+                if self.local_calendars.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/calendar.svg",
+                            "표시할 로컬 캘린더가 없습니다",
+                            "권한을 허용한 뒤 새로고침을 누르면 iCloud·Google·로컬 캘린더가 계정별로 표시됩니다.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    let mut grouped: std::collections::BTreeMap<String, Vec<&LocalCalendar>> =
+                        std::collections::BTreeMap::new();
+                    for cal in &self.local_calendars {
+                        grouped
+                            .entry(if cal.source_name.is_empty() {
+                                "기타 캘린더".into()
+                            } else {
+                                cal.source_name.clone()
+                            })
+                            .or_default()
+                            .push(cal);
+                    }
+                    for (source, cals) in grouped {
+                        let mut group_card = ui::components::inset_group(p);
+                        for (i, cal) in cals.into_iter().enumerate() {
+                            let cid = cal.id.clone();
+                            let active = self.visible_calendar_ids.contains(&cid);
+                            if i > 0 {
+                                group_card = group_card.child(ui::components::hairline(p));
+                            }
+                            group_card = group_card.child(ui::components::setting_row(
+                                cal.title.clone(),
+                                if active {
+                                    "타임라인·캘린더 뷰에 표시 중"
+                                } else {
+                                    "숨김"
+                                },
+                                ui::components::toggle_switch(
+                                    active,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            if let Some(pos) = s
+                                                .visible_calendar_ids
+                                                .iter()
+                                                .position(|x| x == &cid)
+                                            {
+                                                s.visible_calendar_ids.remove(pos);
+                                            } else {
+                                                s.visible_calendar_ids.push(cid.clone());
+                                            }
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                                p,
+                            ));
+                        }
+                        col = col
+                            .child(ui::components::section_label(source, p))
+                            .child(group_card);
+                    }
                 }
                 col
             }
@@ -4046,71 +4564,159 @@ impl WeftView {
                     )))
             }
             SettingsTab::Speakers => {
-                let mut col = div().flex().flex_col().gap(px(6.)).child(
-                    div().text_sm().text_color(p.text).child(format!(
-                        "로컬 화자 음성 프로필: {}건 (백업·외부 전송 제외)",
-                        self.speaker_profiles.len()
-                    )),
-                );
-                for sp in &self.speaker_profiles {
-                    let sp_id = sp.id.clone();
-                    col = col.child(
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(14.))
+                    .child(
                         div()
                             .flex()
-                            .justify_between()
-                            .items_center()
-                            .p(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.border)
-                            .text_xs()
-                            .text_color(p.text)
-                            .child(format!(
-                                "{} (샘플 {}개)",
-                                if sp.name.is_empty() { &sp.id } else { &sp.name },
-                                sp.sample_count
-                            ))
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .p(px(14.))
+                            .rounded(px(10.))
+                            .bg(p.elevated)
                             .child(
                                 div()
-                                    .text_color(p.danger)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(engine) = &this.engine {
-                                                let _ = engine.delete_speaker_profile(&sp_id);
-                                                this.refresh_data(cx);
-                                                this.status_toast =
-                                                    Some("화자 프로필을 삭제했습니다".into());
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child("삭제"),
-                            ),
-                    );
-                }
-                if !self.speaker_profiles.is_empty() {
-                    col = col.child(
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child("화자 프로필은 어떻게 쓰나요?"),
+                            )
+                            .child(div().text_xs().text_color(p.muted).w_full().min_w_0().child(
+                                "회의에서 분리된 '화자 1' 같은 익명 화자에 실제 이름을 붙이고 로컬 음성 특징(임베딩)을 이 기기 안에만 보관하는 기능입니다. 백업·클라우드·MCP에는 절대 포함되지 않습니다. 자동 음성 임베딩 추출은 DQ-2 한국어 평가 후 연결될 예정이며, 지금은 수동 등록·이름 변경·삭제가 가능합니다.",
+                            )),
+                    )
+                    .child(
                         div()
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.danger)
-                            .text_xs()
-                            .text_color(p.danger)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().flex_1().child(self.speaker_profile_name_input.clone()))
+                            .child(ui::components::primary_button(
+                                "프로필 추가",
+                                Some("icons/plus.svg"),
+                                p,
                                 cx.listener(|this, _, _, cx| {
-                                    if let Some(engine) = &this.engine {
-                                        let _ = engine.delete_all_speaker_profiles();
+                                    let name = this
+                                        .speaker_profile_name_input
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_owned();
+                                    if let Some(engine) = &this.engine
+                                        && !name.is_empty()
+                                    {
+                                        let prof = SpeakerProfile {
+                                            id: format!("spk-{}", &new_id()[..8]),
+                                            name,
+                                            embedding: Vec::new(),
+                                            sample_count: 0,
+                                            updated_at: now_ms(),
+                                        };
+                                        let _ = engine.save_speaker_profile(&prof);
+                                        this.speaker_profile_name_input
+                                            .update(cx, |i, cx| i.clear(cx));
                                         this.refresh_data(cx);
+                                        this.status_toast =
+                                            Some("로컬 화자 프로필을 등록했습니다".into());
                                         cx.notify();
                                     }
                                 }),
-                            )
-                            .child("전체 삭제"),
+                            )),
                     );
+
+                if self.speaker_profiles.is_empty() {
+                    col = col.child(ui::components::inset_group(p).child(
+                        ui::components::empty_state(
+                            "icons/users.svg",
+                            "등록된 화자 프로필이 없습니다",
+                            "위 입력란에 자주 대화하는 사람의 이름을 등록하거나, 대화 상세 화면에서 화자 이름을 직접 바꿀 수 있습니다.",
+                            p,
+                        ),
+                    ));
+                } else {
+                    let mut card = ui::components::inset_group(p);
+                    for (i, sp) in self.speaker_profiles.iter().enumerate() {
+                        let sp_id = sp.id.clone();
+                        let sp_clone = sp.clone();
+                        if i > 0 {
+                            card = card.child(ui::components::hairline(p));
+                        }
+                        card = card.child(ui::components::setting_row(
+                            if sp.name.is_empty() {
+                                sp.id.clone()
+                            } else {
+                                sp.name.clone()
+                            },
+                            format!("음성 샘플 {}개 · ID: {}", sp.sample_count, sp.id),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(ui::components::soft_button(
+                                    "입력값으로 이름 변경",
+                                    Some("icons/pencil.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let new_name = this
+                                            .speaker_profile_name_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        if let Some(engine) = &this.engine
+                                            && !new_name.is_empty()
+                                        {
+                                            let mut updated = sp_clone.clone();
+                                            updated.name = new_name;
+                                            updated.updated_at = now_ms();
+                                            let _ = engine.save_speaker_profile(&updated);
+                                            this.speaker_profile_name_input
+                                                .update(cx, |inp, cx| inp.clear(cx));
+                                            this.refresh_data(cx);
+                                            this.status_toast =
+                                                Some("화자 프로필 이름을 변경했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "삭제",
+                                    Some("icons/trash.svg"),
+                                    true,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.delete_speaker_profile(&sp_id);
+                                            this.refresh_data(cx);
+                                            this.status_toast =
+                                                Some("화자 프로필을 삭제했습니다".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                            p,
+                        ));
+                    }
+                    col = col.child(card).child(ui::components::soft_button(
+                        "전체 삭제",
+                        Some("icons/trash.svg"),
+                        true,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(engine) = &this.engine {
+                                let _ = engine.delete_all_speaker_profiles();
+                                this.refresh_data(cx);
+                                this.status_toast =
+                                    Some("모든 로컬 화자 프로필을 삭제했습니다".into());
+                                cx.notify();
+                            }
+                        }),
+                    ));
                 }
                 col
             }
@@ -4122,8 +4728,9 @@ impl WeftView {
 
         div()
             .flex()
-            .gap(px(28.))
-            .max_w(px(940.))
+            .gap(px(24.))
+            .w_full()
+            .min_w_0()
             .child(nav_pane)
             .child(
                 div()
@@ -4131,13 +4738,15 @@ impl WeftView {
                     .flex_col()
                     .gap(px(14.))
                     .flex_1()
+                    .w_full()
                     .min_w_0()
-                    .max_w(px(680.))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(4.))
+                            .w_full()
+                            .min_w_0()
                             .child(div().text_xl().text_color(p.text).child(tab_title))
                             .child(div().text_xs().text_color(p.muted).child(tab_desc)),
                     )
@@ -4308,7 +4917,7 @@ impl Render for WeftView {
                         .flex()
                         .flex_col()
                         .gap(px(16.))
-                        .max_w(px(720.))
+                        .w_full()
                         .child(
                             div()
                                 .flex()
@@ -4421,7 +5030,7 @@ impl Render for WeftView {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .max_w(px(720.))
+                    .w_full()
                     .child(
                         div()
                             .flex()
@@ -4583,7 +5192,7 @@ impl Render for WeftView {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .max_w(px(720.))
+                    .w_full()
                     .child(
                         div()
                             .flex()
@@ -4826,14 +5435,17 @@ impl Render for WeftView {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .h_full()
             .child(header)
-            .child(if self.page == Page::History {
+            .child(if matches!(self.page, Page::History | Page::Calendar) {
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .w_full()
+                    .min_w_0()
                     .min_h_0()
                     .p(px(24.))
                     .child(body)
@@ -4842,6 +5454,8 @@ impl Render for WeftView {
                 div()
                     .id("main-scroll")
                     .flex_1()
+                    .w_full()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(px(24.))
