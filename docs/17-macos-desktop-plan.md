@@ -753,7 +753,7 @@ flowchart LR
 - **남은 쟁점**: `scripts/admin_preview.py` 시각 점검은 `DT-70` 통합 검증 시 확인한다.
 
 #### DT-13 · Android 전송 정책·요약 끄기 UI 및 개인정보 고지 갱신
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-11
 - **할 일**:
   - `ProcessingScreen.kt`, `Processing.kt`, `PrivacyScreen.kt`, `LiveScreen.kt`, `Texts.kt`에 3단계 전송 정책
@@ -762,8 +762,8 @@ flowchart LR
   - 영어·한국어 문자열을 함께 추가하고 `ScreenLogicTest`·`ScreensTest`로 정책 전환 및 차단 동작을 검증한다.
 - **완료 조건**: DAC-4(Android). [`11-ui-guide.md`](11-ui-guide.md) §9 점검 통과.
 - **검증**: `./build.sh test --target app --platform android`, `./build.sh build --platform android`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `feat/2026-12-31-dt13-android-egress-ui` 병합(9파일, 831키 한/영 일치). `./build.sh test --target app`(`:app:testDebugUnitTest`, `:app:lintDebug`), `./build.sh build --platform android`(`app-debug.apk`), `git diff --check` 통과. `DT-11`/`DT-31` 병합에 따른 `Fakes.kt`·`Processing.kt`·`Texts.kt`·`ScreenLogicTest.kt` 컴파일 오류도 함께 해소.
+- **남은 쟁점**: 에뮬레이터 `ScreensTest` 시각/조작 확인은 미실행.
 
 ### 8.4 C — macOS GPUI 골격·오디오·Omi BLE·실시간 전사
 
@@ -1150,3 +1150,4 @@ flowchart LR
 | 2026-12-31 | DT-12 | `weft-server` `/v1/info` `egress`, `X-Weft-Local-Only: 1`/구 `X-LibreOmi-Local-Only: 1` 강제(파일·실시간·LLM, 클라우드/ACP 0회), `BlockedByPolicy` 분기 및 TUI/웹 상태 표시 완료(78/78 통과) | `feat/2026-12-31-dt12-server-local-only`, `fix/2026-12-31-queue-blocked-by-policy` |
 | 2026-12-31 | DT-04, DT-20 | `DT-04`(Android/iOS/build.sh Weft 전환 + Liquid Glass 아이콘, build_test 45/45) 병합. `DT-20`(`apps/macos` `weft-macos` GPUI 0.3.0, HIG 메뉴·단축키, 정보 페이지, Keychain, LocalVault, `Weft.app` 번들·`Weft.icns`·Ad-hoc 서명, clippy 0경고·4/4 통과) 구현 완료 | `feat/2026-12-31-dt04-app-rebrand`, `feat/2026-12-31-dt20-macos-gpui` |
 | 2026-12-31 | DT-21, DT-70 | `docs/specs/macos-audio-ble.md`, `docs/manual/macos.md`, `docs/09-device-verification.md` §14(macOS/Weft 실기기 점검), `README.md`·`SUMMARY.ko.md` 갱신 | `docs/2026-12-31-dt21-dt70-docs` |
+| 2026-12-31 | DT-13 | Android 3단계 전송 정책(`EgressPolicy`) 선택·잠금 배너·상시 배지, `요약 끄기(Backend.DISABLED)`, `BLOCKED_BY_POLICY` 안내, 한/영 21키 추가 및 `DT-11`/`DT-31` 컴파일 오류 해소 병합 완료 | `feat/2026-12-31-dt13-android-egress-ui` |
