@@ -685,5 +685,42 @@ class ScreensTest {
         assertEquals("내일 00:30", text("ko", now.plusDays(1)) { due(it) })
         assertEquals("Sunday 00:30", text("en", now.plusDays(3)) { due(it) })
         assertEquals("2027년 1월 3일 00:30", text("ko", now.plusDays(10)) { due(it) })
+
+        val start = LocalDateTime.of(2026, 12, 23, 23, 55, 10)
+        assertEquals("Today 00:10:05–00:12:30", text("en", now.minusMinutes(20).plusSeconds(5)) { historyRange(it, 145_000L) })
+        assertEquals("Today 00:10:05", text("en", now.minusMinutes(20).plusSeconds(5)) { historyRange(it, 0L) })
+        assertEquals("Yesterday 23:55:10–00:12:05", text("en", start) { historyRange(it, 1_015_000L) })
+        assertEquals("어제 23:55:10–00:12:05", text("ko", start) { historyRange(it, 1_015_000L) })
+        assertEquals("3일 전 00:30:07–00:31:07", text("ko", now.minusDays(3).plusSeconds(7)) { historyRange(it, 60_000L) })
+        assertEquals("2026. 12. 14. 00:30:00", text("ko", now.minusDays(10)) { historyRange(it, 0L) })
+        assertEquals("2026년 12월 23일 23:55:10–00:12:05", text("ko", start) { fullRange(it, 1_015_000L) })
+        assertEquals("December 23, 2026 23:55:10", text("en", start) { fullRange(it, 0L) })
+        assertEquals("23:55:10", text("ko", start) { timeWithSeconds(it) })
+    }
+
+    @Test
+    fun historyAndConversationDetailShowSecondsForOldBackupSegments() {
+        open()
+        tab("History")
+        waitFor(hasText("Garden planning"))
+        val rangePattern = Regex("""\d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2}""")
+        compose.onAllNodes(hasText("Garden planning")).onFirst().assertExists()
+        compose.onAllNodes(SemanticsMatcher("has HH:mm:ss–HH:mm:ss range") { node ->
+            node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
+                ?.any { rangePattern.containsMatchIn(it.text) } == true
+        }).onFirst().assertIsDisplayed()
+
+        tap("Garden planning")
+        waitFor(hasText("Transcript"))
+        // demoBackup의 조각은 start_at이 없어 created_at + round(start * 1000)으로 계산된 HH:mm:ss가 보여야 한다.
+        val timePattern = Regex("""^\d{2}:\d{2}:\d{2}$""")
+        compose.onAllNodes(SemanticsMatcher("has HH:mm:ss–HH:mm:ss header") { node ->
+            node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
+                ?.any { rangePattern.containsMatchIn(it.text) } == true
+        }).onFirst().assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher("has segment HH:mm:ss") { node ->
+            node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
+                ?.any { timePattern.matches(it.text) } == true
+        }).onFirst().assertIsDisplayed()
     }
 }

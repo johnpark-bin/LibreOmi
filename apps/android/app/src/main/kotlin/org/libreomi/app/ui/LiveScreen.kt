@@ -465,7 +465,7 @@ private fun RecordingBadge() {
 private const val PULSE_MS = 1_600
 
 @Composable
-fun SegmentRow(segment: Segment, trailing: @Composable () -> Unit = {}) = Row(
+fun SegmentRow(segment: Segment, timestamp: String? = null, trailing: @Composable () -> Unit = {}) = Row(
     Modifier.fillMaxWidth().padding(vertical = Space.xs),
     horizontalArrangement = Arrangement.spacedBy(Space.m),
 ) {
@@ -479,7 +479,16 @@ fun SegmentRow(segment: Segment, trailing: @Composable () -> Unit = {}) = Row(
         // 배지는 장식이라 글자 크기를 따라 커지지 않는다. 이름은 설명이 읽어 준다.
         Text("$speaker", color = OnSpeaker, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
-    Text(segment.text, Modifier.weight(1f).padding(top = Space.xs))
+    Column(Modifier.weight(1f).padding(top = if (timestamp == null) Space.xs else Space.hair)) {
+        if (timestamp != null) {
+            Text(
+                timestamp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        Text(segment.text)
+    }
     trailing()
 }
 

@@ -44,8 +44,10 @@
     <string name="date_today">오늘</string>
     <string name="date_tomorrow">내일</string>
     <string name="date_yesterday">어제</string>
+    <string name="date_yesterday_at">어제 %1$s</string>
     <string name="date_today_at">오늘 %1$s</string>
     <string name="date_days_ago">%1$d일 전</string>
+    <string name="date_days_ago_at">%1$d일 전 %2$s</string>
     <string name="date_pattern_day">M월 d일</string>
     <string name="date_pattern_year">yyyy년 M월 d일</string>
     <string name="date_estimated">%1$s (추정)</string>

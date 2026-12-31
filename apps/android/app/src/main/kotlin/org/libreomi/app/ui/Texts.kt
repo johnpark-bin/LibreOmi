@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.roundToLong
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceError
 import org.libreomi.app.device.DeviceOverview
@@ -23,10 +24,12 @@ import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.session.SessionProblem
 import uniffi.libreomi.Backend
+import uniffi.libreomi.Conversation
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.Failure
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Job
+import uniffi.libreomi.Segment
 import uniffi.libreomi.Source
 
 /** 화면 밖에서 만들어 두고 보일 때 언어를 정하는 문구. */
@@ -207,6 +210,65 @@ class Clock(
         val at = local(ms)
         return "${at.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))} ${time(at)}"
     }
+
+    /** 전사 조각용 시분초(24시간제). */
+    fun timeWithSeconds(ms: Long): String = formatTimeSeconds(ms, zone)
+
+    /** 기록 목록용 날짜 + 시작–종료 시분초 범위. 길이가 0이면 시작 시각만 쓴다. */
+    fun historyRange(startMs: Long, durationMs: Long): String {
+        val at = local(startMs)
+        val range = formatTimeRange(startMs, durationMs, zone)
+        return when (val days = daysBetween(at.toLocalDate(), local(now).toLocalDate())) {
+            0L -> resources.getString(R.string.date_today_at, range)
+            1L -> resources.getString(R.string.date_yesterday_at, range)
+            in 2L..6L -> resources.getString(R.string.date_days_ago_at, days.toInt(), range)
+            else -> "${at.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))} $range"
+        }
+    }
+
+    /** 대화 상세 헤더용 전체 날짜 + 시작–종료 시분초 범위. 자정을 넘겨도 시작 날짜 기준이다. */
+    fun fullRange(startMs: Long, durationMs: Long): String {
+        val at = local(startMs)
+        val range = formatTimeRange(startMs, durationMs, zone)
+        return "${at.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))} $range"
+    }
+}
+
+private val TIME_SECONDS_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+/** 벽시계 시각을 24시간제 `HH:mm:ss`로 바꾼다. */
+fun formatTimeSeconds(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).format(TIME_SECONDS_FORMAT)
+
+/** 시작 시각과 길이로 `HH:mm:ss–HH:mm:ss` 범위를 만든다. 길이가 0 이하이면 시작 시각만 돌려준다. */
+fun formatTimeRange(startMs: Long, durationMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val start = formatTimeSeconds(startMs, zone)
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    if (safeDuration == 0L) return start
+    val end = formatTimeSeconds(startMs + safeDuration, zone)
+    return "$start–$end"
+}
+
+/**
+ * 대화 상세 헤더의 길이. 조각에 `endAt`이 있으면 코어 날짜 노트와 같게 가장 늦은 `endAt - createdAt`을,
+ * 옛 백업처럼 없으면 상대 시각(`last.end - first.start`)을 쓴다.
+ */
+fun conversationDurationMs(conversation: Conversation): Long {
+    val segments = conversation.segments
+    if (segments.isEmpty()) return 0L
+    val maxEndAt = segments.mapNotNull { it.endAt }.maxOrNull()
+    if (maxEndAt != null) return (maxEndAt - conversation.createdAt).coerceAtLeast(0L)
+    return ((segments.last().end - segments.first().start) * 1000.0).roundToLong().coerceAtLeast(0L)
+}
+
+/**
+ * 전사 조각의 벽시계 시각. `startAt`이 없으면 `createdAt + round(start * 1000)`으로 계산한다.
+ * `start`가 유한한 수가 아니면 시각을 생략하도록 `null`을 돌려준다.
+ */
+fun segmentTimestampMs(conversationCreatedAt: Long, segment: Segment): Long? {
+    segment.startAt?.let { return it }
+    if (!segment.start.isFinite()) return null
+    return conversationCreatedAt + (segment.start * 1000.0).roundToLong()
 }
 
 /** 24시간이 아니라 달력의 날짜로 센다. */
