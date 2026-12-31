@@ -18,6 +18,7 @@ import org.libreomi.app.device.SilenceAlert
 import org.libreomi.app.inference.LocalInference
 import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
+import org.libreomi.app.inference.modelRoot
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.AppForeground
 import org.libreomi.app.platform.AppLanguage
@@ -52,7 +53,7 @@ class AppGraph(val context: Application) {
         inference,
         events,
         AndroidLog,
-    )
+    ).also { it.setTinyasrDir(modelRoot(context).absolutePath) }
     val data = AppData(core, events, scope)
 
     val language = AppLanguage(context, data)

@@ -30,6 +30,7 @@ import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.TINYASR_CATALOG
 import org.libreomi.app.session.SessionController
 import org.libreomi.app.session.SessionProblem
 import uniffi.libreomi.DeviceStatus
@@ -217,19 +218,31 @@ object DemoSession : SessionController {
 }
 
 object DemoModels : ModelManager {
+    @Volatile
+    var showTinyAsr = false
+
     override val models = listOf(
         ModelInfo("demo-stt", ModelKind.STT, "Demo Transcribe Nano", 516_000_000, true),
         ModelInfo("demo-stt-stream", ModelKind.STT, "Demo Streaming 0.6B", 475_000_000, false),
         ModelInfo("demo-llm", ModelKind.LLM, "Demo Summary 2B", 2_580_000_000, true),
     )
+    override val tinyAsrPacks: List<ModelInfo>
+        get() = if (showTinyAsr) TINYASR_CATALOG.map { it.info } else emptyList()
     override val states = MutableStateFlow(emptyMap<String, ModelState>())
     override val orphans = MutableStateFlow(mapOf("demo-retired-model" to 310_000_000L))
     private val work = mutableMapOf<String, Job>()
 
     private fun set(id: String, state: ModelState) = states.update { it + (id to state) }
 
+    fun setStateForTest(id: String, state: ModelState) = set(id, state)
+    fun resetStatesForTest() {
+        work.values.forEach { it.cancel() }
+        work.clear()
+        states.value = emptyMap()
+    }
+
     override fun download(id: String) {
-        val total = models.first { it.id == id }.downloadBytes
+        val total = (models + tinyAsrPacks).first { it.id == id }.downloadBytes
         work[id] = Demo.scope.launch {
             for (step in 0..30) {
                 set(id, ModelState.Downloading(total * step / 30, total))

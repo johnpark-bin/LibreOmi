@@ -8,8 +8,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.libreomi.app.R
+import org.libreomi.app.inference.CATALOG
+import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
+import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.TINYASR_CATALOG
+import org.libreomi.app.inference.TINYASR_EN_ID
+import org.libreomi.app.inference.TINYASR_JA_ID
+import org.libreomi.app.inference.TINYASR_KO_ID
+import org.libreomi.app.inference.TINYASR_LID_ID
+import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TINYASR_VAD_ID
+import org.libreomi.app.inference.TINYASR_ZH_ID
+import org.libreomi.app.inference.TinyAsrStatus
+import org.libreomi.app.inference.isTinyAsrModelId
+import org.libreomi.app.inference.requiredTinyAsrExtras
+import org.libreomi.app.inference.tinyAsrPackIdForLanguage
+import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ButtonAction
@@ -512,5 +529,142 @@ class ScreenLogicTest {
             Problem(R.string.queue_model_not_ready_reason, "HTTP 503 model_not_ready"),
             job("j2", "HTTP 503 model_not_ready").problem(),
         )
+    }
+
+    @Test
+    fun downloadCatalogCombinesAllPacksWhilePlatformCatalogStaysSeparate() {
+        val allIds = DOWNLOAD_CATALOG.map { it.id }
+        assertEquals(allIds.size, allIds.toSet().size)
+        assertEquals((CATALOG + TINYASR_CATALOG).map { it.id }, allIds)
+        assertEquals(6, TINYASR_CATALOG.size)
+        assertEquals(
+            setOf(TINYASR_KO_ID, TINYASR_EN_ID, TINYASR_JA_ID, TINYASR_ZH_ID, TINYASR_LID_ID, TINYASR_VAD_ID),
+            TINYASR_CATALOG.map { it.id }.toSet(),
+        )
+        assertEquals(emptyList<String>(), CATALOG.map { it.id }.filter(::isTinyAsrModelId))
+        assertEquals(
+            emptyList<String>(),
+            CATALOG.flatMap { it.installs.keys }.filter { it.endsWith(".tzf") },
+        )
+    }
+
+    @Test
+    fun tinyAsrLanguageMappingStatusAndRequiredExtrasMatchCoreContract() {
+        assertEquals(TINYASR_KO_ID, tinyAsrPackIdForLanguage("ko"))
+        assertEquals(TINYASR_KO_ID, tinyAsrPackIdForLanguage("ko-KR"))
+        assertEquals(TINYASR_EN_ID, tinyAsrPackIdForLanguage("en_US"))
+        assertEquals(TINYASR_EN_ID, tinyAsrPackIdForLanguage("ru"))
+        assertEquals(TINYASR_JA_ID, tinyAsrPackIdForLanguage("ja"))
+        assertEquals(TINYASR_ZH_ID, tinyAsrPackIdForLanguage("zh-CN"))
+        assertNull(tinyAsrPackIdForLanguage("fr"))
+        assertNull(tinyAsrPackIdForLanguage(""))
+
+        assertEquals(TinyAsrStatus.MISSING_PACK, tinyAsrStatus("", emptyMap()))
+        assertEquals(TinyAsrStatus.MISSING_VAD, tinyAsrStatus("ko", mapOf(TINYASR_KO_ID to ModelState.Ready)))
+        assertEquals(
+            TinyAsrStatus.READY,
+            tinyAsrStatus("", mapOf(TINYASR_KO_ID to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
+        assertEquals(
+            TinyAsrStatus.MISSING_PACK,
+            tinyAsrStatus("ja", mapOf(TINYASR_KO_ID to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
+        val twoPacksNoLid = mapOf(
+            TINYASR_KO_ID to ModelState.Ready,
+            TINYASR_EN_ID to ModelState.Ready,
+            TINYASR_VAD_ID to ModelState.Ready,
+        )
+        assertEquals(TinyAsrStatus.MISSING_LID, tinyAsrStatus("", twoPacksNoLid))
+        assertEquals(TinyAsrStatus.READY, tinyAsrStatus("ko", twoPacksNoLid))
+        assertEquals(TinyAsrStatus.READY, tinyAsrStatus("", twoPacksNoLid + (TINYASR_LID_ID to ModelState.Ready)))
+        assertEquals(TinyAsrStatus.UNSUPPORTED_LANGUAGE, tinyAsrStatus("fr", twoPacksNoLid))
+
+        assertEquals(listOf(TINYASR_VAD_ID), requiredTinyAsrExtras(TINYASR_KO_ID, emptyMap(), ""))
+        assertEquals(
+            listOf(TINYASR_VAD_ID, TINYASR_LID_ID),
+            requiredTinyAsrExtras(TINYASR_EN_ID, mapOf(TINYASR_KO_ID to ModelState.Ready), ""),
+        )
+        assertEquals(
+            listOf(TINYASR_LID_ID),
+            requiredTinyAsrExtras(
+                TINYASR_EN_ID,
+                mapOf(TINYASR_KO_ID to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready),
+                "",
+            ),
+        )
+        assertEquals(
+            emptyList<String>(),
+            requiredTinyAsrExtras(
+                TINYASR_EN_ID,
+                mapOf(TINYASR_KO_ID to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready),
+                "ko",
+            ),
+        )
+        assertEquals(
+            emptyList<String>(),
+            requiredTinyAsrExtras(
+                TINYASR_EN_ID,
+                mapOf(
+                    TINYASR_KO_ID to ModelState.Ready,
+                    TINYASR_VAD_ID to ModelState.Downloading(1, 2),
+                    TINYASR_LID_ID to ModelState.Installing,
+                ),
+                "",
+            ),
+        )
+        assertEquals(emptyList<String>(), requiredTinyAsrExtras(TINYASR_VAD_ID, emptyMap(), ""))
+    }
+
+    @Test
+    fun gapsAndChoiceHelpersReflectTinyAsrLegacyNemotronAndJaZhLanguages() {
+        val tinyAsrSettings = settings.copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = TINYASR_MODEL_ID)
+        val secrets = setOf(SecretKey.GEMINI)
+
+        assertEquals(
+            listOf(Gap.STT_MODEL),
+            gaps(tinyAsrSettings, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_PACK) { true },
+        )
+        assertEquals(
+            listOf(Gap.STT_VAD_MODEL),
+            gaps(tinyAsrSettings, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_VAD) { true },
+        )
+        assertEquals(
+            listOf(Gap.STT_LID_MODEL),
+            gaps(tinyAsrSettings, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_LID) { true },
+        )
+        assertEquals(
+            listOf(Gap.STT_LANGUAGE_UNSUPPORTED),
+            gaps(tinyAsrSettings, secrets, tinyAsrStatus = TinyAsrStatus.UNSUPPORTED_LANGUAGE) { true },
+        )
+        assertEquals(
+            emptyList<Gap>(),
+            gaps(tinyAsrSettings, secrets, tinyAsrStatus = TinyAsrStatus.READY) { false },
+        )
+
+        val fallbackTiny = settings.copy(
+            stt = Backend.CLOUD,
+            llm = Backend.CLOUD,
+            sttFallbacks = listOf(Backend.ON_DEVICE),
+            onDeviceSttModel = TINYASR_MODEL_ID,
+        )
+        val lidFallbackGaps = gaps(fallbackTiny, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_LID) { true }
+        assertEquals(listOf(Gap.FALLBACK_STT_LID_MODEL), lidFallbackGaps)
+        assertEquals(false, lidFallbackGaps.single().blocksSpeech)
+
+        assertEquals(
+            Problem(R.string.failure_no_stt_vad_model),
+            Failure(FailureKind.NOT_CONFIGURED, "stt vad model").problem(),
+        )
+        assertEquals(
+            Problem(R.string.failure_no_tinylid_model),
+            Failure(FailureKind.NOT_CONFIGURED, "tinylid model").problem(),
+        )
+
+        val platform = CATALOG.map { it.info }
+        assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, ""))
+        assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, NEMOTRON_MODEL_ID))
+        assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_MODEL_ID))
+        assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_KO_ID))
+        assertEquals(listOf("", "ko", "en", "ja", "zh"), SPOKEN_LANGUAGE_CHOICES.map { it.first })
     }
 }

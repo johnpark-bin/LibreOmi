@@ -11,14 +11,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -69,5 +77,51 @@ fun AboutScreen() {
                 if (Build.VERSION.SDK_INT < 33) act.show(R.string.about_copied)
             }
         }
+        LicenseNoticesSection()
+    }
+}
+
+private data class LicenseNotice(val title: Int, val body: Int, val assetPath: String? = null)
+
+@Composable
+private fun LicenseNoticesSection() {
+    val context = LocalContext.current
+    var opened by remember { mutableStateOf<LicenseNotice?>(null) }
+    val notices = remember {
+        listOf(
+            LicenseNotice(R.string.about_license_tinyasr_title, R.string.about_license_tinyasr_body, "licenses/tinyasr.txt"),
+            LicenseNotice(R.string.about_license_nemotron_title, R.string.about_license_nemotron_body),
+            LicenseNotice(R.string.about_license_gemma_title, R.string.about_license_gemma_body),
+            LicenseNotice(R.string.about_license_lucide_title, R.string.about_license_lucide_body, "licenses/lucide.txt"),
+        )
+    }
+    Section(R.string.about_licenses) {
+        for (notice in notices) {
+            Line(
+                stringResource(notice.title),
+                stringResource(notice.body),
+                onClick = notice.assetPath?.let { { opened = notice } },
+            )
+        }
+    }
+    opened?.let { notice ->
+        val path = notice.assetPath ?: return@let
+        val fallback = stringResource(R.string.about_license_view_failed)
+        val text = remember(path, fallback) {
+            runCatching { context.assets.open(path).bufferedReader().use { it.readText() } }
+                .getOrDefault(fallback)
+        }
+        AlertDialog(
+            onDismissRequest = { opened = null },
+            title = { Text(stringResource(notice.title)) },
+            text = {
+                Text(
+                    text,
+                    Modifier.verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = { TextAction(R.string.common_close) { opened = null } },
+        )
     }
 }

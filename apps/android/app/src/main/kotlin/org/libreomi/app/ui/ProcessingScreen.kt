@@ -42,6 +42,11 @@ import kotlinx.coroutines.launch
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TinyAsrStatus
+import org.libreomi.app.inference.isTinyAsrModelId
+import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.libreomi.Backend
 import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.CloudStt
@@ -90,12 +95,12 @@ fun ProcessingScreen() {
             ChoiceLine(
                 stringResource(R.string.processing_language),
                 settings.speechLanguage,
-                listOf(
-                    "" to stringResource(R.string.processing_language_auto),
-                    "ko" to stringResource(R.string.language_korean),
-                    "en" to stringResource(R.string.language_english),
-                ),
+                SPOKEN_LANGUAGE_CHOICES.map { (code, label) -> code to stringResource(label) },
             ) { save { copy(speechLanguage = it) } }
+            Hint(
+                stringResource(R.string.processing_language_hint),
+                Modifier.padding(horizontal = Space.l, vertical = Space.s),
+            )
         }
         FallbackSection(settings, ::save)
         if (settings.usesBackend(Backend.ON_DEVICE)) OnDeviceSection(settings, ::save)
@@ -234,7 +239,58 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
     }
     Section(R.string.backend_on_device) {
         if (Backend.ON_DEVICE in settings.sttCandidates()) {
-            pick(R.string.models_stt, ModelKind.STT, settings.onDeviceSttModel) { save { copy(onDeviceSttModel = it) } }
+            val tinyAsrState = remember(settings.speechLanguage, states) {
+                tinyAsrStatus(settings.speechLanguage, states)
+            }
+            val tinyAsrName = stringResource(R.string.models_tinyasr_name)
+            val sttOptions = buildList {
+                add(TINYASR_MODEL_ID to stringResource(tinyAsrState.choiceLabel(), tinyAsrName))
+                for (model in models.models.filter { it.kind == ModelKind.STT }) {
+                    val ready = states[model.id] == ModelState.Ready
+                    val label = when {
+                        model.id == NEMOTRON_MODEL_ID && ready ->
+                            stringResource(R.string.models_nemotron_choice_legacy, model.name)
+                        model.id == NEMOTRON_MODEL_ID ->
+                            stringResource(
+                                R.string.models_not_downloaded,
+                                stringResource(R.string.models_nemotron_choice_legacy, model.name),
+                            )
+                        ready -> model.name
+                        else -> stringResource(R.string.models_not_downloaded, model.name)
+                    }
+                    add(model.id to label)
+                }
+            }
+            val selectedStt = effectiveOnDeviceSttId(models.models, settings.onDeviceSttModel)
+            ChoiceLine(stringResource(R.string.models_stt), selectedStt, sttOptions) {
+                save { copy(onDeviceSttModel = it) }
+            }
+            Column(Modifier.padding(horizontal = Space.l, vertical = Space.s), Arrangement.spacedBy(Space.xs)) {
+                if (isTinyAsrModelId(selectedStt)) {
+                    Hint(stringResource(R.string.models_tinyasr_specs))
+                    val statusText = when (tinyAsrState) {
+                        TinyAsrStatus.READY ->
+                            stringResource(R.string.models_tinyasr_status_ready, readyTinyAsrPackCount(states))
+                        TinyAsrStatus.MISSING_PACK -> stringResource(R.string.models_tinyasr_status_missing_pack)
+                        TinyAsrStatus.MISSING_VAD -> stringResource(R.string.models_tinyasr_status_missing_vad)
+                        TinyAsrStatus.MISSING_LID -> stringResource(R.string.models_tinyasr_status_missing_lid)
+                        TinyAsrStatus.UNSUPPORTED_LANGUAGE ->
+                            stringResource(R.string.models_tinyasr_status_unsupported_lang)
+                    }
+                    Hint(
+                        statusText,
+                        color = if (tinyAsrState == TinyAsrStatus.READY) {
+                            MaterialTheme.colorScheme.ok
+                        } else {
+                            MaterialTheme.colorScheme.warn
+                        },
+                    )
+                } else if (selectedStt == NEMOTRON_MODEL_ID) {
+                    Hint(stringResource(R.string.models_nemotron_badge))
+                    Hint(stringResource(R.string.models_nemotron_specs))
+                }
+                Hint(stringResource(R.string.models_cohere_nano_pending))
+            }
         }
         if (Backend.ON_DEVICE in settings.llmCandidates()) {
             pick(R.string.models_llm, ModelKind.LLM, settings.onDeviceLlmModel) { save { copy(onDeviceLlmModel = it) } }

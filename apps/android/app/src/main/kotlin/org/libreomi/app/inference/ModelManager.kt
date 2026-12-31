@@ -29,6 +29,9 @@ enum class ModelFailure { NETWORK, NO_SPACE, CORRUPT, STORAGE }
 interface ModelManager {
     val models: List<ModelInfo>
 
+    /** 코어 내장 Telegram TinyASR 언어팩·보조 파일. 플랫폼 `models`와는 분리한다. */
+    val tinyAsrPacks: List<ModelInfo> get() = emptyList()
+
     /** 모델 ID마다의 상태. */
     val states: StateFlow<Map<String, ModelState>>
 
