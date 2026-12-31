@@ -31,17 +31,17 @@
   /* 틀 */
   .skip { position: absolute; left: -99rem; }
   .skip:focus { left: 1rem; top: 1rem; z-index: 2; background: var(--bg); padding: .75rem; }
-  nav { position: fixed; z-index: 1; inset: auto 0 0; background: var(--card); padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
+  nav { position: static; background: var(--card); padding: calc(.25rem + env(safe-area-inset-top)) .25rem .25rem; }
   nav ul { display: flex; flex-wrap: wrap; }
   nav li { flex: 1 0 max(3.25rem, 16.666%); }
   nav a { display: flex; flex-direction: column; align-items: center; gap: .125rem; padding: .375rem .125rem; min-height: 3rem;
     border-radius: 1rem; color: var(--soft); font-size: .8125rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
   nav a[aria-current] { background: var(--tint); color: var(--on-tint); }
   nav .brand { display: none; }
-  main { max-width: 47.5rem; margin: 0 auto; padding: 1rem 1rem calc(8rem + env(safe-area-inset-bottom)); }
+  main { max-width: 47.5rem; margin: 0 auto; padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
   @media (min-width: 800px) {
     body { padding-left: 14rem; }
-    nav { inset: 0 auto 0 0; width: 14rem; padding: 1.5rem .75rem; }
+    nav { position: fixed; z-index: 1; inset: 0 auto 0 0; width: 14rem; padding: 1.5rem .75rem; }
     nav .brand { display: block; padding: 0 .75rem 1.25rem; font-size: 1.125rem; font-weight: 700; }
     nav ul { flex-direction: column; flex-wrap: nowrap; gap: .25rem; }
     nav li { flex: none; }
