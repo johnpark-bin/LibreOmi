@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SwiftUI
 import WidgetKit
@@ -12,8 +13,53 @@ private enum WeftWidgetConstants {
     static let toggleRecordingURL = URL(string: "weft://action/toggle-recording")!
     static let openQueueURL = URL(string: "weft://open/queue")!
 
-    /// 앱 갱신이 실패했을 때의 안전망 재조회 주기(30분)
-    static let refreshIntervalSeconds: TimeInterval = 30 * 60
+    /// 앱 갱신이 실패했을 때의 안전망 재조회 주기(녹음 중 1분, 대기 중 15분)
+    static let idleRefreshIntervalSeconds: TimeInterval = 15 * 60
+    static let recordingRefreshIntervalSeconds: TimeInterval = 60
+}
+
+// MARK: - Catppuccin Latte (Light) / Mocha (Dark) · Mauve 팔레트 (docs/18-desktop-ui-guide.md)
+
+private struct WidgetPalette {
+    let base: Color
+    let surface: Color
+    let text: Color
+    let subtext: Color
+    let mauve: Color
+    let onMauve: Color
+    let recording: Color
+    let ok: Color
+    let warn: Color
+    let error: Color
+
+    static func forScheme(_ scheme: ColorScheme) -> WidgetPalette {
+        if scheme == .dark {
+            return WidgetPalette(
+                base: Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x2E / 255),
+                surface: Color(red: 0x31 / 255, green: 0x32 / 255, blue: 0x44 / 255),
+                text: Color(red: 0xCD / 255, green: 0xD6 / 255, blue: 0xF4 / 255),
+                subtext: Color(red: 0xBA / 255, green: 0xC2 / 255, blue: 0xDE / 255),
+                mauve: Color(red: 0xCB / 255, green: 0xA6 / 255, blue: 0xF7 / 255),
+                onMauve: Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x1B / 255),
+                recording: Color(red: 0xD2 / 255, green: 0x0F / 255, blue: 0x39 / 255),
+                ok: Color(red: 0xA6 / 255, green: 0xE3 / 255, blue: 0xA1 / 255),
+                warn: Color(red: 0xF9 / 255, green: 0xE2 / 255, blue: 0xAF / 255),
+                error: Color(red: 0xF3 / 255, green: 0x8B / 255, blue: 0xA8 / 255)
+            )
+        }
+        return WidgetPalette(
+            base: Color(red: 0xEF / 255, green: 0xF1 / 255, blue: 0xF5 / 255),
+            surface: Color(red: 0xE6 / 255, green: 0xE9 / 255, blue: 0xEF / 255),
+            text: Color(red: 0x4C / 255, green: 0x4F / 255, blue: 0x69 / 255),
+            subtext: Color(red: 0x5C / 255, green: 0x5F / 255, blue: 0x77 / 255),
+            mauve: Color(red: 0x72 / 255, green: 0x27 / 255, blue: 0xD6 / 255),
+            onMauve: .white,
+            recording: Color(red: 0xD2 / 255, green: 0x0F / 255, blue: 0x39 / 255),
+            ok: Color(red: 0x26 / 255, green: 0x6B / 255, blue: 0x1A / 255),
+            warn: Color(red: 0x80 / 255, green: 0x50 / 255, blue: 0x00 / 255),
+            error: Color(red: 0xB8 / 255, green: 0x0D / 255, blue: 0x32 / 255)
+        )
+    }
 }
 
 // MARK: - 비민감 상태 스냅샷 모델
@@ -67,20 +113,36 @@ struct WeftWidgetState: Codable, Equatable {
 }
 
 enum WeftWidgetStateLoader {
+    private static func realUserHomeURL() -> URL? {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
+        }
+        return nil
+    }
+
     static func load() -> WeftWidgetState {
-        guard
-            let containerURL = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: WeftWidgetConstants.appGroupID
-            )
-        else {
-            return .idle
-        }
-        let stateURL = containerURL.appendingPathComponent(WeftWidgetConstants.stateFileName)
-        guard let data = try? Data(contentsOf: stateURL) else {
-            return .idle
-        }
         let decoder = JSONDecoder()
-        return (try? decoder.decode(WeftWidgetState.self, from: data)) ?? .idle
+        // 1) App Group 공유 컨테이너 (유료 서명 팀·프로비저닝 환경)
+        if let containerURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: WeftWidgetConstants.appGroupID
+        ) {
+            let groupURL = containerURL.appendingPathComponent(WeftWidgetConstants.stateFileName)
+            if let data = try? Data(contentsOf: groupURL),
+               let state = try? decoder.decode(WeftWidgetState.self, from: data) {
+                return state
+            }
+        }
+        // 2) 로컬 개발 서명 폴백: ~/Library/Application Support/Weft/widget_state.json (단일 파일 읽기 전용)
+        if let home = realUserHomeURL() {
+            let fallbackURL = home
+                .appendingPathComponent("Library/Application Support/Weft")
+                .appendingPathComponent(WeftWidgetConstants.stateFileName)
+            if let data = try? Data(contentsOf: fallbackURL),
+               let state = try? decoder.decode(WeftWidgetState.self, from: data) {
+                return state
+            }
+        }
+        return .idle
     }
 }
 
@@ -177,14 +239,14 @@ private enum WeftWidgetText {
 // MARK: - 시맨틱 스타일
 
 private extension WeftWidgetState {
-    var statusColor: Color {
+    func statusColor(in p: WidgetPalette) -> Color {
         if recording && paused {
-            return .orange
+            return p.warn
         }
         if recording {
-            return .red
+            return p.recording
         }
-        return .secondary
+        return p.subtext
     }
 
     var statusSymbolName: String {
@@ -197,16 +259,16 @@ private extension WeftWidgetState {
         return "mic.circle"
     }
 
-    var egressColor: Color {
+    func egressColor(in p: WidgetPalette) -> Color {
         switch egressPolicy {
         case "device_only":
-            return .green
+            return p.ok
         case "private_only":
-            return .blue
+            return p.mauve
         case "standard":
-            return .secondary
+            return p.subtext
         default:
-            return .orange
+            return p.warn
         }
     }
 
@@ -243,8 +305,12 @@ struct WeftWidgetTimelineProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<WeftWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = WeftWidgetEntry(date: now, state: WeftWidgetStateLoader.load())
-        let nextRefresh = now.addingTimeInterval(WeftWidgetConstants.refreshIntervalSeconds)
+        let state = WeftWidgetStateLoader.load()
+        let entry = WeftWidgetEntry(date: now, state: state)
+        let interval = state.recording
+            ? WeftWidgetConstants.recordingRefreshIntervalSeconds
+            : WeftWidgetConstants.idleRefreshIntervalSeconds
+        let nextRefresh = now.addingTimeInterval(interval)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 }
@@ -253,46 +319,50 @@ struct WeftWidgetTimelineProvider: TimelineProvider {
 
 struct WeftWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var colorScheme
     let entry: WeftWidgetEntry
 
     var body: some View {
+        let p = WidgetPalette.forScheme(colorScheme)
         switch family {
         case .systemMedium:
-            MediumWidgetView(state: entry.state)
+            MediumWidgetView(state: entry.state, p: p)
         default:
-            SmallWidgetView(state: entry.state)
+            SmallWidgetView(state: entry.state, p: p)
         }
     }
 }
 
 private struct SmallWidgetView: View {
     let state: WeftWidgetState
+    let p: WidgetPalette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: state.statusSymbolName)
                     .font(.title3)
-                    .foregroundStyle(state.statusColor)
+                    .foregroundStyle(state.statusColor(in: p))
                 Text(WeftWidgetText.recordingLabel(for: state))
                     .font(.headline)
+                    .foregroundStyle(p.text)
                     .lineLimit(1)
             }
 
             if state.recording {
                 Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(p.text)
             } else {
                 Text(WeftWidgetText.inputSourceLabel(for: state.inputSource))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.subtext)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 0)
 
-            EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor)
+            EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p))
 
             Link(destination: WeftWidgetConstants.toggleRecordingURL) {
                 HStack(spacing: 4) {
@@ -302,20 +372,21 @@ private struct SmallWidgetView: View {
                 .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background(state.recording ? Color.red.opacity(0.16) : Color.accentColor.opacity(0.16))
-                .foregroundStyle(state.recording ? Color.red : Color.accentColor)
+                .background(state.recording ? p.recording : p.mauve)
+                .foregroundStyle(state.recording ? Color.white : p.onMauve)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.toggleActionLabel(for: state))")
         }
         .widgetURL(WeftWidgetConstants.toggleRecordingURL)
-        .containerBackground(.fill.tertiary, for: .widget)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
 private struct MediumWidgetView: View {
     let state: WeftWidgetState
+    let p: WidgetPalette
 
     var body: some View {
         HStack(spacing: 14) {
@@ -323,21 +394,22 @@ private struct MediumWidgetView: View {
                 HStack(spacing: 6) {
                     Image(systemName: state.statusSymbolName)
                         .font(.title2)
-                        .foregroundStyle(state.statusColor)
+                        .foregroundStyle(state.statusColor(in: p))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(WeftWidgetText.recordingLabel(for: state))
                             .font(.headline)
+                            .foregroundStyle(p.text)
                             .lineLimit(1)
                         Text(WeftWidgetText.inputSourceLabel(for: state.inputSource))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(p.subtext)
                             .lineLimit(1)
                     }
                 }
 
                 Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
                     .font(.system(.title2, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(state.recording ? .primary : .secondary)
+                    .foregroundStyle(state.recording ? p.text : p.subtext)
 
                 Spacer(minLength: 0)
 
@@ -349,8 +421,8 @@ private struct MediumWidgetView: View {
                     .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .background(state.recording ? Color.red.opacity(0.16) : Color.accentColor.opacity(0.16))
-                    .foregroundStyle(state.recording ? Color.red : Color.accentColor)
+                    .background(state.recording ? p.recording : p.mauve)
+                    .foregroundStyle(state.recording ? Color.white : p.onMauve)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -360,30 +432,30 @@ private struct MediumWidgetView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
-                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor)
+                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p))
 
                 Link(destination: WeftWidgetConstants.openQueueURL) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Label(WeftWidgetText.queueTitle, systemImage: "tray.full")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(p.text)
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(p.subtext)
                         }
                         HStack(spacing: 8) {
-                            QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act"), count: state.queue.active, tint: .blue)
-                            QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q"), count: state.queue.queued, tint: .secondary)
-                            QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold"), count: state.queue.held, tint: state.queue.held > 0 ? .orange : .secondary)
+                            QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act"), count: state.queue.active, tint: p.mauve, sub: p.subtext)
+                            QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q"), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
+                            QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold"), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(WeftWidgetText.queueSummary(state.queue))
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.05))
+                    .background(p.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -391,7 +463,7 @@ private struct MediumWidgetView: View {
                 Spacer(minLength: 0)
             }
         }
-        .containerBackground(.fill.tertiary, for: .widget)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
@@ -406,7 +478,7 @@ private struct EgressBadge: View {
             .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(color.opacity(0.14))
+            .background(color.opacity(0.16))
             .foregroundStyle(color)
             .clipShape(Capsule())
     }
@@ -416,6 +488,7 @@ private struct QueuePill: View {
     let label: String
     let count: Int
     let tint: Color
+    let sub: Color
 
     var body: some View {
         VStack(spacing: 1) {
@@ -424,7 +497,7 @@ private struct QueuePill: View {
                 .foregroundStyle(tint)
             Text(label)
                 .font(.system(size: 9))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(sub)
         }
         .frame(maxWidth: .infinity)
     }

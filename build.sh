@@ -287,19 +287,46 @@ build_macos() {
         -e "s/@VERSION@/${version:-0.1.0}/g" \
         -e "s/@BUILD_CODE@/${build_code:-1}/g" \
         apps/macos/Info.plist.in >"$contents/Info.plist"
-    if command -v codesign >/dev/null 2>&1; then
-        local sign_id="${WEFT_SIGNING_IDENTITY:-}"
-        if [ -z "$sign_id" ] && command -v security >/dev/null 2>&1; then
-            sign_id="$(security find-identity -v -p codesigning 2>/dev/null \
-                | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' \
-                | head -n 1 || true)"
+    local sign_id="${WEFT_SIGNING_IDENTITY:-}"
+    if [ -z "$sign_id" ] && command -v security >/dev/null 2>&1; then
+        sign_id="$(security find-identity -v -p codesigning 2>/dev/null \
+            | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' \
+            | head -n 1 || true)"
+    fi
+    sign_id="${sign_id:--}"
+    # WidgetKit 데스크톱 위젯(.appex) 자동 빌드·번들링 (DQ-6: 로컬 개발 서명 기본 지원)
+    local widget_swift="apps/macos/widget/WeftWidget.swift"
+    if [ -f "$widget_swift" ] && command -v xcrun >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1; then
+        local appex="$contents/PlugIns/WeftWidget.appex"
+        local widget_ent="apps/macos/widget/WeftWidget.local.entitlements"
+        if [ -n "${WEFT_SIGNING_TEAM:-}" ] && [ -f "apps/macos/widget/WeftWidget.entitlements" ]; then
+            widget_ent="apps/macos/widget/WeftWidget.entitlements"
         fi
-        sign_id="${sign_id:--}"
+        mkdir -p "$appex/Contents/MacOS"
+        if xcrun swiftc -parse-as-library -O \
+            -target arm64-apple-macosx14.4 \
+            -framework SwiftUI -framework WidgetKit -framework Foundation \
+            -Xlinker -e -Xlinker _NSExtensionMain \
+            -Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks \
+            "$widget_swift" -o "$appex/Contents/MacOS/WeftWidget"; then
+            sed -e "s/org\.weft\.app\.widget/${bundle_id}.widget/g" \
+                -e "s/<string>0\.1\.0<\/string>/<string>${version:-0.1.0}<\/string>/g" \
+                -e "s/<string>1<\/string>/<string>${build_code:-1}<\/string>/g" \
+                apps/macos/widget/Info.plist >"$appex/Contents/Info.plist"
+            if command -v codesign >/dev/null 2>&1; then
+                codesign --force --sign "$sign_id" --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
+                    || codesign --force --sign - --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
+                    || true
+            fi
+            echo "==> WidgetKit 번들 포함: WeftWidget.appex ($widget_ent)"
+        else
+            rm -rf "$appex"
+            echo "참고: WeftWidget.appex 컴파일에 실패해 메뉴 막대 위젯만 포함합니다."
+        fi
+    fi
+    if command -v codesign >/dev/null 2>&1; then
         codesign --force --sign "$sign_id" "$bundle" >/dev/null 2>&1 || codesign --force --sign - "$bundle" >/dev/null 2>&1 || true
         echo "==> 서명: $sign_id"
-    fi
-    if [ -n "${WEFT_SIGNING_TEAM:-}" ] && [ -f apps/macos/widget/WeftWidget.swift ]; then
-        echo "참고: WEFT_SIGNING_TEAM이 설정됐습니다. WidgetKit(.appex) 번들링은 Xcode 타깃(apps/macos/widget/README.md)으로 서명 빌드하세요."
     fi
     echo "==> 산출물"
     echo "$bundle"
