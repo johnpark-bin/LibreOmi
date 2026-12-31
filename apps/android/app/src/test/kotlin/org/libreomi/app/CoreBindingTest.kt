@@ -142,6 +142,12 @@ class CoreBindingTest {
         assertEquals("조각", core.conversation(id)!!.segments.first().text)
         assertTrue(notes.keys.single().endsWith("픽스처.md"))
         assertEquals(0uL, core.session().packetGaps)
+        val progress = core.queueProgress()
+        assertEquals(0u, progress.active)
+        assertEquals(0u, progress.queued)
+        assertEquals(0u, progress.held)
+        assertNull(progress.progress)
+        assertNull(progress.etaMs)
 
         // 날짜 노트를 켜면 있던 대화로 만든다.
         core.saveSettings(core.settings().copy(dailyNotes = true))

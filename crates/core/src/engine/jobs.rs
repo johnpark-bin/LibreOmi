@@ -5,7 +5,7 @@ use std::{
         PoisonError,
         mpsc::{self, Sender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jiff::tz::TimeZone;
@@ -56,22 +56,30 @@ pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 }
-                let started = now_ms();
+                let duration_ms = (kind == TRANSCRIBE)
+                    .then(|| recording_duration(shared, &job.target))
+                    .flatten();
+                let started_at = now_ms();
+                let started = Instant::now();
+                shared.progress.begin(&job, duration_ms, started_at);
+                shared.changed(&[Topic::Jobs]);
                 let result = match kind {
                     TRANSCRIBE => transcribe(shared, tx, &job),
                     SUMMARIZE => summarize(shared, &job),
                     _ => note(shared, &job),
                 };
+                let elapsed_ms = started.elapsed().as_millis() as i64;
                 log::info!(
                     "task={kind} attempt={} took_ms={} result={}",
                     job.attempts + 1,
-                    now_ms() - started,
+                    elapsed_ms,
                     match &result {
                         Ok(_) => "ok".to_owned(),
                         Err(e) => format!("failed error={e}"),
                     }
                 );
-                settle(shared, &job, result);
+                let succeeded = result.is_ok();
+                settle(shared, &job, result, succeeded, elapsed_ms, duration_ms);
             }
             job => {
                 if let Err(e) = job {
@@ -107,9 +115,28 @@ fn begin(shared: &Shared, job: &Job) -> store::Result<()> {
     Ok(())
 }
 
-fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
-    let result = match result {
-        Ok(Outcome::Settled) => return,
+fn recording_duration(shared: &Shared, target: &str) -> Option<i64> {
+    let recording = shared
+        .store()
+        .recordings()
+        .ok()?
+        .into_iter()
+        .find(|r| r.id == target)?;
+    let format = AudioFormat::parse(&recording.codec)?;
+    let path = shared.recordings.join(&recording.path);
+    lock(&shared.durations).get(&path, format)
+}
+
+fn settle(
+    shared: &Shared,
+    job: &Job,
+    result: BackendResult<Outcome>,
+    succeeded: bool,
+    elapsed_ms: i64,
+    duration_ms: Option<i64>,
+) {
+    let db_result = match result {
+        Ok(Outcome::Settled) => Ok(()),
         Ok(Outcome::Finish) => shared.store().finish_job(&job.id),
         // 앱이 끝나는 중이다. 다음 실행이 다시 한다.
         Err(BackendError::Cancelled) => {
@@ -130,11 +157,19 @@ fn settle(shared: &Shared, job: &Job, result: BackendResult<Outcome>) {
             }
         }
     };
-    if let Err(e) = result {
+    if let Err(e) = db_result {
         // 기록하지 못했으면 같은 작업이 곧바로 다시 나온다. 쉬지 않고 돌지 않게 한다.
         log::error!("task=queue result=failed error={e}");
         std::thread::sleep(Duration::from_secs(1));
     }
+    let remaining_non_held = shared
+        .store()
+        .jobs()
+        .map(|jobs| jobs.iter().filter(|j| !j.held && j.id != job.id).count())
+        .unwrap_or(0);
+    shared
+        .progress
+        .finish(job, succeeded, elapsed_ms, duration_ms, remaining_non_held);
     shared.changed(&[Topic::Jobs]);
 }
 
@@ -187,8 +222,22 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
         if settings.stt == Backend::Server && job.last_error.as_deref() == Some(NO_SPEECH) {
             providers::server(shared, &settings)?.forget(&file, &shared.shutdown)?;
         }
-        let stt = providers::stt(shared, &settings)?;
-        let segments = stt.transcribe(&file, &options, &shared.shutdown)?;
+        let segments = if settings.stt == Backend::Server {
+            let server = providers::server(shared, &settings)?;
+            let on_progress = |p: f32| {
+                if shared.progress.update(&job.id, p) {
+                    shared.changed(&[Topic::Jobs]);
+                }
+            };
+            server.transcribe_with_progress(
+                &file,
+                &options,
+                &shared.shutdown,
+                Some(&on_progress),
+            )?
+        } else {
+            providers::stt(shared, &settings)?.transcribe(&file, &options, &shared.shutdown)?
+        };
         if settings.stt == Backend::Cloud {
             let seconds = file.duration_ms().unwrap_or(0) as f64 / 1_000.0;
             let result =

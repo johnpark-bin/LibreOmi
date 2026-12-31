@@ -1269,3 +1269,143 @@ fn daily_note_conflicts_are_held_with_a_fixed_reason() {
     rig.engine.retry_jobs().unwrap();
     held("note was edited outside the app");
 }
+
+#[test]
+fn server_transcription_progress_is_exposed_via_queue_progress() {
+    use crate::backend::http::fake as http;
+
+    let release = Arc::new(AtomicBool::new(false));
+    let release_flag = release.clone();
+    let seen_running = Arc::new(AtomicBool::new(false));
+    let seen_running_flag = seen_running.clone();
+    let fake = http::serve(move |req| {
+        if req.line.starts_with("DELETE ") {
+            return (204, String::new(), String::new());
+        }
+        if !seen_running_flag.swap(true, Relaxed) {
+            return http::ok(r#"{"status":"running","progress":0.42}"#);
+        }
+        if !release_flag.load(Relaxed) {
+            return http::ok(r#"{"status":"running","progress":0.42}"#);
+        }
+        http::ok(
+            r#"{"status":"done","segments":[{"text":"서버","speaker_id":0,"start_at":1000,"end_at":2000}]}"#,
+        )
+    });
+
+    let rig = Rig::new();
+    rig.engine
+        .secrets()
+        .set(crate::settings::SecretKey::ServerToken.as_str(), "tok")
+        .unwrap();
+    let mut settings = on_device();
+    settings.stt = Backend::Server;
+    settings.server_url = fake.url.clone();
+    rig.engine.save_settings(&settings).unwrap();
+
+    // 40ms PCM16 녹음 파일을 준비해 대기열에 넣는다.
+    let rec_path = rig.dir.path().join("app/recordings/rec-prog.rec");
+    let mut writer = crate::recording::RecordingWriter::create(&rec_path).unwrap();
+    writer.write(&vec![0u8; 640]).unwrap();
+    writer.write(&vec![0u8; 640]).unwrap();
+    writer.finish().unwrap();
+
+    rig.engine
+        .with_store(|s| {
+            s.save_recording(&Recording {
+                id: "rec-prog".into(),
+                conversation_id: "c-prog".into(),
+                path: "rec-prog.rec".into(),
+                codec: "pcm16".into(),
+                source: Source::Omi,
+                started_at: 1_000,
+            })?;
+            s.put_job(TRANSCRIBE, "rec-prog", "", now_ms())
+        })
+        .unwrap();
+    rig.engine.shared.wake();
+
+    rig.wait("server progress", |r| {
+        let snap = r.engine.queue_progress().unwrap();
+        snap.active_jobs
+            .iter()
+            .any(|j| j.kind == TRANSCRIBE && j.progress == Some(0.42))
+    });
+    let with_duration = rig.engine.recordings_with_duration().unwrap();
+    assert_eq!(with_duration.len(), 1);
+    assert_eq!(with_duration[0].1, Some(40));
+
+    let snap = rig.engine.queue_progress().unwrap();
+    assert_eq!(snap.active, 1);
+    assert_eq!(snap.progress, Some(0.42));
+    assert_eq!(snap.active_jobs[0].duration_ms, Some(40));
+
+    release.store(true, Relaxed);
+    rig.wait_jobs_done();
+
+    let done = rig.engine.queue_progress().unwrap();
+    assert_eq!(
+        (done.completed, done.active, done.queued, done.held),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(done.progress, None);
+    assert_eq!(done.eta_ms, None);
+}
+
+#[test]
+fn changing_stt_backend_resets_transcribe_ewma_samples() {
+    let rig = Rig::new();
+    let j1 = store::Job {
+        id: "j1".into(),
+        kind: TRANSCRIBE.into(),
+        target: "r1".into(),
+        payload: String::new(),
+        attempts: 0,
+        next_attempt_at: 0,
+        held: false,
+        last_error: None,
+        created_at: 0,
+    };
+    let j2 = store::Job {
+        id: "j2".into(),
+        target: "r2".into(),
+        ..j1.clone()
+    };
+    rig.engine.shared.progress.begin(&j1, Some(10_000), 0);
+    rig.engine
+        .shared
+        .progress
+        .finish(&j1, true, 5_000, Some(10_000), 1);
+
+    let rec_path = rig.dir.path().join("app/recordings/r2.rec");
+    let mut writer = crate::recording::RecordingWriter::create(&rec_path).unwrap();
+    writer.write(&vec![0u8; 32_000]).unwrap(); // 1초
+    writer.finish().unwrap();
+    rig.engine
+        .with_store(|s| {
+            s.save_recording(&Recording {
+                id: "r2".into(),
+                conversation_id: "c2".into(),
+                path: "r2.rec".into(),
+                codec: "pcm16".into(),
+                source: Source::Omi,
+                started_at: 1_000,
+            })?;
+            s.put_job(TRANSCRIBE, "r2", "", now_ms() + 600_000)
+        })
+        .unwrap();
+    let before = rig.engine.queue_progress().unwrap();
+    assert_eq!(before.eta_ms, Some(500));
+
+    let mut settings = on_device();
+    settings.stt = Backend::Cloud;
+    rig.engine.save_settings(&settings).unwrap();
+
+    // `save_settings`가 작업을 release하면 곧바로 실행되므로, 직접 tracker 상태 확인.
+    let after =
+        rig.engine
+            .shared
+            .progress
+            .snapshot(&[j2], &HashMap::from([("r2".into(), 1_000)]), 0);
+    assert_eq!(after.eta_ms, None);
+}

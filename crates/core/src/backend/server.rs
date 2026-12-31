@@ -162,6 +162,56 @@ impl Server {
             read_json(request.send(SendBody::from_reader(&mut body)))
         })
     }
+    /// 녹음 파일을 전사하면서 서버가 알려 주는 진행률(0.0..=1.0)을 선택적 콜백으로 넘긴다.
+    pub fn transcribe_with_progress(
+        &self,
+        recording: &RecordingFile,
+        options: &SttOptions,
+        cancel: &Cancel,
+        on_progress: Option<&dyn Fn(f32)>,
+    ) -> BackendResult<Vec<Segment>> {
+        self.check()?;
+        let url = self.recording_url(recording)?;
+        // 앞선 시도가 올려 둔 것이 있으면 다시 올리지 않는다.
+        let mut state = self.status(&url, cancel)?;
+        let mut uploads = 0;
+        let mut delay = self.poll.0;
+        // 오디오 1초는 Opus로 2 KB 이상이다. PCM이면 넉넉해질 뿐이다.
+        let bytes = std::fs::metadata(&recording.path).map_err(|e| file_error(&e))?;
+        let limit = self.patience + Duration::from_secs(bytes.len() / 2_000);
+        let started = Instant::now();
+        loop {
+            let status = state.as_ref().and_then(|s| s["status"].as_str());
+            match (&state, status) {
+                (Some(state), Some("done")) => return parse_segments(&state["segments"]),
+                (Some(state), Some("failed")) if uploads > 0 => {
+                    return Err(reported_error(&state["error"]));
+                }
+                (None, _) | (_, Some("failed")) => {
+                    if uploads == 2 {
+                        let message = "server lost the recording";
+                        return Err(BackendError::Retryable(message.into()));
+                    }
+                    uploads += 1;
+                    state = Some(self.upload(&url, recording, &options.language, cancel)?);
+                    continue;
+                }
+                (Some(state), Some("queued" | "running")) => {
+                    if let (Some(cb), Some(progress)) = (on_progress, parse_progress(state)) {
+                        cb(progress);
+                    }
+                }
+                _ => return Err(BackendError::Permanent("unknown recording status".into())),
+            }
+            if started.elapsed() > limit {
+                // 서버는 계속 처리하므로 다음 시도가 결과를 받는다.
+                return Err(BackendError::Retryable("server is still working".into()));
+            }
+            wait(cancel, delay)?;
+            delay = (delay * 2).min(self.poll.1);
+            state = self.status(&url, cancel)?;
+        }
+    }
 }
 
 /// 취소하면 읽기가 실패해 올리기가 멈춘다.
@@ -207,43 +257,16 @@ impl SttBackend for Server {
         options: &SttOptions,
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
-        self.check()?;
-        let url = self.recording_url(recording)?;
-        // 앞선 시도가 올려 둔 것이 있으면 다시 올리지 않는다.
-        let mut state = self.status(&url, cancel)?;
-        let mut uploads = 0;
-        let mut delay = self.poll.0;
-        // 오디오 1초는 Opus로 2 KB 이상이다. PCM이면 넉넉해질 뿐이다.
-        let bytes = std::fs::metadata(&recording.path).map_err(|e| file_error(&e))?;
-        let limit = self.patience + Duration::from_secs(bytes.len() / 2_000);
-        let started = Instant::now();
-        loop {
-            let status = state.as_ref().and_then(|s| s["status"].as_str());
-            match (&state, status) {
-                (Some(state), Some("done")) => return parse_segments(&state["segments"]),
-                (Some(state), Some("failed")) if uploads > 0 => {
-                    return Err(reported_error(&state["error"]));
-                }
-                (None, _) | (_, Some("failed")) => {
-                    if uploads == 2 {
-                        let message = "server lost the recording";
-                        return Err(BackendError::Retryable(message.into()));
-                    }
-                    uploads += 1;
-                    state = Some(self.upload(&url, recording, &options.language, cancel)?);
-                    continue;
-                }
-                (_, Some("queued" | "running")) => {}
-                _ => return Err(BackendError::Permanent("unknown recording status".into())),
-            }
-            if started.elapsed() > limit {
-                // 서버는 계속 처리하므로 다음 시도가 결과를 받는다.
-                return Err(BackendError::Retryable("server is still working".into()));
-            }
-            wait(cancel, delay)?;
-            delay = (delay * 2).min(self.poll.1);
-            state = self.status(&url, cancel)?;
-        }
+        self.transcribe_with_progress(recording, options, cancel, None)
+    }
+}
+
+fn parse_progress(state: &Value) -> Option<f32> {
+    let value = state.get("progress")?.as_f64()?;
+    if value.is_finite() {
+        Some((value as f32).clamp(0.0, 1.0))
+    } else {
+        None
     }
 }
 
@@ -387,6 +410,30 @@ mod tests {
         assert_eq!(sent.body, std::fs::read(&recording.path).unwrap());
         assert_eq!(sent.header("authorization"), Some("Bearer t"));
         assert_eq!(sent.header("x-libreomi-protocol"), Some("1"));
+    }
+
+    #[test]
+    fn polling_reports_clamped_progress_to_callback() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = http::recording(&dir, 10);
+        let fake = script(&[
+            (200, json!({"status": "queued"})),
+            (200, json!({"status": "running", "progress": -0.2})),
+            (200, json!({"status": "running", "progress": 0.42})),
+            (200, json!({"status": "running", "progress": 1.5})),
+            (200, json!({"status": "running", "progress": "bad"})),
+            done(),
+        ]);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let cb = |p: f32| seen.lock().unwrap().push(p);
+        let got = server(&fake.url).transcribe_with_progress(
+            &recording,
+            &options(),
+            &Cancel::default(),
+            Some(&cb),
+        );
+        assert_eq!(got.unwrap(), [segment("a", 1, 5, 9)]);
+        assert_eq!(*seen.lock().unwrap(), [0.0, 0.42, 1.0]);
     }
 
     #[test]

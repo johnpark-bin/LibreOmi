@@ -2,6 +2,7 @@
 //! 프레임은 Opus 패킷이거나 PCM16 청크다. Flutter 앱의 SD 카드 파일과 같은 형식이다.
 
 use std::{
+    collections::{HashMap, HashSet},
     fs::File,
     io::{self, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -121,6 +122,39 @@ impl RecordingFile {
     }
 }
 
+/// 파일 경로와 바이트 길이로 캐시한 오디오 길이(ms). 파일이 커지거나 줄면 다시 센다.
+#[derive(Debug, Default)]
+pub struct DurationCache {
+    entries: HashMap<PathBuf, (u64, i64)>,
+}
+
+impl DurationCache {
+    /// 파일이 없거나 읽지 못하면 `None`.
+    pub fn get(&mut self, path: &Path, format: AudioFormat) -> Option<i64> {
+        let len = std::fs::metadata(path).ok()?.len();
+        if let Some((cached_len, ms)) = self.entries.get(path)
+            && *cached_len == len
+        {
+            return Some(*ms);
+        }
+        let ms = RecordingFile {
+            path: path.to_path_buf(),
+            format,
+            started_at: 0,
+        }
+        .duration_ms()
+        .ok()?
+        .max(0);
+        self.entries.insert(path.to_path_buf(), (len, ms));
+        Some(ms)
+    }
+
+    /// 사라진 녹음의 캐시 항목을 지운다.
+    pub fn retain(&mut self, live: &HashSet<PathBuf>) {
+        self.entries.retain(|path, _| live.contains(path));
+    }
+}
+
 /// 프레임 하나의 길이. 깨진 Opus 패킷은 0이다.
 pub fn frame_ms(format: AudioFormat, frame: &[u8]) -> i64 {
     let samples = match format {
@@ -237,5 +271,28 @@ mod tests {
         assert_eq!(len, 3 * 640);
         let bytes = std::fs::read(&wav_path).unwrap();
         assert_eq!(parse_wav(&bytes).unwrap().pcm.len(), 3 * 640);
+    }
+
+    #[test]
+    fn duration_cache_recomputes_when_file_size_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rec");
+        let frame_20ms = vec![0u8; 640]; // 16 kHz PCM16 20ms = 320 samples = 640 bytes
+        write(&path, &[&frame_20ms, &frame_20ms]);
+        let mut cache = DurationCache::default();
+        assert_eq!(cache.get(&path, AudioFormat::Pcm16), Some(40));
+        // 같은 크기면 캐시를 그대로 쓴다.
+        assert_eq!(cache.get(&path, AudioFormat::Pcm16), Some(40));
+
+        write(&dir.path().join("b.rec"), &[&frame_20ms]);
+        std::fs::rename(dir.path().join("b.rec"), &path).unwrap();
+        assert_eq!(cache.get(&path, AudioFormat::Pcm16), Some(20));
+
+        cache.retain(&HashSet::new());
+        assert!(cache.entries.is_empty());
+        assert_eq!(
+            cache.get(&dir.path().join("missing.rec"), AudioFormat::Pcm16),
+            None
+        );
     }
 }

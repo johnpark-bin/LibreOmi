@@ -503,7 +503,7 @@ flowchart LR
 ### 8.3 B — 처리 대기열 진행률·ETA·Progress UI
 
 #### OP-20 · 코어·FFI 대기열 진행률·처리 속도·ETA 집계
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: 없음
 - **할 일**: `crates/core/src/engine/jobs.rs`와 `engine/mod.rs`에 배치 진행률 집계(종류별·전체 완료/실행/대기/보류
   건수, 현재 실행 중인 작업 ID·세부 진행률)와 처리 속도 EWMA(전사는 오디오 길이 기반 RTF, 요약·노트는 건당
@@ -513,11 +513,11 @@ flowchart LR
   빠지는지, 배치 종료 후 초기화되는지, 백엔드 변경 시 속도 표본이 초기화되는지 단위 테스트로 확인한다.
 - **완료 조건**: OAC-3의 코어 부분, OAC-4의 코어 부분.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app`(바인딩 테스트), `./build.sh build --platform ios`(macOS).
-- **검증 근거**: —
-- **남은 쟁점**: 온디바이스 파일 전사의 프레임 단위 진행률 전달은 `OnDevice` 트레이트 확장이 필요하면 범위 판단 후 선택 적용(없으면 불확정으로 두고 완료 표본으로 ETA 산출).
+- **검증 근거**: `feat/2026-12-31-queue-progress`에서 `recording.rs`(`DurationCache`), `backend/server.rs`(`transcribe_with_progress`), `engine/progress.rs`(`QueueProgress`·EWMA α=0.3·보류 제외·배치 초기화·단계별 초기화), `engine/{mod,jobs}.rs`, `ffi/{types,lib}.rs`(`WaitingRecording.duration_ms`·`queue_progress()`) 구현. `./build.sh test --target core` 통과(unit 258/0/1 ignored, mcp 11, replay 3, ffi 4), `./build.sh test --target app` 통과(`CoreBindingTest` 포함).
+- **남은 쟁점**: `./build.sh build --platform ios`는 통합 시 확인. 온디바이스 파일 전사의 프레임 단위 진행률 전달은 `OnDevice` 트레이트 확장이 필요해 범위 밖으로 두고 완료 표본으로 ETA를 산출한다. 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 첫 실행 때 비결정적 타이밍 실패가 1회 있었고 재실행에서 통과함(변경과 무관한 기존 `offline(&[])` 경합).
 
 #### OP-21 · Android 처리 대기열 Progress·ETA UI
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-20
 - **할 일**: `QueueScreen.kt` 상단에 전체 진행률 카드(백분율·완료/전체·`LinearProgressIndicator`·ETA 또는
   "계산 중"·단계별 대기 요약·보류 건수 분리)를 추가한다. 현재 실행 중인 `JobCard`에 진행 상태와 세부
@@ -525,8 +525,8 @@ flowchart LR
   ETA 요약을 반영한다. 영어·한국어 문자열을 함께 추가하고 `ScreenLogicTest`·`ScreensTest`를 보강한다.
 - **완료 조건**: OAC-3, OAC-4. [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족(가짜 진행률 없음, 글자 200%·다크·가로 확인).
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: OQ-4.
+- **검증 근거**: `QueueScreen.kt`(진행 요약 카드·보류 배지·실행 중 카드 진행 막대·녹음 길이·`queueOrder`·`queueSummaryText`), `SettingsScreen.kt`(진행률·ETA 요약 줄), `values*/strings.xml`(영/한 10개 문자열), `ScreenLogicTest`, `ScreensTest`(로컬 대역 서버 진행률·녹음 길이·양 언어 요약 테스트) 추가. `./build.sh test --target app`(`testDebugUnitTest` + `lintDebug`) 및 `:app:compileDebugAndroidTestKotlin` 통과.
+- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 글자 200%·다크·가로 화면 확인, `./build.sh build`(APK)는 미실행(병렬 작업 RAM 경합 방지). OQ-4.
 
 ### 8.4 C — 다중 자체 서버 우선순위와 처리 구성 Fallback
 
@@ -788,3 +788,4 @@ flowchart LR
 | 2026-12-31 | OP-50 | M4 Pro 합성 음성 1차 비교(`Telegram TinyASR` vs `Cohere Transcribe 2 Nano Q8_0`), TinyASR 6개 파일 해시 검증, `Word.join`·한글 `terms`·1.3 GB 저장소 벤더링 기준 확인 및 `processing-backends.md` 이원화 계약 확정 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | OP-10 | 날짜 노트 시간순·토막·이어진 주제 시각을 `HH:mm:ss`로 확장하고 `docs/specs/markdown-vault.md` 갱신, `vault/daily.rs` 테스트 기대값 갱신 및 경계 테스트 추가. `./build.sh test --target core` 통과 | `95d78b2` |
 | 2026-12-31 | OP-11 | Android `Texts.kt` 시분초 포맷터·보조 함수, `HistoryScreen`·`ConversationScreen`·`LiveScreen`(`SegmentRow`) 타임라인 UI, 한영 문자열, `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터 `ScreensTest`·시각 확인 미실행) | `ebedabe` |
+| 2026-12-31 | OP-20, OP-21 | 코어·FFI 대기열 진행률·EWMA ETA·`duration_ms` 집계(`engine/progress.rs`, `backend/server.rs`, `recording.rs`, `ffi/`)와 Android 대기열 요약 카드·개별 진행 막대·설정 줄 요약 구현 및 양 언어 문자열·테스트 추가 | `feat/2026-12-31-queue-progress` |

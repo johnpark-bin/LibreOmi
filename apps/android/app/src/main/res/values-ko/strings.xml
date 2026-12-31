@@ -477,6 +477,16 @@
     <string name="queue_summarize">대화 요약</string>
     <string name="queue_note">노트 쓰기</string>
     <string name="queue_waiting">차례를 기다리는 중</string>
+    <string name="queue_processing">처리 중…</string>
+    <string name="queue_processing_percent">처리 중… %1$d%%</string>
+    <string name="queue_progress_ratio">%1$d / %2$d 완료</string>
+    <string name="queue_progress_with_percent">%1$d%% · %2$d / %3$d 완료</string>
+    <string name="queue_eta_calculating">남은 시간 계산 중</string>
+    <string name="queue_stage_counts">전사 %1$d · 요약 %2$d · 노트 %3$d</string>
+    <string name="queue_held_badge">보류 %1$d건</string>
+    <string name="queue_summary_progress">처리 중 %1$d%% (%2$d/%3$d)</string>
+    <string name="queue_summary_count">처리 중 (%1$d/%2$d)</string>
+    <string name="queue_summary_waiting">대기 중 (%1$d/%2$d)</string>
     <string name="queue_next">다음 시도 %1$s (%2$d번 실패)</string>
     <string name="queue_held">멈춤</string>
     <string name="queue_held_count">멈춘 작업 %1$d개</string>
