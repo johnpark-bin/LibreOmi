@@ -64,7 +64,9 @@ use crate::{
         menubar::{MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot, parse_weft_url},
         model_download::{TINYASR_CORE_PACKS, download_pack_verified, pack_installed},
         retention::{find_retained_audio, sweep_expired_recordings},
-        system_audio::{CaptureMode, ProcessTapCaptureHandle, process_tap_supported},
+        system_audio::{
+            CaptureMode, DualChannelMixer, ProcessTapCaptureHandle, process_tap_supported,
+        },
         widget_bridge::{widget_state_path, write_widget_snapshot},
         window::{
             choose_audio_file, choose_folder, choose_open_json, choose_save_json,
@@ -684,6 +686,9 @@ impl WeftView {
                         .iter()
                         .find(|d| self.selected_device_uid.as_deref() == Some(d.uid.as_str()))
                         .map(|d| d.name.as_str());
+                    let mixer = Arc::new(Mutex::new(DualChannelMixer::new(0.0)));
+                    let mixer_mic = mixer.clone();
+                    let mixer_sys = mixer;
                     let mic_eng = eng_opt.clone();
                     let mic_stats = stats.clone();
                     let mic_res = MicCaptureHandle::start_with_sink(
@@ -691,18 +696,26 @@ impl WeftView {
                         self.gain_db,
                         false,
                         move |pkt| {
-                            let chunk_ms = (pkt.pcm.len() as u64 * 1_000) / 16_000;
+                            let mut pcm = pkt.pcm;
+                            let level = if let Ok(mut mx) = mixer_mic.lock() {
+                                mx.mix_mic_frame(&mut pcm)
+                            } else {
+                                pkt.level
+                            };
+                            let chunk_ms = (pcm.len() as u64 * 1_000) / 16_000;
                             if let Ok(mut st) = mic_stats.lock() {
                                 st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
-                                st.last_level = Some(pkt.level);
+                                st.last_level = Some(level);
                             }
                             if let Some(engine) = &mic_eng {
-                                engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
+                                engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pcm));
                             }
                         },
                     );
                     let tap_res = ProcessTapCaptureHandle::start_global_mono(move |pcm| {
-                        if let Some(engine) = &eng_opt {
+                        if let Ok(mut mx) = mixer_sys.lock() {
+                            mx.push_system(pcm);
+                        } else if let Some(engine) = &eng_opt {
                             engine.mic_pcm(&weft_core::audio::pcm_to_bytes(pcm));
                         }
                     });
