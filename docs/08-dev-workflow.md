@@ -164,9 +164,9 @@ adb shell dumpsys deviceidle whitelist | grep libreomi
 
 버전은 `apps/android/app/build.gradle.kts`의 `versionName`과 `versionCode`다. `versionName`을 바꾸면 `Cargo.toml`의
 `version`도 같은 커밋에서 맞춘다. 내보내기 파일에 그 값이 들어간다. 다르면 `scripts/release.sh`가 멈춘다.
-(예고: [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-20`에서 macOS 앱을 추가하면 `Info.plist`의
-`CFBundleShortVersionString`(버전)·`CFBundleVersion`(빌드 코드)과 정보 페이지의 빌드 메타데이터도 같은
-정본과 자동 동기화한다.)
+(예고: [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-04`·`DT-20`에서 Weft 리브랜딩과 macOS 앱을
+반영하면 앱 ID는 `org.weft.app`으로 전환되고, `Info.plist`의 `CFBundleShortVersionString`(버전)·
+`CFBundleVersion`(빌드 코드)과 정보 페이지의 빌드 메타데이터도 같은 정본과 자동 동기화한다.)
 
 - `versionName`은 semver이고 `vX.Y.Z` 태그와 GitHub Release 이름이 이 값을 따른다.
 - `versionCode`는 이 컴퓨터를 떠나는 모든 빌드에서 올린다. Android는 값이 내려간 업데이트를 거부한다.
@@ -221,7 +221,7 @@ Play에는 배포하지 않는다(소유자 결정, 2026-12-25). GitHub Release�
 - **지원 출발 버전과 경로**: 공개한 모든 버전을 지원 출발 버전으로 삼고, 업그레이드 경로를 릴리스 노트에 명시한다. 아직 공개 버전이 없으므로 첫 릴리스에는 이행 대상이 없다.
 - **검증**: SQLite 스키마를 올리면 `crates/core/src/store.rs`에 이전 버전에서 올라오는 테스트를 넣는다. 릴리스 후보는 **중간 개발판을 거치지 않은** 직전 고객 배포 APK의 데이터·설정 위에 `adb install -r --user 0`으로 설치해 배포 후보까지 이행을 검증한다.
 - **변환 순서와 고객 조치**: 단계를 건너뛸 수 없으면 필수 변환 순서와 거쳐야 할 중간 버전을 적고, 호환성이 바뀌면 고객이 먼저 해야 할 조치를 릴리스 노트에 명시한다.
-- **복구**: Android는 `versionCode`가 낮은 APK로 되돌릴 수 없고 앱을 지우면 데이터가 사라진다. 문제가 생기면 수정한 버전을 더 높은 code로 낸다. 데이터 형식을 바꾸는 릴리스는 업데이트 전에 JSON으로 내보내라고 안내한다. 녹음 파일과 API 키는 내보내기에 들어가지 않는다.
+- **복구**: Android는 `versionCode`가 낮은 APK로 되돌릴 수 없고 앱을 지우면 데이터가 사라진다. 문제가 생기면 수정한 버전을 더 높은 code로 낸다. 데이터 형식이나 `applicationId`(예: `DT-04` `org.libreomi.app` → `org.weft.app`)를 바꾸는 릴리스는 업데이트 전에 JSON으로 내보내라고 안내한다. 녹음 파일과 API 키는 내보내기에 들어가지 않는다.
 
 ## 8. 개인정보 고지
 
