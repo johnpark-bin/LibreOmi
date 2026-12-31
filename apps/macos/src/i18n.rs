@@ -368,7 +368,7 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
             Key::EmptyTasks => "아직 할 일이 없습니다.",
             Key::EmptyHistory => "아직 저장된 대화가 없습니다.",
             Key::PlaceholderChat => "기록에 관해 무엇이든 질문해 보세요.",
-            Key::SearchPlaceholder => "검색… (Cmd+F)",
+            Key::SearchPlaceholder => "검색… (⌘F)",
         },
         Lang::En => match key {
             Key::AppName => "Weft",
@@ -470,7 +470,7 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
             Key::EmptyTasks => "No tasks yet.",
             Key::EmptyHistory => "No conversations yet.",
             Key::PlaceholderChat => "Ask anything about your recordings.",
-            Key::SearchPlaceholder => "Search… (Cmd+F)",
+            Key::SearchPlaceholder => "Search… (⌘F)",
         },
     }
 }

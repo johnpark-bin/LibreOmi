@@ -133,8 +133,8 @@ impl AudioTimelineSync {
         Some(w.saturating_add(stream_ms.saturating_sub(s)))
     }
 
-    /// 주어진 벽시계 시각(ms)에 해당하는 원음 재생 위치(초)를 돌려준다.
-    pub fn stream_seconds_for_wall_ms(&self, wall_ms: i64) -> Option<f64> {
+    /// 주어진 벽시계 시각(ms)에 해당하는 원음 오프셋(초)을 길이 클램핑 없이 돌려준다(화면 표시용).
+    pub fn stream_seconds_unclamped_for_wall_ms(&self, wall_ms: i64) -> Option<f64> {
         if self.anchors.is_empty() {
             return None;
         }
@@ -150,7 +150,12 @@ impl AudioTimelineSync {
             }
             pos
         };
-        let mut secs = (stream_ms.max(0) as f64) / 1_000.0;
+        Some((stream_ms.max(0) as f64) / 1_000.0)
+    }
+
+    /// 주어진 벽시계 시각(ms)에 해당하는 원음 재생 위치(초)를 돌려준다(원음 길이로 클램핑).
+    pub fn stream_seconds_for_wall_ms(&self, wall_ms: i64) -> Option<f64> {
+        let mut secs = self.stream_seconds_unclamped_for_wall_ms(wall_ms)?;
         if self.total_samples > 0 {
             let dur = (self.total_samples as f64) / f64::from(SAMPLE_RATE);
             secs = secs.min(dur);

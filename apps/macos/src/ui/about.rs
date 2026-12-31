@@ -105,20 +105,19 @@ pub fn render_about(
         .flex()
         .flex_col()
         .w_full()
+        .overflow_hidden()
         .rounded(px(12.))
         .border_1()
         .border_color(p.border)
         .bg(p.surface);
-    for (label, value) in rows {
+    let last_idx = rows.len().saturating_sub(1);
+    for (idx, (label, value)) in rows.into_iter().enumerate() {
+        let mut row = div().flex().justify_between().px(px(16.)).py(px(10.));
+        if idx < last_idx {
+            row = row.border_b_1().border_color(p.border);
+        }
         table = table.child(
-            div()
-                .flex()
-                .justify_between()
-                .px(px(16.))
-                .py(px(10.))
-                .border_b_1()
-                .border_color(p.border)
-                .child(div().text_sm().text_color(p.muted).child(label))
+            row.child(div().text_sm().text_color(p.muted).child(label))
                 .child(div().text_sm().text_color(p.text).child(value)),
         );
     }
