@@ -295,15 +295,15 @@ flowchart TD
 
 #### PL-07 — Cycle 1: 독립 검수 → Top 3(+추가/사소) 요건화 → 구현·검증·병합
 - **선행**: `PL-06`
-- **상태**: `진행`
+- **상태**: `완료`
 - **절차**: §4.1 입력본 수집 → §4.2 독립 검수 에이전트 호출 → §9.2에 Top 3(+추가/사소) 기록 → 가이드 선교정 → 구현·전체 검증 → `--no-ff` 병합.
 - **완료 조건**: Cycle 1 도출 항목 전건 구현·검증 완료, §9.2·§9.3 갱신, 임시 파일 삭제.
-- **검증 근거**: 독립 검수 보고서 수령 완료(`docs/14`·`docs/18` 선교정 진행). 구현 병렬 트랙(Server·Core·macOS) 실행 예정.
-- **남은 쟁점**: Cycle 2 입력본에서 `Calendar` 클릭 전환, 나머지 `Settings` 10탭, 녹음 중 `#D20F39`, `800px`/`empty`/`models`/`tokens`/`jobs`, TUI 실출력 보강 필요.
+- **검증 근거**: Top 3 + 추가 5건 + 즉시 수정 9건 전건 구현·병합(`docs/2027-01-01-c1-guides`, `bab5153`, `4b50a81`, `0132c13`). `weft-core` 337/337(1 ignored, `clippy -D warnings` 0경고), `weft-macos` 30/30(WCAG AA 테스트·i18n 회귀 테스트 포함, `clippy -D warnings` 0경고), `weft-server` 23/23+`agent-browser` 6뷰×2테마×200% 가림 0건 확인. `/tmp/weft-audit-c1` 삭제 완료.
+- **남은 쟁점**: `360×740 @ 200%`의 `rem` 패딩·긴 `broken` `#health` 스크롤 특성은 Cycle 2(`PL-08`)에서 실스크린샷과 함께 재검수.
 
 #### PL-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) 구현·검증·병합
 - **선행**: `PL-07`
-- **상태**: `대기`
+- **상태**: `진행`
 - **절차**: Cycle 1 병합 산출물로 새 입력본 수집 → 새 독립 검수 에이전트 호출 → §9.2 기록 → 가이드 선교정 → 구현·전체 검증 → `--no-ff` 병합.
 - **완료 조건**: Cycle 2 도출 항목 전건 구현·검증 완료, §9.2·§9.3 갱신, 임시 파일 삭제.
 - **검증 근거**: _(작업 시 기록)_
@@ -343,7 +343,7 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`PL-07`) | macOS 25종(Mocha/Latte/EN 합성 DB) + Server Web 8종(`360`/`1280` Light/Dark/200%) + 코어/Android 소스 | **Top 3**: (1) Server Web `360px·200%` 고정 하단 `nav` 본문 가림(`admin.html`) (2) Core/Android 비스필 실시간 녹음(`Link::Ready` 정상 종료) 원음 WAV 미보관(`engine/mod.rs`·`audio.rs`) (3) macOS Latte `subtle` 대비 미달(`#6C6F85` 4.06~4.37:1)·`Live`/`History` 3중 테두리 중첩·이중 주 강조 버튼. **추가 반영**: (a) `History` 표시 시각 vs 클램핑 시크 시각 분리 (b) English `Live` 배너 한국어 모델 고정 해소 (c) 전역 헤더 `마이크` 고정 → 화면명/조건부 표시 (d) `Settings > 일반` 세그먼트 트랙 너비/행 정렬 통일 (e) 플로팅 토스트(120% 줌 밀림 해소) | `about.rs` 마지막 행 하단 테두리 돌출, `docs/18` `자동화 · 연결`→`편집 · 자동화`, `Live` 레벨 바 `680.`px 하드코딩→비례 폭, `accent_soft`→`on_accent_soft` 짝 토큰, `ShowShortcuts`/`ShowPrivacy` 탭 직결, `Cmd+O/F`→`⌘O/F`, `History` 빈 우측 패널 외곽 테두리 제거, `WidgetKit` 행 평어 문구, `admin_preview.py` `broken` 다음 행동 안내 | _(구현·검증 진행 중)_ |
+| Cycle 1 (`PL-07`) | macOS 25종(Mocha/Latte/EN 합성 DB) + Server Web 8종(`360`/`1280` Light/Dark/200%) + 코어/Android 소스 | **Top 3**: (1) Server Web `360px·200%` 고정 하단 `nav` 본문 가림(`admin.html`) (2) Core/Android 비스필 실시간 녹음(`Link::Ready` 정상 종료) 원음 WAV 미보관(`engine/mod.rs`·`audio.rs`) (3) macOS Latte `subtle` 대비 미달(`#6C6F85` 4.06~4.37:1)·`Live`/`History` 3중 테두리 중첩·이중 주 강조 버튼. **추가 반영**: (a) `History` 표시 시각 vs 클램핑 시크 시각 분리 (b) English `Live` 배너 한국어 모델 고정 해소 (c) 전역 헤더 `마이크` 고정 → 화면명/조건부 표시 (d) `Settings > 일반` 세그먼트 트랙 너비/행 정렬 통일 (e) 플로팅 토스트(120% 줌 밀림 해소) | `about.rs` 마지막 행 하단 테두리 돌출, `docs/18` `자동화 · 연결`→`편집 · 자동화`, `Live` 레벨 바 `680.`px 하드코딩→비례 폭, `accent_soft`→`on_accent_soft` 짝 토큰, `ShowShortcuts`/`ShowPrivacy` 탭 직결, `Cmd+O/F`→`⌘O/F`, `History` 빈 우측 패널 외곽 테두리 제거, `WidgetKit` 행 평어 문구, `admin_preview.py` `broken` 다음 행동 안내 | `docs/2027-01-01-c1-guides`, `bab5153`(macOS 30/30), `4b50a81`(Server 6뷰 가림 0건), `0132c13`(Core 337/337, 부수 `null` JSON 버그 수정 포함) |
 | Cycle 2 (`PL-08`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
 | Cycle 3 (`PL-09`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
 
@@ -359,3 +359,4 @@ flowchart TD
 | 2027-01-01 | PL-02 | macOS `main.rs` 463건 등 전체 한/영 i18n 전환, `TextInput::set_placeholder` 실시간 갱신, 미번역 한글 회귀 테스트 추가, English 실스크린샷 0건 확인. `clippy -D warnings` 0경고, `weft-macos` 28/28 | `feat/2027-01-01-pl02-macos-i18n` |
 | 2027-01-01 | PL-03 | `DQ-4`/`DQ-8` 토글·`WeftWidget` `chronod` 제약 안내 배선, `WidgetSnapshot.app_language` 연동, `state.rs` `XDG_DATA_HOME` 절대경로 검사, Latte/Mocha 실스크린샷·릴리스 번들 서명 검증. `weft-macos` 29/29, `swiftc`·`codesign` 통과 | `feat/2027-01-01-pl03-macos-settings-widget` |
 | 2027-01-01 | PL-06 | `docs/11`·`14`·`18`·`08`·`specs/widget.md`·`apps/macos/widget/README.md`·`manual/macos.md`를 Phase 0 구현·실측(`chronod`, `보관 설정`, `.rec`→`.wav`, `NO_COLOR`, `app_language`, `DQ-4/8`)과 동기화. `README.md` 140줄, 링크 검증 통과 | `docs/2027-01-01-pl06-docs-sync` |
+| 2027-01-01 | PL-07 (Cycle 1) | 독립 검수 Top 3 + 추가 5건 + 즉시 수정 9건 전건 반영(Server `position: static`, Core `.live-*.wav` O(1) 스트리밍+`null` JSON 버그 수정, macOS Latte `#55586E` AA·단일 주 강조·No Border Soup·표시/시크 시각 분리·플로팅 토스트). `weft-core` 337/337, `weft-macos` 30/30, `weft-server` 23/23+6뷰 가림 0건 | `docs/2027-01-01-c1-guides`, `fix/2027-01-01-c1-{macos-polish,server,core-live-wav}` |
