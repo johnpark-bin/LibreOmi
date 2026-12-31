@@ -62,7 +62,7 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
         (
             "conversations",
             "id, created_at, title, summary, transcript, source, stt_backend, llm_backend,
-             topics, fragment",
+             topics, fragment, speaker_names",
             "created_at, id",
         ),
         (
@@ -90,14 +90,19 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
             for (i, name) in names.iter().enumerate() {
                 let value = match r.get::<_, Sql>(i)? {
                     Sql::Integer(n) => n.into(),
-                    Sql::Text(t) if name == "topics" => {
+                    Sql::Text(t) if name == "topics" || name == "speaker_names" => {
                         serde_json::from_str(&t).unwrap_or_default()
                     }
                     Sql::Text(t) => Value::String(t),
                     // v1에 없던 열은 값이 있을 때만 쓴다.
                     _ if matches!(
                         &**name,
-                        "source" | "stt_backend" | "llm_backend" | "topics" | "fragment"
+                        "source"
+                            | "stt_backend"
+                            | "llm_backend"
+                            | "topics"
+                            | "fragment"
+                            | "speaker_names"
                     ) =>
                     {
                         continue;
@@ -109,6 +114,26 @@ pub fn export(store: &Store, now: i64) -> Result<String, BackupError> {
             Ok(Value::Object(row))
         })?;
         document.insert(table.into(), rows.collect::<Result<Vec<_>, _>>()?.into());
+    }
+    // 마커는 있을 때만 선택 최상위 배열로 내보낸다(기존 v1 호환).
+    let mut marker_stmt = store.conn.prepare(
+        "SELECT id, conversation_id, at_ms, kind, note, created_at
+         FROM markers ORDER BY conversation_id, at_ms, id",
+    )?;
+    let markers: Vec<Value> = marker_stmt
+        .query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "conversation_id": r.get::<_, String>(1)?,
+                "at_ms": r.get::<_, i64>(2)?,
+                "kind": r.get::<_, String>(3)?,
+                "note": r.get::<_, String>(4)?,
+                "created_at": r.get::<_, i64>(5)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !markers.is_empty() {
+        document.insert("markers".into(), Value::Array(markers));
     }
     Ok(Value::Object(document).to_string())
 }
@@ -142,6 +167,7 @@ pub fn import(
             for table in TABLES {
                 store.conn.execute(&format!("DELETE FROM {table}"), [])?;
             }
+            store.conn.execute("DELETE FROM markers", [])?;
             // 지운 대화를 가리키는 대기 작업이 되살아난 ID를 건드리지 않게 한다. 아직
             // 전사하지 않은 녹음은 백업에 없고 여기에만 있으므로 계속 전사한다.
             store
@@ -185,6 +211,36 @@ pub fn import(
                             report.errors.push(format!("{table}[{index}]: {reason}"));
                         }
                     }
+                }
+            }
+        }
+        // 선택 최상위 `markers` 배열 가져오기.
+        if let Some(markers) = document.get("markers").and_then(Value::as_array) {
+            for marker in markers {
+                let (Some(conv_id), Some(at_ms), Some(note), Some(created_at)) = (
+                    marker.get("conversation_id").and_then(Value::as_str),
+                    marker.get("at_ms").and_then(Value::as_i64),
+                    marker.get("note").and_then(Value::as_str),
+                    marker.get("created_at").and_then(Value::as_i64),
+                ) else {
+                    continue;
+                };
+                let kind = marker
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("bookmark");
+                let existing: bool = store.conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM markers
+                     WHERE conversation_id = ?1 AND at_ms = ?2 AND kind = ?3 AND note = ?4)",
+                    params![conv_id, at_ms, kind, note],
+                    |r| r.get(0),
+                )?;
+                if !existing {
+                    store.conn.execute(
+                        "INSERT INTO markers (conversation_id, at_ms, kind, note, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![conv_id, at_ms, kind, note, created_at],
+                    )?;
                 }
             }
         }
@@ -268,10 +324,15 @@ fn write_row(
             };
             let topics = row.get("topics").and_then(Value::as_array);
             let topics = clean_topics(topics.into_iter().flatten().filter_map(Value::as_str));
+            let speaker_names_json: Option<String> = row
+                .get("speaker_names")
+                .and_then(Value::as_object)
+                .filter(|m| !m.is_empty())
+                .map(|m| Value::Object(m.clone()).to_string());
             store.conn.execute(
                 "INSERT OR REPLACE INTO conversations (id, created_at, title, summary, transcript,
-                     duration_ms, source, stt_backend, llm_backend, topics, fragment)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     duration_ms, source, stt_backend, llm_backend, topics, fragment, speaker_names)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
                     created_at,
@@ -284,6 +345,7 @@ fn write_row(
                     text("llm_backend"),
                     topics_json(&topics).map_err(RowError::Store)?,
                     int("fragment").filter(|n| matches!(n, 0 | 1)),
+                    speaker_names_json,
                 ],
             )?;
         }
@@ -557,5 +619,42 @@ mod tests {
         let name = file_name(1_788_848_000_000);
         assert!(name.starts_with("weft-export-2026"), "{name}");
         assert_eq!(name.len(), "weft-export-20260908-1432.json".len());
+    }
+
+    #[test]
+    fn markers_and_speaker_names_round_trip_while_voice_profiles_stay_excluded() {
+        let src = Store::open_in_memory().unwrap();
+        src.conn
+            .execute(
+                "INSERT INTO conversations (id, created_at, title, summary, transcript, duration_ms, speaker_names)
+                 VALUES ('c1', 1000, '회의', '요약', '[]', 0, '{\"0\":\"나\",\"1\":\"김PM\"}')",
+                [],
+            )
+            .unwrap();
+        src.add_marker("c1", 1500, crate::model::MarkerKind::Decision, "확정", 1500)
+            .unwrap();
+        src.save_speaker_profile(&crate::diarization::SpeakerProfile {
+            id: "secret-vp".into(),
+            name: "비공개".into(),
+            embedding: vec![0.42, 0.84],
+            sample_count: 1,
+            updated_at: 1000,
+        })
+        .unwrap();
+
+        let json = export(&src, 2000).unwrap();
+        assert!(json.contains("speaker_names"));
+        assert!(json.contains("\"markers\""));
+        assert!(!json.contains("speaker_profiles"));
+        assert!(!json.contains("secret-vp"));
+
+        let mut dst = Store::open_in_memory().unwrap();
+        import(&mut dst, &json, ImportMode::Replace).unwrap();
+        let conv = dst.conversation("c1").unwrap().unwrap();
+        assert_eq!(conv.speaker_names.get(&1).map(String::as_str), Some("김PM"));
+        let markers = dst.markers_for("c1").unwrap();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].note, "확정");
+        assert!(dst.speaker_profiles().unwrap().is_empty());
     }
 }

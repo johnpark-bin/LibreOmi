@@ -154,4 +154,124 @@ mod tests {
         assert_eq!(display_speaker_name(&names, 1, true), "화자 2");
         assert_eq!(display_speaker_name(&names, 1, false), "Speaker 2");
     }
+
+    #[test]
+    fn speaker_profile_matching_enforces_threshold_and_margin() {
+        let profiles = vec![
+            SpeakerProfile {
+                id: "p1".into(),
+                name: "김PM".into(),
+                embedding: vec![1.0, 0.0, 0.0],
+                sample_count: 2,
+                updated_at: 100,
+            },
+            SpeakerProfile {
+                id: "p2".into(),
+                name: "박개발".into(),
+                embedding: vec![0.0, 1.0, 0.0],
+                sample_count: 1,
+                updated_at: 100,
+            },
+        ];
+        // 명확한 매칭
+        let hit = match_speaker_profile(
+            &[0.95, 0.05, 0.0],
+            &profiles,
+            DEFAULT_MATCH_THRESHOLD,
+            DEFAULT_MATCH_MARGIN,
+        );
+        assert_eq!(hit.map(|p| p.id.as_str()), Some("p1"));
+        // 마진 부족(동점 근방) → 자동 확정 거부
+        let ambiguous = match_speaker_profile(
+            &[0.71, 0.70, 0.0],
+            &profiles,
+            DEFAULT_MATCH_THRESHOLD,
+            DEFAULT_MATCH_MARGIN,
+        );
+        assert!(ambiguous.is_none());
+        // 임베딩 직렬화 왕복
+        let blob = encode_embedding(&[0.5, -0.25, 1.0]);
+        assert_eq!(decode_embedding(&blob), vec![0.5, -0.25, 1.0]);
+    }
+}
+
+// --- 2차 로컬 화자 음성 프로필 (DT-52, DA-15) ----------------------------------
+
+pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.72;
+pub const DEFAULT_MATCH_MARGIN: f32 = 0.05;
+
+/// 로컬 SQLite 전용 화자 음성 프로필(원본 오디오·백업·외부 전송 제외).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeakerProfile {
+    pub id: String,
+    pub name: String,
+    pub embedding: Vec<f32>,
+    pub sample_count: u32,
+    pub updated_at: i64,
+}
+
+pub fn encode_embedding(embedding: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(embedding.len() * 4);
+    for &v in embedding {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+pub fn decode_embedding(blob: &[u8]) -> Vec<f32> {
+    blob.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect()
+}
+
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.is_empty() || a.len() != b.len() {
+        return 0.0;
+    }
+    let (mut dot, mut na, mut nb) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let (x, y) = (f64::from(x), f64::from(y));
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    let denom = na.sqrt() * nb.sqrt();
+    if denom <= 1e-12 {
+        0.0
+    } else {
+        (dot / denom) as f32
+    }
+}
+
+/// 최고 후보가 `threshold` 이상이고 2위 후보와 `margin` 이상 차이날 때만 자동 확정한다.
+pub fn match_speaker_profile<'a>(
+    embedding: &[f32],
+    profiles: &'a [SpeakerProfile],
+    threshold: f32,
+    margin: f32,
+) -> Option<&'a SpeakerProfile> {
+    let mut best: Option<(f32, &'a SpeakerProfile)> = None;
+    let mut second: f32 = f32::NEG_INFINITY;
+    for profile in profiles {
+        let score = cosine_similarity(embedding, &profile.embedding);
+        match best {
+            None => best = Some((score, profile)),
+            Some((best_score, _)) if score > best_score => {
+                second = best_score;
+                best = Some((score, profile));
+            }
+            Some(_) if score > second => second = score,
+            _ => {}
+        }
+    }
+    let (best_score, profile) = best?;
+    if best_score < threshold {
+        return None;
+    }
+    if profiles.len() > 1 && (best_score - second) < margin {
+        return None;
+    }
+    Some(profile)
 }

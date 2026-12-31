@@ -494,6 +494,229 @@ impl Engine {
         Ok(changed)
     }
 
+    // --- 마커, 전사 편집, 화자 이름/병합, 캘린더 범위, 분할/병합, 음성 프로필 ---
+
+    pub fn add_marker(
+        &self,
+        conversation_id: &str,
+        at_ms: i64,
+        kind: crate::model::MarkerKind,
+        note: &str,
+    ) -> store::Result<crate::model::Marker> {
+        let marker =
+            self.shared
+                .store()
+                .add_marker(conversation_id, at_ms, kind, note, now_ms())?;
+        self.shared.changed(&[Topic::Conversations]);
+        Ok(marker)
+    }
+
+    pub fn markers_for(&self, conversation_id: &str) -> store::Result<Vec<crate::model::Marker>> {
+        self.shared.store().markers_for(conversation_id)
+    }
+
+    pub fn update_marker(
+        &self,
+        id: i64,
+        kind: crate::model::MarkerKind,
+        note: &str,
+    ) -> store::Result<bool> {
+        let ok = self.shared.store().update_marker(id, kind, note)?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+        }
+        Ok(ok)
+    }
+
+    pub fn delete_marker(&self, id: i64) -> store::Result<bool> {
+        let ok = self.shared.store().delete_marker(id)?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+        }
+        Ok(ok)
+    }
+
+    pub fn edit_segment_text(
+        &self,
+        conversation_id: &str,
+        index: usize,
+        new_text: &str,
+    ) -> store::Result<bool> {
+        let (ok, queued) = self.shared.store().transaction(|s| {
+            let ok = s.edit_segment_text(conversation_id, index, new_text)?;
+            let mut queued = false;
+            if ok && !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, conversation_id, "", now_ms())?;
+                queued = true;
+            }
+            Ok((ok, queued))
+        })?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued {
+                self.jobs_changed();
+            }
+        }
+        Ok(ok)
+    }
+
+    pub fn restore_segment_raw_text(
+        &self,
+        conversation_id: &str,
+        index: usize,
+    ) -> store::Result<bool> {
+        let (ok, queued) = self.shared.store().transaction(|s| {
+            let ok = s.restore_segment_raw_text(conversation_id, index)?;
+            let mut queued = false;
+            if ok && !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, conversation_id, "", now_ms())?;
+                queued = true;
+            }
+            Ok((ok, queued))
+        })?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued {
+                self.jobs_changed();
+            }
+        }
+        Ok(ok)
+    }
+
+    pub fn rename_speaker(
+        &self,
+        conversation_id: &str,
+        speaker_id: i64,
+        name: &str,
+    ) -> store::Result<bool> {
+        let (ok, queued) = self.shared.store().transaction(|s| {
+            let ok = s.rename_speaker(conversation_id, speaker_id, name)?;
+            let mut queued = false;
+            if ok && !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, conversation_id, "", now_ms())?;
+                queued = true;
+            }
+            Ok((ok, queued))
+        })?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued {
+                self.jobs_changed();
+            }
+        }
+        Ok(ok)
+    }
+
+    pub fn merge_speakers(
+        &self,
+        conversation_id: &str,
+        from_id: i64,
+        into_id: i64,
+    ) -> store::Result<usize> {
+        let (changed, queued) = self.shared.store().transaction(|s| {
+            let changed = s.merge_speakers(conversation_id, from_id, into_id)?;
+            let mut queued = false;
+            if changed > 0 && !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, conversation_id, "", now_ms())?;
+                queued = true;
+            }
+            Ok((changed, queued))
+        })?;
+        if changed > 0 {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued {
+                self.jobs_changed();
+            }
+        }
+        Ok(changed)
+    }
+
+    pub fn conversations_in_range(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+    ) -> store::Result<Vec<crate::model::ConversationSummary>> {
+        self.shared
+            .store()
+            .conversations_in_range(from_ms, until_ms)
+    }
+
+    pub fn daily_conversation_stats(
+        &self,
+        from_ms: i64,
+        until_ms: i64,
+        tz_offset_minutes: i32,
+    ) -> store::Result<Vec<crate::model::DayBucket>> {
+        self.shared
+            .store()
+            .daily_conversation_stats(from_ms, until_ms, tz_offset_minutes)
+    }
+
+    pub fn format_transcript_for_copy(
+        &self,
+        conversation_id: &str,
+        preset: crate::transcript_format::CopyPreset,
+        options: crate::transcript_format::CopyOptions,
+        tz_offset_minutes: i32,
+    ) -> store::Result<String> {
+        let store = self.shared.store();
+        let Some(conv) = store.conversation(conversation_id)? else {
+            return Ok(String::new());
+        };
+        let markers = store.markers_for(conversation_id)?;
+        Ok(crate::transcript_format::format_transcript_for_copy(
+            &conv,
+            &markers,
+            preset,
+            options,
+            tz_offset_minutes,
+        ))
+    }
+
+    pub fn split_conversation(&self, id: &str, at_ms: i64) -> store::Result<Option<String>> {
+        let second_id = new_id();
+        let ok = self
+            .shared
+            .store()
+            .transaction(|s| s.split_conversation(id, at_ms, &second_id))?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+            Ok(Some(second_id))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn merge_conversations(&self, first_id: &str, second_id: &str) -> store::Result<bool> {
+        let ok = self
+            .shared
+            .store()
+            .transaction(|s| s.merge_conversations(first_id, second_id))?;
+        if ok {
+            self.shared.changed(&[Topic::Conversations]);
+        }
+        Ok(ok)
+    }
+
+    pub fn speaker_profiles(&self) -> store::Result<Vec<crate::diarization::SpeakerProfile>> {
+        self.shared.store().speaker_profiles()
+    }
+
+    pub fn save_speaker_profile(
+        &self,
+        profile: &crate::diarization::SpeakerProfile,
+    ) -> store::Result<()> {
+        self.shared.store().save_speaker_profile(profile)
+    }
+
+    pub fn delete_speaker_profile(&self, id: &str) -> store::Result<bool> {
+        self.shared.store().delete_speaker_profile(id)
+    }
+
+    pub fn delete_all_speaker_profiles(&self) -> store::Result<usize> {
+        self.shared.store().delete_all_speaker_profiles()
+    }
+
     /// 요약이 제안한 전사 교정 후보 목록.
     pub fn correction_suggestions(&self, id: &str) -> store::Result<Vec<CorrectionSuggestion>> {
         Ok(self

@@ -486,8 +486,11 @@ fn get_transcript(store: &Store, value: &Value) -> Output {
         Some(Ok(n)) => n,
         Some(Err(_)) => return Err(input("Invalid cursor: pass a segment number")),
     };
-    let found = store.conversation(&args.id)?;
-    let segments = found.ok_or_else(|| input(NO_CONVERSATION))?.segments;
+    let conv = store
+        .conversation(&args.id)?
+        .ok_or_else(|| input(NO_CONVERSATION))?;
+    let segments = conv.segments;
+    let speaker_names = conv.speaker_names;
     if first > 0 && first >= segments.len() {
         return Err(input("The cursor is past the end of the transcript"));
     }
@@ -498,7 +501,8 @@ fn get_transcript(store: &Store, value: &Value) -> Output {
             || format!("+{}s", s.start as i64),
             |ms| local(ms, "%H:%M:%S"),
         );
-        let line = format!("[{i}] {at} Speaker {}: {}", s.speaker_id + 1, s.text);
+        let label = crate::diarization::display_speaker_name(&speaker_names, s.speaker_id, false);
+        let line = format!("[{i}] {at} {label}: {}", s.text);
         chars += line.chars().count();
         // 한 조각이 한 쪽보다 길어도 앞으로 나아간다.
         if chars > PAGE_CHARS && !lines.is_empty() {

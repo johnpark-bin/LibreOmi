@@ -481,10 +481,16 @@ pub fn render(
                 let at = s
                     .start_at
                     .unwrap_or(c.created_at + (s.start * 1_000.0) as i64);
+                let label = if let Some(name) = c.speaker_names.get(&s.speaker_id)
+                    && !name.trim().is_empty()
+                {
+                    escape(name)
+                } else {
+                    format!("{speaker} {}", s.speaker_id + 1)
+                };
                 format!(
-                    "- {} **{speaker} {}:** {}",
+                    "- {} **{label}:** {}",
                     local(at, tz).strftime("%H:%M:%S"),
-                    s.speaker_id + 1, // 화면과 같이 1부터 센다.
                     escape(&s.text)
                 )
             })

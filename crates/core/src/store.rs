@@ -123,6 +123,16 @@ CREATE TABLE markers (
 );
 CREATE INDEX markers_by_conversation ON markers (conversation_id, at_ms, id);
 ",
+    // DT-52: 2차 로컬 화자 음성 프로필(임베딩 벡터만 보관, JSON 백업·외부 전송 제외).
+    "
+CREATE TABLE speaker_profiles (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    embedding_blob BLOB NOT NULL,
+    sample_count INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+",
 ];
 
 const CONVERSATIONS_IN_RANGE: &str = "
@@ -522,6 +532,128 @@ impl Store {
         }
         self.save_conversation(&conv)?;
         Ok(changed)
+    }
+
+    // --- 대화 분할·병합 (DT-34) -----------------------------------------------
+
+    /// `at_ms` 기준으로 한 대화를 두 대화로 나눈다(한 트랜잭션). 새 대화 ID를 돌려준다.
+    pub fn split_conversation(&self, id: &str, at_ms: i64, second_id: &str) -> Result<bool> {
+        let Some(orig) = self.conversation(id)? else {
+            return Ok(false);
+        };
+        let (mut first_segs, mut second_segs) = (Vec::new(), Vec::new());
+        for seg in &orig.segments {
+            let seg_at = seg
+                .start_at
+                .unwrap_or_else(|| orig.created_at + (seg.start * 1_000.0).round() as i64);
+            if seg_at < at_ms {
+                first_segs.push(seg.clone());
+            } else {
+                second_segs.push(seg.clone());
+            }
+        }
+        if first_segs.is_empty() || second_segs.is_empty() {
+            return Ok(false);
+        }
+        let second_created = second_segs
+            .first()
+            .and_then(|s| s.start_at)
+            .unwrap_or(at_ms);
+        let first = Conversation {
+            segments: first_segs,
+            ..orig.clone()
+        };
+        let second = Conversation {
+            id: second_id.to_owned(),
+            created_at: second_created,
+            segments: second_segs,
+            ..orig
+        };
+        self.save_conversation(&first)?;
+        self.save_conversation(&second)?;
+        self.conn.execute(
+            "UPDATE markers SET conversation_id = ?2 WHERE conversation_id = ?1 AND at_ms >= ?3",
+            params![id, second_id, at_ms],
+        )?;
+        Ok(true)
+    }
+
+    /// 두 대화를 첫 번째 대화 ID로 합친다(전사 조각·마커·화자 이름 병합).
+    pub fn merge_conversations(&self, first_id: &str, second_id: &str) -> Result<bool> {
+        if first_id == second_id {
+            return Ok(false);
+        }
+        let (Some(mut first), Some(second)) =
+            (self.conversation(first_id)?, self.conversation(second_id)?)
+        else {
+            return Ok(false);
+        };
+        first.created_at = first.created_at.min(second.created_at);
+        first.segments.extend(second.segments);
+        first
+            .segments
+            .sort_by_key(|s| s.start_at.unwrap_or(i64::MAX));
+        for (k, v) in second.speaker_names {
+            first.speaker_names.entry(k).or_insert(v);
+        }
+        self.save_conversation(&first)?;
+        self.conn.execute(
+            "UPDATE markers SET conversation_id = ?1 WHERE conversation_id = ?2",
+            params![first_id, second_id],
+        )?;
+        self.delete_conversation(second_id)?;
+        Ok(true)
+    }
+
+    // --- 2차 로컬 화자 음성 프로필 (DT-52, DA-15) ------------------------------
+
+    pub fn save_speaker_profile(&self, profile: &crate::diarization::SpeakerProfile) -> Result<()> {
+        let blob = crate::diarization::encode_embedding(&profile.embedding);
+        self.conn
+            .prepare_cached(
+                "INSERT INTO speaker_profiles (id, name, embedding_blob, sample_count, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (id) DO UPDATE SET name = ?2, embedding_blob = ?3,
+                     sample_count = ?4, updated_at = ?5",
+            )?
+            .execute(params![
+                profile.id,
+                profile.name.trim(),
+                blob,
+                profile.sample_count,
+                profile.updated_at,
+            ])?;
+        Ok(())
+    }
+
+    pub fn speaker_profiles(&self) -> Result<Vec<crate::diarization::SpeakerProfile>> {
+        self.rows(
+            "SELECT id, name, embedding_blob, sample_count, updated_at
+             FROM speaker_profiles ORDER BY name ASC, id ASC",
+            [],
+            |r| {
+                let blob: Vec<u8> = r.get(2)?;
+                Ok(crate::diarization::SpeakerProfile {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    embedding: crate::diarization::decode_embedding(&blob),
+                    sample_count: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            },
+        )
+    }
+
+    pub fn delete_speaker_profile(&self, id: &str) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached("DELETE FROM speaker_profiles WHERE id = ?1")?
+            .execute([id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_all_speaker_profiles(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM speaker_profiles", [])?)
     }
 
     // --- 캘린더 날짜 범위·일별 통계 조회 (DT-41) -------------------------------
@@ -2248,6 +2380,64 @@ mod tests {
         assert_eq!(c.title, "v4 제목");
         assert!(c.speaker_names.is_empty());
         assert!(s.markers_for("c4").unwrap().is_empty());
+        assert!(s.speaker_profiles().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_merge_conversations_and_speaker_profiles_work() {
+        let s = store();
+        let base = 1_782_000_000_000i64;
+        let mut c = conversation("s1", base);
+        c.segments = vec![
+            Segment {
+                text: "전반".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 10.0,
+                is_user: true,
+                start_at: Some(base),
+                end_at: Some(base + 10_000),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "후반".into(),
+                speaker_id: 1,
+                start: 20.0,
+                end: 30.0,
+                is_user: false,
+                start_at: Some(base + 20_000),
+                end_at: Some(base + 30_000),
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        s.save_conversation(&c).unwrap();
+        s.add_marker("s1", base + 25_000, MarkerKind::Bookmark, "후반 메모", base)
+            .unwrap();
+
+        assert!(s.split_conversation("s1", base + 15_000, "s2").unwrap());
+        assert_eq!(s.conversation("s1").unwrap().unwrap().segments.len(), 1);
+        assert_eq!(s.conversation("s2").unwrap().unwrap().segments.len(), 1);
+        assert!(s.markers_for("s1").unwrap().is_empty());
+        assert_eq!(s.markers_for("s2").unwrap().len(), 1);
+
+        assert!(s.merge_conversations("s1", "s2").unwrap());
+        assert_eq!(s.conversation("s1").unwrap().unwrap().segments.len(), 2);
+        assert!(s.conversation("s2").unwrap().is_none());
+        assert_eq!(s.markers_for("s1").unwrap().len(), 1);
+
+        let prof = crate::diarization::SpeakerProfile {
+            id: "sp1".into(),
+            name: "김PM".into(),
+            embedding: vec![0.1, 0.9, 0.2],
+            sample_count: 3,
+            updated_at: base,
+        };
+        s.save_speaker_profile(&prof).unwrap();
+        assert_eq!(s.speaker_profiles().unwrap().len(), 1);
+        assert!(s.delete_speaker_profile("sp1").unwrap());
+        assert!(s.speaker_profiles().unwrap().is_empty());
     }
 }
