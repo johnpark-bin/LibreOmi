@@ -319,15 +319,15 @@ flowchart TD
 
 #### PL-10 — 최종 빌드·설치 및 소유자 플레이 준비
 - **선행**: `PL-09`
-- **상태**: `진행`
+- **상태**: `완료`
 - **범위**:
   - `./build.sh test`, `./build.sh test --target app --platform macos`, `./scripts/build_test.sh` 전체 최종 실행.
   - macOS `/Applications/Weft.app` 릴리스 설치·`codesign` 검증·실행 확인.
   - `adb devices`로 연결된 Android 기기들에 최신 dev APK `adb install -r --user 0` 설치(`PQ-1` 승인 시에만 서버 재배포).
   - 소유자가 직접 플레이해 볼 핵심 시나리오 요약(녹음→재시작→원음/구간 재생, Light/Dark, 한/영 전환, MCP/대기열/캘린더/위젯, Server Web/TUI) 정리.
 - **완료 조건**: PAC-7, PAC-8 충족, `git status` 클린, `main` 병합 완료(`push`는 `PQ-3` 결정 따름).
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `main` `0e96392` 기준 `cargo fmt --check`, `./build.sh test`(`weft-core` 337/337·1 ignored, `ffi`/통합 11+3+4, `weft-server` 83/83, Android `BUILD SUCCESSFUL`), `./build.sh test --target app --platform macos` 31/31, `./scripts/build_test.sh` 45/45, `tinyasr_models` 1/1(ko/en/ja/zh+auto+live+terms), macOS release `codesign --verify --deep --strict` 통과, Android dev APK(114M) 빌드 통과. `/Applications/Weft.app` 설치·서명·실행 확인(PID 26428). Android `TB322FC`(`100.64.135.37:35423`)·`rodin`(`100.64.41.26:44397`) 설치 `Success`. `/tmp/weft-*` 임시 파일 0건, 보조 worktree 0건.
+- **남은 쟁점**: `SM_F966N`(`100.97.102.38:46779`)은 설치 시점 `adb` 연결 끊김으로 미설치(재연결 후 `adb install -r --user 0` 실행 필요). `PQ-1`(원격 서버 재배포) 및 `PQ-3`(`origin/main` push)는 기본안에 따라 보류.
 
 ---
 
@@ -362,3 +362,4 @@ flowchart TD
 | 2027-01-01 | PL-07 (Cycle 1) | 독립 검수 Top 3 + 추가 5건 + 즉시 수정 9건 전건 반영(Server `position: static`, Core `.live-*.wav` O(1) 스트리밍+`null` JSON 버그 수정, macOS Latte `#55586E` AA·단일 주 강조·No Border Soup·표시/시크 시각 분리·플로팅 토스트). `weft-core` 337/337, `weft-macos` 30/30, `weft-server` 23/23+6뷰 가림 0건 | `docs/2027-01-01-c1-guides`, `fix/2027-01-01-c1-{macos-polish,server,core-live-wav}` |
 | 2027-01-01 | PL-08 (Cycle 2) | 독립 검수 Top 3 + 추가 3건 + 즉시 수정 9건 전건 반영(macOS 대기열 `보류` 모순/제목·중복 래핑/버튼·Omi 진단 접힘·`설치` 통일·`보라 배지`·Mocha `thumb` 리프트·`about` 아이콘, Server `360·200%` `#health`/`.banner` 폭·`#routing-egress` 배지 분리·STT 라벨·`.select-wrap`·`#i-route`·`logs-view` 정수 행 높이·`합니다` 통일). `weft-macos` 31/31, `weft-server` 83/83 | `docs/2027-01-01-c2-guides`, `fix/2027-01-01-c2-{macos-polish,server}` |
 | 2027-01-01 | PL-09 (Cycle 3) | 독립 검수 치명 결함 없음(`Cycle 4` 불필요). Top 3 + 즉시 수정 4건 전건 반영(`Settings` 분할 스크롤, `Vault` 주 강조 단일화·오류 평어화, `Audio` 블루투스 권한 평어화, `Models` 언어 고정 카드, `Queue` `p.warn` 강조, Server `로컬 전용` 중복 제거). `weft-macos` 31/31, `weft-server` 83/83 | `fix/2027-01-01-c3-final-polish` |
+| 2027-01-01 | PL-10 | 최종 전체 검증(`fmt`, `./build.sh test`, `macos` 31/31, `build_test` 45/45, `tinyasr_models` 1/1, release `codesign`, dev APK 114M) 통과, `/Applications/Weft.app`·Android 2대(`TB322FC`, `rodin`) 설치 완료(`SM_F966N` 연결 끊김 미설치), `PQ-1`/`PQ-3` 기본안 유지 | `docs/2027-01-01-pl10-done` |
