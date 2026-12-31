@@ -254,7 +254,7 @@ fn transcribe(
             settings.stt == Backend::Server || settings.stt_fallbacks.contains(&Backend::Server);
         if has_server && job.last_error.as_deref() == Some(NO_SPEECH) {
             for profile in settings.active_servers() {
-                match providers::server_for_profile(shared, profile)
+                match providers::server_for_profile(shared, profile, settings.egress_policy)
                     .and_then(|server| server.forget(&file, &shared.shutdown))
                 {
                     Ok(()) => {}
@@ -270,7 +270,15 @@ fn transcribe(
         }
         let candidates = providers::stt_candidates(&settings);
         if candidates.is_empty() {
-            return Err(BackendError::NotConfigured("address"));
+            return Err(
+                if settings.egress_policy != crate::settings::EgressPolicy::Standard {
+                    BackendError::BlockedByPolicy(
+                        "no allowed STT backend under current policy".into(),
+                    )
+                } else {
+                    BackendError::NotConfigured("address")
+                },
+            );
         }
         let multi = candidates.len() > 1;
         let mut errors = Vec::new();
@@ -286,14 +294,16 @@ fn transcribe(
                             shared.changed(&[Topic::Jobs]);
                         }
                     };
-                    providers::server_for_profile(shared, profile).and_then(|server| {
-                        server.transcribe_with_progress(
-                            &file,
-                            &options,
-                            &shared.shutdown,
-                            Some(&on_progress),
-                        )
-                    })
+                    providers::server_for_profile(shared, profile, settings.egress_policy).and_then(
+                        |server| {
+                            server.transcribe_with_progress(
+                                &file,
+                                &options,
+                                &shared.shutdown,
+                                Some(&on_progress),
+                            )
+                        },
+                    )
                 }
                 providers::Candidate::OnDevice
                     if crate::backend::tinyasr::is_tinyasr_model(&settings.on_device_stt_model) =>
@@ -371,7 +381,7 @@ fn transcribe(
         .map_err(|e| storage(&e))?;
     // 저장한 뒤에 실제 전사한 서버의 사본을 지운다. 못 지워도 서버가 7일 뒤에 지운다.
     if let (Some(profile), Some(file)) = (used_server, file)
-        && let Err(e) = providers::server_for_profile(shared, &profile)
+        && let Err(e) = providers::server_for_profile(shared, &profile, settings.egress_policy)
             .and_then(|server| server.forget(&file, &shared.shutdown))
     {
         log::warn!(
@@ -425,9 +435,24 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     let Some(conversation) = conversation else {
         return Ok(Outcome::Finish);
     };
+    // 요약 끄기(전사 전용)에서는 보류·경고 없이 작업을 마치고 노트만 갱신한다.
+    if settings.llm == Backend::Disabled {
+        if !settings.vault_folder.is_empty() {
+            let store = shared.store();
+            let _ = store.put_job(NOTE, &job.target, "", now_ms());
+            shared.wake();
+        }
+        return Ok(Outcome::Finish);
+    }
     let candidates = providers::llm_candidates(&settings);
     if candidates.is_empty() {
-        return Err(BackendError::NotConfigured("address"));
+        return Err(
+            if settings.egress_policy != crate::settings::EgressPolicy::Standard {
+                BackendError::BlockedByPolicy("no allowed LLM backend under current policy".into())
+            } else {
+                BackendError::NotConfigured("address")
+            },
+        );
     }
     let multi = candidates.len() > 1;
     let mut errors = Vec::new();

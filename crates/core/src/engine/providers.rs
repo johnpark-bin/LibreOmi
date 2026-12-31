@@ -8,7 +8,10 @@ use crate::{
     },
     model::Backend,
     platform::SecretStore,
-    settings::{self, CloudLlm, CloudStt, DEFAULT_SERVER_ID, SecretKey, ServerProfile, Settings},
+    settings::{
+        self, CloudLlm, CloudStt, DEFAULT_SERVER_ID, EgressPolicy, SecretKey, ServerProfile,
+        Settings,
+    },
 };
 
 /// 실행 후보 체인의 한 항목. `Backend::Server`는 활성 프로파일마다 하나씩 펼쳐진다.
@@ -100,21 +103,53 @@ pub(super) fn server_token(shared: &Shared, id: &str) -> BackendResult<String> {
     Ok(String::new())
 }
 
+pub(super) fn candidate_allowed(policy: EgressPolicy, candidate: &Candidate) -> bool {
+    match policy {
+        EgressPolicy::Standard => true,
+        EgressPolicy::PrivateOnly => !matches!(candidate, Candidate::Cloud),
+        EgressPolicy::DeviceOnly => matches!(candidate, Candidate::OnDevice),
+    }
+}
+
+fn check_candidate_policy(policy: EgressPolicy, candidate: &Candidate) -> BackendResult<()> {
+    if candidate_allowed(policy, candidate) {
+        return Ok(());
+    }
+    let reason = match (policy, candidate) {
+        (EgressPolicy::PrivateOnly, Candidate::Cloud) => "cloud blocked in private-only mode",
+        (EgressPolicy::DeviceOnly, Candidate::Cloud) => "cloud blocked in device-only mode",
+        (EgressPolicy::DeviceOnly, Candidate::Server(_)) => "server blocked in device-only mode",
+        _ => "blocked by egress policy",
+    };
+    Err(BackendError::BlockedByPolicy(reason.into()))
+}
+
 pub(super) fn server_for_profile(
     shared: &Shared,
     profile: &ServerProfile,
+    policy: EgressPolicy,
 ) -> BackendResult<Server> {
+    if policy == EgressPolicy::DeviceOnly {
+        return Err(BackendError::BlockedByPolicy(
+            "server blocked in device-only mode".into(),
+        ));
+    }
     let token = server_token(shared, &profile.id)?;
-    Ok(Server::new(&profile.url, &token))
+    Ok(Server::new(&profile.url, &token).with_local_only(policy == EgressPolicy::PrivateOnly))
 }
 
 pub(super) fn server(shared: &Shared, settings: &Settings) -> BackendResult<Server> {
+    if settings.egress_policy == EgressPolicy::DeviceOnly {
+        return Err(BackendError::BlockedByPolicy(
+            "server blocked in device-only mode".into(),
+        ));
+    }
     let profile = settings
         .active_servers()
         .into_iter()
         .next()
         .ok_or(BackendError::NotConfigured("address"))?;
-    server_for_profile(shared, profile)
+    server_for_profile(shared, profile, settings.egress_policy)
 }
 
 /// 연결 시험용: 활성 여부와 무관하게 지정된 ID의 단일 서버 프로파일만 연다.
@@ -123,6 +158,11 @@ pub(super) fn server_by_id(
     settings: &Settings,
     id: &str,
 ) -> BackendResult<Server> {
+    if settings.egress_policy == EgressPolicy::DeviceOnly {
+        return Err(BackendError::BlockedByPolicy(
+            "server blocked in device-only mode".into(),
+        ));
+    }
     let id = id.trim();
     if !settings::is_valid_server_id(id) {
         return Err(BackendError::Permanent("invalid server id".into()));
@@ -132,7 +172,7 @@ pub(super) fn server_by_id(
         .iter()
         .find(|s| s.id == id)
         .ok_or(BackendError::NotConfigured("server profile"))?;
-    server_for_profile(shared, profile)
+    server_for_profile(shared, profile, settings.egress_policy)
 }
 
 fn expand_candidates(
@@ -147,6 +187,7 @@ fn expand_candidates(
     let mut out = Vec::new();
     for backend in order {
         match backend {
+            Backend::Disabled => {}
             Backend::OnDevice => out.push(Candidate::OnDevice),
             Backend::Cloud => out.push(Candidate::Cloud),
             Backend::Server => {
@@ -156,7 +197,9 @@ fn expand_candidates(
             }
         }
     }
-    out
+    out.into_iter()
+        .filter(|c| candidate_allowed(settings.egress_policy, c))
+        .collect()
 }
 
 pub(super) fn stt_candidates(settings: &Settings) -> Vec<Candidate> {
@@ -164,6 +207,9 @@ pub(super) fn stt_candidates(settings: &Settings) -> Vec<Candidate> {
 }
 
 pub(super) fn llm_candidates(settings: &Settings) -> Vec<Candidate> {
+    if settings.llm == Backend::Disabled {
+        return Vec::new();
+    }
     expand_candidates(settings.llm, &settings.llm_fallbacks, settings)
 }
 
@@ -171,14 +217,17 @@ pub(super) fn llm_candidates(settings: &Settings) -> Vec<Candidate> {
 pub(super) fn should_fallback(error: &BackendError) -> bool {
     matches!(
         error,
-        BackendError::Retryable(_) | BackendError::NotConfigured(_)
+        BackendError::Retryable(_)
+            | BackendError::NotConfigured(_)
+            | BackendError::BlockedByPolicy(_)
     )
 }
 
 fn error_rank(error: &BackendError) -> u8 {
     match error {
-        BackendError::Retryable(_) => 3,
-        BackendError::NotConfigured(_) => 2,
+        BackendError::Retryable(_) => 4,
+        BackendError::NotConfigured(_) => 3,
+        BackendError::BlockedByPolicy(_) => 2,
         BackendError::Permanent(_) => 1,
         BackendError::Cancelled => 0,
     }
@@ -202,28 +251,43 @@ pub(super) fn annotate_retryable(label: &str, error: BackendError, multi: bool) 
 }
 
 pub(super) fn stt_live(shared: &Shared, settings: &Settings) -> BackendResult<LiveTarget> {
-    if settings.stt == Backend::Server {
-        if let Some(profile) = settings.active_servers().into_iter().next() {
-            return Ok(LiveTarget::Backend(Box::new(server_for_profile(
-                shared, profile,
-            )?)));
-        }
-        let has_fallback =
-            !settings::clean_fallbacks(settings.stt, &settings.stt_fallbacks).is_empty();
-        if has_fallback {
-            return Ok(LiveTarget::SpoolOnly(BackendError::NotConfigured(
-                "address",
-            )));
-        }
-        return Err(BackendError::NotConfigured("address"));
-    }
-    let candidate = match settings.stt {
-        Backend::OnDevice => Candidate::OnDevice,
+    let primary_candidate = match settings.stt {
+        Backend::OnDevice | Backend::Disabled => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
-        Backend::Server => unreachable!(),
+        Backend::Server => {
+            if let Some(profile) = settings.active_servers().into_iter().next() {
+                let candidate = Candidate::Server(profile.clone());
+                if let Err(blocked) = check_candidate_policy(settings.egress_policy, &candidate) {
+                    if !stt_candidates(settings).is_empty() {
+                        return Ok(LiveTarget::SpoolOnly(blocked));
+                    }
+                    return Err(blocked);
+                }
+                return Ok(LiveTarget::Backend(Box::new(server_for_profile(
+                    shared,
+                    profile,
+                    settings.egress_policy,
+                )?)));
+            }
+            let has_fallback = !stt_candidates(settings).is_empty();
+            if has_fallback {
+                return Ok(LiveTarget::SpoolOnly(BackendError::NotConfigured(
+                    "address",
+                )));
+            }
+            return Err(BackendError::NotConfigured("address"));
+        }
     };
+    if let Err(blocked) = check_candidate_policy(settings.egress_policy, &primary_candidate) {
+        if !stt_candidates(settings).is_empty() {
+            return Ok(LiveTarget::SpoolOnly(blocked));
+        }
+        return Err(blocked);
+    }
     Ok(LiveTarget::Backend(stt_for_candidate(
-        shared, settings, &candidate,
+        shared,
+        settings,
+        &primary_candidate,
     )?))
 }
 
@@ -232,6 +296,7 @@ pub(super) fn stt_for_candidate(
     settings: &Settings,
     candidate: &Candidate,
 ) -> BackendResult<Box<dyn SttBackend>> {
+    check_candidate_policy(settings.egress_policy, candidate)?;
     let model = &settings.cloud_stt_model;
     Ok(match (candidate, settings.cloud_stt) {
         (Candidate::OnDevice, _) if tinyasr::is_tinyasr_model(&settings.on_device_stt_model) => {
@@ -244,7 +309,9 @@ pub(super) fn stt_for_candidate(
             .platform
             .on_device
             .stt(&settings.on_device_stt_model)?,
-        (Candidate::Server(profile), _) => Box::new(server_for_profile(shared, profile)?),
+        (Candidate::Server(profile), _) => {
+            Box::new(server_for_profile(shared, profile, settings.egress_policy)?)
+        }
         (Candidate::Cloud, CloudStt::Gemini) => {
             Box::new(Gemini::new(&secret(shared, SecretKey::Gemini)?, model))
         }
@@ -257,7 +324,7 @@ pub(super) fn stt_for_candidate(
 #[cfg(test)]
 pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn SttBackend>> {
     let candidate = match settings.stt {
-        Backend::OnDevice => Candidate::OnDevice,
+        Backend::OnDevice | Backend::Disabled => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
         Backend::Server => {
             let profile = settings
@@ -276,6 +343,7 @@ pub(super) fn llm_for_candidate(
     settings: &Settings,
     candidate: &Candidate,
 ) -> BackendResult<Box<dyn LlmBackend>> {
+    check_candidate_policy(settings.egress_policy, candidate)?;
     let model = &settings.cloud_llm_model;
     Ok(match (candidate, settings.cloud_llm) {
         (Candidate::OnDevice, _) => shared
@@ -283,8 +351,13 @@ pub(super) fn llm_for_candidate(
             .on_device
             .llm(&settings.on_device_llm_model)?,
         (Candidate::Server(profile), _) => {
+            let local_only = settings.egress_policy == EgressPolicy::PrivateOnly;
+            if local_only {
+                server_for_profile(shared, profile, settings.egress_policy)?
+                    .verify_local_only(&shared.shutdown)?;
+            }
             let token = server_token(shared, &profile.id)?;
-            Box::new(OpenAi::server(&profile.url, &token))
+            Box::new(OpenAi::server(&profile.url, &token).with_local_only(local_only))
         }
         (Candidate::Cloud, CloudLlm::Gemini) => {
             Box::new(OpenAi::gemini(&secret(shared, SecretKey::Gemini)?, model))
@@ -306,6 +379,7 @@ pub(super) fn llm_for_candidate(
 
 pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn LlmBackend>> {
     let candidate = match settings.llm {
+        Backend::Disabled => return Err(BackendError::NotConfigured("llm disabled")),
         Backend::OnDevice => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
         Backend::Server => {
@@ -322,6 +396,7 @@ pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
 
 /// 직접 입력한 주소가 내놓는 모델 목록.
 pub(super) fn custom_models(shared: &Shared, settings: &Settings) -> BackendResult<Vec<String>> {
+    check_candidate_policy(settings.egress_policy, &Candidate::Cloud)?;
     let key = secret(shared, SecretKey::CustomLlm)?;
     OpenAi::custom(&settings.custom_llm_url, &key, "").models(&shared.shutdown)
 }
@@ -468,5 +543,162 @@ mod tests {
             );
         }
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn device_only_blocks_all_remote_candidates_with_zero_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = http::fake::serve(|_| {
+            http::fake::ok(serde_json::json!({
+                "name": "weft-server",
+                "version": "0.1.0",
+                "protocol": 1,
+                "stt": {"model": "m", "ready": true},
+                "llm": {"model": "m", "ready": true},
+                "egress": {"local_only_capable": true}
+            }))
+        });
+        let s = shared(dir.path(), Arc::new(AtomicUsize::new(0)), None);
+        let profile = ServerProfile {
+            id: "s1".into(),
+            name: "Local".into(),
+            url: fake.url.clone(),
+            enabled: true,
+        };
+        let settings = Settings {
+            egress_policy: EgressPolicy::DeviceOnly,
+            stt: Backend::Server,
+            stt_fallbacks: vec![Backend::Cloud],
+            llm: Backend::Cloud,
+            llm_fallbacks: vec![Backend::Server],
+            servers: vec![profile.clone()],
+            custom_llm_url: fake.url.clone(),
+            ..Settings::default()
+        };
+        assert!(stt_candidates(&settings).is_empty());
+        assert!(llm_candidates(&settings).is_empty());
+        assert!(matches!(
+            stt(&s, &settings),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            llm(&s, &settings),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            server(&s, &settings),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            server_by_id(&s, &settings, "s1"),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            custom_models(&s, &settings),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            stt_live(&s, &settings),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert_eq!(fake.requests.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn private_only_blocks_cloud_and_fails_closed_on_legacy_server() {
+        struct MapSecrets(Mutex<std::collections::HashMap<String, String>>);
+        impl SecretStore for MapSecrets {
+            fn get(&self, key: &str) -> Result<Option<String>, PlatformError> {
+                Ok(self.0.lock().unwrap().get(key).cloned())
+            }
+            fn set(&self, key: &str, value: &str) -> Result<(), PlatformError> {
+                self.0.lock().unwrap().insert(key.into(), value.into());
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = http::fake::serve(|_| {
+            http::fake::ok(serde_json::json!({
+                "name": "libreomi-server",
+                "version": "0.1.0",
+                "protocol": 1,
+                "stt": {"model": "m", "ready": true},
+                "llm": {"model": "m", "ready": true}
+            }))
+        });
+        let compliant = http::fake::serve(|_| {
+            http::fake::ok(serde_json::json!({
+                "name": "weft-server",
+                "version": "0.1.0",
+                "protocol": 1,
+                "stt": {"model": "m", "ready": true},
+                "llm": {"model": "m", "ready": true},
+                "egress": {"local_only_capable": true}
+            }))
+        });
+        let mut s = shared(dir.path(), Arc::new(AtomicUsize::new(0)), None);
+        s.platform.secrets = Box::new(MapSecrets(Mutex::new(std::collections::HashMap::new())));
+        s.platform.secrets.set("server_token:old", "tok").unwrap();
+        s.platform.secrets.set("server_token:new", "tok").unwrap();
+
+        let legacy_profile = ServerProfile {
+            id: "old".into(),
+            name: "Legacy".into(),
+            url: legacy.url.clone(),
+            enabled: true,
+        };
+        let new_profile = ServerProfile {
+            id: "new".into(),
+            name: "New".into(),
+            url: compliant.url.clone(),
+            enabled: true,
+        };
+        let settings = Settings {
+            egress_policy: EgressPolicy::PrivateOnly,
+            stt: Backend::Cloud,
+            stt_fallbacks: vec![Backend::Server],
+            llm: Backend::Server,
+            llm_fallbacks: vec![Backend::Cloud],
+            servers: vec![legacy_profile.clone(), new_profile.clone()],
+            ..Settings::default()
+        };
+        assert_eq!(
+            stt_candidates(&settings),
+            vec![
+                Candidate::Server(legacy_profile.clone()),
+                Candidate::Server(new_profile.clone())
+            ]
+        );
+        assert!(matches!(
+            stt_for_candidate(&s, &settings, &Candidate::Cloud),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(matches!(
+            llm_for_candidate(&s, &settings, &Candidate::Server(legacy_profile)),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(llm_for_candidate(&s, &settings, &Candidate::Server(new_profile)).is_ok());
+        assert_eq!(compliant.request(0).header("x-weft-local-only"), Some("1"));
+        assert_eq!(legacy.request(0).header("x-weft-local-only"), Some("1"));
+    }
+
+    #[test]
+    fn disabled_llm_is_normalized_and_produces_no_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("settings.db")).unwrap();
+        let settings = Settings {
+            stt: Backend::Disabled,
+            stt_fallbacks: vec![Backend::Disabled, Backend::Cloud],
+            llm: Backend::Disabled,
+            llm_fallbacks: vec![Backend::Disabled, Backend::Cloud],
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.stt, Backend::OnDevice);
+        assert_eq!(loaded.stt_fallbacks, vec![Backend::Cloud]);
+        assert_eq!(loaded.llm, Backend::Disabled);
+        assert_eq!(loaded.llm_fallbacks, vec![Backend::Cloud]);
+        assert!(llm_candidates(&loaded).is_empty());
     }
 }

@@ -27,6 +27,19 @@ pub enum CloudLlm {
     Custom,
 }
 
+/// 외부 통신 차단 정책(회사 보안 모드). 스펙: docs/specs/processing-backends.md.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EgressPolicy {
+    /// 기본값: 온디바이스, 자체 서버, 클라우드 모두 허용.
+    #[default]
+    Standard,
+    /// 사설망·로컬 전용: 클라우드 차단, 자체 서버는 `X-Weft-Local-Only: 1` 확인 시에만 허용.
+    PrivateOnly,
+    /// 기기 내 완결: 자체 서버를 포함한 모든 원격 전송 차단.
+    DeviceOnly,
+}
+
 /// Omi 물리 버튼(1회·2회 누르기)에 연결할 동작.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,11 +126,11 @@ pub fn normalize_server_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_owned()
 }
 
-/// 1순위와 중복을 제거하고 사용자가 정한 순서를 유지한다.
+/// 1순위와 중복을 제거하고 사용자가 정한 순서를 유지한다. `Disabled`는 Fallback으로 쓸 수 없다.
 pub fn clean_fallbacks(primary: Backend, fallbacks: &[Backend]) -> Vec<Backend> {
     let mut out = Vec::new();
     for &backend in fallbacks {
-        if backend != primary && !out.contains(&backend) {
+        if backend != primary && backend != Backend::Disabled && !out.contains(&backend) {
             out.push(backend);
         }
     }
@@ -157,6 +170,12 @@ fn mirror_server_url(servers: &[ServerProfile]) -> String {
 pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
+    /// 외부 통신 차단 정책. 기본값 `Standard`.
+    pub egress_policy: EgressPolicy,
+    /// `DeviceOnly` 모드에서 모델 내려받기를 일시적으로 허용한다(기본 꺼짐).
+    pub allow_model_download_in_device_only: bool,
+    /// `DeviceOnly` 모드에서 loopback MCP 수신을 허용한다(기본 꺼짐).
+    pub allow_loopback_mcp_in_device_only: bool,
     /// 전사 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
     pub stt_fallbacks: Vec<Backend>,
     /// LLM 예비 처리 경로. 기본값은 빈 목록(자동 전환 없음).
@@ -220,6 +239,9 @@ impl Default for Settings {
             // 넣을 때까지 기다린다.
             stt: Backend::OnDevice,
             llm: Backend::Cloud,
+            egress_policy: EgressPolicy::Standard,
+            allow_model_download_in_device_only: false,
+            allow_loopback_mcp_in_device_only: false,
             stt_fallbacks: Vec::new(),
             llm_fallbacks: Vec::new(),
             speech_language: String::new(),
@@ -302,10 +324,16 @@ impl Settings {
             });
             raw_url
         };
-        let stt_fallbacks = clean_fallbacks(self.stt, &self.stt_fallbacks);
+        let stt = if self.stt == Backend::Disabled {
+            Backend::OnDevice
+        } else {
+            self.stt
+        };
+        let stt_fallbacks = clean_fallbacks(stt, &self.stt_fallbacks);
         let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
         let tinyasr_threads = self.tinyasr_threads.min(8);
         Self {
+            stt,
             terms,
             replacements,
             servers,
