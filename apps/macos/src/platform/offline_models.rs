@@ -9,7 +9,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -218,7 +221,16 @@ pub fn detect_local_runtimes() -> LocalRuntimeStatus {
         .unwrap_or_default();
     if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
         dirs.push(home.join(".local/bin"));
-        dirs.push(home.join("Library/Application Support/weft-server/runtime/llama.cpp-b13678"));
+        let runtime_root = home.join("Library/Application Support/weft-server/runtime");
+        if let Ok(entries) = fs::read_dir(&runtime_root) {
+            let mut runtime_dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            runtime_dirs.sort();
+            dirs.extend(runtime_dirs);
+        }
     }
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
@@ -236,6 +248,9 @@ pub(crate) fn detect_runtimes_in_dirs(dirs: &[PathBuf]) -> LocalRuntimeStatus {
     }
 }
 
+/// 다운로드 진행률 `(완료 바이트, 전체 바이트)`.
+pub type DownloadProgress = Arc<Mutex<(u64, u64)>>;
+
 /// 사용자 명시 요청으로 공용 모델 저장소에 파일을 스트리밍 다운로드·이어받기·SHA-256 검증 후 원자 교체한다.
 pub fn download_offline_model_verified(
     spec: &OfflineModelSpec,
@@ -243,11 +258,19 @@ pub fn download_offline_model_verified(
     policy: EgressPolicy,
     allow_in_device_only: bool,
     cancel: &AtomicBool,
+    progress: Option<&DownloadProgress>,
 ) -> Result<(), String> {
     if !can_download_tinyasr(policy, allow_in_device_only) {
         return Err("blocked by device-only egress policy".into());
     }
     fs::create_dir_all(models_root).map_err(|e| format!("mkdir: {e}"))?;
+    let total = spec.total_bytes();
+    let mut before = 0u64;
+    if let Some(slot) = progress
+        && let Ok(mut g) = slot.lock()
+    {
+        *g = (0, total);
+    }
     for file in spec.files {
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
@@ -255,10 +278,15 @@ pub fn download_offline_model_verified(
         let already = candidate_file_paths(models_root, spec.id, file.name)
             .iter()
             .any(|p| p.is_file());
-        if already {
-            continue;
+        if !already {
+            fetch_file_resumable(file, models_root, cancel, before, total, progress)?;
         }
-        fetch_file_resumable(file, models_root, cancel)?;
+        before = before.saturating_add(file.size);
+        if let Some(slot) = progress
+            && let Ok(mut g) = slot.lock()
+        {
+            *g = (before, total);
+        }
     }
     Ok(())
 }
@@ -267,6 +295,9 @@ fn fetch_file_resumable(
     file: &OfflineFileSpec,
     models_root: &Path,
     cancel: &AtomicBool,
+    before: u64,
+    total: u64,
+    progress: Option<&DownloadProgress>,
 ) -> Result<(), String> {
     if file.name.contains('/') || file.name.contains("..") {
         return Err("invalid file name".into());
@@ -286,6 +317,11 @@ fn fetch_file_resumable(
     if have > file.size {
         out.set_len(0).map_err(|e| format!("truncate part: {e}"))?;
         have = 0;
+    }
+    if let Some(slot) = progress
+        && let Ok(mut g) = slot.lock()
+    {
+        *g = (before.saturating_add(have), total);
     }
 
     let agent = ureq::Agent::config_builder()
@@ -325,6 +361,11 @@ fn fetch_file_resumable(
             out.write_all(&buf[..take])
                 .map_err(|e| format!("write: {e}"))?;
             have += take as u64;
+            if let Some(slot) = progress
+                && let Ok(mut g) = slot.lock()
+            {
+                *g = (before.saturating_add(have), total);
+            }
         }
         out.sync_all().map_err(|e| format!("sync: {e}"))?;
     }
@@ -520,14 +561,32 @@ mod tests {
         };
 
         // 자동(allow_in_device_only=false) 차단은 그대로 유지
-        let blocked =
-            download_offline_model_verified(&spec, &dir, EgressPolicy::DeviceOnly, false, &cancel);
+        let blocked = download_offline_model_verified(
+            &spec,
+            &dir,
+            EgressPolicy::DeviceOnly,
+            false,
+            &cancel,
+            None,
+        );
         assert!(blocked.unwrap_err().contains("blocked"));
 
-        // 부분 파일 이어받기 + SHA-256 검증 성공
+        // 부분 파일 이어받기 + 진행률 추적 + SHA-256 검증 성공
+        let progress = Arc::new(Mutex::new((0u64, 0u64)));
         fs::write(dir.join("model.gguf.part"), &payload[..4_000]).unwrap();
-        download_offline_model_verified(&spec, &dir, EgressPolicy::DeviceOnly, true, &cancel)
-            .unwrap();
+        download_offline_model_verified(
+            &spec,
+            &dir,
+            EgressPolicy::DeviceOnly,
+            true,
+            &cancel,
+            Some(&progress),
+        )
+        .unwrap();
+        assert_eq!(
+            *progress.lock().unwrap(),
+            (payload.len() as u64, payload.len() as u64)
+        );
         assert_eq!(fs::read(dir.join("model.gguf")).unwrap(), payload);
         assert!(!dir.join("model.gguf.part").exists());
 
@@ -539,7 +598,8 @@ mod tests {
             size: payload.len() as u64,
             sha256: "0000000000000000000000000000000000000000000000000000000000000000",
         };
-        let err = fetch_file_resumable(&bad_file, &dir, &cancel).unwrap_err();
+        let err =
+            fetch_file_resumable(&bad_file, &dir, &cancel, 0, bad_file.size, None).unwrap_err();
         assert!(err.contains("sha256"));
         assert!(!dir.join("bad.gguf").exists());
         assert!(!dir.join("bad.gguf.part").exists());

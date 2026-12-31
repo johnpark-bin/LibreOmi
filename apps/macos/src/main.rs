@@ -74,7 +74,7 @@ use crate::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
         offline_models::{
-            HIGH_ACCURACY_OFFLINE_MODELS, LocalRuntimeStatus, OfflineModelSpec,
+            DownloadProgress, HIGH_ACCURACY_OFFLINE_MODELS, LocalRuntimeStatus, OfflineModelSpec,
             delete_offline_model, detect_local_runtimes, download_offline_model_verified,
             format_gb, offline_model_installed, offline_model_partial,
         },
@@ -197,8 +197,8 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
         ),
         SettingsTab::Models => i18n::tr(
             lang,
-            "인터넷 없이 기기 안에서 바로 전사할 수 있는 TinyASR 언어팩(38개)과 기능성 모델을 설치합니다.",
-            "Install TinyASR language packs (38) and helper models for offline on-device transcription.",
+            "TinyASR 언어팩(38개)·기능성 모델과 고정확도 오프라인 STT/LLM(Cohere 2B, Whisper turbo, Gemma 4)을 공용 저장소에 설치합니다.",
+            "Install TinyASR language packs (38), helper models, and high-accuracy offline STT/LLM (Cohere 2B, Whisper turbo, Gemma 4) into the shared store.",
         ),
         SettingsTab::Calendar => i18n::tr(
             lang,
@@ -429,6 +429,10 @@ struct WeftView {
     download_rx: mpsc::Receiver<(String, Result<(), String>)>,
     downloading_pack: Option<String>,
     download_cancel: Arc<AtomicBool>,
+    download_progress: DownloadProgress,
+    confirm_offline_download: Option<&'static str>,
+    confirm_merge_speakers: Option<String>,
+    rename_speaker_id: i64,
     local_runtimes: LocalRuntimeStatus,
     mic_stop_flag: Arc<AtomicBool>,
     live_audio_stats: Arc<Mutex<LiveAudioStats>>,
@@ -476,6 +480,8 @@ struct WeftView {
     local_events: Vec<CalendarEvent>,
     calendar_auth: CalendarAuthState,
     status_toast: Option<String>,
+    toast_last_text: Option<String>,
+    toast_set_at: Option<std::time::Instant>,
     // 실제 GPUI EntityInputHandler 입력 위젯들
     search_input: Entity<TextInput>,
     marker_input: Entity<TextInput>,
@@ -640,13 +646,15 @@ impl WeftView {
         );
         let selected_device_uid = mic_res.selected_uid;
         let mic_fallback_toast = mic_res.fell_back_from.map(|missing| {
-            let fallback_name = mic_res
-                .selected_name
-                .unwrap_or_else(|| i18n::tr(lang, "시스템 기본 입력", "System Default Input").into());
+            let fallback_name = mic_res.selected_name.unwrap_or_else(|| {
+                i18n::tr(lang, "시스템 기본 입력", "System Default Input").into()
+            });
             match lang {
-                Lang::Ko => format!(
-                    "이전 입력 장치({missing})를 찾을 수 없어 기본 장치({fallback_name})로 전환했습니다"
-                ),
+                Lang::Ko => {
+                    format!(
+                        "이전 입력 장치({missing})가 없어 기본 장치로 바꿨습니다: {fallback_name}"
+                    )
+                }
                 Lang::En => format!(
                     "Previous input device ({missing}) is unavailable; switched to {fallback_name}"
                 ),
@@ -677,7 +685,11 @@ impl WeftView {
         });
         let speaker_input = cx.new(|cx| {
             TextInput::new(
-                i18n::tr(lang, "화자 1 새 이름…", "New name for Speaker 1…"),
+                i18n::tr(
+                    lang,
+                    "선택한 화자의 새 이름…",
+                    "New name for selected speaker…",
+                ),
                 false,
                 cx,
             )
@@ -927,6 +939,10 @@ impl WeftView {
             download_rx,
             downloading_pack: None,
             download_cancel: Arc::new(AtomicBool::new(false)),
+            download_progress: Arc::new(Mutex::new((0, 0))),
+            confirm_offline_download: None,
+            confirm_merge_speakers: None,
+            rename_speaker_id: 0,
             local_runtimes,
             mic_stop_flag: Arc::new(AtomicBool::new(false)),
             live_audio_stats: Arc::new(Mutex::new(LiveAudioStats::default())),
@@ -981,6 +997,8 @@ impl WeftView {
                     }
                 })
             }),
+            toast_last_text: None,
+            toast_set_at: None,
             search_input,
             marker_input,
             speaker_input,
@@ -1040,6 +1058,9 @@ impl WeftView {
         while let Ok((pack_id, res)) = self.download_rx.try_recv() {
             if self.downloading_pack.as_deref() == Some(pack_id.as_str()) {
                 self.downloading_pack = None;
+                if let Ok(mut g) = self.download_progress.lock() {
+                    *g = (0, 0);
+                }
             }
             match res {
                 Ok(()) => {
@@ -1055,6 +1076,30 @@ impl WeftView {
                     });
                 }
             }
+            changed = true;
+        }
+        // 토스트 자동 해제(5초). 문구가 바뀔 때마다 타이머를 재설정한다.
+        match &self.status_toast {
+            Some(text) => {
+                if self.toast_last_text.as_deref() != Some(text.as_str()) {
+                    self.toast_last_text = Some(text.clone());
+                    self.toast_set_at = Some(std::time::Instant::now());
+                } else if self
+                    .toast_set_at
+                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
+                {
+                    self.status_toast = None;
+                    self.toast_last_text = None;
+                    self.toast_set_at = None;
+                    changed = true;
+                }
+            }
+            None => {
+                self.toast_last_text = None;
+                self.toast_set_at = None;
+            }
+        }
+        if self.downloading_pack.is_some() {
             changed = true;
         }
         if self.playing_conversation_id.is_some() && !self.audio_player.is_playing() {
@@ -1943,6 +1988,62 @@ impl WeftView {
         cx.notify();
     }
 
+    fn copy_live_transcript(&mut self, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        if self.live_segments.is_empty() && self.live_partial.trim().is_empty() {
+            self.status_toast = Some(
+                i18n::tr(
+                    lang,
+                    "복사할 실시간 전사가 없습니다",
+                    "No live transcript to copy",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let origin_ms = if self.active_recording_started_at_ms > 0 {
+            self.active_recording_started_at_ms
+        } else {
+            self.live_segments
+                .first()
+                .and_then(|s| s.start_at)
+                .unwrap_or(0)
+        };
+        let mut lines = Vec::new();
+        if origin_ms > 0 {
+            let started = format_datetime(origin_ms, local_tz_offset_minutes(origin_ms));
+            lines.push(match lang {
+                Lang::Ko => format!("실시간 전사 ({started})"),
+                Lang::En => format!("Live Transcript ({started})"),
+            });
+        }
+        for seg in &self.live_segments {
+            let seg_abs_ms = seg.start_at.or_else(|| {
+                (origin_ms > 0).then(|| {
+                    origin_ms.saturating_add((seg.start.max(0.0) * 1_000.0).round() as i64)
+                })
+            });
+            let ts = match seg_abs_ms {
+                Some(abs_ms) if origin_ms > 0 => format_segment_timestamp(
+                    abs_ms,
+                    abs_ms.saturating_sub(origin_ms),
+                    local_tz_offset_minutes(abs_ms),
+                ),
+                Some(abs_ms) => format_time_hms(abs_ms, local_tz_offset_minutes(abs_ms)),
+                None => format_relative_offset((seg.start.max(0.0) * 1_000.0).round() as i64),
+            };
+            lines.push(format!("[{ts}] {}", seg.text));
+        }
+        if !self.live_partial.trim().is_empty() {
+            lines.push(self.live_partial.trim().to_owned());
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        self.status_toast =
+            Some(i18n::tr(lang, "실시간 전사를 복사했습니다", "Copied live transcript").into());
+        cx.notify();
+    }
+
     fn copy_selected_transcript(&mut self, preset: CopyPreset, cx: &mut Context<Self>) {
         let lang = self.lang;
         let Some(conv) = &self.selected_conversation else {
@@ -2253,7 +2354,10 @@ impl WeftView {
         let policy = self.egress_policy;
         let pack_id = spec.id.to_owned();
         let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0u64, spec.total_bytes())));
         self.download_cancel = cancel.clone();
+        self.download_progress = progress.clone();
+        self.confirm_offline_download = None;
         self.downloading_pack = Some(pack_id.clone());
         let size_text = format_gb(spec.total_bytes());
         self.status_toast = Some(if policy == EgressPolicy::DeviceOnly {
@@ -2280,7 +2384,14 @@ impl WeftView {
             }
         });
         std::thread::spawn(move || {
-            let res = download_offline_model_verified(spec, &root, policy, true, &cancel);
+            let res = download_offline_model_verified(
+                spec,
+                &root,
+                policy,
+                true,
+                &cancel,
+                Some(&progress),
+            );
             let _ = tx.send((pack_id, res));
         });
         cx.notify();
@@ -2348,6 +2459,12 @@ impl WeftView {
         let target_pack_label = target_pack
             .map(|pk| pk.localized_label(lang))
             .unwrap_or_else(|| i18n::tr(lang, "영어", "English"));
+        let target_pack_size = target_pack_label
+            .rsplit('·')
+            .next()
+            .map(str::trim)
+            .filter(|s| s.contains("MiB") || s.contains("MB") || s.contains("GB"))
+            .unwrap_or("35 MiB");
         let target_pack_file = target_pack.map(|pk| pk.final_file).unwrap_or("en.tzf");
         let missing_model =
             self.stt_backend == Backend::OnDevice && !self.has_any_on_device_stt_model();
@@ -2608,8 +2725,8 @@ impl WeftView {
                                         i18n::tr(lang, "받는 중…", "Downloading…").into()
                                     } else {
                                         match lang {
-                                            Lang::Ko => format!("{target_pack_label} 모델 받기"),
-                                            Lang::En => format!("Download {target_pack_label} Model"),
+                                            Lang::Ko => format!("모델 받기 ({target_pack_size})"),
+                                            Lang::En => format!("Download ({target_pack_size})"),
                                         }
                                     },
                                     Some("icons/download.svg"),
@@ -2881,30 +2998,29 @@ impl WeftView {
                                     .child(assets::icon("icons/folder-open.svg", 13., p.muted))
                                     .child(i18n::tr(lang, "파일 가져오기 (⌘O)", "Import File (⌘O)")),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .rounded(px(8.))
-                                    .bg(p.elevated)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.copy_selected_transcript(
-                                                CopyPreset::MeetingFull,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child(assets::icon("icons/copy.svg", 13., p.muted))
-                                    .child(tr(Key::ActionCopyAll)),
-                            )
+                            .when(!self.live_segments.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .px(px(12.))
+                                        .py(px(6.))
+                                        .rounded(px(8.))
+                                        .bg(p.elevated)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.copy_live_transcript(cx);
+                                            }),
+                                        )
+                                        .child(assets::icon("icons/copy.svg", 13., p.muted))
+                                        .child(tr(Key::ActionCopyAll)),
+                                )
+                            })
                             .child(div().text_xs().text_color(p.muted).child({
                                 let ret = retention_label(self.audio_retention, lang);
                                 let summary = if self.llm_disabled {
@@ -3050,7 +3166,7 @@ impl WeftView {
                     .gap(px(8.))
                     .pt(px(4.))
                     .child(div().text_xs().text_color(p.text).child(match lang {
-                        Lang::Ko => format!("입력 증폭(Gain): {:+.1} dB", self.gain_db),
+                        Lang::Ko => format!("입력 증폭: {:+.1} dB", self.gain_db),
                         Lang::En => format!("Input Gain: {:+.1} dB", self.gain_db),
                     }))
                     .child(
@@ -3364,7 +3480,7 @@ impl WeftView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .w(px(260.))
+            .w(px(300.))
             .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll();
@@ -3536,10 +3652,10 @@ impl WeftView {
                                     .px(px(10.))
                                     .py(px(4.))
                                     .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
+                                    .bg(p.elevated)
                                     .text_xs()
                                     .text_color(p.text)
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -3559,31 +3675,83 @@ impl WeftView {
                         })
                         .child({
                             let cid = conv.id.clone();
-                            div()
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(p.border)
-                                .text_xs()
-                                .text_color(p.text)
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine {
-                                            let mut total = 0usize;
-                                            for sp in 1..10 {
-                                                total +=
-                                                    engine.merge_speakers(&cid, sp, 0).unwrap_or(0);
-                                            }
-                                            this.select_conversation(&cid, cx);
-                                            this.status_toast =
-                                                Some(match this.lang { Lang::Ko => format!("화자 병합 완료 ({total}개 조각)"), Lang::En => format!("Merged speakers ({total} segment(s))") });
+                            let confirming_merge =
+                                self.confirm_merge_speakers.as_deref() == Some(cid.as_str());
+                            if confirming_merge {
+                                let cid_yes = cid.clone();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .bg(p.warn)
+                                            .text_xs()
+                                            .text_color(p.on_accent)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    if let Some(engine) = &this.engine {
+                                                        let mut total = 0usize;
+                                                        for sp in 1..10 {
+                                                            total += engine
+                                                                .merge_speakers(&cid_yes, sp, 0)
+                                                                .unwrap_or(0);
+                                                        }
+                                                        this.confirm_merge_speakers = None;
+                                                        this.select_conversation(&cid_yes, cx);
+                                                        this.status_toast = Some(match this.lang {
+                                                            Lang::Ko => format!("화자 병합 완료 ({total}개 조각)"),
+                                                            Lang::En => format!("Merged speakers ({total} segment(s))"),
+                                                        });
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "병합 확인", "Confirm Merge")),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .bg(p.elevated)
+                                            .text_xs()
+                                            .text_color(p.text)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.confirm_merge_speakers = None;
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "취소", "Cancel")),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.confirm_merge_speakers = Some(cid.clone());
                                             cx.notify();
-                                        }
-                                    }),
-                                )
-                                .child(i18n::tr(lang, "화자 병합", "Merge Speakers"))
+                                        }),
+                                    )
+                                    .child(i18n::tr(lang, "화자 병합", "Merge Speakers"))
+                                    .into_any_element()
+                            }
                         })
                         .child({
                             let cid = conv.id.clone();
@@ -3602,10 +3770,9 @@ impl WeftView {
                                         .px(px(10.))
                                         .py(px(4.))
                                         .rounded(px(6.))
-                                        .border_1()
-                                        .border_color(if pinned { p.accent } else { p.border })
+                                        .bg(if pinned { p.accent_soft } else { p.elevated })
                                         .text_xs()
-                                        .text_color(if pinned { p.accent } else { p.text })
+                                        .text_color(if pinned { p.on_accent_soft } else { p.text })
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
@@ -3627,9 +3794,9 @@ impl WeftView {
                                             }),
                                         )
                                         .child(if pinned {
-                                            i18n::tr(lang, "고정됨 (Pin)", "Pinned")
+                                            i18n::tr(lang, "고정됨(Pin)", "Pinned")
                                         } else {
-                                            i18n::tr(lang, "고정 (Pin)", "Pin")
+                                            i18n::tr(lang, "고정(Pin)", "Pin")
                                         })
                                 })
                                 .child(
@@ -3637,8 +3804,7 @@ impl WeftView {
                                         .px(px(10.))
                                         .py(px(4.))
                                         .rounded(px(6.))
-                                        .border_1()
-                                        .border_color(p.danger)
+                                        .bg(p.elevated)
                                         .text_xs()
                                         .text_color(p.danger)
                                         .cursor_pointer()
@@ -3899,9 +4065,32 @@ impl WeftView {
                                         if let Some(engine) = &this.engine
                                             && !note.is_empty()
                                         {
+                                            let marker_at = if this.recording
+                                                && this.active_recording_conv_id.as_deref()
+                                                    == Some(conv_id.as_str())
+                                            {
+                                                now_ms()
+                                            } else {
+                                                this.selected_conversation
+                                                    .as_ref()
+                                                    .filter(|c| c.id == conv_id)
+                                                    .map(|c| {
+                                                        c.segments
+                                                            .last()
+                                                            .and_then(|s| s.end_at)
+                                                            .unwrap_or_else(|| {
+                                                                c.created_at.saturating_add(
+                                                                    weft_core::model::duration_ms(
+                                                                        &c.segments,
+                                                                    ),
+                                                                )
+                                                            })
+                                                    })
+                                                    .unwrap_or_else(now_ms)
+                                            };
                                             let _ = engine.add_marker(
                                                 &conv_id,
-                                                now_ms(),
+                                                marker_at,
                                                 MarkerKind::Bookmark,
                                                 &note,
                                             );
@@ -3915,40 +4104,107 @@ impl WeftView {
                                 .child(i18n::tr(lang, "마커 추가", "Add Marker")),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(6.))
-                        .child(div().flex_1().min_w_0().child(self.speaker_input.clone()))
-                        .child(
+                .child({
+                    let mut speaker_ids: Vec<i64> = Vec::new();
+                    for seg in &conv.segments {
+                        if !speaker_ids.contains(&seg.speaker_id) {
+                            speaker_ids.push(seg.speaker_id);
+                        }
+                    }
+                    if speaker_ids.is_empty() {
+                        speaker_ids.push(0);
+                    }
+                    let target_sp = if speaker_ids.contains(&self.rename_speaker_id) {
+                        self.rename_speaker_id
+                    } else {
+                        speaker_ids[0]
+                    };
+                    let target_label = weft_core::diarization::display_speaker_name(
+                        &conv.speaker_names,
+                        target_sp,
+                        lang == Lang::Ko,
+                    );
+                    let mut chips = div().flex().flex_wrap().items_center().gap(px(4.));
+                    for sp in speaker_ids {
+                        let sp_label = weft_core::diarization::display_speaker_name(
+                            &conv.speaker_names,
+                            sp,
+                            lang == Lang::Ko,
+                        );
+                        let active = sp == target_sp;
+                        chips = chips.child(
                             div()
-                                .flex_shrink_0()
-                                .px(px(10.))
-                                .py(px(6.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(p.border)
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(999.))
+                                .bg(if active { p.accent_soft } else { p.elevated })
                                 .text_xs()
-                                .text_color(p.text)
+                                .text_color(if active { p.on_accent_soft } else { p.muted })
+                                .cursor_pointer()
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
-                                        let name =
-                                            this.speaker_input.read(cx).value().trim().to_owned();
-                                        if let Some(engine) = &this.engine
-                                            && !name.is_empty()
-                                        {
-                                            let _ = engine.rename_speaker(&conv_id_sp, 0, &name);
-                                            this.speaker_input.update(cx, |i, cx| i.clear(cx));
-                                            this.select_conversation(&conv_id_sp, cx);
-                                        }
+                                        this.rename_speaker_id = sp;
+                                        cx.notify();
                                     }),
                                 )
-                                .child(i18n::tr(lang, "화자 1 이름 변경", "Rename Speaker 1")),
-                        ),
-                );
+                                .child(sp_label),
+                        );
+                    }
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .child(chips)
+                        .child(
+                            div()
+                                .flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .child(div().flex_1().min_w_0().child(self.speaker_input.clone()))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(px(10.))
+                                        .py(px(6.))
+                                        .rounded(px(6.))
+                                        .bg(p.elevated)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                let name = this
+                                                    .speaker_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_owned();
+                                                if let Some(engine) = &this.engine
+                                                    && !name.is_empty()
+                                                {
+                                                    let _ = engine.rename_speaker(
+                                                        &conv_id_sp,
+                                                        target_sp,
+                                                        &name,
+                                                    );
+                                                    this.speaker_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.select_conversation(&conv_id_sp, cx);
+                                                }
+                                            }),
+                                        )
+                                        .child(match lang {
+                                            Lang::Ko => format!("{target_label} 이름 변경"),
+                                            Lang::En => format!("Rename {target_label}"),
+                                        }),
+                                ),
+                        )
+                });
             for m in &self.selected_markers {
                 let mid = m.id;
                 let cid = conv.id.clone();
@@ -5944,33 +6200,26 @@ impl WeftView {
                     .w_full()
                     .min_w_0()
                     .gap(px(14.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .w_full()
-                            .min_w_0()
-                            .child(div().text_xs().text_color(p.muted).child(
-                                if self.egress_policy == EgressPolicy::DeviceOnly {
-                                    i18n::tr(
-                                        lang,
-                                        "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다.",
-                                        "Device Only mode: audio and transcript uploads remain blocked; only public model files are downloaded with SHA-256 verification.",
-                                    )
-                                } else {
-                                    i18n::tr(
-                                        lang,
-                                        "전체 38개 언어팩과 2개 기능성 모델을 SHA-256 검증으로 설치합니다.",
-                                        "Install 38 language packs and 2 helper models verified with SHA-256.",
-                                    )
-                                },
-                            ))
-                            .child(div().text_xs().text_color(p.subtle).child(match lang {
-                                Lang::Ko => format!("저장 위치: {}", models_root.display()),
-                                Lang::En => format!("Storage: {}", models_root.display()),
-                            })),
-                    )
+                    .when(self.egress_policy == EgressPolicy::DeviceOnly, |d| {
+                        d.child(
+                            div()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(10.))
+                                .bg(p.accent_soft)
+                                .text_xs()
+                                .text_color(p.on_accent_soft)
+                                .child(i18n::tr(
+                                    lang,
+                                    "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다.",
+                                    "Device Only mode: audio and transcript uploads remain blocked; only public model files are downloaded with SHA-256 verification.",
+                                )),
+                        )
+                    })
+                    .child(div().text_xs().text_color(p.subtle).child(match lang {
+                        Lang::Ko => format!("공용 저장 위치: {}", models_root.display()),
+                        Lang::En => format!("Shared store: {}", models_root.display()),
+                    }))
                     .child(ui::components::section_label(
                         i18n::tr(lang, "전사 언어 고정 (TinyASR)", "Pin Transcription Language (TinyASR)"),
                         p,
@@ -6040,39 +6289,65 @@ impl WeftView {
                     ));
 
                 let mut offline_card = ui::components::inset_group(p);
+                let dl_progress = self.download_progress.lock().ok().map(|g| *g);
                 for (i, spec) in HIGH_ACCURACY_OFFLINE_MODELS.iter().enumerate() {
                     let installed = offline_model_installed(&models_root, spec);
                     let partial = offline_model_partial(&models_root, spec);
                     let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
-                    let size_text = format_gb(spec.total_bytes());
+                    let is_confirming = self.confirm_offline_download == Some(spec.id);
+                    let total_bytes = spec.total_bytes();
+                    let size_text = format_gb(total_bytes);
+                    let needs_confirm = total_bytes >= 2_000_000_000 && !partial;
                     if i > 0 {
                         offline_card = offline_card.child(ui::components::hairline(p));
                     }
-                    let title = format!(
-                        "{} · {} · {size_text}",
-                        spec.localized_label(lang),
-                        spec.localized_badge(lang),
-                    );
+                    let (done_bytes, dl_total) = dl_progress.unwrap_or((0, total_bytes));
+                    let pct_u8 = (done_bytes.min(dl_total) * 100)
+                        .checked_div(dl_total)
+                        .unwrap_or(0) as u8;
+                    let pct_f = if dl_total > 0 {
+                        (done_bytes as f32 / dl_total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                     let desc = if is_downloading {
-                        i18n::tr(
-                            lang,
-                            "공용 저장소로 이어받기 및 SHA-256 검증 중…",
-                            "Downloading with resume & SHA-256 verification into shared store…",
-                        )
+                        match lang {
+                            Lang::Ko => format!(
+                                "다운로드 중: {} / {} ({pct_u8}%) · 완료 시 SHA-256 검증",
+                                format_gb(done_bytes),
+                                format_gb(dl_total.max(total_bytes)),
+                            ),
+                            Lang::En => format!(
+                                "Downloading: {} / {} ({pct_u8}%) · SHA-256 verified on completion",
+                                format_gb(done_bytes),
+                                format_gb(dl_total.max(total_bytes)),
+                            ),
+                        }
+                    } else if is_confirming {
+                        match lang {
+                            Lang::Ko => format!(
+                                "대용량 모델({size_text})입니다. 디스크 여유 공간을 확인하고 내려받을까요?"
+                            ),
+                            Lang::En => format!(
+                                "Large download ({size_text}). Check available disk space and proceed?"
+                            ),
+                        }
                     } else if installed {
                         i18n::tr(
                             lang,
                             "설치됨 (공용 저장소) · weft-server / llama-server에서 바로 공유해 쓸 수 있습니다.",
                             "Installed (shared store) · Ready to share with weft-server / llama-server.",
                         )
+                        .into()
                     } else if partial {
                         i18n::tr(
                             lang,
-                            "일부 파일만 설치됨 · 설치를 눌러 나머지 파일을 검증 후 받으세요.",
-                            "Partially installed · Click Install to fetch and verify remaining files.",
+                            "일부 파일만 설치됨 · 이어받기를 눌러 나머지 파일을 검증 후 받으세요.",
+                            "Partially installed · Click Resume to fetch and verify remaining files.",
                         )
+                        .into()
                     } else {
-                        spec.localized_description(lang)
+                        spec.localized_description(lang).into()
                     };
                     let control = if is_downloading {
                         ui::components::soft_button(
@@ -6094,6 +6369,30 @@ impl WeftView {
                             }),
                         )
                         .into_any_element()
+                    } else if is_confirming {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::components::primary_button(
+                                i18n::tr(lang, "확인", "Confirm"),
+                                Some("icons/download.svg"),
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.start_offline_model_download(spec, cx);
+                                }),
+                            ))
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "취소", "Cancel"),
+                                None,
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.confirm_offline_download = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .into_any_element()
                     } else if installed {
                         div()
                             .flex()
@@ -6130,17 +6429,94 @@ impl WeftView {
                             false,
                             p,
                             cx.listener(move |this, _, _, cx| {
-                                this.start_offline_model_download(spec, cx);
+                                if needs_confirm {
+                                    this.confirm_offline_download = Some(spec.id);
+                                    cx.notify();
+                                } else {
+                                    this.start_offline_model_download(spec, cx);
+                                }
                             }),
                         )
                         .into_any_element()
                     };
-                    offline_card = offline_card.child(ui::components::setting_row(
-                        title,
-                        desc,
-                        control,
-                        p,
-                    ));
+                    offline_card = offline_card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(16.))
+                            .px(px(18.))
+                            .py(px(14.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(p.text)
+                                                    .child(spec.localized_label(lang)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(7.))
+                                                    .py(px(2.))
+                                                    .rounded(px(999.))
+                                                    .bg(if spec.recommended {
+                                                        p.accent_soft
+                                                    } else {
+                                                        p.elevated
+                                                    })
+                                                    .text_xs()
+                                                    .text_color(if spec.recommended {
+                                                        p.on_accent_soft
+                                                    } else {
+                                                        p.muted
+                                                    })
+                                                    .child(spec.localized_badge(lang)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(7.))
+                                                    .py(px(2.))
+                                                    .rounded(px(999.))
+                                                    .bg(p.elevated)
+                                                    .text_xs()
+                                                    .text_color(p.subtle)
+                                                    .child(size_text),
+                                            ),
+                                    )
+                                    .child(div().text_xs().text_color(p.muted).child(desc))
+                                    .when(is_downloading, |d| {
+                                        d.child(
+                                            div()
+                                                .w_full()
+                                                .h(px(4.))
+                                                .rounded(px(999.))
+                                                .bg(p.elevated)
+                                                .child(
+                                                    div()
+                                                        .h(px(4.))
+                                                        .w(gpui::relative(pct_f))
+                                                        .rounded(px(999.))
+                                                        .bg(p.accent),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .child(div().flex_shrink_0().child(control)),
+                    );
                 }
                 let llama_status = self
                     .local_runtimes
@@ -8649,6 +9025,7 @@ impl Render for WeftView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .p(px(24.))
+                        .pb(px(64.))
                         .child(body)
                         .into_any_element()
                 },
@@ -8660,13 +9037,31 @@ impl Render for WeftView {
                     .bottom(px(16.))
                     .right(px(20.))
                     .max_w(px(520.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .px(px(14.))
                     .py(px(8.))
                     .rounded(px(10.))
                     .bg(p.accent_soft)
                     .text_xs()
                     .text_color(p.on_accent_soft)
-                    .child(toast.clone()),
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.status_toast = None;
+                            this.toast_last_text = None;
+                            this.toast_set_at = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child(div().flex_1().min_w_0().child(toast.clone()))
+                    .child(div().flex_shrink_0().child(assets::icon(
+                        "icons/x.svg",
+                        12.,
+                        p.on_accent_soft,
+                    ))),
             );
         }
         root = root.child(main);

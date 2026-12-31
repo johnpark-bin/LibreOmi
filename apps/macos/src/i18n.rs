@@ -325,7 +325,7 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
             Key::MenuEgressPolicy => "전송 정책",
             Key::SourceMicOnly => "마이크",
             Key::SourceSystemOnly => "시스템 소리",
-            Key::SourceMicAndSystem => "마이크+시스템",
+            Key::SourceMicAndSystem => "마이크 + 시스템",
             Key::SourceOmiBle => "Omi BLE",
             Key::StatusIdle => "대기 중",
             Key::StatusRecording => "녹음 중",
