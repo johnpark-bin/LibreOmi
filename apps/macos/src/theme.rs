@@ -1,4 +1,5 @@
-//! 라이트/다크 색 토큰(docs/11-ui-guide.md 및 docs/18-desktop-ui-guide.md 정렬).
+//! TO-BE 라이트/다크 색 토큰(docs/18-desktop-ui-guide.md).
+//! Linear/Craft/Raycast 및 Apple macOS Tahoe Liquid Glass(Navigation-Only) 절제 원칙을 따른다.
 
 use gpui::{Rgba, WindowAppearance, rgb};
 
@@ -7,9 +8,11 @@ pub struct Palette {
     pub bg: Rgba,
     pub sidebar: Rgba,
     pub surface: Rgba,
+    pub elevated: Rgba,
     pub border: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
+    pub subtle: Rgba,
     pub accent: Rgba,
     pub accent_soft: Rgba,
     pub danger: Rgba,
@@ -24,28 +27,32 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
     );
     if dark {
         Palette {
-            bg: rgb(0x0E111A),
-            sidebar: rgb(0x131724),
-            surface: rgb(0x1A2030),
-            border: rgb(0x283148),
-            text: rgb(0xEEF2FF),
-            muted: rgb(0x9BA6C1),
-            accent: rgb(0x7B9BFF),
-            accent_soft: rgb(0x212D4F),
-            danger: rgb(0xF87171),
-            warn: rgb(0xF7BA5B),
-            ok: rgb(0x34D399),
+            bg: rgb(0x0B0D12),
+            sidebar: rgb(0x11141B),
+            surface: rgb(0x161A23),
+            elevated: rgb(0x1E2430),
+            border: rgb(0x252C3B),
+            text: rgb(0xF2F4F8),
+            muted: rgb(0x9CA6BA),
+            subtle: rgb(0x6D778C),
+            accent: rgb(0x5B8DEF),
+            accent_soft: rgb(0x1C2942),
+            danger: rgb(0xEF6461),
+            warn: rgb(0xF0B44C),
+            ok: rgb(0x2EC48A),
         }
     } else {
         Palette {
-            bg: rgb(0xF7F8FC),
-            sidebar: rgb(0xEEF1F8),
+            bg: rgb(0xF5F6F8),
+            sidebar: rgb(0xECEEF2),
             surface: rgb(0xFFFFFF),
-            border: rgb(0xD8DFEE),
-            text: rgb(0x162044),
-            muted: rgb(0x55607A),
-            accent: rgb(0x293F7A),
-            accent_soft: rgb(0xE6ECFA),
+            elevated: rgb(0xF0F2F6),
+            border: rgb(0xDFE3EB),
+            text: rgb(0x141821),
+            muted: rgb(0x535D72),
+            subtle: rgb(0x7A8499),
+            accent: rgb(0x2563EB),
+            accent_soft: rgb(0xE8F0FE),
             danger: rgb(0xDC2626),
             warn: rgb(0xB45309),
             ok: rgb(0x059669),

@@ -81,13 +81,15 @@ pub fn choose_save_json(default_name: &str) -> Option<PathBuf> {
     run_osascript(&script).map(PathBuf::from)
 }
 
-/// macOS 로컬 알림 발송(장시간 무음 잊음 방지, 백업 완료 등).
+/// macOS 로컬 알림 발송(장시간 무음 잊음 방지, 백업 완료 등). UI 스레드를 막지 않도록 백그라운드 실행.
 pub fn send_local_notification(title: &str, body: &str) {
     let t = title.replace('"', "\\\"");
     let b = body.replace('"', "\\\"");
     let script = format!(r#"display notification "{b}" with title "{t}""#);
-    let _ = Command::new("/usr/bin/osascript")
-        .arg("-e")
-        .arg(script)
-        .output();
+    std::thread::spawn(move || {
+        let _ = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .output();
+    });
 }
