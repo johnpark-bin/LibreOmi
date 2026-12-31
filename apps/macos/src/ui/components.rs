@@ -147,7 +147,7 @@ pub fn segmented_item(
         .px(px(11.))
         .py(px(5.))
         .rounded(px(6.))
-        .bg(if active { p.surface } else { p.elevated })
+        .bg(if active { p.thumb } else { p.elevated })
         .text_xs()
         .text_color(fg)
         .cursor_pointer()
