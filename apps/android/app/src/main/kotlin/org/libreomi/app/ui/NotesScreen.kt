@@ -132,7 +132,9 @@ private fun PathRuleField(@StringRes label: Int, kind: PathRuleKind, saved: Stri
     val title = stringResource(R.string.notes_path_sample_title)
     val preview = remember(draft, title) { runCatching { previewPathRule(kind, draft, title) } }
     val problem = preview.exceptionOrNull() as? PathRuleException
-    val save = { rule: String -> ui.act.run { ui.data.updateSettings { change(rule.takeIf { it != default }.orEmpty()) } } }
+    val save: (String) -> Unit = { rule ->
+        ui.act.run { ui.data.updateSettings { change(rule.takeIf { it != default }.orEmpty()) } }
+    }
     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         OutlinedTextField(
             draft,

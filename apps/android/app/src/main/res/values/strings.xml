@@ -587,6 +587,7 @@
     <string name="conversation_audio_delete">Delete audio</string>
     <string name="conversation_audio_deleted">Original audio deleted</string>
     <string name="conversation_audio_missing">No original audio — recorded under “Delete after transcription” or already removed. New recordings follow your retention setting.</string>
+    <string name="conversation_audio_retention_settings">Retention settings</string>
     <string name="conversation_audio_play_failed">Couldn\'t play audio</string>
     <string name="conversation_audio_playing">Playing full audio · %1$s</string>
     <string name="conversation_audio_playing_from">Playing from %1$s</string>
@@ -710,7 +711,7 @@
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_blocked">Notifications are off</string>
     <string name="settings_battery">Omi battery</string>
-    <string name="settings_battery_hint">Alerts at 50% and 20%</string>
+    <string name="settings_battery_hint" formatted="false">Alerts at 50% and 20%</string>
     <string name="settings_reminders">Task reminders</string>
     <string name="settings_reminders_hint">Alerts when a task is due</string>
     <string name="settings_exact">Exact reminders</string>

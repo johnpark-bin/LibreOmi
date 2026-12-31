@@ -587,6 +587,7 @@
     <string name="conversation_audio_delete">원음 삭제</string>
     <string name="conversation_audio_deleted">원본 오디오를 삭제했습니다</string>
     <string name="conversation_audio_missing">원본 오디오 없음 — 녹음 당시 ‘즉시 삭제’ 정책이 적용되었거나 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다.</string>
+    <string name="conversation_audio_retention_settings">보관 설정</string>
     <string name="conversation_audio_play_failed">오디오를 재생할 수 없습니다</string>
     <string name="conversation_audio_playing">전체 재생 중 · %1$s</string>
     <string name="conversation_audio_playing_from">구간 재생 중 · %1$s</string>
@@ -710,7 +711,7 @@
     <string name="settings_notifications">알림</string>
     <string name="settings_notifications_blocked">알림이 꺼져 있습니다</string>
     <string name="settings_battery">Omi 배터리</string>
-    <string name="settings_battery_hint">50%와 20%에서 알립니다</string>
+    <string name="settings_battery_hint" formatted="false">50%와 20%에서 알립니다</string>
     <string name="settings_reminders">태스크 리마인더</string>
     <string name="settings_reminders_hint">태스크 기한에 알립니다</string>
     <string name="settings_exact">정확한 리마인더</string>

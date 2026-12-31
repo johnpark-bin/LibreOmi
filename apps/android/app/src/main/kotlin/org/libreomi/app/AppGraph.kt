@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.libreomi.app.device.BleController
 import org.libreomi.app.device.DeviceAlerts
 import org.libreomi.app.device.DeviceController
@@ -28,6 +29,7 @@ import org.libreomi.app.platform.McpService
 import org.libreomi.app.platform.Notifications
 import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
+import org.libreomi.app.platform.sweepCoreRecordings
 import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
 import org.libreomi.app.widget.StatusWidgets
@@ -93,7 +95,27 @@ class AppGraph(val context: Application) {
                 .distinctUntilChanged()
                 .collect { (paused, _) -> if (paused) notifications.paused() else notifications.clearPaused() }
         }
-        scope.launch { foreground.collect { if (it) notifications.clearSeen() } }
+        scope.launch {
+            foreground.collect { visible ->
+                if (!visible) return@collect
+                notifications.clearSeen()
+                val policy = data.settings.value.audioRetention
+                val recordingsDir = context.filesDir.resolve("core/recordings")
+                withContext(Dispatchers.IO) {
+                    val removed = sweepCoreRecordings(
+                        core,
+                        recordingsDir,
+                        policy,
+                        onSkipped = { e ->
+                            Log.w(AndroidLog.TAG, "task=audio.sweep result=skipped error=${e.javaClass.simpleName}")
+                        },
+                    )
+                    if (removed > 0) {
+                        Log.i(AndroidLog.TAG, "task=audio.sweep result=ok removed=$removed policy=$policy")
+                    }
+                }
+            }
+        }
         scope.launch { DeviceAlerts(data, notifications, foreground).follow(device.state) }
         scope.launch {
             // 알람이나 재부팅으로 깨어났을 때는 기기에 붙지 않는다. 사용자가 앱을 열면 시작한다.

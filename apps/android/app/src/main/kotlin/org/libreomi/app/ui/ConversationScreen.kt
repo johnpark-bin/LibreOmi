@@ -215,26 +215,21 @@ private fun Details(
     var player by remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
     var isPlaying by remember(audioPath) { mutableStateOf(false) }
     var playingSegmentIndex by remember(audioPath) { mutableIntStateOf(-1) }
-    DisposableEffect(audioPath) {
-        onDispose {
-            runCatching { player?.stop() }
-            runCatching { player?.release() }
-            player = null
-            isPlaying = false
-            playingSegmentIndex = -1
-        }
-    }
     fun stopAudio() {
-        runCatching { player?.stop() }
-        runCatching { player?.release() }
+        releaseMediaPlayer(player)
         player = null
         isPlaying = false
         playingSegmentIndex = -1
     }
+    DisposableEffect(audioPath) {
+        onDispose {
+            stopAudio()
+        }
+    }
     fun playFromMs(offsetMs: Long, segmentIdx: Int) {
         val path = audioPath ?: return
         stopAudio()
-        runCatching {
+        try {
             val mp = MediaPlayer().apply {
                 setDataSource(path)
                 setOnCompletionListener {
@@ -250,7 +245,7 @@ private fun Details(
             player = mp
             isPlaying = true
             playingSegmentIndex = segmentIdx
-        }.onFailure {
+        } catch (_: Exception) {
             ui.act.show(R.string.conversation_audio_play_failed)
         }
     }
@@ -335,21 +330,12 @@ private fun Details(
                     }
                 }
             } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
-                        .padding(horizontal = Space.m, vertical = Space.s),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                    verticalAlignment = Alignment.CenterVertically,
+                NoticeCard(
+                    icon = R.drawable.ic_info,
+                    text = stringResource(R.string.conversation_audio_missing),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
-                    AppIcon(R.drawable.ic_info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        stringResource(R.string.conversation_audio_missing),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    TextAction(R.string.conversation_audio_retention_settings) { ui.go(Routes.PROCESSING) }
                 }
             }
         }
@@ -954,4 +940,18 @@ private fun EditDialog(conversation: Conversation, onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+private fun releaseMediaPlayer(player: MediaPlayer?) {
+    if (player == null) return
+    try {
+        player.stop()
+    } catch (_: IllegalStateException) {
+        // 준비 전이거나 이미 멈춘 플레이어는 무시한다.
+    }
+    try {
+        player.release()
+    } catch (_: RuntimeException) {
+        // 해제 중 오류는 무시한다.
+    }
 }
