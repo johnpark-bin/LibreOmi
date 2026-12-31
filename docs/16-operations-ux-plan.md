@@ -610,7 +610,7 @@ flowchart LR
 - **남은 쟁점**: OQ-1(현재 기본값: 웹 읽기 전용 + `SetSecret` 403). 밝은/어두운 테마·글자 200%·키보드 전용 전체 조작 수동 점검 및 실제 API 키 입력 후 종단 간 확인은 `OP-60`에서 함께 수행한다.
 
 #### OP-35 · 앱 ↔ 다중 `libreomi-server` 통합 검증 및 매뉴얼 갱신
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-31, OP-32, OP-33, OP-34
 - **할 일**: 실제 `libreomi-server` 인스턴스 2개(예: 포트 분리한 로컬 테스트 2대)와 코어 클라이언트를 붙여
   1순위 서버 중지·과부하(`503 overloaded`) 시 2순위 서버로 자동 전환되고, 2순위 서버에서 전사 완료 후
@@ -618,8 +618,8 @@ flowchart LR
   `README.md`(150줄 이내)에 다중 서버 우선순위·Fallback·서버 클라우드 설정 절차를 반영한다.
 - **완료 조건**: OAC-6·OAC-8의 종단 간 통합 검증 통과, 매뉴얼과 코드 일치.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target server`, `README.md` 줄 수 확인.
-- **검증 근거**: —
-- **남은 쟁점**: 실제 Mac mini + Linux 서버 2대 환경 확인은 `OP-60`의 실기기 절차로 남긴다.
+- **검증 근거**: `crates/server/tests/multi_server_e2e.rs`(실제 `libreomi-server` HTTP 인스턴스 2대 + `libreomi_core::{Engine, Server}` 연결: `overloaded_primary_fails_over_to_secondary_and_cleans_only_secondary`, `stopped_primary_fails_over_to_secondary_and_reports_queue_info`), `docs/manual/server.md`(다중 서버 우선순위·Fallback, `경로` 탭·과부하 상한·TUI 전용 `secrets.json` `0600`·클라우드 전송 고지), `README.md`(130줄) 갱신. `mise exec -- ./build.sh test --target server` 통과(unit 41/41, main 1/1, `fallback.rs` 5/5, `multi_server_e2e.rs` 2/2, `protocol.rs` 23/23), 상대 링크·`git diff --check` 통과.
+- **남은 쟁점**: 실제 Mac mini + Linux 서버 2대 환경 및 `OP-33` Android 처리 구성 UI 통합 확인은 `OP-60`의 실기기/통합 절차로 남긴다.
 
 ### 8.5 D — Omi 버튼 이벤트별 동작 매핑 설정
 
@@ -795,3 +795,4 @@ flowchart LR
 | 2026-12-31 | OP-42 | Android `Recorder` 일시 중지 토글(`Haptic::Medium`/`Long`, `ServiceBlocked` 햅틱 생략·`tapToRecord()`, `Ask` 일시 중지 차단 유지), `ButtonSettingsScreen`(미연결 `SettingsScreen`·`DeviceScreen` 진입, 기본값 복원, 길게 누르기 안내), 영/한 문자열 및 `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가 | `feat/2026-12-31-button-actions-ui` |
 | 2026-12-31 | OP-34 | `libreomi-server` TUI(탭 6 `경로`, 키 입력 `•` 마스킹·삭제 확인, `대기열` 상한·과부하 요약)·웹(`#routing`, 읽기 전용 키 상태, `dirty` 폼 보호, `#jobs` 요약)·`admin_preview.py`·`14-server-ui-guide.md` 갱신 및 `TestBackend` 60×16·80×24·120×40·`agent-browser` 360·800·1280px 검증 통과 | `./build.sh test --target server` (unit 41, main 1, fallback 5, protocol 23 통과) |
 | 2026-12-31 | OP-31 | 코어·FFI `ServerProfile`·`stt_fallbacks`/`llm_fallbacks`·`QueueInfo`(`ServerInfo.queue`), 구 `server_url`/`server_token` 무손실 이행, 실시간 1순위 고정·`SpoolOnly` Fallback, 파일 전사·요약·질문 순차 전환 및 실제 백엔드/`Usage`/`DELETE` 반영, `has_server_token`/`set_server_token`/`test_server_profile` 바인딩·테스트 구현. core/app 테스트·iOS 셸 빌드 통과 | `feat/2026-12-31-multi-server-core` |
+| 2026-12-31 | OP-35 | `crates/server/tests/multi_server_e2e.rs`(실제 `libreomi-server` 2대 ↔ `libreomi_core::{Engine, Server}`: 1순위 과부하 `503 overloaded`/중지→2순위 전환, `DELETE` 정리, 1순위 무오염, `/v1/info` `queue` 조회) 추가, `docs/manual/server.md`·`README.md`(130줄) 갱신 | `test/2026-12-31-multi-server-e2e` |
