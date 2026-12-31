@@ -286,10 +286,10 @@ flowchart TD
 
 #### UX-07 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `UX-06`
-- **상태**: `대기`
+- **상태**: `진행 중`
 - **완료 조건**: §4 증거 묶음 수집 → 새 독립 검수 에이전트 평가 → §9.2 기록 → 가이드 선교정 → Top 3(+추가/사소) 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: macOS 실앱 8장 + 영속화 KV 검증 기반 Cycle 1 독립 검수 완료(Top 3 + 추가 4 + 사소 5). macOS 수정 반영(`clippy -D warnings` 0경고, 36/36, 릴리스 번들 `codesign` OK), Android Cycle 1 보완 병행 중.
+- **남은 쟁점**: Android `fix/2027-01-01-ux07-c1-android` 병합 및 `/tmp/weft-ux-audit-c1` 정리 대기.
 
 #### UX-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `UX-07`
@@ -327,7 +327,7 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`UX-07`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
+| Cycle 1 (`UX-07`) | macOS 합성 DB 8장(`Dark Mocha`, 한/영, 자정/장시간, 축소/120%) + 영속화 KV + 핵심 코드 대조 | **Top 3**: ① 토스트 영구 잔류(하단 가림) ② `Live` 미설치 배너 버튼 장문 팽창 ③ `Live` `전체 복사`가 `History` 복사 및 유휴 활성. **추가**: ① 오프라인 대용량 확인/진행률/배지/동적 런타임 감지 ② `History` 화자 선택/병합 확인/마커 시각 ③ Android `SettingsScreen` `GroupDescription` 분리 박스 ④ Android `FeaturedLlmCard` 직접 CTA | `Settings > 모델` 중복 부제 제거, `고정(Pin)`/`입력 증폭`/`마이크 + 시스템`, 짧은 회귀 토스트, `History` 300px 폭, 툴바 중첩 테두리 제거 | `fix/2027-01-01-ux07-c1-fixes`(macOS clippy 0·36/36·codesign OK), `fix/2027-01-01-ux07-c1-android`(진행 중) |
 | Cycle 2 (`UX-08`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
 | Cycle 3 (`UX-09`) | _(예정)_ | _(예정)_ | _(예정)_ | _(예정)_ |
 
@@ -343,3 +343,4 @@ flowchart TD
 | 2027-01-01 | UX-04 | Android `ModelsScreen` 상단 `전체 \| 전사 \| 요약` 필터, `FeaturedLlmCard`, `ProcessingScreen` LLM 필터 직행, 한/영 문자열·단위 테스트 추가. `./build.sh test --target app --platform android` 123/123, 경고 0, lint 오류 0 | `feat/2027-01-01-ux04-android-models` (`461eb7d`) |
 | 2027-01-01 | UX-05 | Android `TimeFormats.kt`, `SettingsScreen` 4그룹 + 접힘형 `개발자`, `LiveScreen` 소스 구분·시작 시각·`전체 복사`, `History`/`Conversation` `UXD-10` 타임스탬프, `About` `전체 복사` 정렬. Android 테스트 125/125, 경고 0, lint 오류 0, dev APK 84M | `feat/2027-01-01-ux05-android-ux-parity` (`076a247`) |
 | 2027-01-01 | UX-06 | `docs/11`, `docs/18`, `docs/manual/macos.md`, `docs/20` Phase 0 결과 대조·갱신 (`README.md` 141줄) | `docs/2027-01-01-ux06-docs-sync` |
+| 2027-01-01 | UX-07 (macOS) | Cycle 1 독립 검수 Top 3(토스트 5초 자동 해제+`×`/클릭 닫기, 배너 버튼 크기 축약, `Live` 전용 `copy_live_transcript`+조건부 노출) + 추가(오프라인 배지·2GB 확인·진행률·동적 런타임 감지, `History` 화자 선택/병합 확인/마커 시각) + 사소 5건 반영. `weft-macos` clippy 0경고·36/36·codesign OK | `fix/2027-01-01-ux07-c1-fixes` |
