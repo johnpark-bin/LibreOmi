@@ -33,14 +33,18 @@
 | 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(`TinyASR` 1차) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 (`OP-52` `Cohere Nano`는 `sherpa-onnx` 승인 대기, 실기기 확인은 `09` §13) |
 | Weft 리브랜딩·확장 아키텍처, macOS(GPUI) 앱, 3단계 전송 차단·요약 끄기, 회의 세션·복사, 캘린더 뷰, 다화자 분리, 시스템 메뉴·정보 페이지, 메뉴 막대·WidgetKit 위젯 | DT-01–DT-70 | [`17`](docs/17-macos-desktop-plan.md) §8 (코드 구현·빌드·설치 완료; 실기기 QA·평가셋 `DQ-1`/`DQ-2`·서명 팀 `DQ-6` 잔여) |
 
-## 3. 소유자가 정하거나 알려 줄 것
+## 3. 소유자 결정 확정 (2027-01-01)
 
-| 질문 | 지금의 기본값 | ID |
-|------|---------------|----|
-| 데스크톱 클라이언트를 만드나 | **만들기로 결정(2026-12-31)**: Rust·GPUI 기반 macOS 앱([`17`](docs/17-macos-desktop-plan.md), `DT-nn`) | Q-1 / DD-1 |
-| Google AI Ultra의 등급과 Claude 요금제 | 모름. 월간 크레딧이 달라집니다 | RW-03 |
-| Omi의 펌웨어를 3.0.23 이상으로 올릴까 | 올리지 않음. 먼저 밀린 녹음을 모두 옮깁니다 | [`upstream-features`](docs/specs/upstream-features.md) C-3 |
-| `sherpa-onnx`를 `v2.0.4` 이상으로 올릴까 (`Cohere Transcribe 2 Nano`, `OP-52`) | 정식 릴리스 대기(전용 이슈·소유자 승인 전까지 미변경) | [`16`](docs/16-operations-ux-plan.md) OQ-7 |
+| 질문 | 확정 결정 | ID |
+|------|-----------|----|
+| `sherpa-onnx` 버전 변경(`Cohere Transcribe 2 Nano`) | **(a) 정식 릴리스(`>v2.0.4`) 대기** (`build.gradle.kts` 미변경) | [`16`](docs/16-operations-ux-plan.md) OQ-7 (`OP-52`) |
+| macOS 서명·배포 방식 | **로컬 개발 서명(`Apple Development` 자동 감지 또는 Ad-hoc)** — 유료 Apple Developer 등록 보류 | [`17`](docs/17-macos-desktop-plan.md) DQ-6 (`DT-62`) |
+| Android `.next` 제거 시점 | **제거 가능(릴리스 전환 시)**. 설정값·DB는 JSON 이행으로 최대한 보존 | [`12`](docs/12-native-rewrite-plan.md) RW-40 |
+| Omi 펌웨어 `3.0.23+` 업그레이드 | **밀린 녹음 전체 동기화 후 가능 시 업그레이드** | [`upstream-features`](docs/specs/upstream-features.md) C-3 |
+| Google AI / Claude 구독 요금제 | **웹 조사 반영 완료(2027-01-01)**: Pro $19.99($10 크레딧) · Ultra 5x $99.99($40) · Ultra 20x $199.99($100) · Claude Pro $20($0) · Max $100($100) · Ultra $200($200) | [`13`](docs/13-model-selection.md) RW-03 |
+| Android `Nemotron 3.5` 유지 여부 | **유지하되 앱에서 권장 모델(`TinyASR`) 명확히 제안** | [`16`](docs/16-operations-ux-plan.md) OQ-8 (`OP-53`) |
+| 오디오 보관·Pin 예외 | **설정에서 보관 기간 선택(`즉시 삭제`/`7일 권장`/`30일`/`직접 삭제`) + 대화별 Pin 보호(자동 삭제 예외)** | [`17`](docs/17-macos-desktop-plan.md) DQ-3 |
+| `DQ-1`/`DQ-2`/`DQ-4`/`DQ-5`/`DQ-7`/`DQ-8`/`OQ-1`–`OQ-6`/`FQ-5`–`FQ-7` | **수용 확정** (`DQ-4` 글로벌 단축키·`DQ-8` 화상회의 배너는 기본 꺼짐·설정 토글 유지) | 각 계획 문서 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관
 ([`08`](docs/08-dev-workflow.md) §7.2), 폰과 Omi의 손 조작, 태그와 릴리스 요청.

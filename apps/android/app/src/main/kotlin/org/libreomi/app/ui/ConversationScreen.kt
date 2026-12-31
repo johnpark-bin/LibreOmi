@@ -107,6 +107,18 @@ fun ConversationScreen(id: String) {
                         },
                     )
                     DropdownMenuItem(
+                        { Text(stringResource(R.string.conversation_pin_toggle)) },
+                        {
+                            menu = false
+                            ui.act.run(R.string.conversation_pin_updated) {
+                                ui.data.io {
+                                    val next = !isConversationPinned(id)
+                                    setConversationPinned(id, next)
+                                }
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
                         { Text(stringResource(R.string.conversation_reprocess)) },
                         {
                             menu = false

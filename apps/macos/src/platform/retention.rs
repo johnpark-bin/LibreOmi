@@ -49,7 +49,13 @@ fn is_audio_ext(path: &Path) -> bool {
 }
 
 /// 보관 정책에 따라 만료된 오디오 파일을 일괄 삭제하고 삭제한 파일 수를 돌려준다.
-pub fn sweep_expired_recordings(dir: &Path, policy: AudioRetention, now_ms: i64) -> usize {
+/// `pinned_ids`에 포함된 대화의 오디오 파일은 항상 삭제에서 제외한다(DQ-3).
+pub fn sweep_expired_recordings(
+    dir: &Path,
+    policy: AudioRetention,
+    now_ms: i64,
+    pinned_ids: &[String],
+) -> usize {
     if matches!(policy, AudioRetention::KeepUntilDeleted) {
         return 0;
     }
@@ -60,6 +66,11 @@ pub fn sweep_expired_recordings(dir: &Path, policy: AudioRetention, now_ms: i64)
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() || !is_audio_ext(&path) {
+            continue;
+        }
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            && pinned_ids.iter().any(|p| p == stem)
+        {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -127,25 +138,35 @@ mod tests {
         assert!(!file.exists());
         assert!(!delete_audio_immediately(&file).unwrap());
 
-        // 만료 일괄 정리 테스트
+        // 만료 일괄 정리 테스트(Pin 보호 제외 확인)
         let old_audio = dir.join("old.wav");
+        let pinned_audio = dir.join("pinned-1.wav");
         let note = dir.join("keep.txt");
         fs::write(&old_audio, b"wav").unwrap();
+        fs::write(&pinned_audio, b"wav").unwrap();
         fs::write(&note, b"txt").unwrap();
+        let pinned = vec!["pinned-1".to_owned()];
         let now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64;
         assert_eq!(
-            sweep_expired_recordings(&dir, AudioRetention::KeepUntilDeleted, now + 100 * DAY_MS),
+            sweep_expired_recordings(
+                &dir,
+                AudioRetention::KeepUntilDeleted,
+                now + 100 * DAY_MS,
+                &pinned
+            ),
             0
         );
         assert!(old_audio.exists());
+        assert!(pinned_audio.exists());
         assert_eq!(
-            sweep_expired_recordings(&dir, AudioRetention::Keep7Days, now + 8 * DAY_MS),
+            sweep_expired_recordings(&dir, AudioRetention::Keep7Days, now + 8 * DAY_MS, &pinned),
             1
         );
         assert!(!old_audio.exists());
+        assert!(pinned_audio.exists());
         assert!(note.exists());
         let _ = fs::remove_dir_all(&dir);
     }

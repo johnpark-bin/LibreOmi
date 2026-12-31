@@ -86,8 +86,8 @@
 | OQ-4 | 대량 처리 대기열의 진행률·ETA를 Android 알림으로도 띄울지 | 앱 화면(`QueueScreen` 상단 요약 카드 + `SettingsScreen` 대기열 줄)에만 표시하고 상시 알림은 두지 않는다 | OP-21 |
 | OQ-5 | Omi 버튼 `녹음 시작/중단(토글)`의 햅틱·알림 구분 | 시작=`Haptic::Medium`(50 ms), 중단(일시 중지)=`Haptic::Long`(500 ms) + 기존 일시 중지 알림으로 손끝과 알림 양쪽에서 구분 | OP-40, OP-42 |
 | OQ-6 | `libreomi-server` 클라우드 LLM에 `Custom`(직접 입력 OpenAI 호환 주소)도 포함할지 | OpenAI·Gemini·Anthropic 3사를 기본 지원하고, `libreomi-core`의 `OpenAi::custom`과 같은 구조로 Custom도 선택 가능하게 `OP-30`에서 확정 | OP-30, OP-32, OP-34 |
-| OQ-7 | `OP-52` 시점에도 `sherpa-onnx` 정식 릴리스(>v2.0.4)가 나오지 않았을 때 직접 빌드한 고정 커밋 AAR을 넣을지, 정식 릴리스를 기다릴지 | 전용 이슈를 열어 소유자 확인을 받은 뒤 진행([`AGENTS.md`](../AGENTS.md) §2). 그전에도 `OP-51`(`TinyASR`)은 독립적으로 완료 가능 | OP-52 |
-| OQ-8 | `TinyASR`와 `Cohere Transcribe 2 Nano`가 모두 들어온 뒤 기존 `Nemotron 3.5`를 카탈로그에 남길지 제거할지 | `OP-50` 실측 결과를 보고 결정. 기본값은 기존 설치 사용자의 하위 호환을 위해 `OP-53`까지는 선택지로 남기되 비권장으로 내린다 | OP-50, OP-53 |
+| OQ-7 | `OP-52` 시점에도 `sherpa-onnx` 정식 릴리스(>v2.0.4)가 나오지 않았을 때 직접 빌드한 고정 커밋 AAR을 넣을지, 정식 릴리스를 기다릴지 | **결정(2027-01-01): (a) 정식 릴리스(>v2.0.4) 대기**(`build.gradle.kts` 미변경) | OP-52 |
+| OQ-8 | `TinyASR`와 `Cohere Transcribe 2 Nano`가 모두 들어온 뒤 기존 `Nemotron 3.5`를 카탈로그에 남길지 제거할지 | **결정(2027-01-01): 유지**하되 앱에서 권장 모델(`TinyASR`)을 명확히 제안한다 | OP-50, OP-53 |
 
 ### 2.4 다른 문서와 어긋나는 곳의 정리
 

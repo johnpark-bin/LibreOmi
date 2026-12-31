@@ -47,6 +47,7 @@ import org.libreomi.app.inference.TINYASR_MODEL_ID
 import org.libreomi.app.inference.TinyAsrStatus
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.tinyAsrStatus
+import uniffi.weft.AudioRetention
 import uniffi.weft.Backend
 import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
@@ -462,6 +463,41 @@ private fun TinyAsrAdvancedSection(
         4.toUByte() to "4",
         6.toUByte() to "6",
         8.toUByte() to stringResource(R.string.models_tinyasr_threads_8),
+    )
+    val langOptions = listOf(
+        "" to stringResource(R.string.models_tinyasr_lang_auto),
+        "ko" to "한국어 (ko)",
+        "en" to "English (en)",
+        "ja" to "日本語 (ja)",
+        "zh" to "中文 (zh)",
+    )
+    ChoiceLine(
+        stringResource(R.string.models_tinyasr_fixed_lang),
+        settings.speechLanguage,
+        langOptions,
+    ) { lang ->
+        save { copy(speechLanguage = lang) }
+    }
+    Hint(
+        stringResource(R.string.models_tinyasr_fixed_lang_hint),
+        Modifier.padding(horizontal = Space.l, vertical = Space.xs),
+    )
+    val retentionOptions = listOf(
+        AudioRetention.DELETE_AFTER_TRANSCRIBE to stringResource(R.string.audio_retention_delete),
+        AudioRetention.KEEP7_DAYS to stringResource(R.string.audio_retention_7d),
+        AudioRetention.KEEP30_DAYS to stringResource(R.string.audio_retention_30d),
+        AudioRetention.KEEP_UNTIL_DELETED to stringResource(R.string.audio_retention_keep),
+    )
+    ChoiceLine(
+        stringResource(R.string.audio_retention_title),
+        settings.audioRetention,
+        retentionOptions,
+    ) { policy ->
+        save { copy(audioRetention = policy) }
+    }
+    Hint(
+        stringResource(R.string.audio_retention_hint),
+        Modifier.padding(horizontal = Space.l, vertical = Space.xs),
     )
     Line(
         stringResource(R.string.models_tinyasr_advanced),

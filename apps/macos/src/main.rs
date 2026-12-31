@@ -307,7 +307,11 @@ impl WeftView {
 
         let now = now_ms();
         let recordings_dir = state::app_data_dir().join("recordings");
-        let swept = sweep_expired_recordings(&recordings_dir, audio_retention, now);
+        let pinned_ids = engine
+            .as_ref()
+            .and_then(|e| e.pinned_conversation_ids().ok())
+            .unwrap_or_default();
+        let swept = sweep_expired_recordings(&recordings_dir, audio_retention, now, &pinned_ids);
         if swept > 0 {
             log::info!("event=audio_retention_sweep removed={swept}");
         }
@@ -1446,6 +1450,46 @@ impl WeftView {
                                                 "오디오 재생"
                                             }),
                                     )
+                                })
+                                .child({
+                                    let cid_pin = cid.clone();
+                                    let pinned = self
+                                        .engine
+                                        .as_ref()
+                                        .and_then(|e| e.is_conversation_pinned(&cid_pin).ok())
+                                        .unwrap_or(false);
+                                    div()
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(if pinned { p.accent } else { p.border })
+                                        .text_xs()
+                                        .text_color(if pinned { p.accent } else { p.text })
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine {
+                                                    let next = !pinned;
+                                                    let _ = engine
+                                                        .set_conversation_pinned(&cid_pin, next);
+                                                    this.status_toast = Some(
+                                                        if next {
+                                                            "오디오 보호 고정(Pin) 설정됨"
+                                                        } else {
+                                                            "오디오 보호 고정 해제됨"
+                                                        }
+                                                        .into(),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                        .child(if pinned {
+                                            "고정됨 (Pin)"
+                                        } else {
+                                            "고정 (Pin)"
+                                        })
                                 })
                                 .child(
                                     div()

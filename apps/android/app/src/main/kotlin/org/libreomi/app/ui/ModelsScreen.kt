@@ -97,36 +97,24 @@ fun ModelsScreen() {
                         stringResource(R.string.models_tinyasr_lid_notice),
                     )
                 }
-                val allLangPacks = remember(manager.tinyAsrPacks) {
+                val allLangPacks = remember(manager.tinyAsrPacks, states) {
                     TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
                         manager.tinyAsrPacks.find { it.id == id }
-                    }
+                    }.sortedWith(
+                        compareByDescending<org.libreomi.app.inference.ModelInfo> {
+                            isPackActive(states[it.id])
+                        }.thenByDescending { it.id in TINYASR_PRIMARY_PACK_IDS }
+                            .thenBy { it.id },
+                    )
                 }
-                val topPacks = remember(allLangPacks, states) {
-                    allLangPacks.filter { pack ->
-                        pack.id in TINYASR_PRIMARY_PACK_IDS || isPackActive(states[pack.id])
-                    }
-                }
-                val extraPacks = remember(allLangPacks, topPacks) {
-                    val topIds = topPacks.mapTo(hashSetOf()) { it.id }
-                    allLangPacks.filter { it.id !in topIds }
-                }
-                if (topPacks.isNotEmpty()) {
-                    Section(R.string.models_tinyasr_packs) {
-                        for (pack in topPacks) {
-                            PackRow(
-                                model = pack,
-                                state = states[pack.id] ?: ModelState.Missing,
-                                onDownload = { downloading = pack.id },
-                                onDelete = { deleting = pack.id },
-                            )
-                        }
-                    }
-                }
-                if (extraPacks.isNotEmpty()) {
+                if (allLangPacks.isNotEmpty()) {
                     val searching = packQuery.isNotBlank()
-                    val filteredExtras = remember(extraPacks, packQuery) {
-                        extraPacks.filter { tinyAsrPackMatchesQuery(it.id, packQuery) }
+                    val filteredPacks = remember(allLangPacks, packQuery) {
+                        if (searching) {
+                            allLangPacks.filter { tinyAsrPackMatchesQuery(it.id, packQuery) }
+                        } else {
+                            allLangPacks
+                        }
                     }
                     OutlinedTextField(
                         value = packQuery,
@@ -142,41 +130,41 @@ fun ModelsScreen() {
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     )
-                    val expanded = moreExpanded || searching
-                    AppCard {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { moreExpanded = !moreExpanded }
-                                .padding(horizontal = Space.l, vertical = Space.m),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.models_tinyasr_more_packs, if (searching) filteredExtras.size else extraPacks.size),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                    val shownPacks = if (searching || moreExpanded) {
+                        filteredPacks
+                    } else {
+                        filteredPacks.take(8)
+                    }
+                    Section(R.string.models_tinyasr_packs) {
+                        if (filteredPacks.isEmpty()) {
+                            Hint(
+                                stringResource(R.string.models_tinyasr_search_empty, packQuery.trim()),
+                                Modifier.padding(Space.l),
                             )
-                            AppIcon(
-                                R.drawable.ic_chevron_right,
-                                null,
-                                Modifier.rotate(if (expanded) 90f else 0f),
-                            )
-                        }
-                        if (expanded) {
-                            if (filteredExtras.isEmpty()) {
-                                Hint(
-                                    stringResource(R.string.models_tinyasr_search_empty, packQuery.trim()),
-                                    Modifier.padding(start = Space.l, end = Space.l, bottom = Space.l),
+                        } else {
+                            for (pack in shownPacks) {
+                                PackRow(
+                                    model = pack,
+                                    state = states[pack.id] ?: ModelState.Missing,
+                                    onDownload = { downloading = pack.id },
+                                    onDelete = { deleting = pack.id },
                                 )
-                            } else {
-                                for (pack in filteredExtras) {
-                                    PackRow(
-                                        model = pack,
-                                        state = states[pack.id] ?: ModelState.Missing,
-                                        onDownload = { downloading = pack.id },
-                                        onDelete = { deleting = pack.id },
+                            }
+                            if (!searching && filteredPacks.size > shownPacks.size) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { moreExpanded = true }
+                                        .padding(horizontal = Space.l, vertical = Space.m),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.models_tinyasr_more_packs, filteredPacks.size - shownPacks.size),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
+                                    AppIcon(R.drawable.ic_chevron_right, null)
                                 }
                             }
                         }

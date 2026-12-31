@@ -564,6 +564,21 @@ impl Core {
         Ok(self.engine.export_notes()?)
     }
 
+    /// 자동 삭제 예외(Pin)로 보호된 대화 ID 목록.
+    pub fn pinned_conversation_ids(&self) -> Result<Vec<String>, CoreError> {
+        Ok(self.engine.pinned_conversation_ids()?)
+    }
+
+    /// 대화가 오디오 자동 삭제 예외(Pin)로 보호됐는지 확인한다.
+    pub fn is_conversation_pinned(&self, id: String) -> Result<bool, CoreError> {
+        Ok(self.engine.is_conversation_pinned(&id)?)
+    }
+
+    /// 대화의 오디오 자동 삭제 예외(Pin) 상태를 바꾼다.
+    pub fn set_conversation_pinned(&self, id: String, pinned: bool) -> Result<(), CoreError> {
+        Ok(self.engine.set_conversation_pinned(&id, pinned)?)
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리한다.
     pub fn resolve_vault_conflicts_skip(&self) -> Result<u32, CoreError> {
         Ok(self.engine.resolve_vault_conflicts_skip()?)

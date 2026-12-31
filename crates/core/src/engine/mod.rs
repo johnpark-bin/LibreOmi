@@ -959,6 +959,36 @@ impl Engine {
         Ok(())
     }
 
+    /// 자동 삭제 예외(Pin)로 보호된 대화 ID 목록을 반환한다.
+    pub fn pinned_conversation_ids(&self) -> store::Result<Vec<String>> {
+        Ok(self
+            .shared
+            .store()
+            .get::<Vec<String>>("pinned_conversations")?
+            .unwrap_or_default())
+    }
+
+    /// 대화가 오디오 자동 삭제 예외(Pin)로 보호됐는지 확인한다.
+    pub fn is_conversation_pinned(&self, id: &str) -> store::Result<bool> {
+        Ok(self.pinned_conversation_ids()?.iter().any(|x| x == id))
+    }
+
+    /// 대화의 오디오 자동 삭제 예외(Pin) 상태를 저장한다.
+    pub fn set_conversation_pinned(&self, id: &str, pinned: bool) -> store::Result<()> {
+        let store = self.shared.store();
+        let mut ids = store
+            .get::<Vec<String>>("pinned_conversations")?
+            .unwrap_or_default();
+        if pinned {
+            if !ids.iter().any(|x| x == id) {
+                ids.push(id.to_owned());
+            }
+        } else {
+            ids.retain(|x| x != id);
+        }
+        store.put("pinned_conversations", &ids)
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리(건너뛰기)한다.
     pub fn resolve_vault_conflicts_skip(&self) -> store::Result<u32> {
         let store = self.shared.store();
