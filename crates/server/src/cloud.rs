@@ -374,6 +374,7 @@ pub fn map_llm_backend_error(error: &BackendError) -> InferError {
         BackendError::Retryable(_) | BackendError::NotConfigured(_) | BackendError::Cancelled => {
             InferError::Unavailable
         }
+        BackendError::BlockedByPolicy(_) => InferError::Rejected("local_only_required"),
         BackendError::Permanent(msg) => {
             let lower = msg.to_ascii_lowercase();
             let context_overflow = [

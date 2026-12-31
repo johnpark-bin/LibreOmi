@@ -275,6 +275,11 @@ impl Session {
                             BackendError::Permanent(_) => {
                                 Failure("rejected_by_model", "the model rejected the audio", false)
                             }
+                            BackendError::BlockedByPolicy(_) => Failure(
+                                "local_only_required",
+                                "external provider blocked by local-only policy",
+                                false,
+                            ),
                             BackendError::Retryable(msg)
                                 if msg.to_ascii_lowercase().contains("overload") =>
                             {
