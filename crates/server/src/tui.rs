@@ -835,7 +835,8 @@ impl App {
     }
 
     fn draw_routing(&self, frame: &mut Frame, area: Rect, s: &Snapshot) {
-        let notice_height = if area.width < 72 && s.cloud_enabled {
+        let egress = egress_summary(s.egress);
+        let notice_height = if area.width < 72 && (s.cloud_enabled || s.egress.llm_uses_acp) {
             2
         } else {
             1
@@ -846,7 +847,16 @@ impl App {
             Paragraph::new(Line::from(vec![
                 mark(Level::Warn),
                 Span::styled(
-                    "클라우드 활성: 오디오·전사문이 외부 업체로 전송되고 비용이 발생할 수 있습니다",
+                    format!("클라우드 활성: 외부 전송·비용 가능 ({egress})"),
+                    color(Level::Warn),
+                ),
+            ]))
+            .wrap(Wrap { trim: true })
+        } else if s.egress.llm_uses_acp {
+            Paragraph::new(Line::from(vec![
+                mark(Level::Warn),
+                Span::styled(
+                    format!("ACP 활성: 요약 텍스트 외부 전송 ({egress})"),
                     color(Level::Warn),
                 ),
             ]))
@@ -854,7 +864,10 @@ impl App {
         } else {
             Paragraph::new(Line::from(vec![
                 mark(Level::Off),
-                "로컬 전용: 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다".dim(),
+                format!(
+                    "로컬 전용: 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다 ({egress})"
+                )
+                .dim(),
             ]))
             .wrap(Wrap { trim: true })
         };
@@ -1286,16 +1299,39 @@ fn draw_status(frame: &mut Frame, area: Rect, s: &Snapshot) {
         ),
         pair("버전", vec![s.version.clone().into()]),
     ]);
-    if s.cloud_enabled {
+    let egress = egress_summary(s.egress);
+    if s.cloud_enabled || s.egress.llm_uses_acp {
         rest.push(pair(
-            "클라우드",
-            vec![
-                mark(Level::Warn),
-                Span::styled("외부 전송 활성 (비용 발생 가능)", color(Level::Warn)),
-            ],
+            "외부 전송",
+            vec![mark(Level::Warn), Span::styled(egress, color(Level::Warn))],
         ));
+    } else if s.egress.local_only_capable {
+        rest.push(pair("외부 전송", vec![egress.into()]));
     }
     frame.render_widget(Paragraph::new(rest), below);
+}
+
+fn egress_summary(egress: crate::config::EgressStatus) -> String {
+    let mut external = Vec::new();
+    if egress.stt_uses_external {
+        external.push("전사 외부");
+    }
+    if egress.llm_uses_external {
+        external.push("요약 외부");
+    }
+    if egress.llm_uses_acp {
+        external.push("ACP");
+    }
+    let ext = if external.is_empty() {
+        "외부 전송 없음".to_owned()
+    } else {
+        external.join("·")
+    };
+    if egress.local_only_capable {
+        format!("{ext} · 로컬 전용 지원")
+    } else {
+        ext
+    }
 }
 
 fn heading(text: &'static str) -> Line<'static> {
@@ -1624,6 +1660,10 @@ mod tests {
             secrets: Default::default(),
             queue: Default::default(),
             cloud_enabled: false,
+            egress: crate::config::EgressStatus {
+                local_only_capable: true,
+                ..Default::default()
+            },
         }
     }
 
@@ -1874,6 +1914,12 @@ mod tests {
         {
             let s = app.snapshot.as_mut().unwrap();
             s.cloud_enabled = true;
+            s.egress = crate::config::EgressStatus {
+                local_only_capable: true,
+                stt_uses_external: true,
+                llm_uses_external: true,
+                llm_uses_acp: false,
+            };
             s.config.stt_primary = SttProvider::Local;
             s.config.stt_fallbacks = vec![SttProvider::Gemini];
             s.config.llm_primary = LlmProvider::Local;

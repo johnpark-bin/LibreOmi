@@ -218,6 +218,7 @@ struct FakeCloudFactory {
     deepgram_mode: Mutex<CloudMode>,
     gemini_calls: Arc<AtomicU32>,
     deepgram_calls: Arc<AtomicU32>,
+    acp_calls: Arc<AtomicU32>,
     fed_bytes: Arc<Mutex<Vec<usize>>>,
 }
 
@@ -228,6 +229,7 @@ impl Default for FakeCloudFactory {
             deepgram_mode: Mutex::new(CloudMode::Ok),
             gemini_calls: Arc::default(),
             deepgram_calls: Arc::default(),
+            acp_calls: Arc::default(),
             fed_bytes: Arc::default(),
         }
     }
@@ -295,6 +297,26 @@ impl CloudFactory for FakeCloudFactory {
             _ => None,
         }
     }
+
+    fn acp_complete(
+        &self,
+        config: &Config,
+        _store: &Store,
+        _body: &Value,
+    ) -> Result<(String, Value), InferError> {
+        self.acp_calls.fetch_add(1, SeqCst);
+        let model = config
+            .effective_acp_model()
+            .unwrap_or("claude-haiku")
+            .to_owned();
+        Ok((
+            model,
+            json!({
+                "choices": [{"message": {"content": "acp 답변"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 5},
+            }),
+        ))
+    }
 }
 
 struct StaticLlm(Result<LlmReply, BackendError>);
@@ -343,6 +365,16 @@ impl Harness {
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> (u16, Value) {
+        self.call_with_headers(method, path, body, &[])
+    }
+
+    fn call_with_headers(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        extra: &[(&str, &str)],
+    ) -> (u16, Value) {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(10)))
@@ -350,35 +382,24 @@ impl Harness {
             .into();
         let url = format!("http://{}{path}", self.addr);
         let auth = format!("Bearer {}", self.token);
-        let mut resp = match method {
-            "GET" => agent
-                .get(&url)
-                .header("Authorization", &auth)
-                .header("X-LibreOmi-Protocol", "1")
-                .call()
-                .unwrap(),
-            "DELETE" => agent
-                .delete(&url)
-                .header("Authorization", &auth)
-                .header("X-LibreOmi-Protocol", "1")
-                .call()
-                .unwrap(),
-            "PUT" => agent
-                .put(&url)
-                .header("Authorization", &auth)
-                .header("X-LibreOmi-Protocol", "1")
-                .header("Content-Type", "application/octet-stream")
-                .send(body)
-                .unwrap(),
-            "POST" => agent
-                .post(&url)
-                .header("Authorization", &auth)
-                .header("X-LibreOmi-Protocol", "1")
-                .header("Content-Type", "application/json")
-                .send(body)
-                .unwrap(),
-            _ => unreachable!(),
+        let mut req = ureq::http::Request::builder()
+            .method(method)
+            .uri(&url)
+            .header("Authorization", &auth)
+            .header("X-LibreOmi-Protocol", "1");
+        if method == "PUT" {
+            req = req.header("Content-Type", "application/octet-stream");
+        } else if method == "POST" {
+            req = req.header("Content-Type", "application/json");
+        }
+        for (name, value) in extra {
+            req = req.header(*name, *value);
+        }
+        let send_body = match method {
+            "GET" | "DELETE" => ureq::SendBody::none(),
+            _ => ureq::SendBody::from_owned_reader(std::io::Cursor::new(body.to_vec())),
         };
+        let mut resp = agent.run(req.body(send_body).unwrap()).unwrap();
         let status = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().unwrap_or_default();
         let json = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -398,6 +419,10 @@ impl Harness {
     }
 
     fn ws(&self) -> WebSocket<MaybeTlsStream<TcpStream>> {
+        self.ws_with_headers(&[])
+    }
+
+    fn ws_with_headers(&self, extra: &[(&str, &str)]) -> WebSocket<MaybeTlsStream<TcpStream>> {
         let mut req = format!("ws://{}/v1/stream", self.addr)
             .into_client_request()
             .unwrap();
@@ -407,6 +432,12 @@ impl Harness {
             format!("Bearer {}", self.token).parse().unwrap(),
         );
         h.insert("X-LibreOmi-Protocol", "1".parse().unwrap());
+        for (name, value) in extra {
+            h.insert(
+                tungstenite::http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
         let (socket, _) = tungstenite::connect(req).unwrap();
         socket
     }
@@ -979,4 +1010,443 @@ fn secrets_stay_in_0600_file_and_web_admin_rejects_secret_changes() {
         h.service.store.get().overload_limits(),
         (Some(4), Some(15 * 60_000))
     );
+}
+
+#[test]
+fn info_reports_egress_flags_for_cloud_and_acp() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Harness::start(dir.path(), FakeInfer::ready());
+
+    // 기본값: 로컬 전용, local_only_capable=true
+    let (status, info) = h.call("GET", "/v1/info", b"");
+    assert_eq!(status, 200);
+    assert_eq!(
+        info["egress"],
+        json!({
+            "local_only_capable": true,
+            "stt_uses_external": false,
+            "llm_uses_external": false,
+            "llm_uses_acp": false,
+        })
+    );
+
+    // Fallback에 클라우드 STT + 클라우드 LLM + ACP 포함
+    h.service.execute(Command::SetSttRouting {
+        primary: SttProvider::Local,
+        fallbacks: vec![SttProvider::Gemini],
+        gemini_model: None,
+        deepgram_model: None,
+    });
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Local,
+        fallbacks: vec![LlmProvider::Openai, LlmProvider::Acp],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: None,
+        custom_model: None,
+        acp_model: Some("claude-haiku".into()),
+    });
+    let (_, info) = h.call("GET", "/v1/info", b"");
+    assert_eq!(
+        info["egress"],
+        json!({
+            "local_only_capable": true,
+            "stt_uses_external": true,
+            "llm_uses_external": true,
+            "llm_uses_acp": true,
+        })
+    );
+
+    // 구 ACP 설정(llm_primary=Local, llm_model=claude-haiku)도 llm_uses_acp=true로 보고한다.
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Local,
+        fallbacks: vec![],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: None,
+        custom_model: None,
+        acp_model: None,
+    });
+    h.service
+        .store
+        .update(|c| c.llm_model = Some("claude-haiku".into()))
+        .unwrap();
+    let (_, info) = h.call("GET", "/v1/info", b"");
+    assert_eq!(
+        info["egress"],
+        json!({
+            "local_only_capable": true,
+            "stt_uses_external": true,
+            "llm_uses_external": false,
+            "llm_uses_acp": true,
+        })
+    );
+}
+
+#[test]
+fn local_only_blocks_cloud_stt_for_file_and_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Harness::start(dir.path(), FakeInfer::ready());
+    h.service
+        .store
+        .set_secret(SecretKey::Gemini, Some("g-key"))
+        .unwrap();
+    h.service
+        .store
+        .set_secret(SecretKey::Deepgram, Some("d-key"))
+        .unwrap();
+
+    // 1) 클라우드 1순위 + 로컬 Fallback: 두 헤더 모두 로컬만 사용하고 클라우드는 0회 호출한다.
+    h.service.execute(Command::SetSttRouting {
+        primary: SttProvider::Gemini,
+        fallbacks: vec![SttProvider::Deepgram, SttProvider::Local],
+        gemini_model: None,
+        deepgram_model: None,
+    });
+    let rec = speech_pcm();
+    for (idx, (header, value)) in [
+        ("X-Weft-Local-Only", "1"),
+        ("X-LibreOmi-Local-Only", " TRUE "),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("22222222-2222-4333-8444-55555555550{idx}");
+        let (status, _) = h.call_with_headers(
+            "PUT",
+            &format!("/v1/recordings/{id}?codec=pcm16&started_at={AT}&language=ko"),
+            &rec,
+            &[(header, value)],
+        );
+        assert_eq!(status, 202);
+        until("local-only file done", || {
+            h.call("GET", &format!("/v1/recordings/{id}"), b"").1["status"] == "done"
+        });
+        let view = h.call("GET", &format!("/v1/recordings/{id}"), b"").1;
+        assert_eq!(view["segments"][0]["text"], "로컬 ko");
+        assert_eq!(h.cloud.gemini_calls.load(SeqCst), 0);
+        assert_eq!(h.cloud.deepgram_calls.load(SeqCst), 0);
+
+        // 실시간 스트림도 클라우드 open_live를 열지 않고 로컬 발화 세션만 사용한다.
+        let mut ws = h.ws_with_headers(&[(header, value)]);
+        ws.send(Message::Text(
+            json!({"type": "start", "codec": "pcm16", "language": "ko"})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+        assert_eq!(read_json_msg(&mut ws).unwrap()["type"], "ready");
+        let mut pcm = speech::fake_speech(1_500);
+        pcm.resize(pcm.len() + 16_000, 0);
+        for (frame_idx, chunk) in pcm.chunks(320).enumerate() {
+            let mut frame = (AT + (frame_idx as i64) * 20).to_le_bytes().to_vec();
+            for s in chunk {
+                frame.extend_from_slice(&s.to_le_bytes());
+            }
+            ws.send(Message::Binary(frame.into())).unwrap();
+        }
+        ws.send(Message::Text(json!({"type": "finish"}).to_string().into()))
+            .unwrap();
+        let mut saw_local = false;
+        let mut saw_done = false;
+        while let Some(v) = read_json_msg(&mut ws) {
+            match v["type"].as_str() {
+                Some("segment") => {
+                    assert_eq!(v["text"], "로컬 ko");
+                    saw_local = true;
+                }
+                Some("done") => {
+                    saw_done = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_local && saw_done);
+        assert_eq!(h.cloud.gemini_calls.load(SeqCst), 0);
+        assert_eq!(h.cloud.deepgram_calls.load(SeqCst), 0);
+    }
+
+    // 2) 로컬 1순위 + 클라우드 Fallback에서 로컬이 실패해도 클라우드 Fallback을 부르지 않는다.
+    h.infer.stt_fail.store(true, SeqCst);
+    h.service.execute(Command::SetSttRouting {
+        primary: SttProvider::Local,
+        fallbacks: vec![SttProvider::Gemini],
+        gemini_model: None,
+        deepgram_model: None,
+    });
+    let id_fail = "22222222-2222-4333-8444-555555555510";
+    let (status, _) = h.call_with_headers(
+        "PUT",
+        &format!("/v1/recordings/{id_fail}?codec=pcm16&started_at={AT}&language=ko"),
+        &rec,
+        &[("X-Weft-Local-Only", "1")],
+    );
+    assert_eq!(status, 202);
+    until("local-only file failed without cloud", || {
+        h.call("GET", &format!("/v1/recordings/{id_fail}"), b"").1["status"] == "failed"
+    });
+    assert_eq!(h.cloud.gemini_calls.load(SeqCst), 0);
+
+    // 3) 로컬 미준비 상태면 503 model_not_ready, 클라우드는 0회 호출한다.
+    h.infer.stt_ready.store(false, SeqCst);
+    let (status, err) = h.call_with_headers(
+        "PUT",
+        &format!(
+            "/v1/recordings/22222222-2222-4333-8444-555555555511?codec=pcm16&started_at={AT}&language=ko"
+        ),
+        &rec,
+        &[("X-Weft-Local-Only", "1")],
+    );
+    assert_eq!(
+        (status, &err["error"]["code"]),
+        (503, &json!("model_not_ready"))
+    );
+    let mut raw = TcpStream::connect(h.addr).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    write!(
+        raw,
+        "GET /v1/stream HTTP/1.1\r\n\
+         Host: localhost\r\n\
+         Authorization: Bearer {}\r\n\
+         X-Weft-Protocol: 1\r\n\
+         X-LibreOmi-Local-Only: 1\r\n\
+         Connection: Upgrade\r\n\
+         Upgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        h.token
+    )
+    .unwrap();
+    let mut buf = [0u8; 4096];
+    let n = raw.read(&mut buf).unwrap();
+    let resp = String::from_utf8_lossy(&buf[..n]);
+    assert!(resp.starts_with("HTTP/1.1 503"), "{resp}");
+    let body: Value = serde_json::from_str(resp.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["error"]["code"], "model_not_ready");
+    assert_eq!(h.cloud.gemini_calls.load(SeqCst), 0);
+
+    // 4) 클라우드 전용(로컬 미구성) + Expect: 100-continue -> 본문 수신 전 403 local_only_required.
+    h.service.execute(Command::SetSttRouting {
+        primary: SttProvider::Gemini,
+        fallbacks: vec![],
+        gemini_model: None,
+        deepgram_model: None,
+    });
+    let mut raw = TcpStream::connect(h.addr).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    write!(
+        raw,
+        "PUT /v1/recordings/22222222-2222-4333-8444-555555555512?codec=pcm16&started_at={AT}&language=ko HTTP/1.1\r\n\
+         Host: localhost\r\n\
+         Authorization: Bearer {}\r\n\
+         X-Weft-Protocol: 1\r\n\
+         X-Weft-Local-Only: 1\r\n\
+         Expect: 100-continue\r\n\
+         Content-Length: 1024\r\n\
+         Connection: close\r\n\r\n",
+        h.token
+    )
+    .unwrap();
+    let mut resp = String::new();
+    raw.read_to_string(&mut resp).unwrap();
+    assert!(!resp.contains("100 Continue"), "{resp}");
+    assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    let body: Value = serde_json::from_str(resp.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["error"]["code"], "local_only_required");
+    let mut raw = TcpStream::connect(h.addr).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    write!(
+        raw,
+        "GET /v1/stream HTTP/1.1\r\n\
+         Host: localhost\r\n\
+         Authorization: Bearer {}\r\n\
+         X-Weft-Protocol: 1\r\n\
+         X-LibreOmi-Local-Only: 1\r\n\
+         Connection: Upgrade\r\n\
+         Upgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        h.token
+    )
+    .unwrap();
+    let mut buf = [0u8; 4096];
+    let n = raw.read(&mut buf).unwrap();
+    let resp = String::from_utf8_lossy(&buf[..n]);
+    assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    let body: Value = serde_json::from_str(resp.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["error"]["code"], "local_only_required");
+    assert_eq!(h.cloud.gemini_calls.load(SeqCst), 0);
+}
+
+#[test]
+fn local_only_blocks_cloud_llm_and_acp() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Harness::start(dir.path(), FakeInfer::ready());
+    let custom = spawn_fake_openai(
+        200,
+        json!({
+            "choices": [{"message": {"content": "클라우드 요약"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5}
+        }),
+    );
+    let req = json!({"messages": [{"role": "user", "content": "비밀 회의 요약"}]});
+    let req_bytes = req.to_string();
+
+    // 1) 클라우드(Custom) 1순위 + ACP + 로컬 Fallback: 헤더가 없으면 클라우드가 호출되고, 헤더가 있으면 로컬만 호출된다.
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Custom,
+        fallbacks: vec![LlmProvider::Acp, LlmProvider::Local],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: Some(custom.url.clone()),
+        custom_model: Some("custom-v1".into()),
+        acp_model: Some("claude-haiku".into()),
+    });
+    for (header, value) in [
+        ("X-Weft-Local-Only", "1"),
+        ("X-LibreOmi-Local-Only", "1"),
+        ("X-Weft-Local-Only", "true"),
+    ] {
+        let (status, reply) = h.call_with_headers(
+            "POST",
+            "/v1/chat/completions",
+            req_bytes.as_bytes(),
+            &[(header, value)],
+        );
+        assert_eq!(status, 200);
+        assert_eq!(reply["choices"][0]["message"]["content"], "로컬 답변");
+        assert!(custom.seen.lock().unwrap().is_empty());
+        assert_eq!(h.cloud.acp_calls.load(SeqCst), 0);
+    }
+
+    // 헤더 없이 호출하면 실제로 클라우드가 호출됨을 대조 확인한다.
+    let (status, reply) = h.call("POST", "/v1/chat/completions", req_bytes.as_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(reply["choices"][0]["message"]["content"], "클라우드 요약");
+    assert_eq!(custom.seen.lock().unwrap().len(), 1);
+
+    // 2) ACP 1순위 + 로컬 Fallback: 로컬 전용 헤더는 ACP를 부르지 않는다.
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Acp,
+        fallbacks: vec![LlmProvider::Local],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: None,
+        custom_model: None,
+        acp_model: Some("claude-haiku".into()),
+    });
+    let (status, reply) = h.call_with_headers(
+        "POST",
+        "/v1/chat/completions",
+        req_bytes.as_bytes(),
+        &[("X-Weft-Local-Only", "1")],
+    );
+    assert_eq!(status, 200);
+    assert_eq!(reply["choices"][0]["message"]["content"], "로컬 답변");
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 0);
+
+    // 대조: 헤더가 없으면 ACP가 호출된다.
+    let (status, reply) = h.call("POST", "/v1/chat/completions", req_bytes.as_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(reply["choices"][0]["message"]["content"], "acp 답변");
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 1);
+
+    // 3) 로컬 1순위 + 클라우드/ACP Fallback에서 로컬 실패 -> 503 model_not_ready, 외부 호출 증가 없음.
+    h.infer.llm_fail.store(true, SeqCst);
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Local,
+        fallbacks: vec![LlmProvider::Custom, LlmProvider::Acp],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: Some(custom.url.clone()),
+        custom_model: Some("custom-v1".into()),
+        acp_model: Some("claude-haiku".into()),
+    });
+    let (status, err) = h.call_with_headers(
+        "POST",
+        "/v1/chat/completions",
+        req_bytes.as_bytes(),
+        &[("X-LibreOmi-Local-Only", "1")],
+    );
+    assert_eq!(
+        (status, &err["error"]["code"]),
+        (503, &json!("model_not_ready"))
+    );
+    assert_eq!(custom.seen.lock().unwrap().len(), 1);
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 1);
+
+    // 4) 로컬 미준비 상태 -> 503 model_not_ready, 외부 호출 증가 없음.
+    h.infer.llm_fail.store(false, SeqCst);
+    h.infer.llm_ready.store(false, SeqCst);
+    let (status, err) = h.call_with_headers(
+        "POST",
+        "/v1/chat/completions",
+        req_bytes.as_bytes(),
+        &[("X-Weft-Local-Only", "1")],
+    );
+    assert_eq!(
+        (status, &err["error"]["code"]),
+        (503, &json!("model_not_ready"))
+    );
+    assert_eq!(custom.seen.lock().unwrap().len(), 1);
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 1);
+
+    // 5) 클라우드/ACP 전용(로컬 미구성) -> 403 local_only_required.
+    h.infer.llm_ready.store(true, SeqCst);
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Acp,
+        fallbacks: vec![LlmProvider::Custom],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: Some(custom.url.clone()),
+        custom_model: Some("custom-v1".into()),
+        acp_model: Some("claude-haiku".into()),
+    });
+    let (status, err) = h.call_with_headers(
+        "POST",
+        "/v1/chat/completions",
+        req_bytes.as_bytes(),
+        &[("X-Weft-Local-Only", "1")],
+    );
+    assert_eq!(
+        (status, &err["error"]["code"]),
+        (403, &json!("local_only_required"))
+    );
+    assert_eq!(custom.seen.lock().unwrap().len(), 1);
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 1);
+
+    // 6) 구 ACP 설정(llm_primary=Local, llm_model=claude-haiku) -> 403 local_only_required.
+    h.service.execute(Command::SetLlmRouting {
+        primary: LlmProvider::Local,
+        fallbacks: vec![],
+        openai_model: None,
+        gemini_model: None,
+        anthropic_model: None,
+        custom_url: None,
+        custom_model: None,
+        acp_model: None,
+    });
+    h.service
+        .store
+        .update(|c| c.llm_model = Some("claude-haiku".into()))
+        .unwrap();
+    let (status, err) = h.call_with_headers(
+        "POST",
+        "/v1/chat/completions",
+        req_bytes.as_bytes(),
+        &[("X-LibreOmi-Local-Only", "1")],
+    );
+    assert_eq!(
+        (status, &err["error"]["code"]),
+        (403, &json!("local_only_required"))
+    );
+    assert_eq!(custom.seen.lock().unwrap().len(), 1);
+    assert_eq!(h.cloud.acp_calls.load(SeqCst), 1);
 }

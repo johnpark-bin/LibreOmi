@@ -36,6 +36,16 @@ pub trait CloudFactory: Send + Sync {
         store: &Store,
     ) -> Option<(String, Box<dyn LlmBackend>)>;
 
+    /// ACP 에이전트 호출. 테스트에서 대역 카운터로 덮어쓸 수 있다.
+    fn acp_complete(
+        &self,
+        config: &Config,
+        store: &Store,
+        body: &Value,
+    ) -> Result<(String, Value), InferError> {
+        complete_acp(config, store, body)
+    }
+
     /// `live == true`이면 실시간 모델명, 아니면 파일 전사 모델명.
     fn stt_status(&self, provider: SttProvider, config: &Config, store: &Store) -> RoleStatus {
         let key = match provider {
