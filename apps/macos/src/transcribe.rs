@@ -50,6 +50,25 @@ pub fn tinyasr_models_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("models").join("tinyasr")
 }
 
+/// `DeviceOnly` 모드에서는 별도 일시 해제 스위치 없이 모델 다운로드를 차단한다(DA-7).
+pub fn can_download_tinyasr(
+    policy: weft_core::settings::EgressPolicy,
+    allow_download_in_device_only: bool,
+) -> bool {
+    match policy {
+        weft_core::settings::EgressPolicy::DeviceOnly => allow_download_in_device_only,
+        _ => true,
+    }
+}
+
+pub fn tinyasr_installed(app_data_dir: &Path) -> bool {
+    let dir = tinyasr_models_dir(app_data_dir);
+    dir.is_dir()
+        && std::fs::read_dir(dir)
+            .ok()
+            .is_some_and(|mut it| it.next().is_some())
+}
+
 pub fn format_clock_ms(ms: u64) -> String {
     let secs = ms / 1_000;
     let h = secs / 3_600;

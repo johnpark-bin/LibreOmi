@@ -55,6 +55,36 @@ impl Default for OmiBleAdapter {
     }
 }
 
+impl OmiBleAdapter {
+    pub fn start_scan(&mut self) {
+        self.state = BleConnectionState::Scanning;
+    }
+
+    pub fn connecting(&mut self) {
+        self.state = BleConnectionState::Connecting;
+    }
+
+    pub fn connected(&mut self, name: String, battery_pct: Option<u8>, mtu: Option<u16>) {
+        self.state = BleConnectionState::Connected { name, battery_pct };
+        self.negotiated_mtu = mtu;
+    }
+
+    pub fn disconnect(&mut self) {
+        self.state = BleConnectionState::Disconnected;
+        self.negotiated_mtu = None;
+    }
+
+    pub fn update_storage(
+        &mut self,
+        storage_list: &[u8],
+        codec: Option<u8>,
+    ) -> Option<weft_core::device::DeviceStorage> {
+        let info = weft_core::device::DeviceStorage::parse(storage_list, codec)?;
+        self.pending_recordings = info.pending_seconds;
+        Some(info)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

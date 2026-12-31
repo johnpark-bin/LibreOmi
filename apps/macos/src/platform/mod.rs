@@ -6,6 +6,7 @@ pub mod ble;
 pub mod calendar;
 pub mod keychain;
 pub mod menubar;
+pub mod retention;
 pub mod system_audio;
 pub mod vault;
 pub mod widget_bridge;
