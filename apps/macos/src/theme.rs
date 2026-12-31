@@ -130,12 +130,25 @@ mod tests {
                 ("danger/surface", p.danger, p.surface),
                 ("warn/surface", p.warn, p.surface),
                 ("ok/surface", p.ok, p.surface),
+                ("warn/accent_soft", p.warn, p.accent_soft),
+                ("subtle/surface", p.subtle, p.surface),
             ];
             for (label, fg, bg) in pairs {
                 let ratio = contrast(fg, bg);
                 assert!(
                     ratio >= 4.5,
                     "{name} {label} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
+                );
+            }
+            for (label, fg, bg) in [
+                ("today_ring/surface", p.warn, p.surface),
+                ("today_ring/bg", p.warn, p.bg),
+                ("today_ring/accent_soft", p.warn, p.accent_soft),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(
+                    ratio >= 3.0,
+                    "{name} {label} contrast {ratio:.2}:1 is below WCAG non-text 3.0:1"
                 );
             }
         }

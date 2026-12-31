@@ -25,6 +25,10 @@ class ThemeTest {
             onRecording to recording,
             inverseOnSurface to inverseSurface,
             inversePrimary to inverseSurface,
+            onSurface to calendarInMonth,
+            onSurfaceVariant to calendarOutOfMonth,
+            onCalendarBadgeMuted to calendarBadgeMuted,
+            onOk to ok,
         ) + SpeakerColors.map { OnSpeaker to it }
     }
 
@@ -41,6 +45,9 @@ class ThemeTest {
     fun theStopButtonStandsOutFromTheScreen() {
         for (scheme in listOf(LightColors, DarkColors)) {
             assertTrue(contrast(scheme.recording, scheme.surface) >= 3f)
+            assertTrue(contrast(scheme.warn, scheme.calendarInMonth) >= 3f)
+            assertTrue(contrast(scheme.warn, scheme.calendarOutOfMonth) >= 3f)
+            assertTrue(contrast(scheme.warn, scheme.primaryContainer) >= 3f)
         }
     }
 }
