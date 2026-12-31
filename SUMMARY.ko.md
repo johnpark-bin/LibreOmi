@@ -1,8 +1,8 @@
 # LibreOmi 요약 (프로젝트 소유자용)
 
-2026-12-25 기준입니다. 지금의 결정, 남은 일, 소유자만 할 수 있는 일을 모았습니다. 근거와 작업별 상태의 원본은
-[재작성 계획](docs/12-native-rewrite-plan.md)과 [기능 확장 계획](docs/15-feature-expansion-plan.md)이고, 다르면
-그쪽이 맞습니다.
+2026-12-31 기준입니다. 지금의 결정, 남은 일, 소유자만 할 수 있는 일을 모았습니다. 근거와 작업별 상태의 원본은
+[재작성 계획](docs/12-native-rewrite-plan.md), [기능 확장 계획](docs/15-feature-expansion-plan.md),
+[기록·대기열·처리 탄력성·버튼 설정 계획](docs/16-operations-ux-plan.md)이고, 다르면 그쪽이 맞습니다.
 
 ## 1. 지금의 결정
 
@@ -10,7 +10,7 @@
   검증보다 먼저 지웠고, 커밋 `6631a3c`에 남아 있습니다(RW-41).
 - 전사와 요약은 폰, 클라우드, 자체 서버 중에서 고릅니다. 기본은 폰 전사와 클라우드 요약입니다.
 - 기록의 원본은 폰의 SQLite이고, 고른 폴더에 Markdown 사본을 씁니다. Obsidian에서 고친 내용은 앱이 읽지 않습니다.
-- 자체 서버는 Apple Silicon Mac에서 돌리고, 폰의 MCP 서버는 Tailscale 안에서 읽기만 됩니다.
+- 자체 서버는 Apple Silicon Mac 또는 Linux에서 돌리고, 폰의 MCP 서버는 Tailscale 안에서 읽기만 됩니다.
 - 녹음을 끄면 다시 켤 때까지 Omi가 붙어도 녹음하지 않습니다.
 - iOS는 빌드만 유지합니다.
 
@@ -27,6 +27,7 @@
 | 폰의 Obsidian에서 노트 확인 | RW-25, FX-23 | `09` §12.8 |
 | 실제 Tailscale로 MCP 연결 | FX-33 | `09` §12.9 |
 | 전체 동등성 점검, 그다음 앱 id에서 `.next`를 뗄지 결정 | RW-40 | 위가 끝난 뒤. 떼면 기록을 JSON으로 옮겨야 합니다 |
+| 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정 | OP-10–OP-50 | [`16`](docs/16-operations-ux-plan.md) §8 |
 
 ## 3. 소유자가 정하거나 알려 줄 것
 

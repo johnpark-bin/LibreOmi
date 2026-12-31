@@ -12,8 +12,10 @@ Omi 웨어러블용 앱이다. BLE로 받은 오디오를 전사(Deepgram 또는
 Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
 Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작의 기준은
 [`docs/specs/rewrite-audit.md`](docs/specs/rewrite-audit.md)다. 재작성의 남은 작업과 상태는
-[`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 새 기능(위젯, 기기 상태 표시, Markdown 구조, MCP,
-다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가 기준이다. 두 문서의
+[`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 기능 확장(위젯, 기기 상태 표시, Markdown 구조, MCP,
+다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가,
+후속 운영·UX 개선(기록 타임라인 시분초, 대기열 진행률·ETA, 다중 자체 서버·Fallback, Omi 버튼 설정)은
+[`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가 기준이다. 세 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
 - 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
@@ -60,6 +62,7 @@ mise trust && mise install        # 클론마다 한 번
 | 권한, 포그라운드 서비스, 빌드 도구, iOS를 다룰 때 | [`docs/04-android-platform-notes.md`](docs/04-android-platform-notes.md) |
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
+| 기록 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정 작업(OP-nn)을 할 때 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |

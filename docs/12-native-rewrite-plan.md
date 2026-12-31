@@ -32,7 +32,7 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 |----|------|
 | D-1 | Flutter를 걷어내고 Rust 코어 + Kotlin(Android)·Swift(iOS) 네이티브 앱으로 다시 쓴다. 코어는 UI 프레임워크에 기대지 않아 GPUI 데스크톱 클라이언트가 그대로 얹힐 수 있어야 한다 |
 | D-2 | Markdown은 폰 앱이 폰 안의 사용자 지정 폴더에 직접 쓴다. SQLite도 유지한다 |
-| D-3 | 자체 서버는 Apple Silicon Mac에서 돌린다. Rust로 만들고 TUI로 관리한다 |
+| D-3 | 자체 서버는 Apple Silicon Mac에서 돌린다. Rust로 만들고 TUI로 관리한다(2026-12-30 Linux 지원 추가, [`specs/server.md`](specs/server.md)) |
 | D-4 | Omi 기기와 Android 폰이 있고 개발 Mac에 USB로 연결할 수 있다. 설치와 로그 수집은 실행 세션이 `adb`로 하고, 손으로 해야 하는 조작만 소유자가 한다 |
 | D-5 | 온디바이스 모델은 시장 조사로 1차 선정하고 실기기에서 측정한 뒤 다시 선정한다 |
 | D-6 | 소유자는 ChatGPT Plus, Google AI Ultra, Claude 상위 요금제를 구독 중이다. 가성비가 더 나은 업체나 요금제가 있으면 대안으로 쓴다 |
@@ -67,7 +67,7 @@ Flutter 앱을 Rust 코어와 Kotlin·Swift 앱으로 다시 쓰고, 처리 구�
 | Q-2 | Markdown의 폴더 구조, 파일 이름, 메모리·태스크를 별도 노트로 둘지. [`15`](15-feature-expansion-plan.md)의 FQ-1·FQ-2가 이어받았다 | **답(2026-12-25): 기본안.** [`specs/markdown-vault.md`](specs/markdown-vault.md)가 기준이다 | 없음 |
 | Q-3 | Obsidian에서 고친 노트를 앱이 다시 쓸 때의 처리. [`15`](15-feature-expansion-plan.md)의 FQ-3이 이어받았다 | **답(2026-12-25): 기본값.** 덮어쓰지 않고 건너뛴 뒤 알린다 | 없음 |
 | Q-4 | 폰이 집 밖에서 서버에 닿는 방법 | A-8 (사용자가 주소 입력) | RW-30 |
-| Q-5 | 서버가 닿지 않을 때의 동작 | 오디오를 폰에 쌓아 두고 닿으면 올린다. 다른 구성으로 자동 전환하지 않는다 | RW-30, RW-33 |
+| Q-5 | 서버가 닿지 않을 때의 동작 | 오디오를 폰에 쌓아 두고 닿으면 올린다. 기본은 다른 구성으로 자동 전환하지 않으며, 사용자가 명시 설정한 다중 서버·대기열 Fallback 확장은 [`16`](16-operations-ux-plan.md)의 OD-3–OD-5가 이어받는다 | RW-30, RW-33 |
 | Q-6 | 답함: Gemini 전사 + Gemini 3.5 Flash-Lite가 Google AI Ultra 크레딧 안에서 $0이다. 정가로는 Soniox + Claude Haiku 5.5가 가장 싸다 | [`13`](13-model-selection.md) §5–§6 | 없음 |
 | Q-7 | A-1(Dart 리팩터링 생략)을 받아들이는가 | 받아들인 것으로 진행 | RW-01, RW-02 |
 | Q-8 | Play 배포를 하는가, GitHub Release만 하는가 | **답(2026-12-25): Play에는 배포하지 않는다.** GitHub Release도 소유자가 요청할 때만 한다 | 없음 |
@@ -136,7 +136,8 @@ RW-40의 동등성 점검에 넣지 않는다.
 ### 5.4 자체 서버
 
 [`specs/server.md`](specs/server.md)와 [`specs/server-protocol.md`](specs/server-protocol.md)가 기준이다. 폰에서 하기
-어려운 처리를 대신하는 장비이고 클라우드 API의 중계기가 아니다. 결과의 저장과 Markdown 쓰기는 폰이 한다(D-2).
+어려운 처리를 대신하는 장비이고 기본으로는 클라우드 API를 중계하지 않는다(사용자가 명시 설정하는 서버 측
+클라우드 전사·LLM과 Fallback 확장은 [`16`](16-operations-ux-plan.md) OD-6이 이어받는다). 결과의 저장과 Markdown 쓰기는 폰이 한다(D-2).
 
 ## 6. 영향받는 코드
 
