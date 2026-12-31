@@ -74,15 +74,17 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
 | **오디오 · 기기** | 마이크 선택·Gain·Process Tap(`시스템 소리 캡처` 용도 설명)·Omi BLE(`Omi 웨어러블 연결` 용도 설명)만 두고, UUID 등 진단 문자열은 접힌 보조 정보로 내린다 | Android `DeviceScreen` / `AudioTestScreen` |
 | **저장 · 보안 (오디오 보관)** | **전 수집원 공통 정책**(`즉시 삭제` / `1일 보관` / **`7일 권장·기본`** / `30일` / `직접 삭제` + 대화 `Pin` 예외). Omi BLE 하위에 종속시키지 않는다 | Android `ProcessingScreen` 동일 5단계 |
-| **앱 언어 (`일반`)** | `시스템 기본 (OS 따름, 비한국어 기본 English)` / `English` / `한국어`. 변경 시 메뉴 막대와 UI가 즉시 전환된다 | Android `SettingsScreen` 앱 언어와 100% 동등 |
+| **앱 언어 (`일반`)** | `시스템 기본 (OS 따름, 비한국어 기본 English)` / `English` / `한국어`. 변경 시 메뉴 막대(`NSMenu`)·`TextInput` placeholder·본문·위젯 스냅샷(`app_language`)이 즉시 전환된다 | Android `SettingsScreen` 앱 언어와 100% 동등 |
+| **데스크톱 동작 · 위젯 (`일반`)** | `DQ-4`(글로벌 단축키)·`DQ-8`(화상회의 마이크 감지 배너) 기본 꺼짐 토글 저장(런타임 리스너·CoreAudio 모니터는 후속 연결임을 정직하게 안내). `WeftWidget.appex`는 `pluginkit` 등록되나 Ad-hoc 빌드는 `chronod`(`isApple? false`)가 제외하므로 메뉴 막대 위젯 활성 상태와 서명 조건을 안내 | Android 홈 위젯(RemoteViews 즉시 동작) |
 | **Markdown 노트** | Android `NotesScreen`과 기능 동등: 폴더 선택/끄기, 상태·실패 사유·`재시도`/`경고 건너뛰기`/`덮어쓰기`, `날짜 노트` 토글, 대화/날짜 경로 규칙 + 실시간 예시 미리보기(`path_rule`), `전체 다시 내보내기` | Android `NotesScreen` |
-| **녹음 복구 안전망** | 녹음 중 PCM을 `.recovery_session.pcm`에 상시 기록·주기 flush해 비정상 종료 후 재시작 시 유실 없이 복구 배너·원클릭 재전사를 제공한다 | Android `Recorder` + Core chunked `.rec` 복구 |
+| **녹음 복구 안전망** | 녹음 중 PCM을 `.recovery_session.pcm`에, 대화 ID·시작 시각을 `.recovery_session.meta`에 기록해 비정상 종료 후 재시작 시 복구된 동일 대화에 원음을 자동 연결(미일치 시 복구 배너·원클릭 재전사 제공) | Android `Recorder` + Core chunked `.rec` 복구 |
 | **정보 (`About`)** | 통일 헤더 + 카드: Weft 아이콘, 버전/빌드 코드/커밋/일자/환경, `전체 복사`, 오픈소스 라이선스 | Android `AboutScreen` |
 
 ### 3.1 플랫폼 간 의도된 차이 (사유 기록)
 
 - **Android `Nemotron 3.5` / `LiteRT-LM`**: Android 전용 `sherpa-onnx` AAR·GPU 런타임으로 동작하며 macOS에는 포함되지 않는다(macOS는 `TinyASR` 38개 언어 실시간 전사 + `DQ-1` `whisper.cpp`/Metal 평가 대기).
 - **화자 프로필 자동 음성 임베딩 추출**: DB 스키마·수동 이름 등록/변경/삭제·외부 전송 제외 경계는 완료됐으며, 자동 임베딩 매칭 런타임은 `DQ-2`(`speakrs` CoreML vs `sherpa-onnx`) 한국어 평가 후 연결한다.
+- **`WeftWidget.appex` 로컬 서명 제약(`DQ-6`·`PA-4`)**: macOS 27 `chronod`가 Apple 루트 서명/`TeamIdentifier` 없는 Ad-hoc 확장을 캐시에서 제거하므로, 무료 개인 `Apple Development` 또는 유료 팀 서명 전까지는 메뉴 막대 위젯을 기본 위젯 경로로 사용한다.
 
 ## 4. 핵심 인터랙션·안정성 규칙
 

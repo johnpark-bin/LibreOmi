@@ -20,6 +20,7 @@ App Group `group.org.weft.app` 컨테이너의 `widget_state.json`에서 비민�
   "elapsed_seconds": 0,
   "egress_policy": "standard",
   "input_source": "mic",
+  "app_language": "ko",
   "queue": { "active": 0, "queued": 0, "held": 0 }
 }
 ```
@@ -44,4 +45,4 @@ xcrun swiftc -typecheck -parse-as-library \
 ## 참고
 
 - `AppIntents` 기반 `Button(intent:)`는 Xcode 빌드 시 AppIntents 메타데이터 추출 단계가 추가로 필요하므로, 현재 구현은 `Link(destination:)` 기반 커스텀 URL(`weft://action/toggle-recording`, `weft://open/queue`)로 동작한다.
-- 메인 앱의 App Group 원자적 파일 쓰기(`widget_bridge.rs`), `WidgetCenter.shared.reloadAllTimelines()`, `build.sh --platform macos` 선택적 `.appex` 번들링은 별도 작업에서 연결한다.
+- 메인 앱의 원자적 파일 쓰기(`widget_bridge.rs`)와 `./build.sh build --platform macos`의 `.appex` 자동 번들링, `app_language` 전달은 연결 완료됐다. macOS 27 `chronod`는 `TeamIdentifier`/Apple 루트 서명이 없는 Ad-hoc 확장을 캐시에서 제외(`isApple? false`)하므로, 갤러리 노출에는 `WEFT_SIGNING_TEAM`·`WEFT_SIGNING_IDENTITY` 기반 서명 빌드가 필요하다(`DQ-6`). `WidgetCenter.shared.reloadAllTimelines()` 직접 호출은 서명 팀 환경에서 추가 연결한다.

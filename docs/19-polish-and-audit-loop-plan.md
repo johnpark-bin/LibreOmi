@@ -284,12 +284,12 @@ flowchart TD
 
 #### PL-06 — 문서·가이드라인·매뉴얼 정합성 최종 대조
 - **선행**: `PL-01`–`PL-05`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `docs/11-ui-guide.md`, `docs/14-server-ui-guide.md`, `docs/18-desktop-ui-guide.md`, `docs/specs/*`, `docs/manual/*`, `README.md`(150줄 이내 유지), `SUMMARY.ko.md`가 Phase 0 결과와 어긋나는 곳을 정리한다.
 - **완료 조건**: 문서·코드 불일치 0건, `README.md` 150줄 이하 유지.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `docs/specs/widget.md`, `apps/macos/widget/README.md`, `docs/11-ui-guide.md`, `docs/14-server-ui-guide.md`, `docs/18-desktop-ui-guide.md`, `docs/08-dev-workflow.md`, `docs/manual/macos.md` 현행화 완료. `README.md` 140줄(≤150줄), 변경 문서 내부 마크다운 링크 검증 통과.
+- **남은 쟁점**: 없음(Cycle 1–3 UI 변경 시 가이드 선교정 계속 적용).
 
 ### Phase 1–3 — 재귀적 검수·개선 루프 (최소 3사이클)
 
@@ -358,3 +358,4 @@ flowchart TD
 | 2027-01-01 | PL-05 | 서버 Web 288조합 DOM 감사(360px·200% 탭/여백·토큰·`admin_preview.py` `egress`), TUI `NO_COLOR`·동적 줄바꿈·상태 열 너비, 공용 모델 경로 테스트 보강. `clippy -D warnings` 0경고, `weft-server` 83/83 | `fix/2027-01-01-pl05-server` |
 | 2027-01-01 | PL-02 | macOS `main.rs` 463건 등 전체 한/영 i18n 전환, `TextInput::set_placeholder` 실시간 갱신, 미번역 한글 회귀 테스트 추가, English 실스크린샷 0건 확인. `clippy -D warnings` 0경고, `weft-macos` 28/28 | `feat/2027-01-01-pl02-macos-i18n` |
 | 2027-01-01 | PL-03 | `DQ-4`/`DQ-8` 토글·`WeftWidget` `chronod` 제약 안내 배선, `WidgetSnapshot.app_language` 연동, `state.rs` `XDG_DATA_HOME` 절대경로 검사, Latte/Mocha 실스크린샷·릴리스 번들 서명 검증. `weft-macos` 29/29, `swiftc`·`codesign` 통과 | `feat/2027-01-01-pl03-macos-settings-widget` |
+| 2027-01-01 | PL-06 | `docs/11`·`14`·`18`·`08`·`specs/widget.md`·`apps/macos/widget/README.md`·`manual/macos.md`를 Phase 0 구현·실측(`chronod`, `보관 설정`, `.rec`→`.wav`, `NO_COLOR`, `app_language`, `DQ-4/8`)과 동기화. `README.md` 140줄, 링크 검증 통과 | `docs/2027-01-01-pl06-docs-sync` |
