@@ -39,8 +39,8 @@ pub const TINYASR_HELPER_PACKS: &[ModelPackSpec] = &[
 pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: "tinyasr-ko",
-        label: "한국어 (ko) · 36.0 MiB",
-        label_en: "Korean (ko) · 36.0 MiB",
+        label: "한국어 (ko) · 36.0\u{00A0}MiB",
+        label_en: "Korean (ko) · 36.0\u{00A0}MiB",
         description: "추천 주요 언어 전사 모델",
         description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ko.tzf.gz",
@@ -53,8 +53,8 @@ pub const TINYASR_LANGUAGE_PACKS: &[ModelPackSpec] = &[
     },
     ModelPackSpec {
         id: "tinyasr-en",
-        label: "English · Русский · Українська (en-ru-uk) · 31.9 MiB",
-        label_en: "English · Русский · Українська (en-ru-uk) · 31.9 MiB",
+        label: "English · Русский · Українська (en-ru-uk) · 31.9\u{00A0}MiB",
+        label_en: "English · Русский · Українська (en-ru-uk) · 31.9\u{00A0}MiB",
         description: "추천 주요 언어 전사 모델",
         description_en: "Recommended primary language model",
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz",

@@ -190,7 +190,8 @@ pub fn render_about(
                 )
                 .child(div().text_xs().text_color(p.muted).child(
                     "Weft — MIT License (forked from kbdevs/omibutfree, MIT)\n\
-                     GPUI — Apache-2.0 | Telegram TinyASR — Apache-2.0 | Lucide — ISC",
+                     GPUI — Apache-2.0 | Telegram TinyASR — Apache-2.0 | Lucide — ISC | jiff — MIT OR Apache-2.0\n\
+                     Optional local models: Cohere Transcribe 2 (Apache-2.0) | Whisper large-v3-turbo (MIT) | Gemma 4 (Apache-2.0)",
                 )),
         )
         .into_any_element()

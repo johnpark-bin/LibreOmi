@@ -4015,7 +4015,7 @@ impl WeftView {
                                             .min_w_0()
                                             .text_xs()
                                             .text_color(p.muted)
-                                            .child(i18n::tr(lang, "원본 오디오 없음 — 녹음 당시 '즉시 삭제' 정책 적용, 보관 기간 만료, 또는 수동 삭제된 녹음입니다. 새 녹음은 현재 보관 설정을 따릅니다.", "No raw audio — deleted immediately by policy, expired after retention, or manually removed. New recordings follow your current retention setting.")),
+                                            .child(i18n::tr(lang, "원본 오디오 없음 — 녹음 당시 '즉시 삭제' 정책 적용, 만료 또는 삭제됨. 새 녹음은 현재 보관 설정을 따릅니다.", "No raw audio — deleted by policy, expired, or removed. New recordings follow your current retention setting.")),
                                     ),
                             )
                             .child(
@@ -4026,7 +4026,7 @@ impl WeftView {
                                     .rounded(px(6.))
                                     .bg(p.surface)
                                     .text_xs()
-                                    .text_color(p.on_accent_soft)
+                                    .text_color(p.accent)
                                     .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
@@ -4053,10 +4053,10 @@ impl WeftView {
                                 .px(px(10.))
                                 .py(px(6.))
                                 .rounded(px(6.))
-                                .border_1()
-                                .border_color(p.border)
+                                .bg(p.elevated)
                                 .text_xs()
                                 .text_color(p.text)
+                                .cursor_pointer()
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
@@ -6518,33 +6518,36 @@ impl WeftView {
                             .child(div().flex_shrink_0().child(control)),
                     );
                 }
-                let llama_status = self
-                    .local_runtimes
-                    .llama_server
-                    .as_ref()
-                    .map(|path| path.display().to_string());
-                let server_status = self
-                    .local_runtimes
-                    .weft_server
-                    .as_ref()
-                    .map(|path| path.display().to_string());
+                let home_prefix = std::env::var("HOME").ok();
+                let short_path = |path: &std::path::Path| {
+                    let s = path.display().to_string();
+                    if let Some(h) = &home_prefix
+                        && !h.is_empty()
+                        && let Some(rest) = s.strip_prefix(h.as_str())
+                    {
+                        return format!("~{rest}");
+                    }
+                    s
+                };
+                let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
+                let server_status = self.local_runtimes.weft_server.as_deref().map(short_path);
                 let runtime_desc = match (&llama_status, &server_status) {
                     (Some(ll), Some(ws)) => match lang {
-                        Lang::Ko => format!("llama-server 감지됨 ({ll}) · weft-server 감지됨 ({ws})"),
-                        Lang::En => format!("llama-server detected ({ll}) · weft-server detected ({ws})"),
+                        Lang::Ko => format!("llama-server: {ll}\nweft-server: {ws}"),
+                        Lang::En => format!("llama-server: {ll}\nweft-server: {ws}"),
                     },
                     (Some(ll), None) => match lang {
-                        Lang::Ko => format!("llama-server 감지됨 ({ll}) · weft-server 미감지"),
-                        Lang::En => format!("llama-server detected ({ll}) · weft-server not detected"),
+                        Lang::Ko => format!("llama-server: {ll} · weft-server: 미감지"),
+                        Lang::En => format!("llama-server: {ll} · weft-server: not detected"),
                     },
                     (None, Some(ws)) => match lang {
-                        Lang::Ko => format!("llama-server 미감지 · weft-server 감지됨 ({ws})"),
-                        Lang::En => format!("llama-server not detected · weft-server detected ({ws})"),
+                        Lang::Ko => format!("llama-server: 미감지 · weft-server: {ws}"),
+                        Lang::En => format!("llama-server: not detected · weft-server: {ws}"),
                     },
                     (None, None) => i18n::tr(
                         lang,
-                        "llama-server · weft-server 미감지 (Homebrew 또는 weft-server 설치 후 공용 모델을 자동 공유합니다)",
-                        "llama-server & weft-server not detected (install either to share downloaded models)",
+                        "llama-server · weft-server 미감지 (설치 시 공용 모델 자동 공유)",
+                        "llama-server & weft-server not detected (install either to share models)",
                     )
                     .into(),
                 };
