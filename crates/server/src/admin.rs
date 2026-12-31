@@ -174,12 +174,12 @@ impl Health {
             }
         }
         if roles.iter().all(|(_, r)| r.level() == Level::Off) {
-            return new(Level::Warn, "모델 화면에서 쓸 모델을 고르세요".into());
+            return new(Level::Warn, "모델 화면에서 쓸 모델을 골라야 합니다".into());
         }
         if config.tokens.is_empty() {
             return new(
                 Level::Warn,
-                "토큰 화면에서 폰에 넣을 토큰을 만드세요".into(),
+                "토큰 화면에서 폰에 넣을 토큰을 만들어야 합니다".into(),
             );
         }
         new(Level::Ok, "폰에서 쓸 수 있습니다".into())

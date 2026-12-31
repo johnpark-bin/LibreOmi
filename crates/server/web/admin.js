@@ -189,7 +189,7 @@ async function send(command) {
     if (reply.token) {
       await ask({
         title: "새 토큰", secret: reply.token, yes: "옮겼습니다",
-        text: "지금만 볼 수 있습니다. 폰의 설정 → 처리 구성에 옮긴 뒤 닫으세요.",
+        text: "지금만 볼 수 있습니다. 폰의 설정 → 처리 구성에 옮긴 뒤 닫아야 합니다.",
       });
     }
     return !reply.error;
@@ -224,7 +224,7 @@ function egressInfo(s) {
   if (e.llm_uses_external) parts.push("요약 외부");
   if (e.llm_uses_acp) parts.push("ACP");
   const external = parts.length ? parts.join(" · ") : "없음 (로컬 전용)";
-  const localOnly = e.local_only_capable ? "로컬 전용 지원" : "로컬 전용 미지원";
+  const localOnly = e.local_only_capable ? "로컬 전용 전환 가능" : "로컬 전용 미지원";
   return { e, hasExternal: parts.length > 0, external, localOnly, text: `외부 전송: ${external} · ${localOnly}` };
 }
 
@@ -267,7 +267,7 @@ function show() {
       action: button("폐기", t.name, confirmed({
         title: "토큰을 폐기할까요?", yes: "폐기", text: `'${t.name}' 토큰을 쓰는 폰은 더 연결하지 못합니다. 되돌릴 수 없습니다.`,
       }, { revoke_token: t.hash }), { className: "danger" }),
-    })) : [empty("key-round", "아직 토큰이 없습니다. 위에서 폰에 넣을 토큰을 만드세요.")]);
+    })) : [empty("key-round", "아직 토큰이 없습니다. 위에서 폰에 넣을 토큰을 만들 수 있습니다.")]);
 
   const maxJobsText = config.max_queued_jobs ? `${config.max_queued_jobs}건` : "무제한";
   const maxAudioText = config.max_pending_audio_minutes ? `${config.max_pending_audio_minutes}분` : "무제한";
@@ -294,10 +294,11 @@ function showRouting(config, q, cloud, secrets, egress) {
     : "로컬 전용입니다. 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다.";
   const egressBox = $("routing-egress");
   egressBox.hidden = false;
-  egressBox.replaceChildren(
-    make("span", {}, `외부 전송: ${egress.external}`),
-    state(egress.e.local_only_capable ? (egress.hasExternal ? "warn" : "ok") : "off", egress.localOnly),
-  );
+  const externalStatus = egress.hasExternal
+    ? make("span", { className: "egress-group" }, state("warn", "외부 전송 중"), make("span", { className: "soft" }, egress.external))
+    : state("ok", "외부 전송 없음 (로컬 전용)");
+  const capabilityStatus = state(egress.e.local_only_capable ? "ok" : "off", egress.localOnly);
+  egressBox.replaceChildren(externalStatus, capabilityStatus);
 
   const sttForm = $("stt-form");
   if (!dirty.stt && !sttForm.contains(document.activeElement)) {
@@ -490,7 +491,7 @@ $("llm-form").onsubmit = async (event) => {
 function parseLimitInput(id) {
   const raw = $(id).value.trim();
   if (raw === "") return null;
-  if (!/^\d+$/.test(raw)) throw new Error("0 이상의 정수를 입력하세요");
+  if (!/^\d+$/.test(raw)) throw new Error("0 이상의 정수를 입력해야 합니다");
   const value = Number(raw);
   return value > 0 ? value : null;
 }

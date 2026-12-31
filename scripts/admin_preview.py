@@ -47,7 +47,7 @@ def snapshot(state):
     health = dict(level="ok", text="폰에서 쓸 수 있습니다")
     jobs, download, error = [], None, None
     if state == "empty":
-        health = dict(level="warn", text="모델 화면에서 쓸 모델을 고르세요")
+        health = dict(level="warn", text="모델 화면에서 쓸 모델을 골라야 합니다")
     if state == "busy":
         jobs = [job(1, "running", 0.42), job(2, "queued"), job(3, "queued"), job(9, "done")]
         download = dict(id="gemma", done=int(5.3 * GB), total=14_439_363_584, active=True, detail="받는 중")
@@ -55,7 +55,7 @@ def snapshot(state):
         stt = dict(model="cohere", ready=False, detail="8초 뒤 다시 시작: exit status: 1")
         levels[0] = "warn"
         error = "Address already in use (os error 48)"
-        health = dict(level="error", text=f"주소를 열지 못했습니다: {error}. 다른 포트를 쓰거나 이미 실행 중인 서버를 종료하세요.")
+        health = dict(level="error", text=f"주소를 열지 못했습니다: {error}. 다른 포트를 쓰거나 이미 실행 중인 서버를 종료해야 합니다.")
         jobs = [job(1, "queued"), job(5, "failed", error="bad_recording")]
         download = dict(id="gemma", done=GB, total=14_439_363_584, active=False, detail="실패: 디스크 공간 부족 (필요 14.4 GB, 여유 3.1 GB)")
     logs = [f"12-24 22:{i % 60:02}:07 INFO event=job_finished id={i:08x} result=ok run_ms={900 + i}" for i in range(60)]
