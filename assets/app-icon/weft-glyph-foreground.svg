@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="warpGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="50%" stop-color="#DCE7FF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#C6D6F7" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="warpCenter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="52%" stop-color="#E4EDFF" stop-opacity="0.74"/>
+      <stop offset="100%" stop-color="#C8D8F8" stop-opacity="0.80"/>
+    </linearGradient>
+    <linearGradient id="weftAmber" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#F7C66A"/>
+      <stop offset="50%" stop-color="#F5A75E"/>
+      <stop offset="100%" stop-color="#F28A68"/>
+    </linearGradient>
+  </defs>
+  <!-- Left & right vertical frosted-glass warp pillars (behind the weft ribbon) -->
+  <rect x="32.6" y="32" width="8.8" height="44" rx="4.4" fill="url(#warpGlass)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9"/>
+  <rect x="66.6" y="32" width="8.8" height="44" rx="4.4" fill="url(#warpGlass)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9"/>
+  <!-- Luminous amber-coral weft wave ribbon (over pillar 1, under pillar 2, over pillar 3) -->
+  <path d="M 27 56 C 35 56, 37 45, 45.5 45 C 54 45, 54 63, 62.5 63 C 71 63, 73 52, 81 52"
+        fill="none" stroke="url(#weftAmber)" stroke-width="8.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 27.6 54.4 C 35 54.4, 37.3 43.7, 45.5 43.7 C 53.7 43.7, 54.3 61.5, 62.5 61.5 C 70.7 61.5, 73 50.6, 80.4 50.6"
+        fill="none" stroke="#FFF4DC" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Center vertical frosted-glass warp pillar (above the weft ribbon for translucent refraction) -->
+  <rect x="49.6" y="32" width="8.8" height="44" rx="4.4" fill="url(#warpCenter)" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="0.9"/>
+</svg>

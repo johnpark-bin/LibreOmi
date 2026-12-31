@@ -116,7 +116,8 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 
 런처 아이콘은 Omi의 여덟 점 고리에서 노란 점 하나가 웃으며 뛰쳐나오는 그림이다. 공식 앱의 검은 아이콘과 헷갈리지
 않게 보라 배경을 쓴다. `ic_launcher_foreground.xml`을 고치면 테마 아이콘용 `ic_launcher_monochrome.xml`도 함께
-고치고, 그림은 가운데 지름 66dp 원 안에 둔다.
+고치고, 그림은 가운데 지름 66dp 원 안에 둔다. (예고: [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) `DT-04`
+Weft 리브랜딩 시 [`assets/app-icon/`](../assets/app-icon/README.md)의 Liquid Glass 날실·씨실 Weft 아이콘으로 교체한다.)
 
 ## 8. 부품, 상태, 문구
 
