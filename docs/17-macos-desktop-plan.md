@@ -1,6 +1,8 @@
-# 17 — macOS 데스크톱(GPUI)·회의 전사·보안 모드·캘린더·다화자 계획과 작업 현황
+# 17 — Weft(구 LibreOmi) 리브랜딩·확장 아키텍처·macOS 데스크톱(GPUI)·회의 전사·보안 모드·캘린더·다화자 계획과 작업 현황
 
-Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가하고, 회의·공적 상황 중심의
+프로젝트를 **Weft**(삶의 이벤트와 기록을 수집해 개인의 맥락을 엮는 로컬 우선 기록 플랫폼, 이전 이름 `LibreOmi`)로
+단계적 리브랜딩하고, 음성 전사·요약을 핵심 수집원 중 하나로 두는 확장 가능한 이벤트·타임라인 계층 위에
+Rust와 GPUI 기반의 macOS 데스크톱 앱(`apps/macos`, `Weft.app`), 회의·공적 상황 중심의
 녹음·실시간 전사·오디오 입력(마이크·시스템 오디오·Gain·Omi BLE)·수동 세션 관리·전체 대화 복사·
 다화자 분리·캘린더 뷰(선택적 로컬 캘린더 연동)·3단계 외부 통신 차단 정책(회사 보안 모드)·
 요약 끄기(전사 전용)·macOS 위젯(메뉴 막대 + 네이티브 WidgetKit)을 구현하는 계획이자 진행 장부다.
@@ -13,12 +15,14 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
   ([`16-operations-ux-plan.md`](16-operations-ux-plan.md), `OP-nn`) 위에 이어지는 작업이다. 이 문서의
   작업은 `DT-nn`이다. 기존 문서와 어긋나는 규칙은 §2.4가 기준이다.
 - 대상은 새 macOS 데스크톱 앱(`apps/macos`, Rust·GPUI), Rust 코어(`crates/core`, `crates/ffi`),
-  자체 서버(`crates/server`), 그리고 공통 기능 확장이 필요한 Android 앱(`apps/android`)이다.
+  자체 서버(`crates/server`), 그리고 리브랜딩·공통 기능 확장이 필요한 Android 앱(`apps/android`)·iOS 셸(`apps/ios`)이다.
 
 ## 1. 목표
 
+0. **Weft 리브랜딩과 "삶의 이벤트·개인 맥락" 확장 아키텍처.**
+   프로젝트명을 `LibreOmi`에서 **Weft**로 단계적 완전 전환한다(구 DB·서버 폴더·프로토콜 헤더·Obsidian 마커·백업 파일 하위 호환 이행 포함, 목표 앱 ID `org.weft.app`). Omi 웨어러블·macOS·휴대폰의 음성 전사와 요약을 개인의 삶을 구성하는 핵심 수집원 중 하나로 재포지셔닝하고, 향후 다른 생활 기록 수집원(수동 저널, 문서·웹 클립, 활동 로그 등)을 코어 경계 안에서 일관되게 추가할 수 있는 이벤트·타임라인 추상화를 마련한다.
 1. **Rust·GPUI 기반 macOS 데스크톱 앱 빌드, OS 기본 동작·시스템 메뉴 확장, 정보 페이지 및 모바일 스펙 동등성.**
-   `crates/core`에 직접 의존하는(`ffi` 미사용) 네이티브 macOS 앱(`apps/macos`, `LibreOmi.app`)을
+   `crates/core`에 직접 의존하는(`ffi` 미사용) 네이티브 macOS 앱(`apps/macos`, `Weft.app`)을
    추가하고, 기록·메모리·태스크·질문·전사 교정 사전(`replacements`)·용어 목록(`terms`)·처리 구성
    (다중 자체 서버·Fallback)·대기열 진행률·ETA·Markdown 노트·읽기 전용 MCP·JSON v1 백업·통계·
    다국어(한/영)를 휴대폰 앱과 동등한 수준으로 제공한다. macOS 네이티브 **시스템 메뉴 막대 확장**,
@@ -77,7 +81,10 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | DD-14 | 작업 트리에 있던 기존 지침 수정 4건(`AGENTS.md`, `docs/08`, `docs/11`, `docs/14`)은 선행 브랜치로 먼저 정리·병합한 뒤 이 계획 브랜치를 병합한다(A5 확정) |
 | DD-15 | **macOS 시스템 메뉴 확장**: 표준 macOS 응용 프로그램 메뉴(`LibreOmi`, `파일`, `편집`, `보기`, `윈도우`, `도움말`)와 LibreOmi 전용 `녹음(세션)` 확장 메뉴를 네이티브 시스템 메뉴 막대(`NSMenu` / GPUI `set_menus`)에 완전 배선한다 |
 | DD-16 | **Apple macOS HIG 기본 동작 배선**: Copy(`Cmd+C`), Paste(`Cmd+V`), Cut(`Cmd+X`), Select All(`Cmd+A`), Undo(`Cmd+Z`), Redo(`Shift+Cmd+Z`), Find(`Cmd+F`), 우클릭 컨텍스트 메뉴, 단어/줄 커서 이동, 한글 IME 조합, 설정(`Cmd+,`), 창 닫기(`Cmd+W`), 최소화(`Cmd+M`), 가리기(`Cmd+H`), 종료(`Cmd+Q`), 전체 화면(`Ctrl+Cmd+F`), `Esc`, `Tab` 포커스 이동, Dock 아이콘 클릭 시 창 복원 등 OS 가이드라인의 당연한 기본 동작을 빠짐없이 실제 기능으로 배선한다(북마크/메모 단축키는 `Cmd+M`과 충돌하지 않게 `Cmd+Shift+M`을 쓴다) |
-| DD-17 | **macOS 정보(About) 페이지**: 시스템 메뉴(`LibreOmi → LibreOmi에 관하여`)와 `설정 → LibreOmi 정보` 양쪽에서 열 수 있는 정보 페이지를 제공하고, **버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자**, 번들 ID·빌드 유형, macOS 버전·아키텍처, `전체 복사` 버튼 및 오픈소스 라이선스 고지를 가시화한다 |
+| DD-17 | **macOS 정보(About) 페이지**: 시스템 메뉴(`Weft → Weft에 관하여`)와 `설정 → Weft 정보` 양쪽에서 열 수 있는 정보 페이지를 제공하고, **버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자**, 번들 ID·빌드 유형, macOS 버전·아키텍처, `전체 복사` 버튼 및 오픈소스 라이선스 고지를 가시화한다 |
+| DD-18 | **프로젝트명 `Weft` 리브랜딩(단계적 완전 전환)**: 프로젝트명을 `LibreOmi`에서 **Weft**로 변경한다. 제품명·문서·신규 macOS 앱(`weft-macos`, `Weft.app`)은 처음부터 `Weft`로 통일하고, 기존 기술 식별자(크레이트·바이너리·DB·서버 폴더·프로토콜 헤더·Obsidian 마커·백업 파일·환경변수)는 구 이름 읽기/자동 이행을 포함한 전용 리브랜딩 작업(`DT-02`–`DT-04`)으로 안전하게 전환한다 |
+| DD-19 | **앱 식별자 `org.weft.app`**: Android `applicationId`와 macOS·iOS `CFBundleIdentifier`의 목표 식별자는 `org.weft.app`(개발 빌드 `.next` 유지 → `org.weft.app.next`)로 정한다 |
+| DD-20 | **"삶의 이벤트와 개인 맥락" 제품 포지셔닝 및 확장 아키텍처**: Weft는 삶의 이벤트와 기록을 수집해 개인의 맥락을 기록·정리하는 로컬 우선 플랫폼이다. Omi·macOS·휴대폰 등에서 들어오는 음성 전사와 요약은 핵심 수집원 중 하나이며, 기존 `Conversation`·`Memory`·`Task`·캘린더·노트 구조 위에 확장 가능한 수집원·이벤트/타임라인 계층(`CaptureSource`/`TimelineItem`)을 두어 향후 다른 생활 기록 수집원으로 자연스럽게 확장할 수 있게 설계한다 |
 
 ### 2.2 가정 (틀리면 소유자가 고친다)
 
@@ -99,6 +106,9 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | DA-14 | Android 앱의 `sherpa-onnx` 버전 금지([`AGENTS.md`](../AGENTS.md) §2)는 그대로 지킨다. macOS 로컬 화자 분리·고정확도 전사 엔진은 `apps/macos` 전용 의존성(`speakrs` CoreML, `whisper-rs`/Metal, `sherpa-onnx` Rust 크레이트 등 `DT-50`/`DT-24` 실측 선정)으로 분리해 Android AAR 버전과 결합하지 않는다 | Android 안정성 보호와 macOS Apple Silicon 하드웨어 가속(CoreML/Metal) 활용 |
 | DA-15 | 2차 화자 음성 프로필(`voiceprints`)은 원본 오디오가 아니라 **임베딩 벡터만** 로컬 SQLite에 저장하고 JSON 백업 내보내기와 외부 전송에서 기본 제외한다. 사용자는 프로필별·전체 삭제를 언제든 즉시 실행할 수 있다 | 음성 성문은 생체정보에 준하는 민감정보이므로 로컬 전용·최소 보관·즉시 삭제 원칙 적용 |
 | DA-16 | macOS 다국어는 Android와 동일하게 영어·한국어를 기본 지원한다. 코어의 `NoteLanguage`와 용어 규칙을 공유하고, macOS 문자열 카탈로그(예: `apps/macos/src/i18n.rs`의 키 전수 일치 테스트)로 한쪽 언어 누락을 자동 테스트에서 막는다 | `15-feature-expansion-plan.md` FD-10 및 `11-ui-guide.md` §8 언어 원칙 |
+| DA-17 | 리브랜딩 전환 과도기에는 하위 호환을 최우선한다. DB(`libreomi.db` → `weft.db`)와 서버 폴더(`libreomi-server` → `weft-server`)는 기존 경로가 있으면 자동 이행하거나 그대로 열어 데이터 유실을 막고, 서버 프로토콜 헤더(`X-Weft-*` + 구 `X-LibreOmi-*`), Obsidian 날짜 노트 마커(`%% weft:begin/end %%` + 구 `%% libreomi:begin/end %%`), 백업 JSON(`weft-export-*` + 구 `libreomi-export-*`), 환경변수(`WEFT_*` + `LIBREOMI_*`)는 구 형식을 계속 읽을 수 있게 유지한다 | 기존 개발 설치·Obsidian vault·앱↔서버 버전 혼재 구간에서 데이터 손실과 연결 중단을 방지 |
+| DA-18 | 신규 `apps/macos`는 처음부터 `weft-macos`(`Weft.app`, `WeftWidget.appex`, `org.weft.app`, `~/Library/Application Support/Weft/`)로 작성해 불필요한 이중 리네이밍을 피한다. 코어·서버 리브랜딩(`DT-03`)을 주요 신규 코드 착수 전(또는 최우선)에 수행해 브랜치 충돌을 최소화한다 | 대규모 크레이트명 변경과 기능 브랜치의 병합 충돌 비용 최소화 |
+| DA-19 | 리브랜딩 이후에도 포크 출처(`kbdevs/omibutfree`, MIT)와 `LICENSE` 저작권 고지, 그리고 과거 계획 문서(`docs/12`·`15`·`16`)·감사 기록의 역사적 명칭(`LibreOmi`)은 원형을 유지한다 | MIT 라이선스 의무 준수 및 의사결정 이력 보존 |
 
 ### 2.3 미결
 
@@ -128,12 +138,14 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | [`specs/storage.md`](specs/storage.md)는 전사 완료 후 녹음 파일 삭제, 화자 이름/마커/음성 프로필 없음이 기준이다 | DD-10·DD-13·DQ-3에 따라 스키마 마이그레이션으로 화자 이름, 마커/메모, 캘린더 범위 인덱스, (2차) 선택 오디오 보관·음성 프로필을 하위 호환 확장한다 | 이 계획에서 예고 표시, 구현 시 `DT-30`·`DT-40`·`DT-50`에서 본문 개정 |
 | [`specs/build-entrypoint.md`](specs/build-entrypoint.md)는 "데스크톱 타깃 없음"으로 제외 표에 적는다 | DD-1·DA-1·DA-5에 따라 `--platform macos`(`build`, `run`, `test`)를 추가하고 Linux 호스트는 영향받지 않게 한다 | 이 계획에서 예고 표시, 구현 시 `DT-20`에서 본문·`build_test.sh` 개정 |
 | [`08-dev-workflow.md`](08-dev-workflow.md) §8 개인정보 고지는 Android 전용 경로와 권한만 다룬다 | 3단계 전송 정책, 선택적 로컬 캘린더 읽기(`READ_CALENDAR`/`EventKit`, 외부 미전송), macOS 시스템 오디오·Omi BLE·2차 음성 프로필 로컬 전용 원칙을 반영한다 | 이 계획에서 예고 표시, 구현 시 `DT-10`·`DT-40`·`DT-60`에서 본문 개정 |
-| [`08-dev-workflow.md`](08-dev-workflow.md) §7.1 버전 관리는 Android(`build.gradle.kts`)와 `Cargo.toml`만 언급한다 | `apps/macos` 추가 시 `Info.plist`의 `CFBundleShortVersionString`(버전)·`CFBundleVersion`(빌드 코드)과 `apps/macos/build.rs`의 빌드 메타데이터(`LIBREOMI_BUILD_CODE`, `LIBREOMI_BUILD_COMMIT`, `LIBREOMI_BUILD_DATE`)도 같은 정본(`versionName`, `versionCode`)과 동기화한다 | 이 계획에서 예고 표시, 구현 시 `DT-20`에서 자동 동기화·검증 구현 |
+| [`08-dev-workflow.md`](08-dev-workflow.md) §7.1 버전 관리는 Android(`build.gradle.kts`)와 `Cargo.toml`만 언급한다 | `apps/macos` 추가 시 `Info.plist`의 `CFBundleShortVersionString`(버전)·`CFBundleVersion`(빌드 코드)과 `apps/macos/build.rs`의 빌드 메타데이터(`WEFT_BUILD_CODE`, `WEFT_BUILD_COMMIT`, `WEFT_BUILD_DATE`)도 같은 정본(`versionName`, `versionCode`)과 동기화한다 | 이 계획에서 예고 표시, 구현 시 `DT-20`에서 자동 동기화·검증 구현 |
+| 기존 문서·지침 전반이 프로젝트를 "Omi 웨어러블용 앱 LibreOmi"로 정의한다 | DD-18–DD-20으로 재정의한다. 제품명은 **Weft**, 포지셔닝은 **삶의 이벤트와 기록을 수집해 개인의 맥락을 엮는 로컬 우선 기록 앱**(음성 전사·요약은 핵심 수집원 중 하나)이다. 실제 코드 식별자(`libreomi-*` → `weft-*`, `org.libreomi.app` → `org.weft.app`)는 `DT-03`–`DT-04`에서 하위 호환과 함께 전환하며 그전까지 코드·명령은 현행 식별자를 따른다 | 포지셔닝·이름은 이 커밋에서 바로 반영, 코드 식별자는 `DT-03`–`DT-04`에서 코드와 함께 갱신 |
 
 ## 3. 범위와 제외
 
 **범위.**
-- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`, `LibreOmi.app` 번들, `./build.sh --platform macos`, `docs/18-desktop-ui-guide.md`), macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/창·앱 수명주기 등), 정보(About) 페이지(버전·빌드 코드·빌드 커밋·빌드 일자 가시화)
+- **Weft 리브랜딩 및 확장 아키텍처**: `LibreOmi` → `Weft` 단계적 완전 전환(`weft-*` 크레이트·바이너리, `org.weft.app`, `Weft.app`, 구 DB/폴더/프로토콜 헤더/Obsidian 마커/환경변수 하위 호환 이행) 및 확장 가능한 `CaptureSource`/`TimelineItem` 계층 설계·코어 도입
+- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`, `Weft.app` 번들, `./build.sh --platform macos`, `docs/18-desktop-ui-guide.md`), macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/창·앱 수명주기 등), 정보(About) 페이지(버전·빌드 코드·빌드 커밋·빌드 일자 가시화)
 - 코어 공통 3단계 외부 통신 차단 정책(`Standard`/`PrivateOnly`/`DeviceOnly`) + 요약 끄기(`Disabled`) + `libreomi-server` `X-LibreOmi-Local-Only: 1` 프로토콜 확장 + macOS·Android UI·고지 반영
 - macOS 오디오 입력 장치 열거·선택·핫플러그, `MicOnly`/`SystemOnly`/`MicAndSystem` 캡처(Core Audio Process Tap 우선), 코어 오디오 DSP(Gain·소프트 리미터·AGC·레벨 미터), AEC/크로스톡 억제, macOS 직접 Omi BLE 연결·SD/링 동기화·기기 제어
 - macOS 녹음 중 동시 실시간 전사 파이프라인(진행 상태·속도·밀림 실시간 표시, 이중 채널 병합, 코어 `TinyASR` + macOS 로컬 고정확도 모델 선택)
@@ -148,6 +160,7 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 | 제외 | 이유 | 다시 볼 때 |
 |------|------|------------|
 | 앱 내장 회의록 전용 요약 파이프라인·템플릿 엔진 | DD-2. 전사 품질과 전체 복사에 집중하고 회의록 요약은 사용자가 별도 LLM으로 처리한다 | 사용자가 내장 회의록 템플릿을 별도 요청할 때 |
+| 음성·캘린더·수동 메모 외 추가 생활 기록 수집원(사진, 브라우저 히스토리, 건강·위치, git 커밋 등)의 실제 구현 | DD-20. 이번 계획에서는 코어의 수집원·타임라인 확장 계층과 계약만 마련하고 1차는 음성 전사·요약·로컬 캘린더·수동 메모/마커 완성에 집중한다 | 1차 완료 후 새 수집원을 별도 계획으로 추가할 때 |
 | 구글 캘린더·Microsoft 365·Notion·Slack 등 OAuth 기반 외부 계정/API 연동 | DD-11, 로컬 우선·무계정 원칙. 기기에 이미 설정된 로컬 캘린더(EventKit/CalendarContract)로 충분하다 | 로컬 캘린더로 해결되지 않는 요구가 생길 때 |
 | Windows·Linux 데스크톱 GUI 빌드 | 요청 대상은 macOS(Rust·GPUI)다. 단 `crates/core`와 `crates/server`의 Linux 빌드·테스트는 깨뜨리지 않는다 | 다른 데스크톱 OS 지원 요청 시 |
 | Android 모바일 온디바이스 신경망 화자 분리 | DD-10. 모바일 RAM·배터리·발열 부하 대비 실익이 낮다. 모바일은 클라우드/서버 화자 분리와 화자 이름 편집만 지원 | 모바일 저전력 초경량 diarization 모델이 검증될 때 |
@@ -193,18 +206,44 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
 
 ## 5. 기능별 설계 및 기술 검토
 
-세부 동작 계약은 각 스펙 작업(`DT-01`, `DT-10`, `DT-30`, `DT-40`, `DT-50`)에서 `docs/specs/`에 확정한다.
+세부 동작 계약은 각 스펙 작업(`DT-01`, `DT-02`, `DT-10`, `DT-30`, `DT-40`, `DT-50`)에서 `docs/specs/`에 확정한다.
+
+### 5.0 Weft 제품 포지셔닝, 단계적 리브랜딩 및 확장 가능한 이벤트/맥락 아키텍처 (`DT-02`, `DT-03`, `DT-04`)
+
+#### A. 제품 포지셔닝과 확장 가능한 수집원·타임라인 계층 (`DD-20`)
+- **핵심 개념**: Weft는 하루 동안 발생하는 삶의 이벤트와 기록을 로컬 우선으로 수집하고 엮어 **개인의 맥락(타임라인·메모리·태스크·지식 노트·MCP)**을 축적하는 플랫폼이다.
+- **음성 전사·요약의 위치**: Omi 웨어러블, macOS 마이크·시스템 오디오, 휴대폰 마이크, 외부 오디오/영상 파일에서 수집되는 음성 전사와 요약은 Weft의 **1차 핵심 수집원(Voice Capture)**이며, 플랫폼의 전부가 아니라 확장 가능한 수집 계층의 첫 번째 축이다.
+- **코어 확장 구조 (`crates/core`, 현행 스키마 무파손)**:
+  - 기존 `Conversation`·`Memory`·`Task`·`Marker`·`Vault`·`MCP`를 파괴적으로 갈아엎지 않고, 그 위에 **수집원(`CaptureSource`)과 통합 타임라인 항목(`TimelineItem`) 추상화**를 둔다.
+    - `CaptureSource` (1차): `OmiBle`, `PhoneMic`, `MacMic`, `MacSystemAudio`, `MacMicAndSystem`, `ImportedAudio`, `OmiSdcard`, `ManualNote`(수동 메모/북마크), `LocalCalendar`(읽기 전용 오버레이).
+    - `TimelineItem` (읽기 뷰): 시간 구간(`[start_at, end_at]`), 출처(`CaptureSource`), 종류(`VoiceConversation` | `StandaloneNote` | `CalendarOverlay` | 향후 확장), 제목·요약·화자·태그를 공통 형태로 노출해 **캘린더/하루 일과 타임라인·검색·Markdown 날짜 노트·MCP**가 수집원 종류가 늘어나도 동일한 UI/계약으로 렌더링하게 한다.
+  - **향후 수집원 확장 계약**: 새 수집원(예: 수동 텍스트 저널, 웹/문서 클립, 작업 로그, 활동 기록)을 추가할 때는 (1) 로컬 우선 저장, (2) `EgressPolicy` 3단계 전송 차단 준수, (3) opt-in 권한·외부 계정 무의존, (4) `crates/core` 경계 준수, (5) JSON 백업·Markdown 날짜 노트·읽기 전용 MCP 노출 규약을 따르도록 `docs/specs/timeline-events.md`에 명문화한다.
+
+#### B. `LibreOmi` → `Weft` 단계적 리브랜딩 및 하위 호환 매핑 (`DD-18`, `DD-19`, `DA-17`)
+
+| 영역 | 현행 (`LibreOmi`) | 목표 (`Weft`) | 하위 호환·이행 규칙 | 작업 |
+|------|-------------------|---------------|---------------------|------|
+| Rust 크레이트·라이브러리 | `libreomi-core`, `libreomi-ffi`(`liblibreomi.*`), `libreomi-server` | `weft-core`, `weft-ffi`(`libweft.*`), `weft-server`, 신규 `weft-macos` | `DT-03`에서 일괄 전환·`Cargo.lock` 갱신. `apps/macos`는 처음부터 `weft-macos`로 작성 | DT-03, DT-20 |
+| 앱 표시명·번들 | `LibreOmi`, `LibreOmi.app` | `Weft`, `Weft.app`, `WeftWidget.appex` | UI·알림·위젯·TUI·웹·매뉴얼 문구 전환 | DT-03, DT-04, DT-20 |
+| 앱/번들 ID | `org.libreomi.app` (dev `.next`) | `org.weft.app` (dev `.next`) | Android ID 변경은 별도 앱 설치이므로 기존 개발 기기 기록은 JSON v1 내보내기→가져오기로 이행 안내(`08` §7.4) | DT-04, DT-20 |
+| SQLite DB 파일 | `libreomi.db` | `weft.db` | `Store::open` 대상 폴더에 `weft.db`가 없고 `libreomi.db`가 있으면 안전하게 이름 변경(WAL 포함) 또는 기존 파일 열기 후 이행 | DT-03 |
+| 서버 데이터 폴더 | `~/Library/Application Support/libreomi-server`, `$XDG_DATA_HOME/libreomi-server` | `.../weft-server` (macOS 앱은 `~/Library/Application Support/Weft`) | `weft-server` 폴더가 없고 기존 `libreomi-server` 폴더가 있으면 기존 폴더를 우선 감지·안내하거나 안전 이행 | DT-03 |
+| 서버 프로토콜 헤더·식별 | `X-LibreOmi-Protocol: 1`, `X-LibreOmi-Admin: 1`, `User-Agent: LibreOmi`, `name: "libreomi-server"` | `X-Weft-Protocol: 1`, `X-Weft-Admin: 1`, `X-Weft-Local-Only: 1`, `User-Agent: Weft`, `name: "weft-server"` | 서버는 `X-Weft-*`와 구 `X-LibreOmi-*` 헤더를 **모두 수락**, 클라이언트는 `name`이 `weft-server` 또는 `libreomi-server`이면 유효 서버로 인정(혼재 기간 호환) | DT-03, DT-12 |
+| Obsidian 날짜 노트 마커·태그 | `%% libreomi:begin %%` / `%% libreomi:end %%`, `libreomi/daily` | `%% weft:begin %%` / `%% weft:end %%`, `weft/daily` | 기존 날짜 노트 파일에 구 `%% libreomi:begin/end %%` 마커가 있으면 사용자 글을 보존한 채 앱 구간만 인식·갱신(신규 파일은 `%% weft:* %%` 사용) | DT-03 |
+| 백업 JSON 파일명 | `libreomi-export-YYYYMMDD-HHMM.json` | `weft-export-YYYYMMDD-HHMM.json` | `format_version: 1` 형식 동일 유지. 구 `libreomi-export-*.json` 및 `flutter_export` 100% 그대로 가져오기 지원 | DT-03 |
+| 환경변수·로그 타깃 | `LIBREOMI_KEYSTORE_*`, `LIBREOMI_BUILD`, `LIBREOMI_IOS_SDK`, 로그 `libreomi` | `WEFT_KEYSTORE_*`, `WEFT_BUILD*`, `WEFT_IOS_SDK`, 로그 `weft` | 스크립트·빌드에서 `WEFT_*` 우선, 미설정 시 구 `LIBREOMI_*` 폴백 허용 | DT-03, DT-04 |
+| 라이선스·출처·과거 기록 | `kbdevs/omibutfree`(MIT), `docs/12`·`15`·`16` | 원형 유지 | MIT 저작권 고지와 과거 계획·감사 문서의 역사적 명칭 보존(DA-19) | 전 작업 |
 
 ### 5.1 macOS GPUI 앱 구조·빌드·시스템 메뉴·HIG 기본 배선·정보 페이지 (`DT-01`, `DT-20`, `DT-60`)
 
 - **디렉터리와 의존 구조**:
   ```
   apps/macos/
-    Cargo.toml                 # libreomi-macos (직접 libreomi-core 의존, ffi 미사용)
-    build.rs                   # LIBREOMI_VERSION, LIBREOMI_BUILD_CODE, LIBREOMI_BUILD_COMMIT, LIBREOMI_BUILD_DATE 주입
-    Info.plist.in              # CFBundleShortVersionString/CFBundleVersion, 마이크·시스템 오디오·캘린더·블루투스·알림 TCC 문구
+    Cargo.toml                 # weft-macos (직접 weft-core 의존, ffi 미사용)
+    build.rs                   # WEFT_VERSION, WEFT_BUILD_CODE, WEFT_BUILD_COMMIT, WEFT_BUILD_DATE 주입
+    Info.plist.in              # org.weft.app, CFBundleShortVersionString/CFBundleVersion, 마이크·시스템 오디오·캘린더·블루투스·알림 TCC 문구
     assets/                    # 앱 아이콘, Lucide SVG 아이콘, 라이선스 고지
-    widget/                    # (DT-62, 2차) SwiftUI WidgetKit 확장(.appex)
+    widget/                    # (DT-62, 2차) SwiftUI WidgetKit 확장(WeftWidget.appex)
     src/
       main.rs                  # GPUI 엔트리포인트, 단일 인스턴스 잠금, 앱·Dock 수명주기
       menus.rs                 # macOS 시스템 메뉴 막대(set_menus) 및 HIG 표준 액션 배선
@@ -225,17 +264,17 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
       ui/                      # GPUI 화면(실시간, 기록/캘린더, 상세, 메모리, 태스크, 설정, about.rs 등)
   ```
 - **macOS 시스템 메뉴 막대 확장 (`menus.rs`, DD-15)**:
-  GPUI `cx.set_menus(...)`와 액션(`gpui::actions!`)으로 macOS 표준 최상위 메뉴 전체와 LibreOmi 전용 확장
+  GPUI `cx.set_menus(...)`와 액션(`gpui::actions!`)으로 macOS 표준 최상위 메뉴 전체와 Weft 전용 확장
   메뉴를 구성하고, 현재 화면·녹음·전송 정책 상태에 따라 활성/비활성 및 체크 표시를 동적으로 갱신한다.
   | 최상위 메뉴 | 필수 항목 및 표준 단축키 |
   |-------------|--------------------------|
-  | `LibreOmi` | `LibreOmi에 관하여`(정보 페이지 열기), `설정…`(`Cmd+,`), `서비스`(OS), `LibreOmi 가리기`(`Cmd+H`), `기타 가리기`(`Opt+Cmd+H`), `모두 보기`, `LibreOmi 종료`(`Cmd+Q`, 녹음 중 종료 시 확인) |
+  | `Weft` | `Weft에 관하여`(정보 페이지 열기), `설정…`(`Cmd+,`), `서비스`(OS), `Weft 가리기`(`Cmd+H`), `기타 가리기`(`Opt+Cmd+H`), `모두 보기`, `Weft 종료`(`Cmd+Q`, 녹음 중 종료 시 확인) |
   | `파일(File)` | `새 녹음 시작 / 종료`(`Shift+Cmd+R`), `오디오/영상 파일 가져오기…`(`Cmd+O`), `백업 내보내기…`, `백업 가져오기…`, `창 닫기`(`Cmd+W`) |
   | `편집(Edit)` | `실행 취소`(`Cmd+Z`), `다시 실행`(`Shift+Cmd+Z`), `오려두기`(`Cmd+X`), `복사하기`(`Cmd+C`), `붙여넣기`(`Cmd+V`), `삭제`, `전체 선택`(`Cmd+A`), `찾기…`(`Cmd+F`), `전체 대화 복사`(`Shift+Cmd+C`) |
   | `녹음(Recording)` (확장) | `녹음 시작 / 종료`(`Shift+Cmd+R`), `일시 중지 / 재개`(`Shift+Cmd+P`), `북마크·메모 추가`(`Shift+Cmd+M`), `입력 소스` 하위 메뉴(`마이크` / `시스템 소리` / `마이크+시스템` / `Omi`), `전송 정책` 하위 메뉴(`표준` / `사설망·로컬 전용` / `기기 내 완결`) |
   | `보기(View)` | `실시간`(`Cmd+1`), `기록`(`Cmd+2`), `캘린더`(`Shift+Cmd+2` 또는 기록 내 전환), `메모리`(`Cmd+3`), `태스크`(`Cmd+4`), `질문하기`(`Cmd+5`), `사이드바 보기/가리기`(`Opt+Cmd+S`), `화면 공유에서 창 숨기기` 토글, `글자 크게/작게/기본`(`Cmd+=`/`Cmd+-`/`Cmd+0`), `전체 화면 시작/종료`(`Ctrl+Cmd+F`) |
   | `윈도우(Window)` | `최소화`(`Cmd+M`), `확대/축소`, `모두 앞으로 가져오기`, `메인 창 열기` |
-  | `도움말(Help)` | `키보드 단축키`, `개인정보 고지`, `오픈소스 라이선스`, `LibreOmi 정보` |
+  | `도움말(Help)` | `키보드 단축키`, `개인정보 고지`, `오픈소스 라이선스`, `Weft 정보` |
 - **Apple macOS HIG 기본 동작 배선 (`DT-01`, `DT-20`, DD-16)**:
   GPUI는 네이티브 AppKit 컨트롤(`NSTextField` 등)을 자동으로 감싸지 않으므로, OS 가이드라인에서 당연하게
   기대되는 모든 기본 상호작용을 공통 입력/텍스트 컴포넌트와 루트 액션 핸들러에 빠짐없이 배선한다.
@@ -255,15 +294,15 @@ Rust와 GPUI 기반의 LibreOmi macOS 데스크톱 앱(`apps/macos`)을 추가�
   - Android [`AboutScreen.kt`](../apps/android/app/src/main/kotlin/org/libreomi/app/ui/AboutScreen.kt) 및
     [`crates/server/build.rs`](../crates/server/build.rs)의 규약을 그대로 확장해, `apps/macos/build.rs`가
     컴파일 시 다음 값을 환경변수로 주입하고 `build.sh --platform macos`가 `Info.plist`에 동일 값을 기록한다.
-    - **버전 (`LIBREOMI_VERSION` / `CFBundleShortVersionString`)**: `Cargo.toml`의 `version` (정본 `apps/android/app/build.gradle.kts` `versionName`과 동기화, [`08-dev-workflow.md`](08-dev-workflow.md) §7.1).
-    - **빌드 코드 (`LIBREOMI_BUILD_CODE` / `CFBundleVersion`)**: `apps/android/app/build.gradle.kts`의 `versionCode`와 동기화된 정수 빌드 번호(로컬·릴리스 빌드에서 증가 추적 가능).
-    - **빌드 커밋 (`LIBREOMI_BUILD_COMMIT`)**: `git describe --always --dirty --abbrev=8 --exclude=*` (git 외 환경이면 빈 값).
-    - **빌드 일자 (`LIBREOMI_BUILD_DATE`)**: 빌드 실행 시점의 일자(`YYYY-MM-DD`, 필요 시 UTC/로컬 시각 또는 커밋 일자 병기).
-    - **번들 ID·빌드 유형**: `org.libreomi.app` (`dev` / `release`).
+    - **버전 (`WEFT_VERSION` / `CFBundleShortVersionString`)**: `Cargo.toml`의 `version` (정본 `apps/android/app/build.gradle.kts` `versionName`과 동기화, [`08-dev-workflow.md`](08-dev-workflow.md) §7.1).
+    - **빌드 코드 (`WEFT_BUILD_CODE` / `CFBundleVersion`)**: `apps/android/app/build.gradle.kts`의 `versionCode`와 동기화된 정수 빌드 번호(로컬·릴리스 빌드에서 증가 추적 가능).
+    - **빌드 커밋 (`WEFT_BUILD_COMMIT`)**: `git describe --always --dirty --abbrev=8 --exclude=*` (git 외 환경이면 빈 값).
+    - **빌드 일자 (`WEFT_BUILD_DATE`)**: 빌드 실행 시점의 일자(`YYYY-MM-DD`, 필요 시 UTC/로컬 시각 또는 커밋 일자 병기).
+    - **번들 ID·빌드 유형**: `org.weft.app` (`dev` / `release`).
     - **실행 환경**: macOS 버전(`sw_vers`/OS API), CPU 아키텍처(`arm64` / `x86_64`).
-  - 정보 페이지는 시스템 메뉴 `LibreOmi → LibreOmi에 관하여`와 `설정 → LibreOmi 정보` 양쪽에서 열 수 있으며,
+  - 정보 페이지는 시스템 메뉴 `Weft → Weft에 관하여`와 `설정 → Weft 정보` 양쪽에서 열 수 있으며,
     위 항목을 표 형태로 가시화하고 `전체 복사` 버튼(이슈 제보용 한 번에 복사)과 오픈소스 라이선스 고지
-    (`MIT`, `Apache-2.0` GPUI·TinyASR, `Lucide` 등)를 함께 제공한다.
+    (`MIT` + `kbdevs/omibutfree` 출처, `Apache-2.0` GPUI·TinyASR, `Lucide` 등)를 함께 제공한다.
 - **빌드 진입점 (`build.sh`, `docs/specs/build-entrypoint.md`)**:
   - `./build.sh build --platform macos [--mode dev|release]` → `cargo build -p libreomi-macos` 후
     `target/macos/LibreOmi.app` 번들 조립(`Info.plist`, 아이콘, 리소스, 선택적 `PlugIns/`, Ad-hoc 서명).
@@ -508,7 +547,7 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 
 | ID | 기준 | 확인 방법 |
 |----|------|-----------|
-| DAC-1 | macOS 호스트에서 `./build.sh build --platform macos`가 `Info.plist` 포함 `LibreOmi.app` 번들을 생성하고 `./build.sh test --target app --platform macos`가 경고 0개로 통과하며, Linux 호스트의 `core`/`server` 빌드·테스트가 깨지지 않는다 | `./build.sh test`, `./scripts/build_test.sh`, `cargo check -p libreomi-core -p libreomi-server` |
+| DAC-1 | macOS 호스트에서 `./build.sh build --platform macos`가 `Info.plist`(`org.weft.app`) 포함 `Weft.app` 번들을 생성하고 `./build.sh test --target app --platform macos`가 경고 0개로 통과하며, Linux 호스트의 `core`/`server` 빌드·테스트가 깨지지 않는다 | `./build.sh test`, `./scripts/build_test.sh`, `cargo check -p weft-core -p weft-server` |
 | DAC-2 | `DeviceOnly` 모드에서 클라우드·ACP·자체 서버로 나가는 네트워크 연결 시도가 **0회**임이 대역 HTTP/WS 서버로 검증되고, `PrivateOnly` 모드에서 클라우드·ACP·구 버전 서버(로컬 전용 미보장) 요청도 **0회**로 차단된다 | 코어·서버 대역 통합 테스트(`connections == 0`) |
 | DAC-3 | `PrivateOnly` 클라이언트가 `X-LibreOmi-Local-Only: 1`로 호출할 때 `libreomi-server`가 클라우드/ACP가 설정돼 있어도 절대 외부 호출·Fallback하지 않고 로컬 모델만 실행하거나 `403 local_only_required`/`503 model_not_ready`를 반환한다 | `crates/server` 통합 테스트(대역 클라우드·ACP 카운터 0 확인) |
 | DAC-4 | `요약 끄기(Disabled)` 상태에서 녹음·전사·노트 저장이 `summarize` 보류 경고 없이 완료되고, macOS·Android 모두 로컬 LLM 없이 완전 로컬 전사 워크플로가 동작한다 | 코어 단위 테스트, macOS·Android UI 테스트 |
@@ -526,8 +565,10 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 | DAC-16 | macOS 앱이 휴대폰 앱과 동등한 기능(메모리·태스크·알림·질문·교정 사전·용어·다중 서버·대기열·Markdown 노트·MCP·백업 JSON v1·통계·한/영 다국어)을 제공하고 키보드·마우스·라이트/다크 검증 기준(`docs/18-desktop-ui-guide.md`)을 충족한다 | macOS 단위 테스트, JSON v1 왕복 테스트, UI 체크리스트 |
 | DAC-17 | 새 기능을 기본값(`Standard`, 기존 백엔드, 캘린더 미선택, `AutoSilence` Omi 기본)으로 둔 상태에서 Android 앱·자체 서버·iOS 셸의 기존 동작과 테스트가 전혀 회귀하지 않는다 | §7.2 전체 회귀 검증 |
 | DAC-18 | macOS·Android 개인정보 고지와 사용자 매뉴얼(`docs/manual/macos.md`), 실기기 런북(`docs/09-device-verification.md`)이 구현과 일치한다 | 문서·링크·문자열 린트 확인 |
-| DAC-19 | macOS 시스템 메뉴 막대(`LibreOmi`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)가 상태에 맞게 활성·체크 표시되며, Apple macOS HIG 기본 동작(모든 입력·전사 영역의 Copy/Paste/Cut/Select All/Undo/Redo/Find/우클릭/단어·줄 이동/한글 IME, 창 닫기 `Cmd+W`·최소화 `Cmd+M`·가리기 `Cmd+H`·종료 `Cmd+Q`·설정 `Cmd+,`·전체 화면 `Ctrl+Cmd+F`·Dock 복원)이 빠짐없이 동작한다 | macOS 액션·메뉴 단위 테스트, `docs/18-desktop-ui-guide.md` HIG 체크리스트 수동 검증 |
-| DAC-20 | macOS 정보(About) 페이지(`LibreOmi → LibreOmi에 관하여` 및 `설정 → LibreOmi 정보`)에 버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자, 번들 ID·빌드 유형, macOS 버전·아키텍처가 표시되고 `전체 복사` 버튼 및 라이선스 고지가 동작한다 | `build.rs`·정보 문자열 형식 단위 테스트, `Info.plist` 동기화 검증, macOS UI 확인 |
+| DAC-19 | macOS 시스템 메뉴 막대(`Weft`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)가 상태에 맞게 활성·체크 표시되며, Apple macOS HIG 기본 동작(모든 입력·전사 영역의 Copy/Paste/Cut/Select All/Undo/Redo/Find/우클릭/단어·줄 이동/한글 IME, 창 닫기 `Cmd+W`·최소화 `Cmd+M`·가리기 `Cmd+H`·종료 `Cmd+Q`·설정 `Cmd+,`·전체 화면 `Ctrl+Cmd+F`·Dock 복원)이 빠짐없이 동작한다 | macOS 액션·메뉴 단위 테스트, `docs/18-desktop-ui-guide.md` HIG 체크리스트 수동 검증 |
+| DAC-20 | macOS 정보(About) 페이지(`Weft → Weft에 관하여` 및 `설정 → Weft 정보`)에 버전(`versionName`/`CFBundleShortVersionString`), 빌드 코드(`versionCode`/`CFBundleVersion`), 빌드 커밋, 빌드 일자, 번들 ID(`org.weft.app`)·빌드 유형, macOS 버전·아키텍처가 표시되고 `전체 복사` 버튼 및 라이선스 고지가 동작한다 | `build.rs`·정보 문자열 형식 단위 테스트, `Info.plist` 동기화 검증, macOS UI 확인 |
+| DAC-21 | `LibreOmi` → `Weft` 리브랜딩 후 `weft-core`/`weft-ffi`/`weft-server`/`weft-macos`, `org.weft.app`, `Weft.app`이 정상 빌드·통과하며, 구 `libreomi.db`·`libreomi-server` 폴더·`X-LibreOmi-*` 헤더·`%% libreomi:begin/end %%` 날짜 노트 마커·`libreomi-export-*.json` 백업·`LIBREOMI_*` 환경변수 하위 호환이 자동 테스트로 검증된다 | 코어·서버·`build_test.sh` 하위 호환 단위·통합 테스트 |
+| DAC-22 | `CaptureSource` 및 `TimelineItem` 추상화가 `crates/core`에 구현되어 캘린더·하루 타임라인·날짜 노트·MCP가 음성 대화와 수동 메모·향후 수집원을 공통 모델로 다루고, 새 수집원 추가 계약이 `docs/specs/timeline-events.md`에 문서화돼 있다 | 코어 단위 테스트, 스펙 검토 |
 
 ### 7.2 회귀 검증 방법
 
@@ -556,19 +597,20 @@ macOS에서 녹음과 동시에 전사를 수행하고 진행 상황을 실시�
 
 ```mermaid
 flowchart LR
-  DT01[DT-01 기술 스파이크·가이드] --> DT20[DT-20 macOS GPUI 골격·빌드]
-  DT10[DT-10 전송정책·요약끄기 스펙] --> DT11[DT-11 코어·FFI 정책·요약끄기] & DT12[DT-12 서버 Local-Only]
-  DT11 --> DT13[DT-13 Android 정책·요약끄기 UI]
+  DT02[DT-02 Weft 리브랜딩·이벤트 스펙] --> DT03[DT-03 코어·서버 Weft 전환·타임라인 추상화] --> DT04[DT-04 Android·iOS·빌드 Weft 전환]
+  DT01[DT-01 기술 스파이크·가이드] & DT03 --> DT20[DT-20 macOS Weft GPUI 골격·빌드]
+  DT10[DT-10 전송정책·요약끄기 스펙] & DT03 --> DT11[DT-11 코어·FFI 정책·요약끄기] & DT12[DT-12 서버 Local-Only]
+  DT11 & DT04 --> DT13[DT-13 Android 정책·요약끄기 UI]
   DT20 & DT11 --> DT21[DT-21 코어 DSP·macOS 오디오 캡처] & DT22[DT-22 macOS Omi BLE·SD]
   DT21 --> DT23[DT-23 실시간 전사·진행 UI] --> DT24[DT-24 macOS 고정확도 STT 확장]
-  DT30[DT-30 회의 세션·복사 스펙] --> DT31[DT-31 코어 수동세션·마커·복사·편집]
+  DT30[DT-30 회의 세션·복사 스펙] & DT03 --> DT31[DT-31 코어 수동세션·마커·복사·편집]
   DT31 & DT23 --> DT32[DT-32 macOS 회의·파일가져오기·보안 UI]
-  DT31 --> DT33[DT-33 Android 복사·화자·마커 UI]
+  DT31 & DT04 --> DT33[DT-33 Android 복사·화자·마커 UI]
   DT32 --> DT34[DT-34 2차 오디오보관·재생·분할병합]
-  DT40[DT-40 캘린더 스펙] --> DT41[DT-41 코어 날짜범위·집계 쿼리]
+  DT40[DT-40 캘린더 스펙] & DT03 --> DT41[DT-41 코어 날짜범위·집계 쿼리]
   DT41 & DT20 --> DT42[DT-42 macOS EventKit·캘린더 뷰]
-  DT41 --> DT43[DT-43 Android CalendarContract·캘린더 뷰]
-  DT50[DT-50 화자분리 실측·스펙] --> DT51[DT-51 코어 화자라벨·macOS 화자분리]
+  DT41 & DT04 --> DT43[DT-43 Android CalendarContract·캘린더 뷰]
+  DT50[DT-50 화자분리 실측·스펙] & DT03 --> DT51[DT-51 코어 화자라벨·macOS 화자분리]
   DT51 --> DT52[DT-52 2차 음성프로필 학습·확정]
   DT20 & DT22 & DT32 & DT42 & DT51 --> DT60[DT-60 macOS 동등 화면·다국어]
   DT23 & DT60 --> DT61[DT-61 1차 메뉴 막대 위젯] --> DT62[DT-62 2차 WidgetKit 확장]
@@ -576,12 +618,62 @@ flowchart LR
 ```
 
 - **독립 병렬 갈래**:
-  - Track A(`DT-01`), Track B(`DT-10`–`DT-13`), Track D 스펙/코어(`DT-30`–`DT-31`), Track E 스펙/코어(`DT-40`–`DT-41`), Track F 실측(`DT-50`)은 서로 독립이라 초기 병렬 착수가 가능하다.
+  - 초기 단계에서는 모든 스펙·스파이크 작업(`DT-01`, `DT-02`, `DT-10`, `DT-30`, `DT-40`, `DT-50`)을 병렬로 진행할 수 있다.
+  - 대규모 크레이트명 리네이밍 충돌을 피하기 위해 코어·서버 리브랜딩(`DT-03`)을 주요 코드 구현(`DT-11`, `DT-12`, `DT-20`, `DT-31`, `DT-41`, `DT-51`)보다 먼저 병합하고, Android/iOS 리브랜딩(`DT-04`)은 `DT-03` 직후 병렬 진행한다(DA-18).
   - `DT-20` 완료 후에는 `DT-21`(오디오), `DT-22`(Omi BLE), `DT-42`(macOS 캘린더)를 병렬 진행할 수 있다.
   - **2차 확장/선택 작업**: `DT-24`(고정확도 오프라인 STT), `DT-34`(원본 오디오 보관·재생·분할/병합·화상회의 감지), `DT-52`(음성 프로필 학습·자동 확정), `DT-62`(네이티브 WidgetKit)는 1차 핵심 완료 후 순차·병렬로 얹을 수 있게 의존성을 분리했다.
-- **충돌 주의 지점**: `DT-11`·`DT-31`·`DT-41`·`DT-51`은 모두 `crates/core/src/{settings,model,store}.rs`와 `crates/ffi/src/{lib,types}.rs`를 수정한다. SQLite 스키마 버전 번호 충돌을 막기 위해 스키마 변경 작업은 순차 rebase·병합한다([`08-dev-workflow.md`](08-dev-workflow.md) §2.4).
+- **충돌 주의 지점**: `DT-03`은 `Cargo.toml`·`crates/*` 전체 식별자를 바꾸므로 다른 코어 브랜치와 겹치지 않게 단독 선행 병합한다. 이후 `DT-11`·`DT-31`·`DT-41`·`DT-51`은 `crates/core/src/{settings,model,store}.rs`와 `crates/ffi/src/{lib,types}.rs`를 수정하므로 SQLite 스키마 버전 번호 충돌을 막기 위해 순차 rebase·병합한다([`08-dev-workflow.md`](08-dev-workflow.md) §2.4).
 
-### 8.2 A — 기술 스파이크와 데스크톱 기준
+### 8.2 A — Weft 리브랜딩·확장 아키텍처·기술 스파이크
+
+#### DT-02 · Weft 리브랜딩·하위 호환 이행 스펙 및 확장 이벤트/타임라인 아키텍처 스펙 확정
+- **상태**: 대기
+- **선행**: 없음
+- **할 일**:
+  - `docs/specs/rebranding.md`를 새로 작성해 §5.0 B의 전체 전환 매핑(`libreomi-*` → `weft-*`, `org.weft.app`,
+    DB·서버 폴더 자동 이행, 프로토콜 헤더 `X-Weft-*`/`X-LibreOmi-*` 듀얼 수락, Obsidian 날짜 노트 마커
+    `%% weft:begin/end %%` + 구 `%% libreomi:begin/end %%` 인식, 백업 JSON·환경변수 폴백)과 구 데이터
+    무손실 검증 계약을 확정한다.
+  - `docs/specs/timeline-events.md`를 새로 작성해 `CaptureSource`, `TimelineItem`, 향후 생활 기록 수집원
+    추가 계약(로컬 우선·`EgressPolicy` 준수·opt-in·백업/Markdown/MCP 일관성)을 확정한다.
+  - `README.md` 문서 지도(150줄 이내)에 두 스펙을 등록한다.
+- **완료 조건**: 스펙만으로 `DT-03`과 `DT-04`를 모호함 없이 구현할 수 있다.
+- **검증**: 문서 검토, 상대 링크 및 `README.md` 150줄 이내 확인.
+- **검증 근거**: —
+- **남은 쟁점**: —
+
+#### DT-03 · 코어·FFI·서버 `weft-*` 리브랜딩, 하위 호환 어댑터 및 `CaptureSource`/`TimelineItem` 구현
+- **상태**: 대기
+- **선행**: DT-02
+- **할 일**:
+  - `Cargo.toml`과 `crates/{core,ffi,server}`의 패키지·크레이트·바이너리명을 `weft-core`, `weft-ffi`
+    (`libweft.*`), `weft-server`로 전환한다.
+  - 구 `libreomi.db` → `weft.db` 안전 이행, 구 `libreomi-server` 폴더 자동 감지, 프로토콜 헤더
+    `X-Weft-*` + 구 `X-LibreOmi-*` 듀얼 수락, Obsidian 날짜 노트 구 마커(`%% libreomi:begin/end %%`)
+    인식·무손실 갱신, 구 `libreomi-export-*.json` 가져오기 호환, `WEFT_*`/`LIBREOMI_*` 환경변수 폴백을
+    구현하고 각각의 하위 호환 단위·통합 테스트를 추가한다.
+  - `crates/core`에 `CaptureSource`·`TimelineItem` 추상화 모듈을 추가해 이후 캘린더(`DT-41`)·마커(`DT-31`)·
+    노트·MCP가 공통 시간축 모델을 쓰도록 준비한다.
+  - 서버 TUI·웹 관리 화면의 제품명 표시를 `Weft 서버`로 갱신한다.
+- **완료 조건**: DAC-21(코어·서버), DAC-22. 기존 `flutter_export_survives_a_round_trip`·`protocol.rs`·`fallback.rs`·`multi_server_e2e.rs` 회귀 없음.
+- **검증**: `./build.sh test --target core`, `./build.sh test --target server`, `./build.sh test --target app --platform android`(바인딩 호환).
+- **검증 근거**: —
+- **남은 쟁점**: —
+
+#### DT-04 · Android·iOS `Weft` 리브랜딩(`org.weft.app`) 및 `build.sh`·`release.sh` 전환
+- **상태**: 대기
+- **선행**: DT-03
+- **할 일**:
+  - `apps/android`의 `applicationId`(`org.weft.app`, dev `.next`), 앱 표시명(`Weft`), 문자열(한/영),
+    알림·위젯·고지 문구, 바인딩 패키지·라이브러리명(`libweft.so`)을 전환하고, 기존 `org.libreomi.app`
+    설치 사용자용 JSON 백업 이행 안내를 문서(`docs/08-dev-workflow.md` §7.4, `README.md`)에 반영한다.
+  - `apps/ios` 셸의 번들 ID(`org.weft.app`)·제품명(`Weft.app`)·Swift 바인딩을 맞추고 서명 없는 빌드를 검증한다.
+  - `build.sh`, `scripts/build_test.sh`, `scripts/release.sh`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md)를
+    `weft-*` 산출물·`WEFT_*`(구 `LIBREOMI_*` 폴백) 환경변수로 갱신한다.
+- **완료 조건**: DAC-21(Android·iOS·빌드). `ScreensTest`·`RecorderTest`·`build_test.sh`·iOS 셸 빌드 전부 통과.
+- **검증**: `./scripts/build_test.sh`, `./build.sh test`, `./build.sh build --platform android`, `./build.sh build --platform ios`, 에뮬레이터 `ScreensTest`.
+- **검증 근거**: —
+- **남은 쟁점**: 기존 개발 폰의 `org.libreomi.app.next` 데이터는 JSON v1 내보내기 후 `org.weft.app.next`로 가져온다.
 
 #### DT-01 · GPUI·macOS 프레임워크 기술 스파이크 및 `18-desktop-ui-guide.md` 확정
 - **상태**: 대기
@@ -668,24 +760,24 @@ flowchart LR
 
 ### 8.4 C — macOS GPUI 골격·오디오·Omi BLE·실시간 전사
 
-#### DT-20 · `apps/macos` GPUI 앱 골격, 시스템 메뉴·HIG 기본 배선, 정보 페이지, 번들 빌드
+#### DT-20 · `apps/macos` Weft GPUI 앱 골격, 시스템 메뉴·HIG 기본 배선, 정보 페이지, 번들 빌드
 - **상태**: 대기
-- **선행**: DT-01, DT-11
+- **선행**: DT-01, DT-03, DT-11
 - **할 일**:
-  - `apps/macos/` 크레이트(`libreomi-macos`)를 생성하고 `Cargo.toml`(`default-members`로 Linux 보호),
-    `build.rs`(`LIBREOMI_VERSION`, `LIBREOMI_BUILD_CODE`, `LIBREOMI_BUILD_COMMIT`, `LIBREOMI_BUILD_DATE` 주입),
-    `Info.plist.in`(`CFBundleShortVersionString`/`CFBundleVersion` 동기화 및 TCC 문구), 단일 인스턴스 잠금,
+  - `apps/macos/` 크레이트(`weft-macos`)를 생성하고 `Cargo.toml`(`default-members`로 Linux 보호),
+    `build.rs`(`WEFT_VERSION`, `WEFT_BUILD_CODE`, `WEFT_BUILD_COMMIT`, `WEFT_BUILD_DATE` 주입),
+    `Info.plist.in`(`org.weft.app`, `CFBundleShortVersionString`/`CFBundleVersion` 동기화 및 TCC 문구), 단일 인스턴스 잠금,
     GPUI 메인 창 셸(내비게이션 레일·라이트/다크·한/영 `i18n.rs`), `platform/keychain.rs`(`SecretStore`),
     `platform/vault.rs`(`VaultFolder`), `state.rs`(`Engine` 이벤트 브리지)를 구현한다.
-  - `menus.rs`에 macOS 표준 시스템 메뉴 막대(`LibreOmi`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)와
+  - `menus.rs`에 macOS 표준 시스템 메뉴 막대(`Weft`, `파일`, `편집`, `녹음`, `보기`, `윈도우`, `도움말`)와
     Apple macOS HIG 기본 동작(공통 텍스트 입력·선택 텍스트의 `Cmd+C`/`V`/`X`/`A`/`Z`/`Shift+Cmd+Z`/우클릭 메뉴/
     단어·줄 커서 이동/한글 IME, `Cmd+,` 설정, `Cmd+W` 창 닫기, `Cmd+M` 최소화, `Cmd+H` 가리기, `Cmd+Q` 종료,
     `Ctrl+Cmd+F` 전체 화면, Dock 클릭 창 복원)을 앱 골격 단계부터 공통 기반으로 배선한다.
   - `ui/about.rs`에 **정보(About) 페이지**(버전·빌드 코드·빌드 커밋·빌드 일자·번들 ID·빌드 유형·macOS 버전·
-    아키텍처·`전체 복사`·라이선스 고지)를 구현하고 `LibreOmi → LibreOmi에 관하여` 메뉴와 연결한다.
+    아키텍처·`전체 복사`·라이선스 고지)를 구현하고 `Weft → Weft에 관하여` 메뉴와 연결한다.
   - `build.sh`, `scripts/build_test.sh`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md)에
-    `--platform macos`(`build`·`run`·`test`)와 `LibreOmi.app` 번들 조립(`Info.plist` 버전·빌드 코드 치환 포함)을 추가한다.
-- **완료 조건**: DAC-1, DAC-19(기본 뼈대·텍스트 편집·창 수명주기), DAC-20. 빈 데이터 폴더에서 `LibreOmi.app`이
+    `--platform macos`(`build`·`run`·`test`)와 `Weft.app` 번들 조립(`Info.plist` 버전·빌드 코드 치환 포함)을 추가한다.
+- **완료 조건**: DAC-1, DAC-19(기본 뼈대·텍스트 편집·창 수명주기), DAC-20. 빈 데이터 폴더에서 `Weft.app`이
   기동되고 시스템 메뉴·Copy/Paste·정보 페이지·Keychain·로컬 Vault·SQLite 초기화가 동작하며, Linux 대상 크레이트(`core`, `server`) 체크가 깨지지 않는다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test --target app --platform macos`, `./build.sh build --platform macos`, `./build.sh test --target core`, `./build.sh test --target server`.
 - **검증 근거**: —
@@ -963,11 +1055,11 @@ flowchart LR
 - **상태**: 대기
 - **선행**: DT-61
 - **할 일**:
-  - `apps/macos/widget/`에 SwiftUI `WidgetKit` 확장(`LibreOmiWidget.appex`, Small·Medium 크기)과 `AppIntents`/URL
-    액션 핸들러, `apps/macos/src/platform/widget_bridge.rs`의 App Group 공유 스냅샷 JSON 원자적 쓰기·
+  - `apps/macos/widget/`에 SwiftUI `WidgetKit` 확장(`WeftWidget.appex`, Small·Medium 크기)과 `AppIntents`/URL
+    액션 핸들러(`weft://`), `apps/macos/src/platform/widget_bridge.rs`의 App Group 공유 스냅샷 JSON 원자적 쓰기·
     `WidgetCenter.shared.reloadAllTimelines()` 호출을 구현한다.
   - `build.sh --platform macos`에 선택적 WidgetKit 번들링(`PlugIns/` 포함, 로컬 서명 팀이 없으면 경고 후 메뉴 막대만
-    포함된 `.app` 빌드 유지)을 통합하고 `docs/specs/widget.md`에 macOS 위젯 절을 추가한다.
+    포함된 `Weft.app` 빌드 유지)을 통합하고 `docs/specs/widget.md`에 macOS 위젯 절을 추가한다.
 - **완료 조건**: DAC-14. 서명 없는 환경에서도 기본 macOS 빌드가 깨지지 않고, 서명 빌드에서 바탕화면·알림 센터
   위젯 표시와 녹음 시작/중단 연동이 확인된다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh build --platform macos`, macOS 알림 센터·바탕화면 수동 검증.
@@ -988,7 +1080,7 @@ flowchart LR
     `DeviceOnly`/`PrivateOnly` 네트워크 0건·EventKit/CalendarContract·화자 분리·메뉴 막대·WidgetKit)을 추가한다.
   - 전체 검증 명령(`./scripts/build_test.sh`, `./build.sh test`, `./build.sh build --platform android`,
     `./build.sh build --platform macos`, `./build.sh build --platform ios`, Android 에뮬레이터 `ScreensTest`·`RecorderTest`)과
-    Linux 대상 크레이트 빌드 무파손 점검을 실행해 DAC-1–DAC-20을 확인한다.
+    Linux 대상 크레이트 빌드 무파손 점검을 실행해 DAC-1–DAC-22를 확인한다.
 - **완료 조건**: DAC-17, DAC-18. 1차 전체 자동 검증 통과, 실기기 확인이 남은 항목만 `09-device-verification.md` §14와
   "남은 쟁점"에 명확히 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체 + macOS 빌드·테스트.
@@ -1007,6 +1099,7 @@ flowchart LR
 | 작업 | 먼저 읽을 문서 |
 |------|----------------|
 | 모든 작업 | [`03-architecture.md`](03-architecture.md), [`10-design-principles.md`](10-design-principles.md), [`08-dev-workflow.md`](08-dev-workflow.md) §2–§3 |
+| DT-02–DT-04 | [`specs/storage.md`](specs/storage.md), [`specs/server-protocol.md`](specs/server-protocol.md), [`specs/markdown-vault.md`](specs/markdown-vault.md), [`specs/build-entrypoint.md`](specs/build-entrypoint.md), [`08-dev-workflow.md`](08-dev-workflow.md) §7.1·§7.4 |
 | DT-01, DT-20, DT-60 | [`specs/build-entrypoint.md`](specs/build-entrypoint.md), [`11-ui-guide.md`](11-ui-guide.md), [`14-server-ui-guide.md`](14-server-ui-guide.md), (작성 후) `18-desktop-ui-guide.md` |
 | DT-10–DT-13 | [`specs/processing-backends.md`](specs/processing-backends.md), [`specs/server-protocol.md`](specs/server-protocol.md), [`specs/server.md`](specs/server.md), [`08-dev-workflow.md`](08-dev-workflow.md) §8, [`16-operations-ux-plan.md`](16-operations-ux-plan.md) §5.3 |
 | DT-21–DT-24 | [`05-omi-ble-protocol.md`](05-omi-ble-protocol.md), [`13-model-selection.md`](13-model-selection.md), [`specs/processing-backends.md`](specs/processing-backends.md), [`specs/button-actions.md`](specs/button-actions.md) |
@@ -1039,3 +1132,4 @@ flowchart LR
 |------|------|-------|------|
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(DD-1–DD-14) 반영, 기존 계획·지침 충돌 정리(`AGENTS.md`, `README.md`, `SUMMARY.ko.md`, `docs/03`·`08`·`10`·`12`·`15`·`16` 및 관련 스펙 예고 연결). 구현 없음 | 이 문서를 추가한 커밋 |
 | 2026-12-31 | — | 소유자 추가 요구 반영(DD-15–DD-17, DAC-19–DAC-20): macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/한글 IME/창·Dock 수명주기 및 `Cmd+M` 충돌 방지로 북마크 `Cmd+Shift+M` 조정), 정보(About) 페이지의 버전·빌드 코드·빌드 커밋·빌드 일자 가시화 및 `08-dev-workflow.md` §7.1 동기화 예고 추가 | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | — | 소유자 브랜드·포지셔닝 결정 반영(DD-18–DD-20, DA-17–DA-19, DAC-21–DAC-22): 프로젝트명 `Weft` 단계적 완전 전환(`org.weft.app`, `Weft.app`, 구 DB/폴더/프로토콜 헤더/Obsidian 마커/환경변수 하위 호환 이행), "삶의 이벤트와 개인 맥락" 플랫폼 재포지셔닝 및 `CaptureSource`/`TimelineItem` 확장 계층 추가(`DT-02`–`DT-04`) | 이 갱신을 추가한 커밋 |

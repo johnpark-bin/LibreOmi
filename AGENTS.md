@@ -1,13 +1,17 @@
-# AGENTS.md — LibreOmi 작업 규칙
+# AGENTS.md — Weft (구 LibreOmi) 작업 규칙
 
 이 저장소에서 일하는 모든 코딩 에이전트와 사람이 따르는 규칙 원본이다. `CLAUDE.md`는 이
 파일을 가리키는 상대 심볼릭 링크로 유지한다. 규칙이 현실과 맞지 않으면 같은 PR에서 고친다.
 
 ## 1. 프로젝트와 고유 제약
 
-Omi 웨어러블과 macOS 데스크톱을 위한 로컬 우선 녹음·전사 앱이다. BLE(Omi)나 기기 자체 오디오(마이크·시스템 오디오)로 받은 음성을 전사(온디바이스 `Telegram TinyASR`·`sherpa-onnx`, 클라우드 Gemini·Deepgram, 자체 서버)하고
-대화·메모리·태스크를 로컬 SQLite에 저장한다. 계정은 없다. Android와 macOS(계획 확정, [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md))가 지원 대상이고 iOS는 빌드
-가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
+**Weft**(이전 이름 `LibreOmi`)는 삶의 이벤트와 기록을 수집해 개인의 맥락(타임라인·메모리·태스크·지식 노트·MCP)을
+축적하는 로컬 우선 개인 기록 플랫폼이다. Omi 웨어러블(BLE), macOS(마이크·시스템 오디오), 휴대폰 마이크 등에서
+수집하는 음성 전사(온디바이스 `Telegram TinyASR`·`sherpa-onnx`, 클라우드 Gemini·Deepgram, 자체 서버)와 요약이
+1차 핵심 수집원이며, 로컬 캘린더·수동 메모/마커 및 향후 다른 생활 기록 수집원으로 확장할 수 있게 설계한다.
+기록은 로컬 SQLite에 저장하고 계정은 없다. Android와 macOS(계획 확정, [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md))가
+지원 대상이고 iOS는 빌드 가능한 상태만 유지한다. `kbdevs/omibutfree`(MIT)에서 포크했다.
+단계적 리브랜딩 작업(`DT-02`–`DT-04`) 완료 전까지 기존 코드의 크레이트·패키지·프로토콜 식별자(`libreomi-*`, `org.libreomi.app`, `X-LibreOmi-*`)는 현행을 유지한다.
 
 Rust 코어(`crates/`)를 Android 앱(`apps/android`, Kotlin), macOS 앱(`apps/macos`, Rust·GPUI, 계획 확정), iOS 셸(`apps/ios`, Swift), 자체 서버가 함께 쓴다.
 Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작의 기준은
@@ -15,7 +19,7 @@ Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작
 [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md)가, 기능 확장(위젯, 기기 상태 표시, Markdown 구조, MCP,
 다국어, 업스트림 이식)은 [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md)가,
 후속 운영·UX 개선(기록 타임라인 시분초, 대기열 진행률·ETA, 다중 자체 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화)은
-[`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가, macOS 데스크톱(GPUI)·회의 전사·전송 차단 보안 모드·캘린더 뷰·다화자 분리는
+[`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md)가, Weft 리브랜딩·확장 이벤트 아키텍처·macOS 데스크톱(GPUI)·회의 전사·전송 차단 보안 모드·캘린더 뷰·다화자 분리는
 [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)가 기준이다. 네 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
@@ -66,7 +70,7 @@ mise trust && mise install        # 클론마다 한 번
 | 재작성(Rust 코어, 새 앱, 처리 구성, Markdown 저장, 자체 서버) 작업을 할 때 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) |
 | 위젯, 기기 상태 표시, Markdown 구조, MCP, 다국어, 업스트림 이식 작업(FX-nn)을 할 때 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) |
 | 기록 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사 이원화 작업(OP-nn)을 할 때 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) |
-| macOS GPUI 앱, 전송 차단 보안 모드, 회의 세션·전체 복사, 캘린더 뷰, 다화자 분리 작업(DT-nn)을 할 때 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) |
+| Weft 리브랜딩·확장 이벤트 아키텍처, macOS GPUI 앱, 전송 차단 보안 모드, 회의 세션·전체 복사, 캘린더 뷰, 다화자 분리 작업(DT-nn)을 할 때 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |

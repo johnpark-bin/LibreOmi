@@ -1,7 +1,11 @@
-# LibreOmi
+# Weft
 
-Omi 웨어러블(Friend / DevKit / CV 1)을 위한 Android 우선 앱입니다. BLE로 받은 오디오를 전사하고
-대화·메모리·태스크를 폰의 SQLite에 저장합니다. 계정은 없고, 외부 서비스의 키는 사용자가 앱에 직접 넣습니다.
+> 이전 프로젝트명: `LibreOmi` (단계적 리브랜딩 계획은 [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) `DT-02`–`DT-04` 참고)
+
+삶의 이벤트와 기록을 수집해 개인의 맥락(타임라인·메모리·태스크·지식 노트·MCP)을 엮는 로컬 우선 기록 앱입니다.
+Omi 웨어러블(Friend / DevKit / CV 1), macOS, 휴대폰 등에서 들어오는 음성 전사와 요약이 핵심 수집원이며,
+로컬 캘린더·메모 및 향후 다른 생활 기록 수집원으로 확장할 수 있습니다. 기록은 기기의 SQLite에 저장하고,
+계정은 없으며 외부 서비스 키는 사용자가 직접 넣습니다.
 
 이 문서는 **프로젝트 매뉴얼의 진입점**입니다. 세부 절차는 아래 "문서 지도"의 링크를 따릅니다.
 
@@ -89,7 +93,7 @@ mise trust && mise install
 | [`docs/12-native-rewrite-plan.md`](docs/12-native-rewrite-plan.md) | 재작성의 요구, 수용 기준, 작업 상태(RW-nn) |
 | [`docs/15-feature-expansion-plan.md`](docs/15-feature-expansion-plan.md) | 새 기능의 요구, 수용 기준, 작업 상태(FX-nn) |
 | [`docs/16-operations-ux-plan.md`](docs/16-operations-ux-plan.md) | 타임라인·대기열·다중 서버 Fallback·버튼 설정·온디바이스 전사 이원화 계획과 작업 상태(OP-nn) |
-| [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) | macOS(GPUI) 앱·전송 차단 보안 모드·회의 전사·캘린더 뷰·다화자 분리 계획과 작업 상태(DT-nn) |
+| [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) | Weft 리브랜딩·확장 이벤트 아키텍처·macOS(GPUI) 앱·보안 모드·회의 전사·캘린더·다화자 계획(DT-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|

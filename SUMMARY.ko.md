@@ -1,15 +1,16 @@
-# LibreOmi 요약 (프로젝트 소유자용)
+# Weft 요약 (프로젝트 소유자용)
 
 2026-12-31 기준입니다. 지금의 결정, 남은 일, 소유자만 할 수 있는 일을 모았습니다. 근거와 작업별 상태의 원본은
 [재작성 계획](docs/12-native-rewrite-plan.md), [기능 확장 계획](docs/15-feature-expansion-plan.md),
 [기록·대기열·처리 탄력성·버튼 설정 계획](docs/16-operations-ux-plan.md),
-[macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 계획](docs/17-macos-desktop-plan.md)이고, 다르면 그쪽이 맞습니다.
+[Weft 리브랜딩·macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 계획](docs/17-macos-desktop-plan.md)이고, 다르면 그쪽이 맞습니다.
 
 ## 1. 지금의 결정
 
+- **프로젝트명 `Weft` 및 포지셔닝 재정의(2026-12-31)**: `LibreOmi`에서 **Weft**로 단계적 완전 전환합니다(목표 앱 ID `org.weft.app`, 구 DB·프로토콜·Obsidian 마커 하위 호환 이행 포함). 삶의 이벤트와 기록을 수집해 개인의 맥락을 축적하는 로컬 우선 플랫폼으로 포지셔닝하며, 음성 전사·요약(Omi·macOS·휴대폰)은 확장 가능한 핵심 수집원 중 하나입니다.
 - Flutter 앱을 Rust 코어와 Kotlin(Android)·Swift(iOS) 앱으로 다시 썼습니다. Flutter 코드는 소유자 승인으로 전체 실기기
   검증보다 먼저 지웠고, 커밋 `6631a3c`에 남아 있습니다(RW-41).
-- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`)을 추가하기로 결정했습니다(2026-12-31, [`17`](docs/17-macos-desktop-plan.md)). macOS 자체 오디오(마이크·시스템 오디오·Gain)와 Omi BLE, 3단계 외부 통신 차단 모드·요약 끄기(macOS·Android 공통), 수동 회의 세션·전체 복사, 캘린더 뷰(선택적 로컬 캘린더), 다화자 분리, 메뉴 막대·WidgetKit 위젯을 다룹니다.
+- Rust·GPUI 기반 macOS 데스크톱 앱(`apps/macos`, `Weft.app`)을 추가하기로 결정했습니다(2026-12-31, [`17`](docs/17-macos-desktop-plan.md)). macOS 자체 오디오(마이크·시스템 오디오·Gain)와 Omi BLE, 3단계 외부 통신 차단 모드·요약 끄기(macOS·Android 공통), 수동 회의 세션·전체 복사, 캘린더 뷰(선택적 로컬 캘린더), 다화자 분리, 시스템 메뉴·HIG 기본 배선·정보 페이지, 메뉴 막대·WidgetKit 위젯을 다룹니다.
 - 전사와 요약은 폰, 클라우드, 자체 서버 중에서 고릅니다. 기본은 폰 전사와 클라우드 요약입니다.
 - 기록의 원본은 폰의 SQLite이고, 고른 폴더에 Markdown 사본을 씁니다. Obsidian에서 고친 내용은 앱이 읽지 않습니다.
 - 자체 서버는 Apple Silicon Mac 또는 Linux에서 돌리고, 폰의 MCP 서버는 Tailscale 안에서 읽기만 됩니다.
@@ -30,7 +31,7 @@
 | 실제 Tailscale로 MCP 연결 | FX-33 | `09` §12.9 |
 | 전체 동등성 점검, 그다음 앱 id에서 `.next`를 뗄지 결정 | RW-40 | 위가 끝난 뒤. 떼면 기록을 JSON으로 옮겨야 합니다 |
 | 타임라인 시분초, 대기열 진행률·ETA, 다중 서버·Fallback, Omi 버튼 설정, 온디바이스 전사(`TinyASR` 1차) | OP-10–OP-60 | [`16`](docs/16-operations-ux-plan.md) §8 (`OP-52` `Cohere Nano`는 `sherpa-onnx` 승인 대기, 실기기 확인은 `09` §13) |
-| macOS(GPUI) 앱, 3단계 전송 차단·요약 끄기, 회의 세션·복사, 캘린더 뷰, 다화자 분리, 메뉴 막대·WidgetKit 위젯 | DT-01–DT-70 | [`17`](docs/17-macos-desktop-plan.md) §8 (계획 확정, 구현 대기) |
+| Weft 리브랜딩·확장 아키텍처, macOS(GPUI) 앱, 3단계 전송 차단·요약 끄기, 회의 세션·복사, 캘린더 뷰, 다화자 분리, 시스템 메뉴·정보 페이지, 메뉴 막대·WidgetKit 위젯 | DT-01–DT-70 | [`17`](docs/17-macos-desktop-plan.md) §8 (계획 확정, 구현 대기) |
 
 ## 3. 소유자가 정하거나 알려 줄 것
 

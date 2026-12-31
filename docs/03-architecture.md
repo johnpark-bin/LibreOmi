@@ -1,20 +1,26 @@
 # 03 — 구조
 
-Rust 코어를 Android 앱, macOS 앱(GPUI, [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) 계획), iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
+Weft(구 LibreOmi)의 Rust 코어를 Android 앱, macOS 앱(GPUI, [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md) 계획), iOS 셸, 자체 서버가 함께 쓴다. 작업 순서와 상태는
 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)와 [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md)에 있다.
+리브랜딩(`DT-03`–`DT-04`) 완료 전까지 아래 기존 크레이트명은 `libreomi-*`를 유지하고, 신규 `apps/macos`는 처음부터 `weft-*`로 작성한다.
 
 ## 1. 디렉터리와 경계
 
 ```
 crates/
-  core/        libreomi-core    업무 규칙 전부. UI·플랫폼 API 없음
-  ffi/         libreomi-ffi     UniFFI 바인딩 (liblibreomi.so, Kotlin·Swift 코드 생성)
-  server/      libreomi-server  자체 서버와 TUI (실행 파일 하나)
+  core/        libreomi-core (→ weft-core)      업무 규칙·개인 맥락·수집원 추상화 전부. UI·플랫폼 API 없음
+  ffi/         libreomi-ffi (→ weft-ffi)        UniFFI 바인딩 (liblibreomi/libweft, Kotlin·Swift 코드 생성)
+  server/      libreomi-server (→ weft-server)  자체 서버와 TUI (실행 파일 하나)
 apps/
   android/     Kotlin, Jetpack Compose
-  macos/       Rust, GPUI 데스크톱 앱 (DT-nn 계획, core에 직접 의존)
+  macos/       Rust, GPUI 데스크톱 앱 (weft-macos, DT-nn 계획, core에 직접 의존)
   ios/         Swift 셸 (RW-42)
 ```
+
+- **확장 가능한 수집원·개인 맥락 계층 (예고, `DT-02`–`DT-03`)**: 코어는 삶의 이벤트와 기록을 수집해 개인의
+  맥락(타임라인·메모리·태스크·Markdown 노트·MCP)으로 정리한다. 1차 핵심 수집원은 Omi·macOS·휴대폰·파일의
+  음성 전사·요약과 로컬 캘린더·수동 메모/마커이며, `CaptureSource`/`TimelineItem` 추상화를 통해 향후 다른
+  생활 기록 수집원이 동일한 코어 경계·전송 차단 정책(`EgressPolicy`) 아래에 붙을 수 있게 한다.
 
 | 코드 | 가져다 쓸 수 있는 것 | 쓸 수 없는 것 |
 |------|----------------------|----------------|

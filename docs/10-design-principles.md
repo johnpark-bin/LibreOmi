@@ -5,7 +5,8 @@
 
 ## 1. 대상과 주요 부하
 
-대상은 Android 폰(arm64)과 macOS 데스크톱(Apple Silicon 우선, Rust·GPUI, [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md))이며,
+Weft(구 LibreOmi)는 삶의 이벤트와 기록을 로컬 우선으로 수집·정리해 개인의 맥락을 쌓는 앱이다(음성 전사·요약은
+1차 핵심 수집원 중 하나). 대상은 Android 폰(arm64)과 macOS 데스크톱(Apple Silicon 우선, Rust·GPUI, [`17-macos-desktop-plan.md`](17-macos-desktop-plan.md))이며,
 자체 서버는 Apple Silicon Mac과 Linux에서 돈다. iOS는 빌드만 유지한다.
 
 | 부하 | 성격 | 처리 위치 |
