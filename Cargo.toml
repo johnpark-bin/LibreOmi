@@ -17,6 +17,10 @@ thiserror = "2"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# dev 빌드에서도 순수 Rust 신경망 추론(tinyasr)이 실시간 이상으로 돌도록 최적화한다.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = true

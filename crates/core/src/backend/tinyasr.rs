@@ -636,6 +636,20 @@ impl SttBackend for TinyAsr {
         options: &SttOptions,
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
+        self.transcribe_with_progress(recording, options, cancel, None, None)
+    }
+}
+
+impl TinyAsr {
+    /// 파일 전사를 수행하면서 오디오 길이(`duration_ms`)를 알면 진행률(`0.0..=1.0`)을 콜백으로 알린다.
+    pub fn transcribe_with_progress(
+        &self,
+        recording: &RecordingFile,
+        options: &SttOptions,
+        cancel: &Cancel,
+        duration_ms: Option<i64>,
+        on_progress: Option<&dyn Fn(f32)>,
+    ) -> BackendResult<Vec<Segment>> {
         cancel.check()?;
         let dir = self.require_dir()?;
         let selection = resolve_selection(&dir, &options.language)?;
@@ -652,6 +666,9 @@ impl SttBackend for TinyAsr {
             } => {
                 let lid = self.load_lid(&lease, &lid_path, &vad_path)?;
                 let Some(pack) = detect_pack_in_recording(&lid, recording, &packs, cancel)? else {
+                    if let Some(cb) = on_progress {
+                        cb(1.0);
+                    }
                     return Ok(Vec::new());
                 };
                 let models = self.load_pack(&lease, &pack, &vad_path)?;
@@ -669,6 +686,10 @@ impl SttBackend for TinyAsr {
         let mut buffer = Vec::with_capacity(FILE_CHUNK_SAMPLES);
         let mut segments = Vec::new();
         let base_at = recording.started_at;
+        let total_samples = duration_ms
+            .filter(|&ms| ms > 0)
+            .map(|ms| (ms as f64) * (SAMPLE_RATE as f64) / 1_000.0);
+        let mut processed_samples: u64 = 0;
 
         for frame in &mut pcm {
             cancel.check()?;
@@ -676,9 +697,14 @@ impl SttBackend for TinyAsr {
                 frame.map_err(|e| BackendError::Permanent(format!("recording: {}", e.kind())))?;
             i16_to_f32(&samples, &mut buffer);
             if buffer.len() >= FILE_CHUNK_SAMPLES {
+                let chunk_len = buffer.len() as u64;
                 tx.push(&buffer);
                 buffer.clear();
                 drain_transcription(&mut tx, base_at, &mut segments);
+                processed_samples += chunk_len;
+                if let (Some(total), Some(cb)) = (total_samples, on_progress) {
+                    cb((processed_samples as f64 / total).clamp(0.0, 0.99) as f32);
+                }
             }
         }
         if !buffer.is_empty() {
@@ -690,6 +716,9 @@ impl SttBackend for TinyAsr {
             if let Some(seg) = words_to_segment(&words, |ms, _| base_at.saturating_add(ms)) {
                 segments.push(seg);
             }
+        }
+        if let Some(cb) = on_progress {
+            cb(1.0);
         }
         Ok(segments)
     }
