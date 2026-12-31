@@ -1,7 +1,7 @@
 # 04 — Android 플랫폼 노트
 
 Android 앱(`apps/android`)의 도구, SDK, 권한, 포그라운드 서비스와 iOS 셸의 빌드다. Flutter 앱의 노트는
-[`6631a3c`](https://github.com/johnpark-bin/weft/blob/6631a3c/docs/04-android-platform-notes.md)에 있다.
+[`6631a3c`](https://github.com/johnpark-bin/Weft/blob/6631a3c/docs/04-android-platform-notes.md)에 있다.
 
 ## 1. 도구 준비
 
