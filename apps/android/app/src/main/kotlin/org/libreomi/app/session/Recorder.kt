@@ -63,6 +63,7 @@ class Recorder(
     private val notifications: Notifications,
     private val foreground: StateFlow<Boolean>,
     private val scope: CoroutineScope,
+    private val startService: suspend (Source) -> Boolean = { RecordingService.start(context, it) },
 ) : SessionController {
     // ponytail: 바뀔 때마다 진행 중인 대화 전체를 읽는다. 긴 대화에서 느리면 코어가 바뀐 조각만 준다.
     override val snapshot: StateFlow<SessionSnapshot?> =
@@ -211,10 +212,22 @@ class Recorder(
     }
 
     /** 소리를 받기 전에 서비스가 떠 있어야 한다. 유예 중인 서비스는 유형이 바뀐다. */
+    private suspend fun toggleRecording() {
+        if (running != null) {
+            scope.launch { vibrate(Haptic.LONG) }
+            turnOff()
+        } else {
+            turnOn()
+            if (currentProblem.value != SessionProblem.ServiceBlocked) {
+                scope.launch { vibrate(Haptic.MEDIUM) }
+            }
+        }
+    }
+
     private suspend fun hold(source: Source): Boolean {
         grace?.cancel()
         grace = null
-        if (RecordingService.start(context, source)) return true
+        if (startService(source)) return true
         RecordingService.stop(context)
         currentProblem.value = SessionProblem.ServiceBlocked
         // 서비스 없이 시작하면 Android가 곧 프로세스를 얼려 녹음하는 것처럼만 보인다.
@@ -296,7 +309,7 @@ class Recorder(
             is Event.Haptic -> scope.launch { vibrate(event.level) }
             is Event.Notice -> notifications.notice(event.notice)
             is Event.StartRequested -> post { if (currentPaused.value) notifications.pausedTap() else begin(Source.OMI) }
-            is Event.ToggleRecordingRequested -> Unit // OP-42에서 일시 중지 토글 구현.
+            is Event.ToggleRecordingRequested -> post { toggleRecording() }
             is Event.StartFailed -> post { startFailed(event.failure) }
             is Event.TranscriberFailed -> currentProblem.value = SessionProblem.Transcriber(event.failure)
             is Event.StorageFailed -> {

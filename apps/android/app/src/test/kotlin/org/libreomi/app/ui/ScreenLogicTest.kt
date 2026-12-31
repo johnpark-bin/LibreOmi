@@ -347,4 +347,27 @@ class ScreenLogicTest {
         assertEquals(8_900L, conversationDurationMs(conversation(withStartAt)))
         assertEquals(7_800L, conversationDurationMs(conversation(missingStartAt)))
     }
+
+    @Test
+    fun buttonActionDefaultsResetAndLabelsAreDistinct() {
+        assertEquals(ButtonAction.ASK, DEFAULT_SINGLE_TAP_ACTION)
+        assertEquals(ButtonAction.SAVE_CONVERSATION, DEFAULT_DOUBLE_TAP_ACTION)
+        assertEquals(true, settings.hasDefaultButtonActions())
+
+        val changed = settings.copy(
+            buttonSingleTap = ButtonAction.TOGGLE_RECORDING,
+            buttonDoubleTap = ButtonAction.NONE,
+        )
+        assertEquals(false, changed.hasDefaultButtonActions())
+        val restored = changed.resetButtonActions()
+        assertEquals(true, restored.hasDefaultButtonActions())
+        assertEquals(ButtonAction.ASK, restored.buttonSingleTap)
+        assertEquals(ButtonAction.SAVE_CONVERSATION, restored.buttonDoubleTap)
+
+        val onlyDoubleChanged = settings.copy(buttonDoubleTap = ButtonAction.ASK)
+        assertEquals(false, onlyDoubleChanged.hasDefaultButtonActions())
+
+        assertEquals(4, ButtonAction.entries.map { it.label() }.toSet().size)
+        assertEquals(4, ButtonAction.entries.map { it.description() }.toSet().size)
+    }
 }

@@ -650,7 +650,7 @@ flowchart LR
 - **남은 쟁점**: `./build.sh build --platform ios` 미실행. Android `Recorder.kt` 실제 일시 중지 토글·버튼 설정 UI는 `OP-42`에서 구현한다. 병렬 테스트 실행 시 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 간헐적 타이밍 경합(`recordings` 조회 시점) 1회 관측, 재실행 시 통과(OP-41 범위 외).
 
 #### OP-42 · Android `Recorder` 일시 중지 토글 및 버튼 설정 UI
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-41
 - **할 일**: `Recorder.kt`에서 `Event.ToggleRecordingRequested`를 처리해 녹음 중이면 `turnOff()`(일시 중지
   전환 + `Haptic::Long`), 일시 중지·대기 중이면 `turnOn()`(일시 중지 해제 및 녹음 시작 + `Haptic::Medium`)을
@@ -659,8 +659,8 @@ flowchart LR
   제공한다. 영어·한국어 문자열을 함께 넣고 `RecorderTest`와 `ScreensTest`를 추가한다.
 - **완료 조건**: OAC-9, OAC-10의 자동·에뮬레이터 검증 부분.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `RecorderTest`·`ScreensTest`.
-- **검증 근거**: —
-- **남은 쟁점**: 실제 Omi 기기의 1회·2회·길게 누르기 동작과 햅틱 체감은 `OP-60` 실기기 절차로 확인한다.
+- **검증 근거**: `Recorder.kt`(`Event.ToggleRecordingRequested` → `toggleRecording()`, 시작 `Haptic.MEDIUM`·중단 `Haptic.LONG`·`ServiceBlocked` 햅틱 생략 및 `tapToRecord()`, `startService` 주입으로 테스트 가능), `Texts.kt`(`ButtonAction` 라벨·설명·기본값·복원·요약 헬퍼), `LibreOmiApp.kt`(`Routes.BUTTON_SETTINGS`), `DeviceScreen.kt`(`ButtonSettingsLine`·`ButtonSettingsScreen`), `SettingsScreen.kt`(미연결·저장 기기 없음에도 `Omi 버튼` 노출), `values*/strings.xml`(영/한 19개 문자열), `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`), `mise exec -- apps/android/gradlew -p apps/android compileDebugAndroidTestKotlin`, `git diff --check` 통과(수정 파일 경고 없음).
+- **남은 쟁점**: 에뮬레이터 `RecorderTest`·`ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인은 미실행(RAM 경합 방지로 통합 UI 검증 시 일괄 실행). 실제 Omi 기기의 1회·2회·길게 누르기 동작과 햅틱 체감은 `OP-60` 실기기 절차로 확인한다.
 
 ### 8.6 E — 온디바이스 전사 이원화 (`Telegram TinyASR` + `Cohere Transcribe 2 Nano`)
 
@@ -792,3 +792,4 @@ flowchart LR
 | 2026-12-31 | OP-32 | `libreomi-server` `secrets.json`(0600)·`Config` 라우팅/과부하 확장·`/v1/info` `queue`·`503 overloaded`·`libreomi_core::backend` 재사용 STT/LLM/실시간 Fallback·OpenAI↔`LlmRequest` 어댑터·웹 `SetSecret` 403 경계 구현 및 통합 테스트 통과(`crates/core` 무수정) | `./build.sh test --target server` (unit 37, main 1, fallback 5, protocol 23 통과) |
 | 2026-12-31 | OP-41 | 코어·FFI `ButtonAction`, `button_single_tap`/`button_double_tap`, `session.button_action`, `set_recording_paused`(`ask_on_start` 잔류 방지), `Effect::ToggleRecording`→`Event::ToggleRecordingRequested` 구현, Android 최소 스텁·단위·바인딩 테스트 추가. `./build.sh test --target core`·`--target app` 통과 | `feat/2026-12-31-button-actions-core` |
 | 2026-12-31 | OP-51 | `vendor/tinyasr/`(Apache-2.0 커밋 `c2e03f26`) 벤더링, 코어 `backend/tinyasr.rs`·`providers.rs`·`engine/mod.rs`·FFI `set_tinyasr_dir`, Android `ModelStore.kt` 단일 `.gz` 해제·`ModelCatalog.kt`(`TINYASR_CATALOG` 6종)·`ModelStoreTest.kt`, 실제 모델 통합 테스트(`tinyasr_models.rs`). core/app 테스트·iOS 빌드·실제 모델 통합 테스트 통과 | `feat/2026-12-31-tinyasr-core` |
+| 2026-12-31 | OP-42 | Android `Recorder` 일시 중지 토글(`Haptic::Medium`/`Long`, `ServiceBlocked` 햅틱 생략·`tapToRecord()`, `Ask` 일시 중지 차단 유지), `ButtonSettingsScreen`(미연결 `SettingsScreen`·`DeviceScreen` 진입, 기본값 복원, 길게 누르기 안내), 영/한 문자열 및 `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가 | `feat/2026-12-31-button-actions-ui` |

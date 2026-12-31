@@ -36,7 +36,9 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.DeviceStorage
+import uniffi.libreomi.Settings
 import uniffi.libreomi.Source
 import uniffi.libreomi.State
 
@@ -47,6 +49,7 @@ fun DeviceScreen() {
     val device by controller.state.collectAsStateWithLifecycle()
     val sd by controller.sd.collectAsStateWithLifecycle()
     val overview by controller.overview.collectAsStateWithLifecycle()
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
     val info = device.info
     val checkedAt = overview.checkedAt
     if ((device.link != DeviceLink.CONNECTED || info == null) && checkedAt != null) {
@@ -60,6 +63,9 @@ fun DeviceScreen() {
                 Line(stringResource(R.string.device_checked), Clock(LocalResources.current).past(checkedAt))
                 overview.battery?.let { Line(stringResource(R.string.device_battery), stringResource(R.string.percent, it)) }
                 overview.storage?.let { StorageLine(it) }
+            }
+            Section(R.string.device_customize) {
+                ButtonSettingsLine(settings)
             }
         }
         return
@@ -77,26 +83,25 @@ fun DeviceScreen() {
         return
     }
     CardScreen(stringResource(R.string.device_settings)) {
-        if (info.micGain != null || info.ledBrightness != null) {
-            Section(R.string.device_customize) {
-                info.micGain?.let { gain ->
-                    LevelSlider(R.string.device_mic_gain, gain, 8, { gainText(it) }, controller::setMicGain) { set ->
-                        Hint(stringResource(R.string.device_mic_gain_hint))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            SideButton(R.string.device_gain_quiet) { set(2) }
-                            SideButton(R.string.device_gain_normal) { set(4) }
-                            SideButton(R.string.device_gain_high) { set(6) }
-                        }
+        Section(R.string.device_customize) {
+            info.micGain?.let { gain ->
+                LevelSlider(R.string.device_mic_gain, gain, 8, { gainText(it) }, controller::setMicGain) { set ->
+                    Hint(stringResource(R.string.device_mic_gain_hint))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        SideButton(R.string.device_gain_quiet) { set(2) }
+                        SideButton(R.string.device_gain_normal) { set(4) }
+                        SideButton(R.string.device_gain_high) { set(6) }
                     }
                 }
-                info.ledBrightness?.let { brightness ->
-                    LevelSlider(
-                        R.string.device_led, brightness, 100,
-                        { stringResource(R.string.percent, it) },
-                        controller::setLedBrightness,
-                    )
-                }
             }
+            info.ledBrightness?.let { brightness ->
+                LevelSlider(
+                    R.string.device_led, brightness, 100,
+                    { stringResource(R.string.percent, it) },
+                    controller::setLedBrightness,
+                )
+            }
+            ButtonSettingsLine(settings)
         }
         Section(R.string.device_info) {
             Line(stringResource(R.string.device_name), device.name.ifBlank { stringResource(R.string.device_unknown) })
@@ -182,6 +187,63 @@ private fun LevelSlider(
         Hint(label(level))
         Slider(slider, { slider.value = it }, modifier = Modifier.semantics { contentDescription = name })
         extra { slider.value = it.toFloat() }
+    }
+}
+
+// --- Omi 버튼 -----------------------------------------------------------------
+
+@Composable
+internal fun ButtonSettingsLine(settings: Settings, icon: Int? = null) {
+    val ui = LocalUi.current
+    val resources = LocalResources.current
+    Line(
+        stringResource(R.string.button_title),
+        buttonSummaryText(resources, settings),
+        icon = icon,
+        onClick = { ui.go(Routes.BUTTON_SETTINGS) },
+    )
+}
+
+@Composable
+fun ButtonSettingsScreen() {
+    val ui = LocalUi.current
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
+    val options = ButtonAction.entries.map { it to stringResource(it.label()) }
+    fun save(change: Settings.() -> Settings) {
+        ui.act.run { ui.data.updateSettings(change) }
+    }
+    CardScreen(stringResource(R.string.button_title)) {
+        Hint(stringResource(R.string.button_body))
+        Section(R.string.button_gestures) {
+            ChoiceLine(
+                stringResource(R.string.button_single_tap),
+                settings.buttonSingleTap,
+                options,
+            ) { action -> save { copy(buttonSingleTap = action) } }
+            ChoiceLine(
+                stringResource(R.string.button_double_tap),
+                settings.buttonDoubleTap,
+                options,
+            ) { action -> save { copy(buttonDoubleTap = action) } }
+        }
+        NoticeCard(
+            R.drawable.ic_info,
+            stringResource(R.string.button_long_press_title),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            detail = stringResource(R.string.button_long_press_hint),
+        )
+        Section(R.string.button_actions_info) {
+            for (action in ButtonAction.entries) {
+                Line(stringResource(action.label()), stringResource(action.description()))
+            }
+        }
+        SideButton(
+            R.string.button_reset,
+            Modifier.fillMaxWidth(),
+            enabled = !settings.hasDefaultButtonActions(),
+        ) {
+            ui.act.run(R.string.button_reset_done) { ui.data.updateSettings { resetButtonActions() } }
+        }
     }
 }
 

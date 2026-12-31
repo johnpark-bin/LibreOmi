@@ -179,6 +179,27 @@
     <string name="device_mtu">블루투스 패킷 크기(MTU)</string>
     <string name="device_more">더 보기</string>
 
+    <!-- Omi 버튼 -->
+    <string name="button_title">Omi 버튼</string>
+    <string name="button_summary">1회: %1$s · 2회: %2$s</string>
+    <string name="button_body">Omi의 버튼을 눌렀을 때 실행할 동작을 고릅니다. 바꾼 설정은 바로 적용되며, Omi를 연결하기 전에도 바꿀 수 있습니다.</string>
+    <string name="button_gestures">누르기 동작</string>
+    <string name="button_single_tap">1회 누르기</string>
+    <string name="button_double_tap">2회 누르기</string>
+    <string name="button_action_none">없음</string>
+    <string name="button_action_toggle_recording">녹음 시작/중단</string>
+    <string name="button_action_save">대화 저장</string>
+    <string name="button_action_ask">질문하기</string>
+    <string name="button_actions_info">동작 설명</string>
+    <string name="button_action_none_hint">아무 반응이 없으며 진동이나 알림도 울리지 않습니다.</string>
+    <string name="button_action_toggle_recording_hint">녹음 중에는 일시 중지로, 일시 중지·대기 중에는 녹음 시작으로 전환합니다. 시작은 중간 진동, 중단은 긴 진동으로 알립니다.</string>
+    <string name="button_action_save_hint">듣기를 유지한 채 현재 대화를 바로 저장하고 요약합니다.</string>
+    <string name="button_action_ask_hint">질문을 시작하거나 마칩니다. 일시 중지 중에는 녹음을 시작하지 않습니다.</string>
+    <string name="button_long_press_title">길게 누르기는 바꿀 수 없습니다</string>
+    <string name="button_long_press_hint">길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없습니다.</string>
+    <string name="button_reset">기본값 복원</string>
+    <string name="button_reset_done">기본값으로 복원했습니다(1회: 질문하기, 2회: 대화 저장).</string>
+
     <!-- SD 카드 -->
     <string name="storage_title">저장소</string>
     <string name="storage_used">%1$s 사용</string>

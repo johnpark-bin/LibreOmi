@@ -76,6 +76,7 @@ object Routes {
     const val CHAT = "chat"
     const val STATS = "stats"
     const val DEVICE = "device"
+    const val BUTTON_SETTINGS = "button-settings"
     const val SD_CARD = "sd"
     const val PROCESSING = "processing"
     const val MODELS = "models"
@@ -181,6 +182,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.CHAT) { ChatScreen(chat) }
                 composable(Routes.STATS) { StatsScreen() }
                 composable(Routes.DEVICE) { DeviceScreen() }
+                composable(Routes.BUTTON_SETTINGS) { ButtonSettingsScreen() }
                 composable(Routes.SD_CARD) { SdCardScreen() }
                 composable(Routes.PROCESSING) { ProcessingScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }

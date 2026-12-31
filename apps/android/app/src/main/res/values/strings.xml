@@ -179,6 +179,27 @@
     <string name="device_mtu">Bluetooth packet size (MTU)</string>
     <string name="device_more">More</string>
 
+    <!-- Omi 버튼 -->
+    <string name="button_title">Omi button</string>
+    <string name="button_summary">Single: %1$s · Double: %2$s</string>
+    <string name="button_body">Choose what happens when you press the button on your Omi. Changes apply right away, and you can set them before connecting Omi.</string>
+    <string name="button_gestures">Press actions</string>
+    <string name="button_single_tap">Single press</string>
+    <string name="button_double_tap">Double press</string>
+    <string name="button_action_none">None</string>
+    <string name="button_action_toggle_recording">Start/stop recording</string>
+    <string name="button_action_save">Save conversation</string>
+    <string name="button_action_ask">Ask</string>
+    <string name="button_actions_info">About each action</string>
+    <string name="button_action_none_hint">Ignores the press with no vibration or notification.</string>
+    <string name="button_action_toggle_recording_hint">Switches between recording and paused. A medium vibration means started; a long vibration means paused.</string>
+    <string name="button_action_save_hint">Saves the current conversation right away while keeping listening on.</string>
+    <string name="button_action_ask_hint">Starts or finishes a voice question. Does not start recording while paused.</string>
+    <string name="button_long_press_title">Long press cannot be changed</string>
+    <string name="button_long_press_hint">Holding the button turns Omi off, so it cannot be remapped.</string>
+    <string name="button_reset">Restore defaults</string>
+    <string name="button_reset_done">Restored defaults: single press to Ask, double press to Save conversation.</string>
+
     <!-- SD 카드 -->
     <string name="storage_title">Storage</string>
     <string name="storage_used">%1$s used</string>

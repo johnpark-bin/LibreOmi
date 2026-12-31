@@ -24,12 +24,14 @@ import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.session.SessionProblem
 import uniffi.libreomi.Backend
+import uniffi.libreomi.ButtonAction
 import uniffi.libreomi.Conversation
 import uniffi.libreomi.CoreException
 import uniffi.libreomi.Failure
 import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Job
 import uniffi.libreomi.Segment
+import uniffi.libreomi.Settings
 import uniffi.libreomi.Source
 
 /** 화면 밖에서 만들어 두고 보일 때 언어를 정하는 문구. */
@@ -152,6 +154,39 @@ fun Source.label(): Int = when (this) {
     Source.PHONE_MIC -> R.string.source_phone
     Source.SDCARD -> R.string.source_sd
 }
+
+val DEFAULT_SINGLE_TAP_ACTION: ButtonAction = ButtonAction.ASK
+val DEFAULT_DOUBLE_TAP_ACTION: ButtonAction = ButtonAction.SAVE_CONVERSATION
+
+@StringRes
+fun ButtonAction.label(): Int = when (this) {
+    ButtonAction.NONE -> R.string.button_action_none
+    ButtonAction.TOGGLE_RECORDING -> R.string.button_action_toggle_recording
+    ButtonAction.SAVE_CONVERSATION -> R.string.button_action_save
+    ButtonAction.ASK -> R.string.button_action_ask
+}
+
+@StringRes
+fun ButtonAction.description(): Int = when (this) {
+    ButtonAction.NONE -> R.string.button_action_none_hint
+    ButtonAction.TOGGLE_RECORDING -> R.string.button_action_toggle_recording_hint
+    ButtonAction.SAVE_CONVERSATION -> R.string.button_action_save_hint
+    ButtonAction.ASK -> R.string.button_action_ask_hint
+}
+
+fun Settings.hasDefaultButtonActions(): Boolean =
+    buttonSingleTap == DEFAULT_SINGLE_TAP_ACTION && buttonDoubleTap == DEFAULT_DOUBLE_TAP_ACTION
+
+fun Settings.resetButtonActions(): Settings = copy(
+    buttonSingleTap = DEFAULT_SINGLE_TAP_ACTION,
+    buttonDoubleTap = DEFAULT_DOUBLE_TAP_ACTION,
+)
+
+fun buttonSummaryText(resources: Resources, settings: Settings): String = resources.getString(
+    R.string.button_summary,
+    resources.getString(settings.buttonSingleTap.label()),
+    resources.getString(settings.buttonDoubleTap.label()),
+)
 
 /** 끊긴 기기에서 마지막으로 읽은 것. 이어진 적이 없으면 null. */
 @Composable
