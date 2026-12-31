@@ -291,11 +291,50 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                 }
                 Hint(stringResource(R.string.models_cohere_nano_pending))
             }
+            if (isTinyAsrModelId(selectedStt)) {
+                TinyAsrAdvancedSection(settings, save)
+            }
         }
         if (Backend.ON_DEVICE in settings.llmCandidates()) {
             pick(R.string.models_llm, ModelKind.LLM, settings.onDeviceLlmModel) { save { copy(onDeviceLlmModel = it) } }
         }
         Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), onClick = { ui.go(Routes.MODELS) })
+    }
+}
+
+@Composable
+private fun TinyAsrAdvancedSection(
+    settings: Settings,
+    save: (Settings.() -> Settings) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val options = listOf(
+        0.toUByte() to stringResource(R.string.models_tinyasr_threads_auto),
+        1.toUByte() to stringResource(R.string.models_tinyasr_threads_1),
+        2.toUByte() to "2",
+        4.toUByte() to "4",
+        6.toUByte() to "6",
+        8.toUByte() to stringResource(R.string.models_tinyasr_threads_8),
+    )
+    Line(
+        stringResource(R.string.models_tinyasr_advanced),
+        stringResource(
+            if (expanded) R.string.server_hide_details else R.string.models_tinyasr_advanced_hint,
+        ),
+        onClick = { expanded = !expanded },
+    )
+    if (expanded) {
+        ChoiceLine(
+            stringResource(R.string.models_tinyasr_threads),
+            settings.tinyasrThreads,
+            options,
+        ) { threads ->
+            save { copy(tinyasrThreads = threads) }
+        }
+        Hint(
+            stringResource(R.string.models_tinyasr_threads_hint),
+            Modifier.padding(horizontal = Space.l, vertical = Space.s),
+        )
     }
 }
 

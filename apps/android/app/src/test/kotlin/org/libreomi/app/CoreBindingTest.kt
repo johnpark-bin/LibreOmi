@@ -151,6 +151,12 @@ class CoreBindingTest {
         assertNull(progress.progress)
         assertNull(progress.etaMs)
 
+        assertEquals(0.toUByte(), core.settings().tinyasrThreads)
+        core.saveSettings(core.settings().copy(tinyasrThreads = 4.toUByte()))
+        assertEquals(4.toUByte(), core.settings().tinyasrThreads)
+        core.saveSettings(core.settings().copy(tinyasrThreads = 20.toUByte()))
+        assertEquals(8.toUByte(), core.settings().tinyasrThreads)
+
         // 날짜 노트를 켜면 있던 대화로 만든다.
         core.saveSettings(core.settings().copy(dailyNotes = true))
         waitFor("daily") { core.jobs().isEmpty() }

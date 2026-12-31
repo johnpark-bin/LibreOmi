@@ -71,6 +71,19 @@ const PACKS: &[PackSpec] = &[
     },
 ];
 
+/// 설정 `tinyasr_threads`를 실제 실행 스레드 수로 바꾼다.
+/// `0`은 자동(코어 수 기준 1–4스레드), 그 외는 1–8로 제한한다.
+pub fn resolve_threads(configured: u8) -> usize {
+    if configured == 0 {
+        thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 4)
+    } else {
+        usize::from(configured.clamp(1, 8))
+    }
+}
+
 /// `model`이 코어 내장 TinyASR 계열인지. `"tinyasr"` 또는 `"tinyasr-*"`만 해당한다.
 pub fn is_tinyasr_model(model: &str) -> bool {
     let model = model.trim();
@@ -276,6 +289,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct CacheState {
     dir: Option<PathBuf>,
+    threads: u8,
     generation: u64,
     models: HashMap<String, Arc<tinyasr::Models>>,
     lid: Option<Arc<tinyasr::lid::Model>>,
@@ -345,6 +359,7 @@ impl TinyAsr {
             inner: Arc::new(Inner {
                 state: Mutex::new(CacheState {
                     dir,
+                    threads: 0,
                     generation: 0,
                     models: HashMap::new(),
                     lid: None,
@@ -362,6 +377,25 @@ impl TinyAsr {
 
     pub fn dir(&self) -> Option<PathBuf> {
         lock(&self.inner.state).dir.clone()
+    }
+
+    pub fn threads(&self) -> u8 {
+        lock(&self.inner.state).threads
+    }
+
+    /// TinyASR 추론 스레드 설정을 바꾼다(`0`=자동 최대 4, `1..=8`). 바뀌면 캐시 모델을 내려 즉시 반영한다.
+    pub fn set_threads(&self, threads: u8) {
+        let clamped = threads.min(8);
+        let mut state = lock(&self.inner.state);
+        if state.threads == clamped {
+            return;
+        }
+        state.threads = clamped;
+        state.generation = state.generation.wrapping_add(1);
+        if state.active == 0 {
+            state.clear_cache();
+        }
+        self.inner.wake.notify_all();
     }
 
     /// 모델 폴더를 바꾼다. 폴더가 달라지면 캐시된 모델은 바로(사용 중이면 반납 즉시) 내린다.
@@ -463,16 +497,18 @@ impl TinyAsr {
         pack: &ResolvedPack,
         vad_path: &Path,
     ) -> BackendResult<Arc<tinyasr::Models>> {
-        {
+        let threads_setting = {
             let state = lock(&self.inner.state);
             if lease.generation == state.generation
                 && let Some(models) = state.models.get(pack.spec.id)
             {
                 return Ok(models.clone());
             }
-        }
-        let loaded = tinyasr::Models::load_file(&pack.asr_path, vad_path)
+            state.threads
+        };
+        let mut loaded = tinyasr::Models::load_file(&pack.asr_path, vad_path)
             .map_err(|e| map_load_err("model file", e))?;
+        loaded.set_threads(resolve_threads(threads_setting));
         let arc = Arc::new(loaded);
         let should_sweep = {
             let mut state = lock(&self.inner.state);
@@ -1200,6 +1236,25 @@ mod tests {
         assert_eq!(lock(&backend.inner.state).generation, 1);
         drop(lease);
         assert_eq!(backend.active_leases(), 0);
+        backend.shutdown();
+    }
+
+    #[test]
+    fn resolve_threads_and_set_threads_clamp_and_bump_generation() {
+        assert!((1..=4).contains(&resolve_threads(0)));
+        assert_eq!(resolve_threads(1), 1);
+        assert_eq!(resolve_threads(4), 4);
+        assert_eq!(resolve_threads(32), 8);
+        let backend = TinyAsr::with_idle_timeout(None, DEFAULT_IDLE_TIMEOUT);
+        assert_eq!(backend.threads(), 0);
+        backend.set_threads(12);
+        assert_eq!(backend.threads(), 8);
+        assert_eq!(lock(&backend.inner.state).generation, 1);
+        backend.set_threads(8);
+        assert_eq!(lock(&backend.inner.state).generation, 1);
+        backend.set_threads(4);
+        assert_eq!(backend.threads(), 4);
+        assert_eq!(lock(&backend.inner.state).generation, 2);
         backend.shutdown();
     }
 }

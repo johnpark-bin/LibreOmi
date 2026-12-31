@@ -52,7 +52,7 @@ class ScreenLogicTest {
         speechLanguage = "", terms = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", servers = emptyList(),
-        onDeviceSttModel = "", onDeviceLlmModel = "",
+        onDeviceSttModel = "", tinyasrThreads = 0.toUByte(), onDeviceLlmModel = "",
         vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,
         buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION, mcpEnabled = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,

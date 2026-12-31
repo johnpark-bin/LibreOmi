@@ -531,6 +531,13 @@
     <string name="models_tinyasr_choice_vad_missing">%1$s (VAD missing)</string>
     <string name="models_tinyasr_choice_lid_missing">%1$s (LID missing)</string>
     <string name="models_tinyasr_choice_unsupported">%1$s (language unsupported)</string>
+    <string name="models_tinyasr_advanced">TinyASR advanced settings</string>
+    <string name="models_tinyasr_advanced_hint">Transcription thread count and performance tuning</string>
+    <string name="models_tinyasr_threads">Transcription threads</string>
+    <string name="models_tinyasr_threads_auto">Auto (recommended, up to 4)</string>
+    <string name="models_tinyasr_threads_1">1 (lowest power &amp; memory)</string>
+    <string name="models_tinyasr_threads_8">8 (may run warm)</string>
+    <string name="models_tinyasr_threads_hint">More threads speed up transcription on some phones (e.g. MediaTek Dimensity: ~2.3× faster at 4 threads) at the cost of ~40–50 MB extra memory and higher heat.</string>
     <string name="models_cohere_nano_name">Cohere Transcribe 2 Nano</string>
     <string name="models_cohere_nano_badge">Coming soon · High accuracy · Code-switching</string>
     <string name="models_cohere_nano_specs">516 MB download (~900 MB installed) · Utterance-level · 14 languages · No term biasing</string>

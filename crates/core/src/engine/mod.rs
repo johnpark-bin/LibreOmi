@@ -221,11 +221,14 @@ impl Engine {
         let mut store = Store::open(&dir.join(store::FILE_NAME))?;
         recover(&mut store, &recordings)?;
         // 구 단일 server_url + server_token을 읽은 직후 토큰을 무손실 복사한다.
-        if let Ok(settings) = Settings::load(&store)
-            && settings.servers.iter().any(|s| s.id == DEFAULT_SERVER_ID)
-            && let Err(e) = providers::migrate_legacy_server_token(platform.secrets.as_ref())
-        {
-            log::warn!("task=settings.migrate_token result=failed error={e}");
+        let mut tinyasr_threads = 0;
+        if let Ok(settings) = Settings::load(&store) {
+            tinyasr_threads = settings.tinyasr_threads;
+            if settings.servers.iter().any(|s| s.id == DEFAULT_SERVER_ID)
+                && let Err(e) = providers::migrate_legacy_server_token(platform.secrets.as_ref())
+            {
+                log::warn!("task=settings.migrate_token result=failed error={e}");
+            }
         }
 
         let session = Session::default();
@@ -240,6 +243,7 @@ impl Engine {
             shutdown: Cancel::default(),
             tinyasr: TinyAsr::default(),
         });
+        shared.tinyasr.set_threads(tinyasr_threads);
         let (tx, rx) = mpsc::channel();
         let mut threads = Vec::new();
         for kind in [TRANSCRIBE, SUMMARIZE, NOTE] {
@@ -507,7 +511,11 @@ impl Engine {
                     ),
                     (s.custom_llm_url.clone(), s.custom_llm_model.clone()),
                     (s.server_url.clone(), s.servers.clone()),
-                    (s.on_device_stt_model.clone(), s.on_device_llm_model.clone()),
+                    (
+                        s.on_device_stt_model.clone(),
+                        s.tinyasr_threads,
+                        s.on_device_llm_model.clone(),
+                    ),
                 )
             };
             if processing(&old) != processing(&saved) {
@@ -558,11 +566,13 @@ impl Engine {
                 s.servers.clone(),
                 s.stt_fallbacks.clone(),
                 s.on_device_stt_model.clone(),
+                s.tinyasr_threads,
             )
         };
         if stt_key(&old) != stt_key(&saved) {
             self.shared.progress.reset_stt_rate();
         }
+        self.shared.tinyasr.set_threads(saved.tinyasr_threads);
         let llm_key = |s: &Settings| {
             (
                 s.llm,
