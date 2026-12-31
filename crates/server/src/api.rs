@@ -17,7 +17,15 @@ use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
-use crate::{Service, infer::InferError, live, models::Role, now_ms, queue::Job, web};
+use crate::{
+    Service,
+    infer::InferError,
+    live,
+    models::Role,
+    now_ms,
+    queue::{AddOutcome, Job},
+    web,
+};
 
 const PROTOCOL: u32 = 1;
 const MAX_CHAT_BODY: usize = 4 * 1024 * 1024;
@@ -51,6 +59,11 @@ const NOT_READY: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
     "model_not_ready",
     "the model is not ready",
+);
+const OVERLOADED: ApiError = ApiError(
+    StatusCode::SERVICE_UNAVAILABLE,
+    "overloaded",
+    "the transcription queue is full",
 );
 const INCOMPLETE: ApiError = ApiError(
     StatusCode::BAD_REQUEST,
@@ -132,16 +145,19 @@ async fn authorize(
 }
 
 async fn info(State(service): State<Arc<Service>>) -> Json<Value> {
+    let config = service.store.get();
     let role = |role| {
-        let status = service.infer.status(role);
+        let status = service.role_status(role);
         json!({"model": status.model, "ready": status.ready})
     };
+    let queue = service.queue.stats(&config);
     Json(json!({
         "name": env!("CARGO_PKG_NAME"),
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": PROTOCOL,
         "stt": role(Role::Stt),
         "llm": role(Role::Llm),
+        "queue": queue,
     }))
 }
 
@@ -202,6 +218,12 @@ async fn upload(
         receive(body, service.max_upload, None).await?;
         return Ok(Json(view).into_response());
     }
+    let config = service.store.get();
+    // 본문 수신 전에 거절해 `Expect: 100-continue`를 보낸 앱이 오디오를 올리지 않게 한다.
+    if service.queue.is_overloaded(&config) {
+        return Err(OVERLOADED);
+    }
+
     let audio = NamedTempFile::new_in(&service.queue.dir).map_err(storage)?;
     let mut file = tokio::fs::File::from_std(audio.reopen().map_err(storage)?);
     receive(body, service.max_upload, Some(&mut file)).await?;
@@ -209,13 +231,16 @@ async fn upload(
     file.sync_all().await.map_err(storage)?;
 
     let job = Job::new(id, codec, language.into(), started_at);
-    let (added, view) = service.queue.add(job, audio).map_err(storage)?;
-    let status = if added {
-        StatusCode::ACCEPTED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(view)).into_response())
+    let config = service.store.get();
+    match service
+        .queue
+        .add_with_limit(job, audio, &config)
+        .map_err(storage)?
+    {
+        AddOutcome::Added(view) => Ok((StatusCode::ACCEPTED, Json(view)).into_response()),
+        AddOutcome::Accepted(view) => Ok((StatusCode::OK, Json(view)).into_response()),
+        AddOutcome::Overloaded => Err(OVERLOADED),
+    }
 }
 
 async fn receive(
@@ -264,7 +289,7 @@ async fn stream(
     axum::Extension(caller): axum::Extension<Caller>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    if !service.infer.status(Role::Stt).ready {
+    if !service.has_ready_stt() {
         return Err(NOT_READY);
     }
     Ok(upgrade
@@ -284,37 +309,23 @@ async fn chat(State(service): State<Arc<Service>>, body: Body) -> Result<Json<Va
     if !request["messages"].is_array() {
         return Err(bad("bad_request", "messages is required"));
     }
-    // 정한 필드만 넘긴다. llama-server의 다른 옵션을 폰에 열지 않는다.
-    let mut forward = json!({"messages": request["messages"]});
-    for field in ["max_tokens", "response_format"] {
-        if !request[field].is_null() {
-            forward[field] = request[field].clone();
-        }
-    }
     // ponytail: 폰이 연결을 끊어도 추론은 끝까지(최대 2분) 돈다. 버려진 요청이 모델을 막으면 취소를 넘긴다.
-    let infer = service.infer.clone();
+    let worker = service.clone();
     let started = std::time::Instant::now();
-    let reply = tokio::task::spawn_blocking(move || infer.complete(&forward))
+    let reply = tokio::task::spawn_blocking(move || worker.complete_chat(&request))
         .await
         .unwrap_or(Err(InferError::Unavailable));
+    let (ok, provider) = match &reply {
+        Ok((provider, _)) => (true, *provider),
+        Err(_) => (false, "none"),
+    };
     log::info!(
-        "event=chat ok={} run_ms={}",
-        reply.is_ok(),
+        "event=chat ok={ok} provider={provider} run_ms={}",
         started.elapsed().as_millis()
     );
-    let reply = reply.map_err(|e| match e {
+    let (_, body) = reply.map_err(|e| match e {
         InferError::Unavailable => NOT_READY,
         InferError::Rejected(code) => bad(code, "the model rejected the request"),
     })?;
-    let choice = &reply["choices"][0];
-    Ok(Json(json!({
-        "object": "chat.completion",
-        "model": service.infer.status(Role::Llm).model,
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": choice["message"]["content"]},
-            "finish_reason": choice["finish_reason"],
-        }],
-        "usage": reply["usage"],
-    })))
+    Ok(Json(body))
 }

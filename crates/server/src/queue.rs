@@ -2,7 +2,8 @@
 
 use std::{
     collections::HashMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex},
@@ -10,7 +11,9 @@ use std::{
 };
 
 use libreomi_core::{
-    backend::{AudioFormat, Cancel},
+    audio::pcm_to_bytes,
+    backend::{AudioFormat, BackendError, Cancel, SttOptions},
+    model::Segment,
     recording::RecordingFile,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +21,8 @@ use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
 use crate::{
+    cloud::CloudFactory,
+    config::{Config, Store, SttProvider},
     infer::{InferError, Inference},
     models::Role,
     now_ms,
@@ -28,6 +33,8 @@ use crate::{
 const KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 /// 추론이 도중에 죽었을 때 같은 발화를 다시 해 보는 횟수.
 const ATTEMPTS: u32 = 3;
+/// 발화 PCM을 클라우드 `RecordingFile`로 넘길 때 프레임 크기(100ms, 16 kHz 모노).
+const TEMP_FRAME_SAMPLES: usize = 1_600;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Piece {
@@ -53,6 +60,51 @@ pub enum Status {
     Failed,
 }
 
+/// `/v1/info`의 `queue` 객체 및 `admin::Snapshot` 요약.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueStats {
+    pub queued: usize,
+    pub running: usize,
+    pub pending_audio_ms: u64,
+    pub overloaded: bool,
+}
+
+impl QueueStats {
+    fn from_jobs(jobs: &HashMap<String, Job>, config: &Config) -> Self {
+        let mut queued = 0usize;
+        let mut running = 0usize;
+        let mut pending_audio_ms = 0u64;
+        for job in jobs.values() {
+            match job.status {
+                Status::Queued => {
+                    queued += 1;
+                    pending_audio_ms = pending_audio_ms.saturating_add(job.duration_ms);
+                }
+                Status::Running => {
+                    running += 1;
+                    pending_audio_ms = pending_audio_ms.saturating_add(job.duration_ms);
+                }
+                Status::Done | Status::Failed => {}
+            }
+        }
+        let (max_jobs, max_audio_ms) = config.overload_limits();
+        let over_jobs = max_jobs.is_some_and(|max| queued >= max);
+        let over_audio = max_audio_ms.is_some_and(|max| pending_audio_ms >= max);
+        Self {
+            queued,
+            running,
+            pending_audio_ms,
+            overloaded: over_jobs || over_audio,
+        }
+    }
+}
+
+pub enum AddOutcome {
+    Added(Value),
+    Accepted(Value),
+    Overloaded,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
@@ -64,6 +116,9 @@ pub struct Job {
     pub finished_at: Option<i64>,
     pub segments: Vec<Piece>,
     pub error: Option<JobError>,
+    /// 추정 오디오 길이(밀리초). 구 버전 `<id>.json`에는 없으므로 0이 기본값이다.
+    #[serde(default)]
+    pub duration_ms: u64,
     #[serde(skip)]
     pub progress: f32,
     #[serde(skip)]
@@ -82,6 +137,7 @@ impl Job {
             finished_at: None,
             segments: Vec::new(),
             error: None,
+            duration_ms: 0,
             progress: 0.0,
             cancel: Cancel::default(),
         }
@@ -123,12 +179,17 @@ impl Queue {
         }
         jobs.retain(|id, job| {
             job.progress = if job.finished_at.is_some() { 1.0 } else { 0.0 };
+            let rec_path = dir.join(format!("{id}.rec"));
             // 오디오가 없으면 폰이 다시 올리도록 잊는다.
-            let lost = job.status == Status::Queued && !dir.join(format!("{id}.rec")).is_file();
+            let lost = job.status == Status::Queued && !rec_path.is_file();
             if lost {
                 let _ = fs::remove_file(dir.join(format!("{id}.json")));
+                return false;
             }
-            !lost
+            if job.status == Status::Queued && job.duration_ms == 0 {
+                job.duration_ms = estimate_duration_ms(&rec_path, &job.codec, job.started_at);
+            }
+            true
         });
         // 쓰다 만 임시 파일과, 상태만 저장되고 지우지 못한 오디오를 치운다.
         for entry in fs::read_dir(dir)? {
@@ -159,6 +220,15 @@ impl Queue {
         write_atomic(&self.path(&job.id, "json"), &serde_json::to_vec(job)?)
     }
 
+    pub fn stats(&self, config: &Config) -> QueueStats {
+        let jobs = self.jobs.lock().unwrap();
+        QueueStats::from_jobs(&jobs, config)
+    }
+
+    pub fn is_overloaded(&self, config: &Config) -> bool {
+        self.stats(config).overloaded
+    }
+
     pub fn view(&self, id: &str) -> Option<Value> {
         self.jobs.lock().unwrap().get(id).map(Job::view)
     }
@@ -173,17 +243,40 @@ impl Queue {
 
     /// 다 받은 오디오를 넣는다. 그 사이 같은 `id`가 들어왔으면 버리고 거짓을 돌려준다.
     pub fn add(&self, job: Job, audio: NamedTempFile) -> io::Result<(bool, Value)> {
+        match self.add_with_limit(job, audio, &Config::default())? {
+            AddOutcome::Added(view) => Ok((true, view)),
+            AddOutcome::Accepted(view) => Ok((false, view)),
+            AddOutcome::Overloaded => unreachable!("default config has no overload limit"),
+        }
+    }
+
+    /// 과부하 상한을 락 안에서 다시 확인하며 새 작업을 넣는다. 이미 수락된 `id`는 과부하 중에도 200으로 유지한다.
+    pub fn add_with_limit(
+        &self,
+        mut job: Job,
+        audio: NamedTempFile,
+        config: &Config,
+    ) -> io::Result<AddOutcome> {
+        // 길이 계산은 락 밖에서 수행해 /v1/info 조회를 막지 않는다.
+        job.duration_ms = estimate_duration_ms(audio.path(), &job.codec, job.started_at);
         let mut jobs = self.jobs.lock().unwrap();
         if let Some(old) = jobs.get(&job.id).filter(|j| j.status != Status::Failed) {
-            return Ok((false, old.view()));
+            return Ok(AddOutcome::Accepted(old.view()));
+        }
+        if QueueStats::from_jobs(&jobs, config).overloaded {
+            return Ok(AddOutcome::Overloaded);
         }
         audio.persist(self.path(&job.id, "rec"))?;
         self.save(&job)?;
-        log::info!("event=job_queued id={}", job.id);
+        log::info!(
+            "event=job_queued id={} duration_ms={}",
+            job.id,
+            job.duration_ms
+        );
         let view = job.view();
         jobs.insert(job.id.clone(), job);
         self.added.notify_one();
-        Ok((true, view))
+        Ok(AddOutcome::Added(view))
     }
 
     pub fn remove(&self, id: &str) -> io::Result<()> {
@@ -213,17 +306,19 @@ impl Queue {
     // --- 전사 스레드 ---------------------------------------------------------
 
     /// 하나씩 차례로 전사한다. 돌아오지 않는다.
-    // ponytail: 취소는 발화 사이에서만 본다. 넘긴 발화(30초 이하)를 끊으려면 추론 요청에 취소를 넣는다.
-    pub fn run(&self, infer: &dyn Inference) {
+    // ponytail: 로컬 추론 취소는 발화 사이에서만 본다. 넘긴 발화(30초 이하)를 끊으려면 추론 요청에 취소를 넣는다.
+    pub fn run(&self, infer: &dyn Inference, store: &Store, cloud: &dyn CloudFactory) {
         loop {
             self.purge(now_ms());
-            let Some(job) = self.next(infer) else {
+            let Some(job) = self.next(infer, store, cloud) else {
                 continue;
             };
             let started = Instant::now();
             // 깨진 입력 하나가 대기열 전체를 멈추지 않게 한다.
-            let result = catch_unwind(AssertUnwindSafe(|| self.transcribe(&job, infer)))
-                .unwrap_or_else(|_| Err(failure("internal", "transcription crashed", false)));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                self.transcribe(&job, infer, store, cloud)
+            }))
+            .unwrap_or_else(|_| Err(failure("internal", "transcription crashed", false)));
             let outcome = result
                 .as_ref()
                 .map_or_else(|e| e.code.clone(), |_| "ok".into());
@@ -239,9 +334,20 @@ impl Queue {
         }
     }
 
-    /// 모델이 준비됐고 할 일이 있으면 가장 오래된 것을 꺼낸다. 없으면 잠시 기다렸다 돌아온다.
-    fn next(&self, infer: &dyn Inference) -> Option<Job> {
-        let ready = infer.status(Role::Stt).ready;
+    fn stt_ready(infer: &dyn Inference, store: &Store, cloud: &dyn CloudFactory) -> bool {
+        let config = store.get();
+        config
+            .stt_chain()
+            .into_iter()
+            .any(|provider| match provider {
+                SttProvider::Local => infer.status(Role::Stt).ready,
+                other => cloud.stt(other, &config, store, false).is_some(),
+            })
+    }
+
+    /// 사용 가능한 STT 경로가 하나라도 있고 할 일이 있으면 가장 오래된 것을 꺼낸다. 없으면 잠시 기다린다.
+    fn next(&self, infer: &dyn Inference, store: &Store, cloud: &dyn CloudFactory) -> Option<Job> {
+        let ready = Self::stt_ready(infer, store, cloud);
         let mut jobs = self.jobs.lock().unwrap();
         let oldest = jobs
             .values_mut()
@@ -256,20 +362,124 @@ impl Queue {
         None
     }
 
-    fn transcribe(&self, job: &Job, infer: &dyn Inference) -> Result<Vec<Piece>, JobError> {
-        let storage = |e: io::Error| {
-            log::warn!("event=job_read_failed id={} error=\"{e}\"", job.id);
-            failure("storage", "could not read the recording", true)
-        };
+    fn transcribe(
+        &self,
+        job: &Job,
+        infer: &dyn Inference,
+        store: &Store,
+        cloud: &dyn CloudFactory,
+    ) -> Result<Vec<Piece>, JobError> {
+        let format = AudioFormat::parse(&job.codec)
+            .ok_or_else(|| failure("bad_recording", "unknown codec", false))?;
         let recording = RecordingFile {
             path: self.path(&job.id, "rec"),
-            format: AudioFormat::parse(&job.codec)
-                .ok_or_else(|| failure("bad_recording", "unknown codec", false))?,
+            format,
             started_at: job.started_at,
+        };
+        let config = store.get();
+        let chain = config.stt_chain();
+        let has_fallback = chain.len() > 1;
+
+        for (index, &provider) in chain.iter().enumerate() {
+            if job.cancel.is_cancelled() {
+                return Err(failure("cancelled", "cancelled", false));
+            }
+            let remaining = &chain[index + 1..];
+            match provider {
+                SttProvider::Local => {
+                    if has_fallback && !infer.status(Role::Stt).ready {
+                        log::info!(
+                            "event=job_stt_skip id={} provider=local reason=not_ready",
+                            job.id
+                        );
+                        continue;
+                    }
+                    match self.transcribe_local(job, &recording, infer, store, cloud, remaining) {
+                        Ok(segments) => return Ok(segments),
+                        Err(LocalOutcome::Fatal(err)) => return Err(err),
+                        Err(LocalOutcome::FallbackNeeded) => {
+                            log::info!(
+                                "event=job_stt_fallback id={} from=local reason=unavailable",
+                                job.id
+                            );
+                        }
+                    }
+                }
+                cloud_provider => {
+                    let Some((_, backend)) = cloud.stt(cloud_provider, &config, store, false)
+                    else {
+                        log::info!(
+                            "event=job_stt_skip id={} provider={} reason=not_configured",
+                            job.id,
+                            cloud_provider.as_str()
+                        );
+                        continue;
+                    };
+                    let options = SttOptions {
+                        input: recording.format,
+                        language: job.language.clone(),
+                        terms: Vec::new(),
+                    };
+                    match backend.transcribe(&recording, &options, &job.cancel) {
+                        Ok(segments) => {
+                            return Ok(segments
+                                .into_iter()
+                                .filter_map(|seg| piece_from_segment(seg, recording.started_at))
+                                .collect());
+                        }
+                        Err(BackendError::Cancelled) => {
+                            return Err(failure("cancelled", "cancelled", false));
+                        }
+                        Err(BackendError::Permanent(_)) => {
+                            log::warn!(
+                                "event=job_stt_rejected id={} provider={}",
+                                job.id,
+                                cloud_provider.as_str()
+                            );
+                            return Err(failure(
+                                "rejected_by_model",
+                                "the model rejected the audio",
+                                false,
+                            ));
+                        }
+                        Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
+                            log::info!(
+                                "event=job_stt_fallback id={} from={} reason=unavailable",
+                                job.id,
+                                cloud_provider.as_str()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Err(failure(
+            "inference_failed",
+            "the model stopped responding",
+            true,
+        ))
+    }
+
+    fn transcribe_local(
+        &self,
+        job: &Job,
+        recording: &RecordingFile,
+        infer: &dyn Inference,
+        store: &Store,
+        cloud: &dyn CloudFactory,
+        fallbacks: &[SttProvider],
+    ) -> Result<Vec<Piece>, LocalOutcome> {
+        let storage = |e: io::Error| {
+            log::warn!("event=job_read_failed id={} error=\"{e}\"", job.id);
+            LocalOutcome::Fatal(failure("storage", "could not read the recording", true))
         };
         let total = recording.frames().map_err(storage)?.count();
         if total == 0 && fs::metadata(&recording.path).map_err(storage)?.len() > 0 {
-            return Err(failure("bad_recording", "no readable frames", false));
+            return Err(LocalOutcome::Fatal(failure(
+                "bad_recording",
+                "no readable frames",
+                false,
+            )));
         }
         let mut splitter = Splitter::new();
         let mut segments = Vec::new();
@@ -279,15 +489,19 @@ impl Queue {
             let at = job.started_at + samples as i64 / 16;
             samples += pcm.len();
             for utterance in splitter.push(at, &pcm) {
-                segments.extend(self.piece(job, utterance, infer)?);
+                segments.extend(self.piece(job, utterance, infer, store, cloud, fallbacks)?);
                 self.set_progress(job, (index + 1) as f32 / total as f32);
             }
             if job.cancel.is_cancelled() {
-                return Err(failure("cancelled", "cancelled", false));
+                return Err(LocalOutcome::Fatal(failure(
+                    "cancelled",
+                    "cancelled",
+                    false,
+                )));
             }
         }
         if let Some(utterance) = splitter.flush() {
-            segments.extend(self.piece(job, utterance, infer)?);
+            segments.extend(self.piece(job, utterance, infer, store, cloud, fallbacks)?);
         }
         Ok(segments)
     }
@@ -297,27 +511,73 @@ impl Queue {
         job: &Job,
         utterance: Utterance,
         infer: &dyn Inference,
-    ) -> Result<Option<Piece>, JobError> {
+        store: &Store,
+        cloud: &dyn CloudFactory,
+        fallbacks: &[SttProvider],
+    ) -> Result<Option<Piece>, LocalOutcome> {
+        let has_fallbacks = !fallbacks.is_empty();
         for _ in 0..ATTEMPTS {
             while !infer.status(Role::Stt).ready {
                 if job.cancel.is_cancelled() {
-                    return Err(failure("cancelled", "cancelled", false));
+                    return Err(LocalOutcome::Fatal(failure(
+                        "cancelled",
+                        "cancelled",
+                        false,
+                    )));
+                }
+                if has_fallbacks {
+                    break;
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            match infer.transcribe(&utterance.pcm, &job.language) {
-                Ok(text) => return Ok(piece(text, &utterance)),
-                Err(InferError::Rejected(code)) => {
-                    return Err(failure(code, "the model rejected the audio", false));
+            if infer.status(Role::Stt).ready {
+                match infer.transcribe(&utterance.pcm, &job.language) {
+                    Ok(text) => return Ok(piece(text, &utterance)),
+                    Err(InferError::Rejected(code)) => {
+                        return Err(LocalOutcome::Fatal(failure(
+                            code,
+                            "the model rejected the audio",
+                            false,
+                        )));
+                    }
+                    Err(InferError::Unavailable) => {
+                        if !has_fallbacks {
+                            std::thread::sleep(Duration::from_millis(300));
+                        }
+                    }
                 }
-                Err(InferError::Unavailable) => std::thread::sleep(Duration::from_millis(300)),
+            }
+            if has_fallbacks {
+                break;
             }
         }
-        Err(failure(
+        if has_fallbacks {
+            let config = store.get();
+            match transcribe_utterance_cloud(
+                &utterance,
+                &job.language,
+                &config,
+                store,
+                cloud,
+                fallbacks,
+                &job.cancel,
+            ) {
+                Ok(piece) => return Ok(piece),
+                Err(InferError::Rejected(code)) => {
+                    return Err(LocalOutcome::Fatal(failure(
+                        code,
+                        "the model rejected the audio",
+                        false,
+                    )));
+                }
+                Err(InferError::Unavailable) => return Err(LocalOutcome::FallbackNeeded),
+            }
+        }
+        Err(LocalOutcome::Fatal(failure(
             "inference_failed",
             "the model stopped responding",
             true,
-        ))
+        )))
     }
 
     fn set_progress(&self, job: &Job, progress: f32) {
@@ -376,6 +636,91 @@ impl Queue {
     }
 }
 
+enum LocalOutcome {
+    Fatal(JobError),
+    FallbackNeeded,
+}
+
+/// 발화 하나의 PCM을 임시 `RecordingFile`로 써서 클라우드 `SttBackend::transcribe`에 넘긴다.
+/// 임시 파일은 함수가 끝나면 즉시 삭제된다.
+pub(crate) fn transcribe_utterance_cloud(
+    utterance: &Utterance,
+    language: &str,
+    config: &Config,
+    store: &Store,
+    cloud: &dyn CloudFactory,
+    candidates: &[SttProvider],
+    cancel: &Cancel,
+) -> Result<Option<Piece>, InferError> {
+    let temp = write_temp_pcm_recording(&utterance.pcm).map_err(|_| InferError::Unavailable)?;
+    let recording = RecordingFile {
+        path: temp.path().to_owned(),
+        format: AudioFormat::Pcm16,
+        started_at: utterance.start_at,
+    };
+    let options = SttOptions {
+        input: AudioFormat::Pcm16,
+        language: language.to_owned(),
+        terms: Vec::new(),
+    };
+    for &provider in candidates {
+        if !provider.is_cloud() {
+            continue;
+        }
+        let Some((_, backend)) = cloud.stt(provider, config, store, false) else {
+            continue;
+        };
+        match backend.transcribe(&recording, &options, cancel) {
+            Ok(segments) => {
+                let text = segments
+                    .into_iter()
+                    .map(|s| s.text.trim().to_owned())
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Ok(piece(text, utterance));
+            }
+            Err(BackendError::Permanent(_)) => {
+                return Err(InferError::Rejected("rejected_by_model"));
+            }
+            Err(BackendError::Cancelled) => return Err(InferError::Unavailable),
+            Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
+                log::info!(
+                    "event=utterance_stt_fallback from={} reason=unavailable",
+                    provider.as_str()
+                );
+            }
+        }
+    }
+    Err(InferError::Unavailable)
+}
+
+fn write_temp_pcm_recording(pcm: &[i16]) -> io::Result<NamedTempFile> {
+    let mut temp = NamedTempFile::new()?;
+    for chunk in pcm.chunks(TEMP_FRAME_SAMPLES) {
+        let bytes = pcm_to_bytes(chunk);
+        temp.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        temp.write_all(&bytes)?;
+    }
+    temp.flush()?;
+    Ok(temp)
+}
+
+fn estimate_duration_ms(path: &Path, codec: &str, started_at: i64) -> u64 {
+    let Some(format) = AudioFormat::parse(codec) else {
+        return 0;
+    };
+    RecordingFile {
+        path: path.to_owned(),
+        format,
+        started_at,
+    }
+    .duration_ms()
+    .ok()
+    .and_then(|ms| u64::try_from(ms).ok())
+    .unwrap_or(0)
+}
+
 /// 말이 없다고 답한 발화는 조각을 만들지 않는다.
 pub fn piece(text: String, utterance: &Utterance) -> Option<Piece> {
     (!text.is_empty()).then_some(Piece {
@@ -383,6 +728,25 @@ pub fn piece(text: String, utterance: &Utterance) -> Option<Piece> {
         speaker_id: 0,
         start_at: utterance.start_at,
         end_at: utterance.end_at,
+    })
+}
+
+pub fn piece_from_segment(seg: Segment, fallback_start_at: i64) -> Option<Piece> {
+    let text = seg.text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let start_at = seg
+        .start_at
+        .unwrap_or_else(|| fallback_start_at + (seg.start * 1_000.0).round() as i64);
+    let end_at = seg
+        .end_at
+        .unwrap_or_else(|| fallback_start_at + (seg.end * 1_000.0).round() as i64);
+    Some(Piece {
+        text: text.to_owned(),
+        speaker_id: seg.speaker_id,
+        start_at,
+        end_at: end_at.max(start_at),
     })
 }
 
@@ -422,5 +786,55 @@ mod tests {
         left.sort();
         assert_eq!(left, ["new", "waiting"]);
         assert!(!dir.path().join("old.json").exists());
+    }
+
+    #[test]
+    fn stats_track_pending_audio_and_overload_thresholds() {
+        let dir = tempfile::tempdir().unwrap();
+        let queue = Queue::open(dir.path()).unwrap();
+        let mut cfg = Config {
+            max_queued_jobs: Some(1),
+            ..Config::default()
+        };
+        let audio = write_temp_pcm_recording(&vec![0i16; 16_000]).unwrap();
+        let job = Job::new("j1".into(), AudioFormat::Pcm16, String::new(), 0);
+        assert!(matches!(
+            queue.add_with_limit(job, audio, &cfg).unwrap(),
+            AddOutcome::Added(_)
+        ));
+        let stats = queue.stats(&cfg);
+        assert_eq!(stats.queued, 1);
+        assert_eq!(stats.running, 0);
+        assert_eq!(stats.pending_audio_ms, 1_000);
+        assert!(stats.overloaded);
+
+        // 같은 id는 과부하 중에도 Accepted다.
+        let audio2 = write_temp_pcm_recording(&vec![0i16; 16_000]).unwrap();
+        let dup = Job::new("j1".into(), AudioFormat::Pcm16, String::new(), 0);
+        assert!(matches!(
+            queue.add_with_limit(dup, audio2, &cfg).unwrap(),
+            AddOutcome::Accepted(_)
+        ));
+
+        // 새 id는 Overloaded다.
+        let audio3 = write_temp_pcm_recording(&vec![0i16; 16_000]).unwrap();
+        let next = Job::new("j2".into(), AudioFormat::Pcm16, String::new(), 0);
+        assert!(matches!(
+            queue.add_with_limit(next, audio3, &cfg).unwrap(),
+            AddOutcome::Overloaded
+        ));
+
+        // 0은 무제한이다.
+        cfg.max_queued_jobs = Some(0);
+        assert!(!queue.stats(&cfg).overloaded);
+
+        // 대기 오디오 분 상한도 동작한다.
+        let mut jobs = queue.jobs.lock().unwrap();
+        jobs.get_mut("j1").unwrap().duration_ms = 60_000;
+        drop(jobs);
+        cfg.max_pending_audio_minutes = Some(1);
+        assert!(queue.stats(&cfg).overloaded);
+        cfg.max_pending_audio_minutes = Some(2);
+        assert!(!queue.stats(&cfg).overloaded);
     }
 }
