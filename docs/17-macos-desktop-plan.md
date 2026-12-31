@@ -792,7 +792,7 @@ flowchart LR
 - **남은 쟁점**: 실제 GUI 창 기동·렌더링·한글 IME 조합·텍스트 입력 컴포넌트(`EntityInputHandler`) 상세 연동은 소유자 수동 확인 및 `DT-32`/`DT-60`에서 마무리한다.
 
 #### DT-21 · 코어 오디오 DSP(Gain·리미터·AGC·레벨 미터) 및 macOS 마이크·시스템 오디오 캡처
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: DT-20
 - **할 일**:
   - `docs/specs/macos-audio-ble.md`를 작성해 오디오 장치 선택·핫플러그, `MicOnly`/`SystemOnly`/`MicAndSystem`
@@ -804,8 +804,8 @@ flowchart LR
 - **완료 조건**: DAC-5(캡처·장치), DAC-6. 작은 음량 합성 신호 Gain 증폭·클리핑 방지·리샘플링 단위 테스트 통과,
   macOS에서 화면 녹화 권한 없이 시스템 오디오 캡처 동작.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform macos`, macOS 수동 오디오 시험.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `docs/specs/macos-audio-ble.md` 작성, `crates/core/src/audio.rs`에 `MicDsp`(Gain `-12..+24 dB`, soft limiter, optional AGC, RMS/Peak/clipped)·`suppress_crosstalk` 및 단위 테스트 통과.
+- **남은 쟁점**: `apps/macos/src/platform/{audio_input,system_audio}.rs` CoreAudio·Process Tap 실기기 어댑터 구현 및 수동 권한 확인이 남음.
 
 #### DT-22 · macOS 직접 Omi BLE 연결, 링/SD 동기화 및 기기 제어
 - **상태**: 대기
@@ -1149,3 +1149,4 @@ flowchart LR
 | 2026-12-31 | DT-21, DT-31, DT-41, DT-51 | 코어 `MicDsp`·크로스톡 억제(`audio.rs`), `SessionMode::Manual`·일시 중지/재개·무음 알림(`session.rs`), `transcript_format.rs`, `diarization.rs`, SQLite v5(`markers`, `speaker_names`), 전사 편집/원문 복원·화자 이름/병합·날짜 범위/일별 집계 구현 완료(`weft-core` 324+11+3, `weft-ffi` 4 통과) | `feat/2026-12-31-dt31-41-51-core` |
 | 2026-12-31 | DT-12 | `weft-server` `/v1/info` `egress`, `X-Weft-Local-Only: 1`/구 `X-LibreOmi-Local-Only: 1` 강제(파일·실시간·LLM, 클라우드/ACP 0회), `BlockedByPolicy` 분기 및 TUI/웹 상태 표시 완료(78/78 통과) | `feat/2026-12-31-dt12-server-local-only`, `fix/2026-12-31-queue-blocked-by-policy` |
 | 2026-12-31 | DT-04, DT-20 | `DT-04`(Android/iOS/build.sh Weft 전환 + Liquid Glass 아이콘, build_test 45/45) 병합. `DT-20`(`apps/macos` `weft-macos` GPUI 0.3.0, HIG 메뉴·단축키, 정보 페이지, Keychain, LocalVault, `Weft.app` 번들·`Weft.icns`·Ad-hoc 서명, clippy 0경고·4/4 통과) 구현 완료 | `feat/2026-12-31-dt04-app-rebrand`, `feat/2026-12-31-dt20-macos-gpui` |
+| 2026-12-31 | DT-21, DT-70 | `docs/specs/macos-audio-ble.md`, `docs/manual/macos.md`, `docs/09-device-verification.md` §14(macOS/Weft 실기기 점검), `README.md`·`SUMMARY.ko.md` 갱신 | `docs/2026-12-31-dt21-dt70-docs` |

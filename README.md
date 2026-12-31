@@ -23,7 +23,7 @@ Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코�
 | 구현 | 위치 | 상태 |
 |------|------|------|
 | Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중 |
-| macOS 앱 | `apps/macos`, `crates/core` | Rust·GPUI 기반 계획 확정([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)), 구현 대기 |
+| macOS 앱 | `apps/macos`, `crates/core` | Rust·GPUI 골격·메뉴·정보 페이지·`Weft.app` 번들 빌드 완료([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)) |
 | 자체 서버 | `crates/server` | Apple Silicon Mac·Linux에서 도는 선택 기능. 폰과 이어 확인했습니다 |
 | iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
 
@@ -79,12 +79,13 @@ mise trust && mise install
   위치 권한이 필요합니다.
 - **화면을 끄면 멈춤**: 배터리 최적화 예외와 제조사의 절전 설정을 확인합니다. 앱의 배터리 안내에 단계가 있습니다.
 - **요약이 없음**: `설정` → `처리 대기열`에서 멈춘 이유를 보고, 키나 모델을 고친 뒤 다시 시도합니다.
+- **이전 `org.libreomi.app` 기록 이행**: `org.weft.app`은 Android에서 별도 앱으로 설치됩니다. 기존 앱에서 JSON v1 백업을 내보낸 뒤 새 Weft 앱에서 가져오세요.
 - 노트, MCP, 서버, 빌드의 문제는 각 매뉴얼 끝에 있습니다. 실기기 점검 절차는
   [`docs/09-device-verification.md`](docs/09-device-verification.md)입니다.
 
 ## 문서 지도
 
-**매뉴얼**: [빌드·실행·테스트](docs/manual/build.md) · [자체 서버](docs/manual/server.md) ·
+**매뉴얼**: [빌드·실행·테스트](docs/manual/build.md) · [macOS 앱](docs/manual/macos.md) · [자체 서버](docs/manual/server.md) ·
 [Markdown 노트](docs/manual/notes.md) · [AI 도구 연결(MCP)](docs/manual/mcp.md)
 
 | 계획과 요구사항 | 내용 |
@@ -99,7 +100,7 @@ mise trust && mise install
 |------|------|
 | [`storage`](docs/specs/storage.md), [`rebranding`](docs/specs/rebranding.md), [`timeline-events`](docs/specs/timeline-events.md) | 저장소·대기열·JSON v1, Weft 리브랜딩 이행, 수집원·타임라인 |
 | [`processing-backends`](docs/specs/processing-backends.md) | 전사·LLM 백엔드, 전송 정책, 온디바이스 모델 |
-| [`meeting-session`](docs/specs/meeting-session.md), [`calendar-view`](docs/specs/calendar-view.md), [`diarization`](docs/specs/diarization.md) | 수동 회의·마커·전체 복사, 캘린더·로컬 연동, 화자 분리 |
+| [`meeting-session`](docs/specs/meeting-session.md), [`calendar-view`](docs/specs/calendar-view.md), [`diarization`](docs/specs/diarization.md), [`macos-audio-ble`](docs/specs/macos-audio-ble.md) | 수동 회의·마커·복사, 캘린더, 화자 분리, macOS 오디오·BLE |
 | [`markdown-vault`](docs/specs/markdown-vault.md) | 대화 노트, 날짜 노트, 경로 틀 |
 | [`device-status`](docs/specs/device-status.md), [`widget`](docs/specs/widget.md), [`button-actions`](docs/specs/button-actions.md) | 기기 상태의 값과 표시, 홈 화면 위젯, Omi 버튼 동작 매핑 |
 | [`replacements`](docs/specs/replacements.md) | 전사 교정 사전, 원본 보존, 요약 제안, TinyASR 바이어싱 |
