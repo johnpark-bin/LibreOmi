@@ -488,7 +488,7 @@ flowchart LR
 - **남은 쟁점**: —
 
 #### OP-11 · Android 기록 목록·대화 상세 시분초 타임라인 UI
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: OP-10 (앱과 날짜 노트의 시각 표기 규칙을 맞춘다)
 - **할 일**: `Texts.kt`에 대화 목록·상세 헤더·전사 조각용 시분초 포맷터를 추가한다(기존 `Clock.past`·`Clock.due`
   유지). `HistoryScreen.kt` 카드에 날짜와 시작–종료 시분초 범위를, `ConversationScreen.kt` 헤더에 시작–종료
@@ -497,8 +497,8 @@ flowchart LR
   경우를 추가하고 [`11-ui-guide.md`](11-ui-guide.md) §9를 확인한다.
 - **완료 조건**: OAC-1. 두 언어·글자 200%·가로 화면에서 시각 문자열이 잘리거나 겹치지 않는다.
 - **검증**: `./build.sh test --target app`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: 커밋 `ebedabe`. `./build.sh test --target app` 통과(유닛 테스트·Android 린트 포함, `BUILD SUCCESSFUL`). `compileDebugAndroidTestKotlin` 컴파일 통과(`ScreensTest.kt` 컴파일 확인).
-- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 시각 확인 미실행(코디네이터 통합 검증 시 수행 필요).
+- **검증 근거**: 커밋 `18f2e38`(병합 `c9e6566`). `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `ScreensTest` 전체 39/39 통과.
+- **남은 쟁점**: 두 언어·글자 200%·다크·가로 화면 수동 시각 확인 및 실기기 구글 캘린더 대조는 `09-device-verification.md` §13.1에서 수행한다.
 
 ### 8.3 B — 처리 대기열 진행률·ETA·Progress UI
 
@@ -517,7 +517,7 @@ flowchart LR
 - **남은 쟁점**: `./build.sh build --platform ios`는 통합 시 확인. 온디바이스 파일 전사의 프레임 단위 진행률 전달은 `OnDevice` 트레이트 확장이 필요해 범위 밖으로 두고 완료 표본으로 ETA를 산출한다. 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 첫 실행 때 비결정적 타이밍 실패가 1회 있었고 재실행에서 통과함(변경과 무관한 기존 `offline(&[])` 경합).
 
 #### OP-21 · Android 처리 대기열 Progress·ETA UI
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: OP-20
 - **할 일**: `QueueScreen.kt` 상단에 전체 진행률 카드(백분율·완료/전체·`LinearProgressIndicator`·ETA 또는
   "계산 중"·단계별 대기 요약·보류 건수 분리)를 추가한다. 현재 실행 중인 `JobCard`에 진행 상태와 세부
@@ -525,8 +525,8 @@ flowchart LR
   ETA 요약을 반영한다. 영어·한국어 문자열을 함께 추가하고 `ScreenLogicTest`·`ScreensTest`를 보강한다.
 - **완료 조건**: OAC-3, OAC-4. [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족(가짜 진행률 없음, 글자 200%·다크·가로 확인).
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: `QueueScreen.kt`(진행 요약 카드·보류 배지·실행 중 카드 진행 막대·녹음 길이·`queueOrder`·`queueSummaryText`), `SettingsScreen.kt`(진행률·ETA 요약 줄), `values*/strings.xml`(영/한 10개 문자열), `ScreenLogicTest`, `ScreensTest`(로컬 대역 서버 진행률·녹음 길이·양 언어 요약 테스트) 추가. `./build.sh test --target app`(`testDebugUnitTest` + `lintDebug`) 및 `:app:compileDebugAndroidTestKotlin` 통과.
-- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 글자 200%·다크·가로 화면 확인, `./build.sh build`(APK)는 미실행(병렬 작업 RAM 경합 방지). OQ-4.
+- **검증 근거**: 커밋 `5a0b91c`(병합 `df25115`). `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `ScreensTest` 전체 39/39 통과.
+- **남은 쟁점**: 글자 200%·다크·가로 수동 시각 확인 및 실기기 대량 SD 동기화 관측은 `09-device-verification.md` §13.2에서 수행한다. `OQ-4`(상시 알림 미표시 기본값).
 
 ### 8.4 C — 다중 자체 서버 우선순위와 처리 구성 Fallback
 
@@ -583,7 +583,7 @@ flowchart LR
 - **남은 쟁점**: TUI·웹 관리 화면 UI 배선은 `OP-34`에서 `admin::Command::{SetSttRouting,SetLlmRouting,SetOverloadLimits,SetSecret}` 및 `Snapshot::{secrets,queue,cloud_enabled}`를 연결한다. 실제 Gemini/Deepgram/OpenAI/Anthropic API 키 종단 간 호출은 소유자 실환경 확인(`OP-60`)이 필요하다.
 
 #### OP-33 · Android 처리 구성 UI — 다중 서버 관리 및 단계별 Fallback
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: OP-31
 - **할 일**: `ProcessingScreen.kt`와 `Processing.kt`를 확장해 자체 서버 목록(추가·편집·활성 토글·우선순위
   위/아래 이동·삭제·서버별 토큰 입력·서버별 연결 시험 및 대기열 상태 표시)과 전사/요약 단계별 예비 처리
@@ -592,8 +592,8 @@ flowchart LR
   추가한다.
 - **완료 조건**: OAC-5, OAC-11의 앱 부분. [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: `Common.kt`(`IconAction.iconModifier`), `Texts.kt`(`overloaded`/`model_not_ready`/`server profile` 오류 및 `queueInfoSummary`), `Processing.kt`(프로파일·Fallback 순수 헬퍼, `rememberServerTokens`, 비차단 Fallback 및 부분 토큰/비활성 서버 `gaps()`), `ProcessingScreen.kt`(다중 서버 추가·편집·활성 토글·우선순위 이동·삭제·서버별 토큰/연결 시험·`QueueInfo` 표시, 단계별 Fallback 추가/순서/제거·클라우드 외부 전송/비용 안내·OD-4 안내, Fallback 사용 시 해당 섹션 노출), `values*/strings.xml`(영/한 신규 문구 및 `privacy_sends_body` 갱신), `ScreenLogicTest`·`ScreensTest` 추가. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`) 및 `compileDebugAndroidTestKotlin` 통과.
-- **남은 쟁점**: 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인, `./build.sh build`(APK) 미실행(통합 UI 검증 시 일괄 실행). `OQ-3`(기본값: 추가 차단 없이 안내·경고 표시). `ScreenLogicTest.gapsNameWhatTheChosenProcessingLacks`에서 서버 0개일 때 기대값을 `[SERVER_ADDRESS]`로 조정(`server_token:<id>` 입력 대상이 아직 없기 때문, 서버 1개 토큰 누락·부분 누락 단언 추가).
+- **검증 근거**: 커밋 `432ba64`(병합 `6e4dfad`) + `OP-60`에서 `ScreensTest.kt`의 `com.sun.net.httpserver.HttpServer`(Android ART 미지원)를 `java.net.ServerSocket`으로 교체하고 `SemanticsActions.OnClick`·두 번째 다이얼로그 `isDialog()` 한정 수정. `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `ScreensTest`(전체 38/39 + 수정 테스트 1/1 = 39/39) 통과.
+- **남은 쟁점**: 두 언어·글자 200%·다크·가로 수동 시각 확인 및 실제 Mac mini + Linux 2대 전환은 `09-device-verification.md` §13.3에서 수행한다. `OQ-3`(기본값).
 
 #### OP-34 · `libreomi-server` 관리 화면(TUI·웹) Fallback·클라우드 설정
 - **상태**: 완료
@@ -650,7 +650,7 @@ flowchart LR
 - **남은 쟁점**: `./build.sh build --platform ios` 미실행. Android `Recorder.kt` 실제 일시 중지 토글·버튼 설정 UI는 `OP-42`에서 구현한다. 병렬 테스트 실행 시 기존 `engine::tests::a_long_offline_recording_is_split_at_silences`에서 간헐적 타이밍 경합(`recordings` 조회 시점) 1회 관측, 재실행 시 통과(OP-41 범위 외).
 
 #### OP-42 · Android `Recorder` 일시 중지 토글 및 버튼 설정 UI
-- **상태**: 진행
+- **상태**: 완료
 - **선행**: OP-41
 - **할 일**: `Recorder.kt`에서 `Event.ToggleRecordingRequested`를 처리해 녹음 중이면 `turnOff()`(일시 중지
   전환 + `Haptic::Long`), 일시 중지·대기 중이면 `turnOn()`(일시 중지 해제 및 녹음 시작 + `Haptic::Medium`)을
@@ -659,8 +659,8 @@ flowchart LR
   제공한다. 영어·한국어 문자열을 함께 넣고 `RecorderTest`와 `ScreensTest`를 추가한다.
 - **완료 조건**: OAC-9, OAC-10의 자동·에뮬레이터 검증 부분.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `RecorderTest`·`ScreensTest`.
-- **검증 근거**: `Recorder.kt`(`Event.ToggleRecordingRequested` → `toggleRecording()`, 시작 `Haptic.MEDIUM`·중단 `Haptic.LONG`·`ServiceBlocked` 햅틱 생략 및 `tapToRecord()`, `startService` 주입으로 테스트 가능), `Texts.kt`(`ButtonAction` 라벨·설명·기본값·복원·요약 헬퍼), `LibreOmiApp.kt`(`Routes.BUTTON_SETTINGS`), `DeviceScreen.kt`(`ButtonSettingsLine`·`ButtonSettingsScreen`), `SettingsScreen.kt`(미연결·저장 기기 없음에도 `Omi 버튼` 노출), `values*/strings.xml`(영/한 19개 문자열), `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`), `mise exec -- apps/android/gradlew -p apps/android compileDebugAndroidTestKotlin`, `git diff --check` 통과(수정 파일 경고 없음).
-- **남은 쟁점**: 에뮬레이터 `RecorderTest`·`ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인은 미실행(RAM 경합 방지로 통합 UI 검증 시 일괄 실행). 실제 Omi 기기의 1회·2회·길게 누르기 동작과 햅틱 체감은 `OP-60` 실기기 절차로 확인한다.
+- **검증 근거**: 커밋 `a057c03`(병합 `6d003ea`). `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `RecorderTest` 10/10·`ScreensTest` 39/39 통과.
+- **남은 쟁점**: 실제 Omi 기기의 1회·2회·길게 누르기 전원 동작과 햅틱 체감(`OQ-5`)은 `09-device-verification.md` §13.5에서 확인한다.
 
 ### 8.6 E — 온디바이스 전사 이원화 (`Telegram TinyASR` + `Cohere Transcribe 2 Nano`)
 
@@ -696,7 +696,7 @@ flowchart LR
 - **남은 쟁점**: `vendor/tinyasr`의 `src/kernels.rs`·`src/par.rs`가 ARM NEON·스레드풀에서 제한적 `#[allow(unsafe_code)]`를 쓰므로 `vendor/tinyasr/Cargo.toml`은 `unsafe_code = "deny"`(`dead_code = "allow"`, `clippy::all = "allow"`)로 맞추고 워크스페이스 `crates/`의 `unsafe_code = "forbid"`는 그대로 유지한다. Android `ModelDownloads`·`ProcessingScreen`·`ModelsScreen` 연동(`TINYASR_CATALOG` 다운로드·고아 제외·`core.setTinyasrDir(modelRoot(context))` 호출)은 `OP-53`에서 연결한다. `ja` 합성 음성(`Kyoko`) 첫 단어 `おはようございます。`가 VAD 온셋에서 생략됨(실기기 Omi 음성으로 `OP-60`에서 확인).
 
 #### OP-52 · Android `sherpa-onnx` `Cohere Transcribe 2 Nano` 오프라인 전사 통합
-- **상태**: 대기
+- **상태**: 차단
 - **선행**: OP-50, **전용 이슈/소유자 승인(`sherpa-onnx` 버전 변경, [`AGENTS.md`](../AGENTS.md) §2)**
 - **할 일**: `sherpa-onnx`의 v2.0.4 이후 정식 릴리스(또는 승인된 고정 커밋 AAR)로 `apps/android/app/build.gradle.kts`의
   `fetchSherpa`와 [`13-model-selection.md`](13-model-selection.md) §7.1의 SHA-256을 갱신한다.
@@ -705,8 +705,8 @@ flowchart LR
   `cohere-transcribe-2.0-nano-int8`을 등록하고 `ModelStoreTest`, `SpeechStreamTest`, `NativeInferenceTest`로 검증한다.
 - **완료 조건**: OAC-15. 기존 `Nemotron` 경로(유지 시)와 `LiteRT-LM` LLM 경로가 회귀하지 않는다.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 호스트 `NativeInferenceTest`(가능 시 실기기 `InferenceDeviceTest`).
-- **검증 근거**: —
-- **남은 쟁점**: OQ-7 (`sherpa-onnx` 정식 릴리스 출시 시점에 따라 차단될 수 있으며, 그 동안 `OP-51`과 다른 갈래는 독립 진행한다).
+- **검증 근거**: 2026-12-31 확인 기준 `sherpa-onnx` 최신 정식 릴리스가 여전히 `v2.0.4`이며 `nightly`에도 Android AAR이 없다. `AGENTS.md` §2 금지 규칙을 지켜 `apps/android/app/build.gradle.kts`는 변경하지 않았다.
+- **남은 쟁점**: **소유자 승인 필요(`OQ-7`)** — (a) `sherpa-onnx` 정식 릴리스(>v2.0.4)를 기다릴지, (b) 전용 이슈를 열고 고정 커밋 AAR(SHA-256 고정)을 직접 빌드해 넣을지 결정 후 착수한다.
 
 #### OP-53 · Android 온디바이스 전사 모델 선택·언어팩 관리 UI 및 고지 갱신
 - **상태**: 진행
@@ -718,13 +718,13 @@ flowchart LR
   갱신한다. 영어·한국어 문자열을 함께 넣고 `ScreenLogicTest`·`ScreensTest`를 추가한다.
 - **완료 조건**: OAC-16의 자동·에뮬레이터 검증 부분, [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: 1차 `TinyASR` + 현행 `Nemotron` 구현 완료(`feat/2026-12-31-on-device-model-ui`): `ModelCatalog.kt`(`DOWNLOAD_CATALOG` 분리·언어 매핑·`tinyAsrStatus`·`requiredTinyAsrExtras`·`Nemotron` `recommended=false`), `ModelManager.kt`(`tinyAsrPacks`), `ModelDownloads.kt`(`DOWNLOAD_CATALOG` 기반 내려받기·삭제·고아 제외), `AppGraph.kt`(`core.setTinyasrDir(modelRoot(context).absolutePath)`), `ModelsScreen.kt`(`Telegram TinyASR` 개요·한/영/일/중 팩·`tinylid`·`silero_vad` 개별 관리 및 보조 파일 동반 확인, `Cohere Nano` `OP-52` 대기 안내, `Nemotron` 비권장 구버전 표시), `ProcessingScreen.kt`·`Processing.kt`(`ja`/`zh` 언어 선택·지원 안내, `TinyASR`/`Nemotron` 전환, `TinyASR` 팩/VAD/LID/미지원 언어 `gaps()`), `Texts.kt`(`stt vad model`/`tinylid model`), `AboutScreen.kt` + `assets/licenses/tinyasr.txt`(Apache-2.0 전문·모델 고지), `values*/strings.xml`(영/한), `Fakes.kt`·`ScreenLogicTest.kt`·`ScreensTest.kt`. `mise exec -- ./build.sh test --target app`(`testDebugUnitTest`·`lintDebug`) 및 `compileDebugAndroidTestKotlin` 통과.
-- **남은 쟁점**: `OP-52`(`sherpa-onnx` 버전 승인 대기, `OQ-7`) 완료 후 `Cohere Transcribe 2 Nano` 선택·내려받기 항목을 추가한다. `OQ-8`(현행 `Nemotron`은 비권장 구버전 호환으로 유지). 에뮬레이터 `ScreensTest` 실행 및 두 언어·글자 200%·다크·가로 화면 확인, `./build.sh build`(APK) 미실행(통합 UI 검증 시 일괄 실행). `README.md`·`docs/manual/` 반영은 `OP-60`에서 마무리한다.
+- **검증 근거**: 1차 `TinyASR` + 현행 `Nemotron` 커밋 `f9af8a9`(병합 `0d358af`). `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `ScreensTest` 전체 39/39 통과(`AboutScreen` Apache-2.0 다이얼로그, `ModelsScreen` 보조 동반 확인·`Cohere` 대기 안내, `ProcessingScreen` `ja`/`zh`·전환 포함).
+- **남은 쟁점**: `OP-52`(`sherpa-onnx` 버전 승인 대기, `OQ-7`) 완료 후 `Cohere Transcribe 2 Nano` 선택·내려받기 항목을 추가한다. `OQ-8`(현행 `Nemotron` 비권장 구버전 유지). 비행기 모드 실기기 확인은 `09-device-verification.md` §13.6에서 수행한다.
 
 ### 8.7 F — 통합 검증·다국어·문서·실기기 런북
 
 #### OP-60 · 다국어 전수 점검, 가이드·실기기 런북 갱신 및 전체 회귀
-- **상태**: 대기
+- **상태**: 진행
 - **선행**: OP-11, OP-21, OP-35, OP-42, OP-53
 - **할 일**:
   - 모든 새 화면·알림·오류 문구가 영어(`values/strings.xml`)와 한국어(`values-ko/strings.xml`)에
@@ -738,8 +738,8 @@ flowchart LR
 - **완료 조건**: OAC-1–OAC-16의 자동 검증 전부 통과, 실기기 확인이 남은 항목만 명확히 `09-device-verification.md` §13과
   "남은 쟁점"에 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체.
-- **검증 근거**: —
-- **남은 쟁점**: 실기기 조작(Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키, 폰 온디바이스 모델 실측)은 소유자와 함께 수행한다.
+- **검증 근거**: `values/strings.xml` vs `values-ko/strings.xml` `en=767 / ko=767` 누락 0건. `./scripts/build_test.sh` 43건 통과. `./build.sh test` 전체 통과(Rust **375 passed / 0 failed / 2 ignored** + Android `testDebugUnitTest`·`lintDebug` `BUILD SUCCESSFUL`). `./build.sh build`(`app-debug.apk`), `./build.sh build --platform ios`(`LibreOmi.app`) 통과. 에뮬레이터 `libreomi-ui`(Android 15) `RecorderTest` 10/10, `ScreensTest` 39/39(38/39 + `multiServerProfilesAddReorderToggleTestAndDelete` 수정 후 1/1). `docs/11-ui-guide.md` §8·`docs/09-device-verification.md` §13·`SUMMARY.ko.md` 갱신.
+- **남은 쟁점**: `OP-52`(`sherpa-onnx` 승인 대기, `OQ-7`)와 `OP-53`의 `Cohere Nano` UI 마감, 그리고 실기기 조작(`09-device-verification.md` §13.1–13.6: Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키, 비행기 모드 온디바이스 비교·`ja` 첫 어절 누락 확인)과 수동 UI 점검(글자 200%·다크·가로)은 소유자와 함께 수행한다.
 
 ## 9. 인계
 
