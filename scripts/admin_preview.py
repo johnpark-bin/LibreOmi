@@ -63,12 +63,44 @@ def snapshot(state):
         logs += ["12-24 23:01:12 WARN event=inference_exited role=Stt retry_s=8", "12-24 23:01:13 ERROR event=listen_failed"]
     tokens = [dict(name="내 폰", hash="h1", created_at=now - 40 * 24 * 60 * minute),
               dict(name="아주 긴 이름을 붙인 오래된 태블릿 (거실)", hash="h2", created_at=now - 90 * minute)]
-    config = dict(listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
-                  stt_model=stt["model"], llm_model=llm["model"])
-    return dict(version="0.1.0", build="0123abcd, 2026-12-25", health=health, config=config, listen_error=error, runtime="llama-server" if has else None,
-                active_runtime="llama.cpp-b13678" if has else None,
-                stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
-                download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs, logs=logs if has else [])
+    stt_primary, stt_fallbacks = "local", []
+    llm_primary, llm_fallbacks = "local", []
+    max_queued_jobs, max_pending_audio_minutes = None, None
+    secrets = dict(gemini=False, deepgram=False, openai=False, anthropic=False, custom_llm=False)
+    queue = dict(queued=0, running=0, pending_audio_ms=0, overloaded=False)
+    if state == "ready":
+        llm_fallbacks = ["openai"]
+        max_queued_jobs, max_pending_audio_minutes = 5, 15
+        secrets.update(gemini=True, openai=True)
+    elif state == "busy":
+        stt_fallbacks = ["gemini"]
+        max_queued_jobs, max_pending_audio_minutes = 3, 10
+        secrets.update(gemini=True)
+        queue = dict(queued=2, running=1, pending_audio_ms=240_000, overloaded=False)
+    elif state == "broken":
+        stt_fallbacks = ["deepgram"]
+        max_queued_jobs, max_pending_audio_minutes = 1, 5
+        queue = dict(queued=1, running=0, pending_audio_ms=360_000, overloaded=True)
+    cloud_enabled = any(p != "local" for p in [stt_primary, *stt_fallbacks]) or any(
+        p not in ("local", "acp") for p in [llm_primary, *llm_fallbacks]
+    )
+    config = dict(
+        listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
+        stt_model=stt["model"], llm_model=llm["model"],
+        stt_primary=stt_primary, stt_fallbacks=stt_fallbacks,
+        gemini_stt_model=None, deepgram_model=None,
+        llm_primary=llm_primary, llm_fallbacks=llm_fallbacks,
+        openai_model=None, gemini_llm_model=None, anthropic_model=None,
+        custom_llm_url=None, custom_llm_model=None, acp_model=None,
+        max_queued_jobs=max_queued_jobs, max_pending_audio_minutes=max_pending_audio_minutes,
+    )
+    return dict(
+        version="0.1.0", build="0123abcd, 2026-12-25", health=health, config=config, listen_error=error,
+        runtime="llama-server" if has else None, active_runtime="llama.cpp-b13678" if has else None,
+        stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
+        download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs,
+        logs=logs if has else [], secrets=secrets, queue=queue, cloud_enabled=cloud_enabled,
+    )
 
 
 def answer(state, command):

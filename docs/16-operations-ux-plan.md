@@ -596,7 +596,7 @@ flowchart LR
 - **남은 쟁점**: OQ-3.
 
 #### OP-34 · `libreomi-server` 관리 화면(TUI·웹) Fallback·클라우드 설정
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-32
 - **할 일**: `crates/server/src/{admin,tui,web}.rs`와 `web/{admin.html,admin.js}`에 전사·요약의 1순위·Fallback
   선택, 클라우드 업체·모델 설정, 과부하 상한 설정, 클라우드 전송 고지를 TUI와 웹 양쪽에 함께 추가한다.
@@ -606,8 +606,8 @@ flowchart LR
 - **완료 조건**: OAC-8의 관리 화면 부분. TUI·웹 기능 동등성([`14-server-ui-guide.md`](14-server-ui-guide.md) §1)과
   비밀 무노출 검증.
 - **검증**: `./build.sh test --target server`, `scripts/admin_preview.py`(360·800·1280px).
-- **검증 근거**: —
-- **남은 쟁점**: OQ-1.
+- **검증 근거**: `crates/server/src/{tui,web}.rs`, `crates/server/web/{admin.html,admin.js}`, `scripts/admin_preview.py`, `docs/14-server-ui-guide.md` 구현·갱신. `./build.sh test --target server` 통과(rustfmt·clippy 경고 0, unit 41/41 + main 1/1 + `fallback.rs` 5/5 + `protocol.rs` 23/23), `node --check crates/server/web/admin.js`·`py_compile scripts/admin_preview.py` 통과, `agent-browser` + `admin_preview.py`로 `#routing`·`#jobs` 360/800/1280px 가로 넘침 없음·클라우드 고지(`empty`/`ready`/`broken`)·비밀 읽기 전용·인라인 검증 오류 유지 확인.
+- **남은 쟁점**: OQ-1(현재 기본값: 웹 읽기 전용 + `SetSecret` 403). 밝은/어두운 테마·글자 200%·키보드 전용 전체 조작 수동 점검 및 실제 API 키 입력 후 종단 간 확인은 `OP-60`에서 함께 수행한다.
 
 #### OP-35 · 앱 ↔ 다중 `libreomi-server` 통합 검증 및 매뉴얼 갱신
 - **상태**: 대기
@@ -793,3 +793,4 @@ flowchart LR
 | 2026-12-31 | OP-41 | 코어·FFI `ButtonAction`, `button_single_tap`/`button_double_tap`, `session.button_action`, `set_recording_paused`(`ask_on_start` 잔류 방지), `Effect::ToggleRecording`→`Event::ToggleRecordingRequested` 구현, Android 최소 스텁·단위·바인딩 테스트 추가. `./build.sh test --target core`·`--target app` 통과 | `feat/2026-12-31-button-actions-core` |
 | 2026-12-31 | OP-51 | `vendor/tinyasr/`(Apache-2.0 커밋 `c2e03f26`) 벤더링, 코어 `backend/tinyasr.rs`·`providers.rs`·`engine/mod.rs`·FFI `set_tinyasr_dir`, Android `ModelStore.kt` 단일 `.gz` 해제·`ModelCatalog.kt`(`TINYASR_CATALOG` 6종)·`ModelStoreTest.kt`, 실제 모델 통합 테스트(`tinyasr_models.rs`). core/app 테스트·iOS 빌드·실제 모델 통합 테스트 통과 | `feat/2026-12-31-tinyasr-core` |
 | 2026-12-31 | OP-42 | Android `Recorder` 일시 중지 토글(`Haptic::Medium`/`Long`, `ServiceBlocked` 햅틱 생략·`tapToRecord()`, `Ask` 일시 중지 차단 유지), `ButtonSettingsScreen`(미연결 `SettingsScreen`·`DeviceScreen` 진입, 기본값 복원, 길게 누르기 안내), 영/한 문자열 및 `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가 | `feat/2026-12-31-button-actions-ui` |
+| 2026-12-31 | OP-34 | `libreomi-server` TUI(탭 6 `경로`, 키 입력 `•` 마스킹·삭제 확인, `대기열` 상한·과부하 요약)·웹(`#routing`, 읽기 전용 키 상태, `dirty` 폼 보호, `#jobs` 요약)·`admin_preview.py`·`14-server-ui-guide.md` 갱신 및 `TestBackend` 60×16·80×24·120×40·`agent-browser` 360·800·1280px 검증 통과 | `./build.sh test --target server` (unit 41, main 1, fallback 5, protocol 23 통과) |

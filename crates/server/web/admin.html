@@ -97,7 +97,7 @@
   .note { padding: .75rem .25rem; }
 
   /* 조작 */
-  button, input { font: inherit; min-height: 2.75rem; color: inherit; border: 0; }
+  button, input, select { font: inherit; min-height: 2.75rem; color: inherit; border: 0; }
   button { white-space: nowrap; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; flex: none; cursor: pointer;
     padding: 0 1.125rem; border-radius: 2rem; background: var(--raised); font-weight: 600; font-size: .9375rem; }
   button:hover { filter: brightness(1.08); }
@@ -110,7 +110,22 @@
   form { display: flex; flex-wrap: wrap; gap: .5rem; }
   form label { flex: 1 0 100%; font-weight: 600; }
   form small { flex: 1 0 100%; }
-  input { flex: 1 1 10rem; padding: 0 1rem; border-radius: .75rem; background: var(--bg); box-shadow: inset 0 0 0 1px var(--soft); }
+  input, select { flex: 1 1 10rem; padding: 0 1rem; border-radius: .75rem; background: var(--bg); box-shadow: inset 0 0 0 1px var(--soft); }
+  select { max-width: 100%; }
+  .form-grid { display: grid; gap: .75rem; }
+  .field { display: grid; gap: .25rem; }
+  .field label { font-size: .875rem; font-weight: 600; color: var(--soft); }
+  .field-error { color: var(--error); font-size: .875rem; font-weight: 600; }
+  .banner { display: flex; gap: .75rem; align-items: flex-start; padding: .875rem 1rem; border-radius: var(--round);
+    background: var(--card); color: var(--soft); font-weight: 600; font-size: .9375rem; }
+  .banner[data-level=warn] { background: var(--warn-bg); color: var(--on-warn); }
+  .banner svg { flex: none; margin-top: .125rem; }
+  .summary-line { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between;
+    margin-bottom: .75rem; padding: .875rem 1rem; border-radius: var(--round); background: var(--card);
+    font-size: .9375rem; font-variant-numeric: tabular-nums; }
+  .form-actions { display: flex; justify-content: flex-end; }
+  nav a { padding: .375rem .125rem; white-space: nowrap; }
+  @media (min-width: 800px) { nav a { padding: .5rem .75rem; } }
   .card { padding: 1rem; border-radius: var(--round); background: var(--card); }
   .bar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; margin-bottom: .75rem; }
   .bar div { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -153,16 +168,18 @@
     <li><a href="#tokens"><svg class="icon" aria-hidden="true"><use href="#i-key-round"/></svg>토큰</a></li>
     <li><a href="#jobs"><svg class="icon" aria-hidden="true"><use href="#i-list-checks"/></svg>대기열</a></li>
     <li><a href="#logs-view"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg>로그</a></li>
+    <li><a href="#routing"><svg class="icon" aria-hidden="true"><use href="#i-audio-lines"/></svg>경로</a></li>
   </ul></nav>
 <main id="main" tabindex="-1">
   <div id="health" role="status" data-level="busy"><svg class="icon" aria-hidden="true"><use href="#i-hourglass"/></svg><span>서버에 연결하는 중</span></div>
   <div id="message" role="alert" hidden><span></span><button id="dismiss" class="bare" aria-label="알림 닫기"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
 
   <section data-view="status"><h1 tabindex="-1">상태</h1>
+    <div id="status-cloud" class="banner" data-level="warn" role="note" hidden><svg class="icon" aria-hidden="true"><use href="#i-triangle-exclamation-point"/></svg><span>클라우드가 활성화돼 있습니다. 오디오나 전사문이 외부 업체로 전송되고 비용이 발생할 수 있습니다.</span></div>
     <div id="roles" class="roles"></div>
     <h2>지금</h2><dl id="numbers" class="numbers"></dl>
     <h2>접속</h2><dl id="facts" class="group facts"></dl>
-    <p class="soft note">여는 주소, 사용자, 웹 관리 화면은 이 컴퓨터의 터미널에서 <code>libreomi-server</code>로만 바꿀 수 있습니다.</p>
+    <p class="soft note">여는 주소, 사용자, 웹 관리 화면, 클라우드 API 키는 이 컴퓨터의 터미널에서 <code>libreomi-server</code>로만 바꿀 수 있습니다.</p>
   </section>
   <section data-view="models" hidden><h1 tabindex="-1">모델</h1><div id="models"></div></section>
   <section data-view="tokens" hidden><h1 tabindex="-1">토큰</h1>
@@ -172,11 +189,86 @@
       <small id="name-hint">폰마다 하나씩 만들면 잃어버린 폰만 끊을 수 있습니다.</small></form>
     <h2>만든 토큰</h2><ul id="tokens" class="group"></ul>
   </section>
-  <section data-view="jobs" hidden><h1 tabindex="-1">대기열</h1><ul id="jobs" class="group"></ul></section>
+  <section data-view="jobs" hidden><h1 tabindex="-1">대기열</h1>
+    <div id="queue-summary" class="summary-line" hidden></div>
+    <ul id="jobs" class="group"></ul></section>
   <section data-view="logs-view" hidden><h1 tabindex="-1">로그</h1>
     <div class="bar"><div role="group" aria-label="보일 로그"><button id="all" aria-pressed="true">모두</button><button id="problems" aria-pressed="false">문제만</button></div>
       <button id="copy-logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>복사</span></button></div>
     <div id="logs" tabindex="0" role="region" aria-label="최근 로그 200줄"></div>
+  </section>
+  <section data-view="routing" hidden><h1 tabindex="-1">경로</h1>
+    <div id="routing-cloud" class="banner" role="note"><svg class="icon" aria-hidden="true"><use href="#i-circle"/></svg><span>로컬 전용입니다. 클라우드 경로를 고르기 전에는 데이터가 밖으로 나가지 않습니다.</span></div>
+
+    <h2>전사 (STT) 경로</h2>
+    <form id="stt-form" class="card form-grid" novalidate>
+      <div class="field"><label for="stt-primary">1순위</label>
+        <select id="stt-primary">
+          <option value="local">local (로컬 llama-server)</option>
+          <option value="gemini">gemini (Gemini 클라우드)</option>
+          <option value="deepgram">deepgram (Deepgram 클라우드)</option>
+        </select></div>
+      <div class="field"><label for="stt-fallbacks">Fallback 순서 (쉼표 구분)</label>
+        <input id="stt-fallbacks" placeholder="예: gemini, deepgram" autocomplete="off">
+        <small id="stt-chain-preview" class="soft">실행 순서: local</small></div>
+      <div class="field"><label for="gemini-stt-model">Gemini 전사 모델</label>
+        <input id="gemini-stt-model" placeholder="gemini-transcribe-1" autocomplete="off"></div>
+      <div class="field"><label for="deepgram-model">Deepgram 모델</label>
+        <input id="deepgram-model" placeholder="nova-3" autocomplete="off"></div>
+      <p id="stt-error" class="field-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="main" type="submit">저장</button></div>
+    </form>
+
+    <h2>요약 (LLM) 경로</h2>
+    <form id="llm-form" class="card form-grid" novalidate>
+      <div class="field"><label for="llm-primary">1순위</label>
+        <select id="llm-primary">
+          <option value="local">local (로컬 llama-server)</option>
+          <option value="acp">acp (로컬 에이전트 위임)</option>
+          <option value="openai">openai (OpenAI 클라우드)</option>
+          <option value="gemini">gemini (Gemini 클라우드)</option>
+          <option value="anthropic">anthropic (Anthropic 클라우드)</option>
+          <option value="custom">custom (직접 입력 OpenAI 호환)</option>
+        </select></div>
+      <div class="field"><label for="llm-fallbacks">Fallback 순서 (쉼표 구분)</label>
+        <input id="llm-fallbacks" placeholder="예: openai, anthropic" autocomplete="off">
+        <small id="llm-chain-preview" class="soft">실행 순서: local</small></div>
+      <div class="field"><label for="openai-model">OpenAI 모델</label>
+        <input id="openai-model" placeholder="gpt-6-luna" autocomplete="off"></div>
+      <div class="field"><label for="gemini-llm-model">Gemini 요약 모델</label>
+        <input id="gemini-llm-model" placeholder="gemini-3.5-flash-lite" autocomplete="off"></div>
+      <div class="field"><label for="anthropic-model">Anthropic 모델</label>
+        <input id="anthropic-model" placeholder="claude-haiku-5-5" autocomplete="off"></div>
+      <div class="field"><label for="custom-llm-url">Custom LLM 주소</label>
+        <input id="custom-llm-url" type="url" placeholder="https://api.example.com/v1" autocomplete="off"></div>
+      <div class="field"><label for="custom-llm-model">Custom LLM 모델</label>
+        <input id="custom-llm-model" placeholder="모델 이름" autocomplete="off"></div>
+      <div class="field"><label for="acp-model">ACP 에이전트</label>
+        <select id="acp-model">
+          <option value="">기본</option>
+          <option value="claude-haiku">claude-haiku</option>
+          <option value="claude-sonnet">claude-sonnet</option>
+          <option value="codex">codex</option>
+          <option value="antigravity">antigravity</option>
+        </select></div>
+      <p id="llm-error" class="field-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="main" type="submit">저장</button></div>
+    </form>
+
+    <h2>과부하 상한</h2>
+    <form id="limits-form" class="card form-grid" novalidate>
+      <small id="limits-status" class="soft">현재 대기열 상태를 불러오는 중</small>
+      <div class="field"><label for="max-queued-jobs">최대 대기 건수 (0은 무제한)</label>
+        <input id="max-queued-jobs" type="number" min="0" step="1" placeholder="0" inputmode="numeric"></div>
+      <div class="field"><label for="max-pending-audio-minutes">최대 대기 오디오 분 (0은 무제한)</label>
+        <input id="max-pending-audio-minutes" type="number" min="0" step="1" placeholder="0" inputmode="numeric"></div>
+      <p id="limits-error" class="field-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="main" type="submit">저장</button></div>
+    </form>
+
+    <h2>클라우드 API 키 (읽기 전용)</h2>
+    <ul id="secrets" class="group"></ul>
+    <p class="soft note">API 키 입력·교체·삭제는 이 컴퓨터의 터미널(<code>libreomi-server</code>)에서만 할 수 있습니다.</p>
   </section>
 </main>
 <dialog id="dialog" aria-labelledby="title" aria-describedby="text"><h2 id="title"></h2><p id="text"></p><code id="secret" hidden></code>
