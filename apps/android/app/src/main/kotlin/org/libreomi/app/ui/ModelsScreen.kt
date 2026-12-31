@@ -1,13 +1,17 @@
 package org.libreomi.app.ui
 
 import android.net.ConnectivityManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,10 +19,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import org.libreomi.app.inference.ModelInfo
@@ -28,9 +35,12 @@ import org.libreomi.app.inference.NEMOTRON_MODEL_ID
 import org.libreomi.app.inference.TINYASR_AUX_IDS
 import org.libreomi.app.inference.TINYASR_LANGUAGE_PACK_IDS
 import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TINYASR_PRIMARY_PACK_IDS
 import org.libreomi.app.inference.TinyAsrStatus
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.requiredTinyAsrExtras
+import org.libreomi.app.inference.tinyAsrPackLabel
+import org.libreomi.app.inference.tinyAsrPackMatchesQuery
 import org.libreomi.app.inference.tinyAsrStatus
 
 @Composable
@@ -42,6 +52,8 @@ fun ModelsScreen() {
     val orphans by manager.orphans.collectAsStateWithLifecycle()
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var downloading by rememberSaveable { mutableStateOf<String?>(null) }
+    var packQuery by rememberSaveable { mutableStateOf("") }
+    var moreExpanded by rememberSaveable { mutableStateOf(false) }
 
     val hasTinyAsr = manager.tinyAsrPacks.isNotEmpty()
     val allDownloadable = remember(manager.models, manager.tinyAsrPacks) {
@@ -85,18 +97,88 @@ fun ModelsScreen() {
                         stringResource(R.string.models_tinyasr_lid_notice),
                     )
                 }
-                val langPacks = TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
-                    manager.tinyAsrPacks.find { it.id == id }
+                val allLangPacks = remember(manager.tinyAsrPacks) {
+                    TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
+                        manager.tinyAsrPacks.find { it.id == id }
+                    }
                 }
-                if (langPacks.isNotEmpty()) {
+                val topPacks = remember(allLangPacks, states) {
+                    allLangPacks.filter { pack ->
+                        pack.id in TINYASR_PRIMARY_PACK_IDS || isPackActive(states[pack.id])
+                    }
+                }
+                val extraPacks = remember(allLangPacks, topPacks) {
+                    val topIds = topPacks.mapTo(hashSetOf()) { it.id }
+                    allLangPacks.filter { it.id !in topIds }
+                }
+                if (topPacks.isNotEmpty()) {
                     Section(R.string.models_tinyasr_packs) {
-                        for (pack in langPacks) {
+                        for (pack in topPacks) {
                             PackRow(
                                 model = pack,
                                 state = states[pack.id] ?: ModelState.Missing,
                                 onDownload = { downloading = pack.id },
                                 onDelete = { deleting = pack.id },
                             )
+                        }
+                    }
+                }
+                if (extraPacks.isNotEmpty()) {
+                    val searching = packQuery.isNotBlank()
+                    val filteredExtras = remember(extraPacks, packQuery) {
+                        extraPacks.filter { tinyAsrPackMatchesQuery(it.id, packQuery) }
+                    }
+                    OutlinedTextField(
+                        value = packQuery,
+                        onValueChange = { packQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.models_tinyasr_search_hint)) },
+                        leadingIcon = { AppIcon(R.drawable.ic_search, null) },
+                        trailingIcon = if (searching) {
+                            { IconAction(R.drawable.ic_x, R.string.history_search_close) { packQuery = "" } }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    )
+                    val expanded = moreExpanded || searching
+                    AppCard {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { moreExpanded = !moreExpanded }
+                                .padding(horizontal = Space.l, vertical = Space.m),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.models_tinyasr_more_packs, if (searching) filteredExtras.size else extraPacks.size),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            AppIcon(
+                                R.drawable.ic_chevron_right,
+                                null,
+                                Modifier.rotate(if (expanded) 90f else 0f),
+                            )
+                        }
+                        if (expanded) {
+                            if (filteredExtras.isEmpty()) {
+                                Hint(
+                                    stringResource(R.string.models_tinyasr_search_empty, packQuery.trim()),
+                                    Modifier.padding(start = Space.l, end = Space.l, bottom = Space.l),
+                                )
+                            } else {
+                                for (pack in filteredExtras) {
+                                    PackRow(
+                                        model = pack,
+                                        state = states[pack.id] ?: ModelState.Missing,
+                                        onDownload = { downloading = pack.id },
+                                        onDelete = { deleting = pack.id },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -256,6 +338,11 @@ private fun CohereNanoPendingCard() {
     }
 }
 
+private fun isPackActive(state: ModelState?): Boolean = when (state) {
+    ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
+    else -> false
+}
+
 @Composable
 private fun PackRow(
     model: ModelInfo,
@@ -265,7 +352,8 @@ private fun PackRow(
 ) {
     val manager = LocalUi.current.services.models
     val resources = LocalResources.current
-    val description = tinyAsrPackDescription(model.id)?.let { stringResource(it) }
+    val description = tinyAsrPackLabel(model.id)
+        ?: tinyAsrPackDescription(model.id)?.let { stringResource(it) }
     val sizeText = stringResource(R.string.models_download_size, resources.megabytes(model.downloadBytes))
     val subtitle = listOfNotNull(description, sizeText).joinToString(" · ")
     Column(Modifier.fillMaxWidth().padding(Space.l), Arrangement.spacedBy(Space.s)) {

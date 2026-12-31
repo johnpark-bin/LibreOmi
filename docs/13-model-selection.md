@@ -355,7 +355,12 @@ Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 
 | LLM 대안 | 3,486,040,064 | `5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d`<br><https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm> |
 
 전사 기본 압축 파일에서 필요한 것은 `cohere-encoder.int8.onnx`, `cohere-decoder.int8.onnx`,
-`tokens.txt`다. 대안은 `encoder.int8.onnx`(657,601,403바이트), `decoder.int8.onnx`(14,978,075),
+`tokens.txt`다. TinyASR은 위 주요 4팩 외에 같은 고정 커밋(`0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239`)의
+전체 **38개 언어팩(약 73개 기본 ISO 언어 코드, `nb`/`nn`→`no` 별칭 포함)**을 선택 설치로 지원한다.
+중복 언어(`en`, `bn`, `fa`)는 전용·앞선 팩 우선순위로 고르며(`en`: `en-ru-uk` → `en-es-it-pt` → `en-fa` → `en-km`,
+`bn`: `bn` → `gu-bn-pa-si-or-as`, `fa`: `fa` → `en-fa`), 38개 팩 전체 크기·해시 목록의 단일 원본은
+[`ModelCatalog.kt`](../apps/android/app/src/main/kotlin/org/libreomi/app/inference/ModelCatalog.kt)의 `TINYASR_PACK_SPECS`다.
+대안은 `encoder.int8.onnx`(657,601,403바이트), `decoder.int8.onnx`(14,978,075),
 `joiner.int8.onnx`(9,504,438), `tokens.txt`(131,440)이고 설치하면 약 683 MB다. LLM은 처음 열 때 가중치
 캐시를 만든다. macOS에서 E2B의 캐시는 GPU와 CPU 각각 약 790 MB였다.
 

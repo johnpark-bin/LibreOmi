@@ -18,14 +18,21 @@ import org.libreomi.app.inference.TINYASR_CATALOG
 import org.libreomi.app.inference.TINYASR_EN_ID
 import org.libreomi.app.inference.TINYASR_JA_ID
 import org.libreomi.app.inference.TINYASR_KO_ID
+import org.libreomi.app.inference.TINYASR_LANGUAGE_PACK_IDS
 import org.libreomi.app.inference.TINYASR_LID_ID
 import org.libreomi.app.inference.TINYASR_MODEL_ID
+import org.libreomi.app.inference.TINYASR_PACK_LANGS
+import org.libreomi.app.inference.TINYASR_PACK_SPECS
+import org.libreomi.app.inference.TINYASR_PRIMARY_PACK_IDS
 import org.libreomi.app.inference.TINYASR_VAD_ID
 import org.libreomi.app.inference.TINYASR_ZH_ID
 import org.libreomi.app.inference.TinyAsrStatus
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.requiredTinyAsrExtras
 import org.libreomi.app.inference.tinyAsrPackIdForLanguage
+import org.libreomi.app.inference.tinyAsrPackIdsForLanguage
+import org.libreomi.app.inference.tinyAsrPackLabel
+import org.libreomi.app.inference.tinyAsrPackMatchesQuery
 import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
@@ -537,11 +544,35 @@ class ScreenLogicTest {
         val allIds = DOWNLOAD_CATALOG.map { it.id }
         assertEquals(allIds.size, allIds.toSet().size)
         assertEquals((CATALOG + TINYASR_CATALOG).map { it.id }, allIds)
-        assertEquals(6, TINYASR_CATALOG.size)
+        assertEquals(38, TINYASR_PACK_SPECS.size)
+        assertEquals(40, TINYASR_CATALOG.size)
+        assertEquals(38, TINYASR_LANGUAGE_PACK_IDS.size)
+        assertEquals(38, TINYASR_PACK_LANGS.size)
         assertEquals(
-            setOf(TINYASR_KO_ID, TINYASR_EN_ID, TINYASR_JA_ID, TINYASR_ZH_ID, TINYASR_LID_ID, TINYASR_VAD_ID),
+            listOf(TINYASR_KO_ID, TINYASR_EN_ID, TINYASR_JA_ID, TINYASR_ZH_ID),
+            TINYASR_PRIMARY_PACK_IDS,
+        )
+        assertEquals(
+            TINYASR_PACK_SPECS.map { it.id }.toSet() + setOf(TINYASR_LID_ID, TINYASR_VAD_ID),
             TINYASR_CATALOG.map { it.id }.toSet(),
         )
+        val hex64 = Regex("^[0-9a-f]{64}$")
+        val pinnedPrefix = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/"
+        val files = TINYASR_CATALOG.flatMap { it.files }
+        assertEquals(40, files.size)
+        assertEquals(40, files.map { it.url }.toSet().size)
+        for (spec in TINYASR_PACK_SPECS) {
+            assertEquals(true, hex64.matches(spec.sha256))
+            assertEquals(true, spec.gzBytes > 0L)
+            assertEquals(true, spec.unpackedBytes > spec.gzBytes)
+            assertEquals(true, spec.langs.isNotEmpty())
+            assertEquals(true, !tinyAsrPackLabel(spec.id).isNullOrBlank())
+        }
+        for (file in files) {
+            assertEquals(true, file.url.startsWith(pinnedPrefix))
+            assertEquals(true, hex64.matches(file.sha256))
+            assertEquals(true, file.bytes > 0L)
+        }
         assertEquals(emptyList<String>(), CATALOG.map { it.id }.filter(::isTinyAsrModelId))
         assertEquals(
             emptyList<String>(),
@@ -557,7 +588,22 @@ class ScreenLogicTest {
         assertEquals(TINYASR_EN_ID, tinyAsrPackIdForLanguage("ru"))
         assertEquals(TINYASR_JA_ID, tinyAsrPackIdForLanguage("ja"))
         assertEquals(TINYASR_ZH_ID, tinyAsrPackIdForLanguage("zh-CN"))
-        assertNull(tinyAsrPackIdForLanguage("fr"))
+        assertEquals("tinyasr-fr-de", tinyAsrPackIdForLanguage("fr"))
+        assertEquals("tinyasr-nl-sv-no-da-is-af", tinyAsrPackIdForLanguage("nb-NO"))
+        assertEquals("tinyasr-nl-sv-no-da-is-af", tinyAsrPackIdForLanguage("nn"))
+        assertEquals(
+            listOf(TINYASR_EN_ID, "tinyasr-en-es-it-pt", "tinyasr-en-fa", "tinyasr-en-km"),
+            tinyAsrPackIdsForLanguage("en"),
+        )
+        assertEquals(
+            listOf("tinyasr-bn", "tinyasr-gu-bn-pa-si-or-as"),
+            tinyAsrPackIdsForLanguage("bn"),
+        )
+        assertEquals(
+            listOf("tinyasr-fa", "tinyasr-en-fa"),
+            tinyAsrPackIdsForLanguage("fa"),
+        )
+        assertNull(tinyAsrPackIdForLanguage("xx"))
         assertNull(tinyAsrPackIdForLanguage(""))
 
         assertEquals(TinyAsrStatus.MISSING_PACK, tinyAsrStatus("", emptyMap()))
@@ -578,12 +624,31 @@ class ScreenLogicTest {
         assertEquals(TinyAsrStatus.MISSING_LID, tinyAsrStatus("", twoPacksNoLid))
         assertEquals(TinyAsrStatus.READY, tinyAsrStatus("ko", twoPacksNoLid))
         assertEquals(TinyAsrStatus.READY, tinyAsrStatus("", twoPacksNoLid + (TINYASR_LID_ID to ModelState.Ready)))
-        assertEquals(TinyAsrStatus.UNSUPPORTED_LANGUAGE, tinyAsrStatus("fr", twoPacksNoLid))
+        assertEquals(TinyAsrStatus.MISSING_PACK, tinyAsrStatus("fr", twoPacksNoLid))
+        assertEquals(TinyAsrStatus.UNSUPPORTED_LANGUAGE, tinyAsrStatus("xx", twoPacksNoLid))
+
+        // 중복 언어 대체 팩만 설치되어 있어도 READY로 판정한다.
+        assertEquals(
+            TinyAsrStatus.READY,
+            tinyAsrStatus("bn", mapOf("tinyasr-gu-bn-pa-si-or-as" to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
+        assertEquals(
+            TinyAsrStatus.READY,
+            tinyAsrStatus("fa", mapOf("tinyasr-en-fa" to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
+        assertEquals(
+            TinyAsrStatus.READY,
+            tinyAsrStatus("en", mapOf("tinyasr-en-es-it-pt" to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
+        assertEquals(
+            TinyAsrStatus.READY,
+            tinyAsrStatus("nb", mapOf("tinyasr-nl-sv-no-da-is-af" to ModelState.Ready, TINYASR_VAD_ID to ModelState.Ready)),
+        )
 
         assertEquals(listOf(TINYASR_VAD_ID), requiredTinyAsrExtras(TINYASR_KO_ID, emptyMap(), ""))
         assertEquals(
             listOf(TINYASR_VAD_ID, TINYASR_LID_ID),
-            requiredTinyAsrExtras(TINYASR_EN_ID, mapOf(TINYASR_KO_ID to ModelState.Ready), ""),
+            requiredTinyAsrExtras("tinyasr-fr-de", mapOf(TINYASR_KO_ID to ModelState.Ready), ""),
         )
         assertEquals(
             listOf(TINYASR_LID_ID),
@@ -614,6 +679,21 @@ class ScreenLogicTest {
             ),
         )
         assertEquals(emptyList<String>(), requiredTinyAsrExtras(TINYASR_VAD_ID, emptyMap(), ""))
+    }
+
+    @Test
+    fun tinyAsrPackSearchMatchesNativeEnglishKoreanAndIsoCodes() {
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-fr-de", ""))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-fr-de", "french"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-fr-de", "français"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-fr-de", "독일어"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-fr-de", "fr de"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-nl-sv-no-da-is-af", "nb"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-nl-sv-no-da-is-af", "nn"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-yue", "cantonese"))
+        assertEquals(true, tinyAsrPackMatchesQuery("tinyasr-en-es-it-pt", "es-it"))
+        assertEquals(false, tinyAsrPackMatchesQuery("tinyasr-fr-de", "japanese"))
+        assertEquals(false, tinyAsrPackMatchesQuery("tinyasr-missing", "fr"))
     }
 
     @Test

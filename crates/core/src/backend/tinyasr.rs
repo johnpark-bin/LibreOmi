@@ -52,6 +52,7 @@ struct PackSpec {
 }
 
 const PACKS: &[PackSpec] = &[
+    // 기존 4개 ID 하위 호환 유지
     PackSpec {
         id: "tinyasr-ko",
         file: "ko.tzf",
@@ -72,7 +73,193 @@ const PACKS: &[PackSpec] = &[
         file: "zh.tzf",
         langs: &["zh"],
     },
+    // 나머지 34개 팩 (TelegramMessenger/TinyASR 0b8ad96c)
+    PackSpec {
+        id: "tinyasr-am",
+        file: "am.tzf",
+        langs: &["am"],
+    },
+    PackSpec {
+        id: "tinyasr-ar",
+        file: "ar.tzf",
+        langs: &["ar"],
+    },
+    PackSpec {
+        id: "tinyasr-be",
+        file: "be.tzf",
+        langs: &["be"],
+    },
+    PackSpec {
+        id: "tinyasr-bg-sr-hr-bs-sl-mk",
+        file: "bg-sr-hr-bs-sl-mk.tzf",
+        langs: &["bg", "sr", "hr", "bs", "sl", "mk"],
+    },
+    PackSpec {
+        id: "tinyasr-bn",
+        file: "bn.tzf",
+        langs: &["bn"],
+    },
+    PackSpec {
+        id: "tinyasr-el",
+        file: "el.tzf",
+        langs: &["el"],
+    },
+    PackSpec {
+        id: "tinyasr-en-es-it-pt",
+        file: "en-es-it-pt.tzf",
+        langs: &["en", "es", "it", "pt"],
+    },
+    PackSpec {
+        id: "tinyasr-en-fa",
+        file: "en-fa.tzf",
+        langs: &["en", "fa"],
+    },
+    PackSpec {
+        id: "tinyasr-en-km",
+        file: "en-km.tzf",
+        langs: &["en", "km"],
+    },
+    PackSpec {
+        id: "tinyasr-fa",
+        file: "fa.tzf",
+        langs: &["fa"],
+    },
+    PackSpec {
+        id: "tinyasr-fr-de",
+        file: "fr-de.tzf",
+        langs: &["fr", "de"],
+    },
+    PackSpec {
+        id: "tinyasr-gu-bn-pa-si-or-as",
+        file: "gu-bn-pa-si-or-as.tzf",
+        langs: &["gu", "bn", "pa", "si", "or", "as"],
+    },
+    PackSpec {
+        id: "tinyasr-he",
+        file: "he.tzf",
+        langs: &["he"],
+    },
+    PackSpec {
+        id: "tinyasr-hi-mr-ur",
+        file: "hi-mr-ur.tzf",
+        langs: &["hi", "mr", "ur"],
+    },
+    PackSpec {
+        id: "tinyasr-hu-fi-et",
+        file: "hu-fi-et.tzf",
+        langs: &["hu", "fi", "et"],
+    },
+    PackSpec {
+        id: "tinyasr-id-ms",
+        file: "id-ms.tzf",
+        langs: &["id", "ms"],
+    },
+    PackSpec {
+        id: "tinyasr-ka-hy",
+        file: "ka-hy.tzf",
+        langs: &["ka", "hy"],
+    },
+    PackSpec {
+        id: "tinyasr-kk-ky",
+        file: "kk-ky.tzf",
+        langs: &["kk", "ky"],
+    },
+    PackSpec {
+        id: "tinyasr-ku",
+        file: "ku.tzf",
+        langs: &["ku"],
+    },
+    PackSpec {
+        id: "tinyasr-lt-lv",
+        file: "lt-lv.tzf",
+        langs: &["lt", "lv"],
+    },
+    PackSpec {
+        id: "tinyasr-mn",
+        file: "mn.tzf",
+        langs: &["mn"],
+    },
+    PackSpec {
+        id: "tinyasr-my",
+        file: "my.tzf",
+        langs: &["my"],
+    },
+    PackSpec {
+        id: "tinyasr-nl-sv-no-da-is-af",
+        file: "nl-sv-no-da-is-af.tzf",
+        langs: &["nl", "sv", "no", "da", "is", "af"],
+    },
+    PackSpec {
+        id: "tinyasr-pl-cs-sk",
+        file: "pl-cs-sk.tzf",
+        langs: &["pl", "cs", "sk"],
+    },
+    PackSpec {
+        id: "tinyasr-ro-sq",
+        file: "ro-sq.tzf",
+        langs: &["ro", "sq"],
+    },
+    PackSpec {
+        id: "tinyasr-ta-te-kn-ml",
+        file: "ta-te-kn-ml.tzf",
+        langs: &["ta", "te", "kn", "ml"],
+    },
+    PackSpec {
+        id: "tinyasr-tg",
+        file: "tg.tzf",
+        langs: &["tg"],
+    },
+    PackSpec {
+        id: "tinyasr-th-lo",
+        file: "th-lo.tzf",
+        langs: &["th", "lo"],
+    },
+    PackSpec {
+        id: "tinyasr-tk",
+        file: "tk.tzf",
+        langs: &["tk"],
+    },
+    PackSpec {
+        id: "tinyasr-tr-az",
+        file: "tr-az.tzf",
+        langs: &["tr", "az"],
+    },
+    PackSpec {
+        id: "tinyasr-tt-ba",
+        file: "tt-ba.tzf",
+        langs: &["tt", "ba"],
+    },
+    PackSpec {
+        id: "tinyasr-uz",
+        file: "uz.tzf",
+        langs: &["uz"],
+    },
+    PackSpec {
+        id: "tinyasr-vi",
+        file: "vi.tzf",
+        langs: &["vi"],
+    },
+    PackSpec {
+        id: "tinyasr-yue",
+        file: "yue.tzf",
+        langs: &["yue"],
+    },
 ];
+
+/// 여러 팩에 걸친 중복 언어(`en`, `bn`, `fa`)는 전용/앞선 팩을 우선 고른다.
+fn pack_priority(lang: &str) -> Option<&'static [&'static str]> {
+    match lang {
+        "en" => Some(&[
+            "tinyasr-en",
+            "tinyasr-en-es-it-pt",
+            "tinyasr-en-fa",
+            "tinyasr-en-km",
+        ]),
+        "bn" => Some(&["tinyasr-bn", "tinyasr-gu-bn-pa-si-or-as"]),
+        "fa" => Some(&["tinyasr-fa", "tinyasr-en-fa"]),
+        _ => None,
+    }
+}
 
 /// 설정 `tinyasr_threads`를 실제 실행 스레드 수로 바꾼다.
 /// `0`은 자동(코어 수 기준 1–4스레드), 그 외는 1–8로 제한한다.
@@ -122,12 +309,27 @@ fn join_partial(open: &[tinyasr::Word], tail: &[tinyasr::Word]) -> String {
 }
 
 fn normalize_lang(raw: &str) -> String {
-    raw.trim()
+    let base = raw
+        .trim()
         .to_ascii_lowercase()
         .split(['-', '_'])
         .next()
         .unwrap_or_default()
-        .to_owned()
+        .to_owned();
+    match base.as_str() {
+        "nb" | "nn" => "no".to_owned(),
+        _ => base,
+    }
+}
+
+/// `tinylid`가 돌려준 방언/문자 코드(`ku-Sorani`, `uz-Cyrl` 등)는 살리고 `nb`/`nn`만 `no`로 맞춘다.
+fn lang_for_tinyasr(detected: &str) -> String {
+    let base = normalize_lang(detected);
+    if base == "no" {
+        "no".to_owned()
+    } else {
+        detected.trim().to_owned()
+    }
 }
 
 /// 평면 폴더(`<dir>/<file>`)와 Android `ModelStore` 구조(`<dir>/<pack_id>/<file>`)를 모두 찾는다.
@@ -177,6 +379,74 @@ fn installed_packs(root: &Path) -> Vec<ResolvedPack> {
         .collect()
 }
 
+fn find_installed_pack_for_lang(root: &Path, lang: &str) -> Option<ResolvedPack> {
+    if let Some(priority) = pack_priority(lang) {
+        for &id in priority {
+            if let Some(&spec) = PACKS.iter().find(|p| p.id == id)
+                && let Some(asr_path) = locate(root, spec.id, spec.file)
+            {
+                return Some(ResolvedPack {
+                    spec,
+                    lang: lang.to_owned(),
+                    asr_path,
+                });
+            }
+        }
+        return None;
+    }
+    for &spec in PACKS {
+        if spec.langs.contains(&lang)
+            && let Some(asr_path) = locate(root, spec.id, spec.file)
+        {
+            return Some(ResolvedPack {
+                spec,
+                lang: lang.to_owned(),
+                asr_path,
+            });
+        }
+    }
+    None
+}
+
+fn find_preferred_pack(packs: &[ResolvedPack], raw_lang: &str) -> Option<ResolvedPack> {
+    let base = normalize_lang(raw_lang);
+    if base.is_empty() {
+        return None;
+    }
+    let chosen_lang = lang_for_tinyasr(raw_lang);
+    if let Some(priority) = pack_priority(&base) {
+        for &id in priority {
+            if let Some(pack) = packs.iter().find(|p| p.spec.id == id) {
+                return Some(ResolvedPack {
+                    spec: pack.spec,
+                    lang: chosen_lang,
+                    asr_path: pack.asr_path.clone(),
+                });
+            }
+        }
+    }
+    packs
+        .iter()
+        .find(|p| p.spec.langs.contains(&base.as_str()))
+        .map(|pack| ResolvedPack {
+            spec: pack.spec,
+            lang: chosen_lang,
+            asr_path: pack.asr_path.clone(),
+        })
+}
+
+fn auto_candidates(packs: &[ResolvedPack]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for pack in packs {
+        for &lang in pack.spec.langs {
+            if !out.contains(&lang) {
+                out.push(lang);
+            }
+        }
+    }
+    out
+}
+
 fn resolve_selection(root: &Path, language: &str) -> BackendResult<Selection> {
     if !root.is_dir() {
         return Err(BackendError::NotConfigured("stt model"));
@@ -185,27 +455,30 @@ fn resolve_selection(root: &Path, language: &str) -> BackendResult<Selection> {
         locate(root, VAD_DIR, VAD_FILE).ok_or(BackendError::NotConfigured("stt vad model"))?;
     let lang = normalize_lang(language);
     if !lang.is_empty() {
-        let Some(&spec) = PACKS.iter().find(|p| p.langs.contains(&lang.as_str())) else {
-            return Err(BackendError::NotConfigured("stt model"));
-        };
-        let asr_path =
-            locate(root, spec.id, spec.file).ok_or(BackendError::NotConfigured("stt model"))?;
-        return Ok(Selection::Single {
-            pack: ResolvedPack {
-                spec,
-                lang,
-                asr_path,
-            },
-            vad_path,
-        });
+        let pack = find_installed_pack_for_lang(root, &lang)
+            .ok_or(BackendError::NotConfigured("stt model"))?;
+        return Ok(Selection::Single { pack, vad_path });
     }
     let mut packs = installed_packs(root);
     match packs.len() {
         0 => Err(BackendError::NotConfigured("stt model")),
-        1 => Ok(Selection::Single {
-            pack: packs.remove(0),
-            vad_path,
-        }),
+        1 => {
+            let only = packs.remove(0);
+            if only.spec.langs.len() > 1
+                && let Some(lid_path) = locate(root, LID_DIR, LID_FILE)
+            {
+                Ok(Selection::Auto {
+                    packs: vec![only],
+                    lid_path,
+                    vad_path,
+                })
+            } else {
+                Ok(Selection::Single {
+                    pack: only,
+                    vad_path,
+                })
+            }
+        }
         _ => {
             let lid_path = locate(root, LID_DIR, LID_FILE)
                 .ok_or(BackendError::NotConfigured("tinylid model"))?;
@@ -755,7 +1028,7 @@ fn detect_pack_in_recording(
     packs: &[ResolvedPack],
     cancel: &Cancel,
 ) -> BackendResult<Option<ResolvedPack>> {
-    let candidates: Vec<&str> = packs.iter().map(|p| p.lang.as_str()).collect();
+    let candidates = auto_candidates(packs);
     let mut pcm = recording
         .pcm()
         .map_err(|e| BackendError::Permanent(format!("recording: {}", e.kind())))?;
@@ -767,7 +1040,7 @@ fn detect_pack_in_recording(
         i16_to_f32(&samples, &mut window);
         if window.len() >= LID_WINDOW_SAMPLES {
             if let Some((lang, _)) = lid.detect(&window, &candidates) {
-                return Ok(packs.iter().find(|p| p.lang == lang).cloned());
+                return Ok(find_preferred_pack(packs, &lang));
             }
             window.clear();
         }
@@ -775,7 +1048,7 @@ fn detect_pack_in_recording(
     if !window.is_empty()
         && let Some((lang, _)) = lid.detect(&window, &candidates)
     {
-        return Ok(packs.iter().find(|p| p.lang == lang).cloned());
+        return Ok(find_preferred_pack(packs, &lang));
     }
     Ok(None)
 }
@@ -880,7 +1153,7 @@ fn live_loop(
             packs,
             vad_path,
         } => {
-            let candidates: Vec<&str> = packs.iter().map(|p| p.lang.as_str()).collect();
+            let candidates = auto_candidates(&packs);
             let mut buffer = Vec::new();
             let mut finishing = false;
             loop {
@@ -898,11 +1171,11 @@ fn live_loop(
                         .then(|| lid.detect(&buffer, &candidates))
                         .flatten();
                     if let Some((lang, _)) = detected {
-                        let Some(pack) = packs.iter().find(|p| p.lang == lang) else {
+                        let Some(pack) = find_preferred_pack(&packs, &lang) else {
                             sink(SttEvent::Failed(BackendError::NotConfigured("stt model")));
                             return;
                         };
-                        let models = match backend.load_pack(&lease, pack, &vad_path) {
+                        let models = match backend.load_pack(&lease, &pack, &vad_path) {
                             Ok(m) => m,
                             Err(e) => {
                                 sink(SttEvent::Failed(e));
@@ -1184,7 +1457,13 @@ mod tests {
             Some(BackendError::NotConfigured("stt model"))
         );
 
-        // 지원하지 않는 언어 코드
+        // 지원하지 않는 언어 코드 및 미설치 팩
+        assert_eq!(
+            TinyAsr::new(Some(empty.clone()))
+                .open_live(&opts("xx"), sink())
+                .err(),
+            Some(BackendError::NotConfigured("stt model"))
+        );
         assert_eq!(
             TinyAsr::new(Some(empty.clone()))
                 .open_live(&opts("fr"), sink())
@@ -1333,5 +1612,137 @@ mod tests {
         assert_eq!(backend.replacement_hints(), ["리버오미", "오미"]);
         assert_eq!(lock(&backend.inner.state).generation, 0);
         backend.shutdown();
+    }
+
+    #[test]
+    fn packs_cover_all_38_models_with_unique_ids_and_legacy_aliases() {
+        use std::collections::HashSet;
+        assert_eq!(PACKS.len(), 38);
+        let ids: HashSet<&str> = PACKS.iter().map(|p| p.id).collect();
+        let files: HashSet<&str> = PACKS.iter().map(|p| p.file).collect();
+        assert_eq!(ids.len(), 38);
+        assert_eq!(files.len(), 38);
+
+        let by_id = |id: &str| PACKS.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(by_id("tinyasr-ko").file, "ko.tzf");
+        assert_eq!(by_id("tinyasr-en").file, "en-ru-uk.tzf");
+        assert_eq!(by_id("tinyasr-ja").file, "ja.tzf");
+        assert_eq!(by_id("tinyasr-zh").file, "zh.tzf");
+        assert_eq!(by_id("tinyasr-fr-de").file, "fr-de.tzf");
+        assert_eq!(by_id("tinyasr-en-es-it-pt").file, "en-es-it-pt.tzf");
+    }
+
+    #[test]
+    fn norwegian_aliases_and_tinylid_variants_normalize_correctly() {
+        assert_eq!(normalize_lang("nb"), "no");
+        assert_eq!(normalize_lang("nb-NO"), "no");
+        assert_eq!(normalize_lang("nn"), "no");
+        assert_eq!(normalize_lang("nn_NO"), "no");
+        assert_eq!(lang_for_tinyasr("nb-NO"), "no");
+        assert_eq!(lang_for_tinyasr("nn"), "no");
+        assert_eq!(lang_for_tinyasr("ku-Sorani"), "ku-Sorani");
+        assert_eq!(lang_for_tinyasr("uz-Cyrl"), "uz-Cyrl");
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(VAD_FILE), b"vad").unwrap();
+        std::fs::write(root.join("nl-sv-no-da-is-af.tzf"), b"nordic").unwrap();
+
+        for code in ["no", "nb", "nb-NO", "nn"] {
+            match resolve_selection(root, code).unwrap() {
+                Selection::Single { pack, .. } => {
+                    assert_eq!(pack.spec.id, "tinyasr-nl-sv-no-da-is-af");
+                    assert_eq!(pack.lang, "no");
+                }
+                Selection::Auto { .. } => panic!("expected single pack for {code}"),
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_language_priority_selects_preferred_installed_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(VAD_FILE), b"vad").unwrap();
+
+        // bn: gu-bn-pa-si-or-as만 있으면 그것을, bn 전용 팩이 설치되면 bn 우선
+        std::fs::write(root.join("gu-bn-pa-si-or-as.tzf"), b"indic").unwrap();
+        let pick_id = |lang: &str| match resolve_selection(root, lang).unwrap() {
+            Selection::Single { pack, .. } => pack.spec.id,
+            Selection::Auto { .. } => panic!("expected single pack for {lang}"),
+        };
+        assert_eq!(pick_id("bn"), "tinyasr-gu-bn-pa-si-or-as");
+        std::fs::write(root.join("bn.tzf"), b"bn").unwrap();
+        assert_eq!(pick_id("bn"), "tinyasr-bn");
+
+        // fa: en-fa만 있으면 그것을, fa 전용 팩이 설치되면 fa 우선
+        std::fs::write(root.join("en-fa.tzf"), b"en-fa").unwrap();
+        assert_eq!(pick_id("fa"), "tinyasr-en-fa");
+        std::fs::write(root.join("fa.tzf"), b"fa").unwrap();
+        assert_eq!(pick_id("fa"), "tinyasr-fa");
+
+        // en: en-km → en-fa → en-es-it-pt → en-ru-uk
+        std::fs::write(root.join("en-km.tzf"), b"en-km").unwrap();
+        assert_eq!(pick_id("en"), "tinyasr-en-fa");
+        std::fs::write(root.join("en-es-it-pt.tzf"), b"en-es").unwrap();
+        assert_eq!(pick_id("en"), "tinyasr-en-es-it-pt");
+        std::fs::write(root.join("en-ru-uk.tzf"), b"en-ru").unwrap();
+        assert_eq!(pick_id("en"), "tinyasr-en");
+
+        let installed = installed_packs(root);
+        let candidates = auto_candidates(&installed);
+        // 중복 제거 확인
+        assert_eq!(candidates.iter().filter(|&&c| c == "en").count(), 1);
+        assert_eq!(candidates.iter().filter(|&&c| c == "bn").count(), 1);
+        assert_eq!(candidates.iter().filter(|&&c| c == "fa").count(), 1);
+        assert!(candidates.contains(&"ru"));
+        assert!(candidates.contains(&"es"));
+        assert!(candidates.contains(&"km"));
+        assert!(candidates.contains(&"gu"));
+
+        assert_eq!(
+            find_preferred_pack(&installed, "en").unwrap().spec.id,
+            "tinyasr-en"
+        );
+        assert_eq!(
+            find_preferred_pack(&installed, "bn").unwrap().spec.id,
+            "tinyasr-bn"
+        );
+        assert_eq!(
+            find_preferred_pack(&installed, "fa").unwrap().spec.id,
+            "tinyasr-fa"
+        );
+        std::fs::write(root.join("ku.tzf"), b"ku").unwrap();
+        let installed = installed_packs(root);
+        let ku = find_preferred_pack(&installed, "ku-Sorani").unwrap();
+        assert_eq!(ku.spec.id, "tinyasr-ku");
+        assert_eq!(ku.lang, "ku-Sorani");
+    }
+
+    #[test]
+    fn single_multilang_pack_uses_lid_when_available_and_falls_back_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(VAD_FILE), b"vad").unwrap();
+        std::fs::write(root.join("fr-de.tzf"), b"fr-de").unwrap();
+
+        // tinylid 없으면 langs[0] 폴백
+        match resolve_selection(root, "").unwrap() {
+            Selection::Single { pack, .. } => {
+                assert_eq!(pack.spec.id, "tinyasr-fr-de");
+                assert_eq!(pack.lang, "fr");
+            }
+            Selection::Auto { .. } => panic!("expected single fallback without tinylid"),
+        }
+
+        // tinylid 있으면 단일 다국어 팩이라도 Auto로 선택해 후보 전체(fr, de)를 넘긴다
+        std::fs::write(root.join(LID_FILE), b"lid").unwrap();
+        match resolve_selection(root, "").unwrap() {
+            Selection::Auto { packs, .. } => {
+                assert_eq!(packs.len(), 1);
+                assert_eq!(auto_candidates(&packs), vec!["fr", "de"]);
+            }
+            Selection::Single { .. } => panic!("expected auto selection with tinylid"),
+        }
     }
 }

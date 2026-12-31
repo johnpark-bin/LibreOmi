@@ -58,12 +58,508 @@ const val TINYASR_LID_ID = "tinyasr-lid"
 const val TINYASR_VAD_ID = "tinyasr-vad"
 const val NEMOTRON_MODEL_ID = "nemotron-3.5-streaming-560ms"
 
-/** 1차 지원 TinyASR 언어팩(표시 순서). */
-val TINYASR_LANGUAGE_PACK_IDS: Map<String, String> = linkedMapOf(
-    "ko" to TINYASR_KO_ID,
-    "en" to TINYASR_EN_ID,
-    "ja" to TINYASR_JA_ID,
-    "zh" to TINYASR_ZH_ID,
+/** 기본 노출되는 주요 4개 TinyASR 언어팩(표시 순서). */
+val TINYASR_PRIMARY_PACK_IDS: List<String> = listOf(
+    TINYASR_KO_ID,
+    TINYASR_EN_ID,
+    TINYASR_JA_ID,
+    TINYASR_ZH_ID,
+)
+
+/**
+ * 전체 38개 TinyASR 언어팩 메타데이터.
+ * `id`와 `langs`, 중복 언어 우선순위는 코어 `crates/core/src/backend/tinyasr.rs`와 일치한다.
+ */
+data class TinyAsrPackSpec(
+    val id: String,
+    val key: String,
+    val displayName: String,
+    val nativeLabel: String,
+    val file: String,
+    val langs: List<String>,
+    val searchKeywords: String,
+    val gzBytes: Long,
+    val unpackedBytes: Long,
+    val sha256: String,
+)
+
+val TINYASR_PACK_SPECS: List<TinyAsrPackSpec> = listOf(
+    // 기존 4개 ID 하위 호환 유지
+    TinyAsrPackSpec(
+        id = TINYASR_KO_ID,
+        key = "ko",
+        displayName = "TinyASR Korean",
+        nativeLabel = "한국어 (ko)",
+        file = "ko.tzf",
+        langs = listOf("ko"),
+        searchKeywords = "korean 한국어 ko",
+        gzBytes = 37_771_646,
+        unpackedBytes = 42_241_406,
+        sha256 = "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+    ),
+    TinyAsrPackSpec(
+        id = TINYASR_EN_ID,
+        key = "en",
+        displayName = "TinyASR English (en-ru-uk)",
+        nativeLabel = "English · Русский · Українська (en-ru-uk)",
+        file = "en-ru-uk.tzf",
+        langs = listOf("en", "ru", "uk"),
+        searchKeywords = "english russian ukrainian 영어 러시아어 우크라이나어 en ru uk",
+        gzBytes = 33_400_935,
+        unpackedBytes = 38_257_705,
+        sha256 = "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    ),
+    TinyAsrPackSpec(
+        id = TINYASR_JA_ID,
+        key = "ja",
+        displayName = "TinyASR Japanese",
+        nativeLabel = "日本語 (ja)",
+        file = "ja.tzf",
+        langs = listOf("ja"),
+        searchKeywords = "japanese 일본어 ja",
+        gzBytes = 38_764_152,
+        unpackedBytes = 43_302_166,
+        sha256 = "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+    ),
+    TinyAsrPackSpec(
+        id = TINYASR_ZH_ID,
+        key = "zh",
+        displayName = "TinyASR Chinese",
+        nativeLabel = "中文 (zh)",
+        file = "zh.tzf",
+        langs = listOf("zh"),
+        searchKeywords = "chinese mandarin 중국어 zh",
+        gzBytes = 37_248_428,
+        unpackedBytes = 49_852_403,
+        sha256 = "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+    ),
+    // 나머지 34개 팩 (TelegramMessenger/TinyASR 0b8ad96c)
+    TinyAsrPackSpec(
+        id = "tinyasr-am",
+        key = "am",
+        displayName = "TinyASR am",
+        nativeLabel = "አማርኛ (am)",
+        file = "am.tzf",
+        langs = listOf("am"),
+        searchKeywords = "amharic 암하라어 am",
+        gzBytes = 36_730_123,
+        unpackedBytes = 41_182_851,
+        sha256 = "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-ar",
+        key = "ar",
+        displayName = "TinyASR ar",
+        nativeLabel = "العربية (ar)",
+        file = "ar.tzf",
+        langs = listOf("ar"),
+        searchKeywords = "arabic 아랍어 ar",
+        gzBytes = 31_288_180,
+        unpackedBytes = 47_732_701,
+        sha256 = "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-be",
+        key = "be",
+        displayName = "TinyASR be",
+        nativeLabel = "Беларуская (be)",
+        file = "be.tzf",
+        langs = listOf("be"),
+        searchKeywords = "belarusian 벨라루스어 be",
+        gzBytes = 36_771_925,
+        unpackedBytes = 41_182_431,
+        sha256 = "550c75a2e67f7d9a8f9a294a30d174ea3d4e6823035ce7905581f034c406f744",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-bg-sr-hr-bs-sl-mk",
+        key = "bg-sr-hr-bs-sl-mk",
+        displayName = "TinyASR bg-sr-hr-bs-sl-mk",
+        nativeLabel = "Български · Српски · Hrvatski · Bosanski · Slovenščina · Македонски (bg-sr-hr-bs-sl-mk)",
+        file = "bg-sr-hr-bs-sl-mk.tzf",
+        langs = listOf("bg", "sr", "hr", "bs", "sl", "mk"),
+        searchKeywords = "bulgarian serbian croatian bosnian slovenian macedonian 불가리아어 세르비아어 크로아티아어 보스니아어 슬로베니아어 마케도니아어 bg sr hr bs sl mk",
+        gzBytes = 36_792_910,
+        unpackedBytes = 41_178_617,
+        sha256 = "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-bn",
+        key = "bn",
+        displayName = "TinyASR bn",
+        nativeLabel = "বাংলা (bn)",
+        file = "bn.tzf",
+        langs = listOf("bn"),
+        searchKeywords = "bengali bangla 벵골어 bn",
+        gzBytes = 35_834_382,
+        unpackedBytes = 40_115_488,
+        sha256 = "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-el",
+        key = "el",
+        displayName = "TinyASR el",
+        nativeLabel = "Ελληνικά (el)",
+        file = "el.tzf",
+        langs = listOf("el"),
+        searchKeywords = "greek 그리스어 el",
+        gzBytes = 35_845_004,
+        unpackedBytes = 40_113_843,
+        sha256 = "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-en-es-it-pt",
+        key = "en-es-it-pt",
+        displayName = "TinyASR en-es-it-pt",
+        nativeLabel = "Español · Italiano · Português · English (en-es-it-pt)",
+        file = "en-es-it-pt.tzf",
+        langs = listOf("en", "es", "it", "pt"),
+        searchKeywords = "english spanish italian portuguese 영어 스페인어 이탈리아어 포르투갈어 en es it pt",
+        gzBytes = 32_201_841,
+        unpackedBytes = 36_923_569,
+        sha256 = "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-en-fa",
+        key = "en-fa",
+        displayName = "TinyASR en-fa",
+        nativeLabel = "English · فارسی (en-fa)",
+        file = "en-fa.tzf",
+        langs = listOf("en", "fa"),
+        searchKeywords = "english persian farsi 영어 페르시아어 en fa",
+        gzBytes = 30_111_631,
+        unpackedBytes = 34_619_127,
+        sha256 = "026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-en-km",
+        key = "en-km",
+        displayName = "TinyASR en-km",
+        nativeLabel = "English · ខ្មែរ (en-km)",
+        file = "en-km.tzf",
+        langs = listOf("en", "km"),
+        searchKeywords = "english khmer cambodian 영어 크메르어 en km",
+        gzBytes = 30_127_841,
+        unpackedBytes = 34_618_350,
+        sha256 = "3c967ecf85208ef859f8610084df306b844f01a82f072aeda1413f960774d590",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-fa",
+        key = "fa",
+        displayName = "TinyASR fa",
+        nativeLabel = "فارسی (fa)",
+        file = "fa.tzf",
+        langs = listOf("fa"),
+        searchKeywords = "persian farsi 페르시아어 fa",
+        gzBytes = 35_815_690,
+        unpackedBytes = 40_114_515,
+        sha256 = "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-fr-de",
+        key = "fr-de",
+        displayName = "TinyASR fr-de",
+        nativeLabel = "Français · Deutsch (fr-de)",
+        file = "fr-de.tzf",
+        langs = listOf("fr", "de"),
+        searchKeywords = "french german français deutsch 프랑스어 독일어 fr de",
+        gzBytes = 32_274_593,
+        unpackedBytes = 37_013_290,
+        sha256 = "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-gu-bn-pa-si-or-as",
+        key = "gu-bn-pa-si-or-as",
+        displayName = "TinyASR gu-bn-pa-si-or-as",
+        nativeLabel = "ગુજરાતી · বাংলা · ਪੰਜਾਬੀ · සිංහල · ଓଡ଼ିଆ · অসমীয়া (gu-bn-pa-si-or-as)",
+        file = "gu-bn-pa-si-or-as.tzf",
+        langs = listOf("gu", "bn", "pa", "si", "or", "as"),
+        searchKeywords = "gujarati bengali punjabi sinhala odia assamese 구자라트어 벵골어 펀자브어 싱할라어 오디아어 아삼어 gu bn pa si or as",
+        gzBytes = 38_290_793,
+        unpackedBytes = 42_788_832,
+        sha256 = "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-he",
+        key = "he",
+        displayName = "TinyASR he",
+        nativeLabel = "עברית (he)",
+        file = "he.tzf",
+        langs = listOf("he"),
+        searchKeywords = "hebrew 히브리어 he",
+        gzBytes = 37_799_563,
+        unpackedBytes = 42_249_722,
+        sha256 = "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-hi-mr-ur",
+        key = "hi-mr-ur",
+        displayName = "TinyASR hi-mr-ur",
+        nativeLabel = "हिन्दी · मराठी · اردو (hi-mr-ur)",
+        file = "hi-mr-ur.tzf",
+        langs = listOf("hi", "mr", "ur"),
+        searchKeywords = "hindi marathi urdu 힌디어 마라티어 우르두어 hi mr ur",
+        gzBytes = 31_845_582,
+        unpackedBytes = 42_916_681,
+        sha256 = "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-hu-fi-et",
+        key = "hu-fi-et",
+        displayName = "TinyASR hu-fi-et",
+        nativeLabel = "Magyar · Suomi · Eesti (hu-fi-et)",
+        file = "hu-fi-et.tzf",
+        langs = listOf("hu", "fi", "et"),
+        searchKeywords = "hungarian finnish estonian 헝가리어 핀란드어 에스토니아어 hu fi et",
+        gzBytes = 37_774_766,
+        unpackedBytes = 42_240_304,
+        sha256 = "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-id-ms",
+        key = "id-ms",
+        displayName = "TinyASR id-ms",
+        nativeLabel = "Bahasa Indonesia · Bahasa Melayu (id-ms)",
+        file = "id-ms.tzf",
+        langs = listOf("id", "ms"),
+        searchKeywords = "indonesian malay 인도네시아어 말레이어 id ms",
+        gzBytes = 31_307_736,
+        unpackedBytes = 37_020_915,
+        sha256 = "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-ka-hy",
+        key = "ka-hy",
+        displayName = "TinyASR ka-hy",
+        nativeLabel = "ქართული · Հայերեն (ka-hy)",
+        file = "ka-hy.tzf",
+        langs = listOf("ka", "hy"),
+        searchKeywords = "georgian armenian 조지아어 아르메니아어 ka hy",
+        gzBytes = 36_813_389,
+        unpackedBytes = 41_183_471,
+        sha256 = "28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-kk-ky",
+        key = "kk-ky",
+        displayName = "TinyASR kk-ky",
+        nativeLabel = "Қазақша · Кыргызча (kk-ky)",
+        file = "kk-ky.tzf",
+        langs = listOf("kk", "ky"),
+        searchKeywords = "kazakh kyrgyz 카자흐어 키르기스어 kk ky",
+        gzBytes = 37_766_858,
+        unpackedBytes = 42_249_763,
+        sha256 = "9af0bc3bb49824d7c5e02a9f81118b19d5d8984af75479a8ab18e8e0ccc7bd12",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-ku",
+        key = "ku",
+        displayName = "TinyASR ku",
+        nativeLabel = "Kurdî (ku)",
+        file = "ku.tzf",
+        langs = listOf("ku"),
+        searchKeywords = "kurdish sorani kurmanji 쿠르드어 ku ckb kmr",
+        gzBytes = 36_787_158,
+        unpackedBytes = 41_178_347,
+        sha256 = "142e1985f19571e75761fecd7d40d27d67f6c21090e4245cdebbb28205b08ae8",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-lt-lv",
+        key = "lt-lv",
+        displayName = "TinyASR lt-lv",
+        nativeLabel = "Lietuvių · Latviešu (lt-lv)",
+        file = "lt-lv.tzf",
+        langs = listOf("lt", "lv"),
+        searchKeywords = "lithuanian latvian 리투아니아어 라트비아어 lt lv",
+        gzBytes = 36_807_639,
+        unpackedBytes = 41_175_992,
+        sha256 = "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-mn",
+        key = "mn",
+        displayName = "TinyASR mn",
+        nativeLabel = "Монгол (mn)",
+        file = "mn.tzf",
+        langs = listOf("mn"),
+        searchKeywords = "mongolian 몽골어 mn",
+        gzBytes = 36_715_471,
+        unpackedBytes = 41_184_009,
+        sha256 = "4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-my",
+        key = "my",
+        displayName = "TinyASR my",
+        nativeLabel = "မြန်မာ (my)",
+        file = "my.tzf",
+        langs = listOf("my"),
+        searchKeywords = "burmese myanmar 미얀마어 버마어 my",
+        gzBytes = 35_838_550,
+        unpackedBytes = 40_117_529,
+        sha256 = "d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-nl-sv-no-da-is-af",
+        key = "nl-sv-no-da-is-af",
+        displayName = "TinyASR nl-sv-no-da-is-af",
+        nativeLabel = "Nederlands · Svenska · Norsk (no/nb/nn) · Dansk · Íslenska · Afrikaans (nl-sv-no-da-is-af)",
+        file = "nl-sv-no-da-is-af.tzf",
+        langs = listOf("nl", "sv", "no", "da", "is", "af"),
+        searchKeywords = "dutch swedish norwegian bokmal nynorsk danish icelandic afrikaans 네덜란드어 스웨덴어 노르웨이어 덴마크어 아이슬란드어 아프리칸스어 nl sv no nb nn da is af",
+        gzBytes = 38_278_216,
+        unpackedBytes = 42_774_575,
+        sha256 = "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-pl-cs-sk",
+        key = "pl-cs-sk",
+        displayName = "TinyASR pl-cs-sk",
+        nativeLabel = "Polski · Čeština · Slovenčina (pl-cs-sk)",
+        file = "pl-cs-sk.tzf",
+        langs = listOf("pl", "cs", "sk"),
+        searchKeywords = "polish czech slovak 폴란드어 체코어 슬로바키아어 pl cs sk",
+        gzBytes = 31_813_763,
+        unpackedBytes = 39_697_123,
+        sha256 = "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-ro-sq",
+        key = "ro-sq",
+        displayName = "TinyASR ro-sq",
+        nativeLabel = "Română · Shqip (ro-sq)",
+        file = "ro-sq.tzf",
+        langs = listOf("ro", "sq"),
+        searchKeywords = "romanian albanian 루마니아어 알바니아어 ro sq",
+        gzBytes = 36_809_390,
+        unpackedBytes = 41_175_750,
+        sha256 = "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-ta-te-kn-ml",
+        key = "ta-te-kn-ml",
+        displayName = "TinyASR ta-te-kn-ml",
+        nativeLabel = "தமிழ் · తెలుగు · ಕನ್ನಡ · മലയാളം (ta-te-kn-ml)",
+        file = "ta-te-kn-ml.tzf",
+        langs = listOf("ta", "te", "kn", "ml"),
+        searchKeywords = "tamil telugu kannada malayalam 타밀어 텔루구어 칸나다어 말라얄람어 ta te kn ml",
+        gzBytes = 38_749_394,
+        unpackedBytes = 43_324_246,
+        sha256 = "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-tg",
+        key = "tg",
+        displayName = "TinyASR tg",
+        nativeLabel = "Тоҷикӣ (tg)",
+        file = "tg.tzf",
+        langs = listOf("tg"),
+        searchKeywords = "tajik 타지크어 tg",
+        gzBytes = 36_742_394,
+        unpackedBytes = 41_182_427,
+        sha256 = "362f72d70df36b7c7dfeb78b440165d2c3035468dcb39eed0997aa371ebe2f69",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-th-lo",
+        key = "th-lo",
+        displayName = "TinyASR th-lo",
+        nativeLabel = "ไทย · ລາວ (th-lo)",
+        file = "th-lo.tzf",
+        langs = listOf("th", "lo"),
+        searchKeywords = "thai lao 태국어 라오어 th lo",
+        gzBytes = 36_804_870,
+        unpackedBytes = 41_183_271,
+        sha256 = "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-tk",
+        key = "tk",
+        displayName = "TinyASR tk",
+        nativeLabel = "Türkmençe (tk)",
+        file = "tk.tzf",
+        langs = listOf("tk"),
+        searchKeywords = "turkmen 투르크멘어 tk",
+        gzBytes = 36_778_359,
+        unpackedBytes = 41_178_490,
+        sha256 = "17c8a03f92f6a80f3d20536fea81b685b8fe801f7b2226c767cf0f27fb27c967",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-tr-az",
+        key = "tr-az",
+        displayName = "TinyASR tr-az",
+        nativeLabel = "Türkçe · Azərbaycanca (tr-az)",
+        file = "tr-az.tzf",
+        langs = listOf("tr", "az"),
+        searchKeywords = "turkish azerbaijani 튀르키예어 터키어 아제르바이잔어 tr az",
+        gzBytes = 31_313_496,
+        unpackedBytes = 37_020_527,
+        sha256 = "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-tt-ba",
+        key = "tt-ba",
+        displayName = "TinyASR tt-ba",
+        nativeLabel = "Татарча · Башҡортса (tt-ba)",
+        file = "tt-ba.tzf",
+        langs = listOf("tt", "ba"),
+        searchKeywords = "tatar bashkir 타타르어 바시키르어 tt ba",
+        gzBytes = 37_754_681,
+        unpackedBytes = 42_248_672,
+        sha256 = "3417ec872ce7cd9fff0935534a01d788d05b66d5c3e1b6c84f2b46d020442052",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-uz",
+        key = "uz",
+        displayName = "TinyASR uz",
+        nativeLabel = "Oʻzbekcha (uz)",
+        file = "uz.tzf",
+        langs = listOf("uz"),
+        searchKeywords = "uzbek 우즈베크어 uz",
+        gzBytes = 34_192_838,
+        unpackedBytes = 39_151_265,
+        sha256 = "28593eb4d94907077162a508c3953913e25ee1ae7e1c49888812e86e4a955546",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-vi",
+        key = "vi",
+        displayName = "TinyASR vi",
+        nativeLabel = "Tiếng Việt (vi)",
+        file = "vi.tzf",
+        langs = listOf("vi"),
+        searchKeywords = "vietnamese 베트남어 vi",
+        gzBytes = 36_794_068,
+        unpackedBytes = 41_179_177,
+        sha256 = "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe",
+    ),
+    TinyAsrPackSpec(
+        id = "tinyasr-yue",
+        key = "yue",
+        displayName = "TinyASR yue",
+        nativeLabel = "粵語 (yue)",
+        file = "yue.tzf",
+        langs = listOf("yue"),
+        searchKeywords = "cantonese yue 광둥어 yue",
+        gzBytes = 39_728_127,
+        unpackedBytes = 44_359_429,
+        sha256 = "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e",
+    ),
+)
+
+/** 전체 지원 TinyASR 언어팩(주요 4팩 우선). */
+val TINYASR_LANGUAGE_PACK_IDS: Map<String, String> =
+    TINYASR_PACK_SPECS.associateTo(linkedMapOf()) { it.key to it.id }
+
+/** 각 팩 ID가 지원하는 기본 ISO 언어 코드 목록. */
+val TINYASR_PACK_LANGS: Map<String, List<String>> =
+    TINYASR_PACK_SPECS.associate { it.id to it.langs }
+
+private val TINYASR_PACK_META_BY_ID: Map<String, TinyAsrPackSpec> =
+    TINYASR_PACK_SPECS.associateBy { it.id }
+
+/** 중복 언어(`en`, `bn`, `fa`)의 코어와 동일한 우선순위. */
+private val TINYASR_LANG_PRIORITY: Map<String, List<String>> = mapOf(
+    "en" to listOf(TINYASR_EN_ID, "tinyasr-en-es-it-pt", "tinyasr-en-fa", "tinyasr-en-km"),
+    "bn" to listOf("tinyasr-bn", "tinyasr-gu-bn-pa-si-or-as"),
+    "fa" to listOf("tinyasr-fa", "tinyasr-en-fa"),
 )
 
 val TINYASR_AUX_IDS: Set<String> = setOf(TINYASR_LID_ID, TINYASR_VAD_ID)
@@ -71,17 +567,43 @@ val TINYASR_AUX_IDS: Set<String> = setOf(TINYASR_LID_ID, TINYASR_VAD_ID)
 fun isTinyAsrModelId(id: String): Boolean =
     id.trim().let { it == TINYASR_MODEL_ID || it.startsWith("tinyasr-") }
 
-fun normalizeSpeechLanguage(raw: String): String =
-    raw.trim().lowercase().substringBefore('-').substringBefore('_')
-
-/** `speech_language`에 맞는 TinyASR 언어팩 ID. 미지원 언어이면 `null`. */
-fun tinyAsrPackIdForLanguage(language: String): String? = when (normalizeSpeechLanguage(language)) {
-    "ko" -> TINYASR_KO_ID
-    "en", "ru", "uk" -> TINYASR_EN_ID
-    "ja" -> TINYASR_JA_ID
-    "zh" -> TINYASR_ZH_ID
-    else -> null
+fun normalizeSpeechLanguage(raw: String): String {
+    val base = raw.trim().lowercase().substringBefore('-').substringBefore('_')
+    return when (base) {
+        "nb", "nn" -> "no"
+        else -> base
+    }
 }
+
+/** 팩의 사람이 읽기 좋은 자국어+코드 표기. */
+fun tinyAsrPackLabel(id: String): String? = TINYASR_PACK_META_BY_ID[id]?.nativeLabel
+
+/** 검색어(언어명·자국어·ISO 코드·팩 ID)로 TinyASR 언어팩을 필터링한다. */
+fun tinyAsrPackMatchesQuery(id: String, query: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return true
+    val spec = TINYASR_PACK_META_BY_ID[id] ?: return false
+    val tokens = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val haystack = buildString {
+        append(spec.id.lowercase()).append(' ')
+        append(spec.displayName.lowercase()).append(' ')
+        append(spec.nativeLabel.lowercase()).append(' ')
+        append(spec.searchKeywords.lowercase())
+    }
+    return tokens.all { it in haystack }
+}
+
+/** `speech_language`를 지원하는 모든 TinyASR 언어팩 ID(우선순위 순). */
+fun tinyAsrPackIdsForLanguage(language: String): List<String> {
+    val lang = normalizeSpeechLanguage(language)
+    if (lang.isEmpty()) return emptyList()
+    TINYASR_LANG_PRIORITY[lang]?.let { return it }
+    return TINYASR_PACK_SPECS.filter { lang in it.langs }.map { it.id }
+}
+
+/** `speech_language`에 맞는 최우선 TinyASR 언어팩 ID. 미지원 언어이면 `null`. */
+fun tinyAsrPackIdForLanguage(language: String): String? =
+    tinyAsrPackIdsForLanguage(language).firstOrNull()
 
 /** 코어 `tinyasr.rs`의 `resolve_selection`과 같은 준비 상태 판정. */
 enum class TinyAsrStatus {
@@ -93,13 +615,14 @@ enum class TinyAsrStatus {
 }
 
 fun tinyAsrStatus(speechLanguage: String, states: Map<String, ModelState>): TinyAsrStatus {
-    val readyPacks = TINYASR_LANGUAGE_PACK_IDS.values.filter { states[it] == ModelState.Ready }
+    val readyPacks = TINYASR_PACK_SPECS.filter { states[it.id] == ModelState.Ready }
     val hasVad = states[TINYASR_VAD_ID] == ModelState.Ready
     val hasLid = states[TINYASR_LID_ID] == ModelState.Ready
     val lang = normalizeSpeechLanguage(speechLanguage)
     if (lang.isNotEmpty()) {
-        val needed = tinyAsrPackIdForLanguage(lang) ?: return TinyAsrStatus.UNSUPPORTED_LANGUAGE
-        if (states[needed] != ModelState.Ready) return TinyAsrStatus.MISSING_PACK
+        val candidates = tinyAsrPackIdsForLanguage(lang)
+        if (candidates.isEmpty()) return TinyAsrStatus.UNSUPPORTED_LANGUAGE
+        if (candidates.none { states[it] == ModelState.Ready }) return TinyAsrStatus.MISSING_PACK
         if (!hasVad) return TinyAsrStatus.MISSING_VAD
         return TinyAsrStatus.READY
     }
@@ -119,14 +642,14 @@ fun requiredTinyAsrExtras(
     states: Map<String, ModelState>,
     speechLanguage: String,
 ): List<String> {
-    if (packId !in TINYASR_LANGUAGE_PACK_IDS.values) return emptyList()
+    if (packId !in TINYASR_PACK_META_BY_ID) return emptyList()
     fun pendingOrReady(id: String) = when (states[id]) {
         ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
         else -> false
     }
     return buildList {
         if (!pendingOrReady(TINYASR_VAD_ID)) add(TINYASR_VAD_ID)
-        val activePackCount = TINYASR_LANGUAGE_PACK_IDS.values.count { it == packId || pendingOrReady(it) }
+        val activePackCount = TINYASR_PACK_SPECS.count { it.id == packId || pendingOrReady(it.id) }
         if (normalizeSpeechLanguage(speechLanguage).isEmpty() && activePackCount >= 2 && !pendingOrReady(TINYASR_LID_ID)) {
             add(TINYASR_LID_ID)
         }
@@ -138,43 +661,17 @@ fun requiredTinyAsrExtras(
  * `LocalInference`(sherpa-onnx)가 `.tzf` 폴더를 잘못 열지 않도록 `CATALOG`와 분리해 둔다.
  * 내려받기·삭제·상태 조회·고아 정리는 `DOWNLOAD_CATALOG`를 통해 `ModelDownloads`가 함께 맡는다.
  */
-val TINYASR_CATALOG = listOf(
+val TINYASR_CATALOG: List<CatalogModel> = TINYASR_PACK_SPECS.map { spec ->
     tinyAsrPack(
-        id = TINYASR_KO_ID,
-        name = "TinyASR Korean",
-        file = "ko.tzf",
-        gzBytes = 37_771_646,
-        unpackedBytes = 42_241_406,
-        sha256 = "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+        id = spec.id,
+        name = spec.displayName,
+        file = spec.file,
+        gzBytes = spec.gzBytes,
+        unpackedBytes = spec.unpackedBytes,
+        sha256 = spec.sha256,
         memoryBytes = 120_000_000,
-    ),
-    tinyAsrPack(
-        id = TINYASR_EN_ID,
-        name = "TinyASR English (en-ru-uk)",
-        file = "en-ru-uk.tzf",
-        gzBytes = 33_400_935,
-        unpackedBytes = 38_257_705,
-        sha256 = "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
-        memoryBytes = 120_000_000,
-    ),
-    tinyAsrPack(
-        id = TINYASR_JA_ID,
-        name = "TinyASR Japanese",
-        file = "ja.tzf",
-        gzBytes = 38_764_152,
-        unpackedBytes = 43_302_166,
-        sha256 = "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
-        memoryBytes = 120_000_000,
-    ),
-    tinyAsrPack(
-        id = TINYASR_ZH_ID,
-        name = "TinyASR Chinese",
-        file = "zh.tzf",
-        gzBytes = 37_248_428,
-        unpackedBytes = 49_852_403,
-        sha256 = "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
-        memoryBytes = 120_000_000,
-    ),
+    )
+} + listOf(
     tinyAsrPack(
         id = TINYASR_LID_ID,
         name = "TinyLID (Language ID)",
