@@ -1,5 +1,6 @@
 //! Weft macOS 데스크톱 앱(GPUI 0.3.0) — 실제 OS 런타임 통합 셸.
 
+mod assets;
 mod i18n;
 mod menus;
 mod platform;
@@ -21,8 +22,8 @@ use std::{
 
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
+    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use weft_core::{
     audio::{AudioLevel, MAX_GAIN_DB, MIN_GAIN_DB},
@@ -52,9 +53,9 @@ use crate::{
         ZoomReset, ZoomWindow,
     },
     platform::{
-        audio_capture::MicCaptureHandle,
+        audio_capture::{MicCaptureHandle, list_cpal_input_devices},
         audio_import,
-        audio_input::{AudioInputDevice, list_input_devices},
+        audio_input::AudioInputDevice,
         audio_player::AudioPlayer,
         ble::{OmiBleAdapter, OmiCentralManager, bluetooth_auth_state, omi_gatt_ids},
         calendar::{
@@ -118,6 +119,71 @@ fn source_label_key(mode: CaptureMode) -> Key {
     }
 }
 
+fn source_icon(mode: CaptureMode) -> &'static str {
+    match mode {
+        CaptureMode::MicOnly => "icons/mic.svg",
+        CaptureMode::SystemOnly => "icons/monitor.svg",
+        CaptureMode::MicAndSystem => "icons/headphones.svg",
+        CaptureMode::OmiBle => "icons/bluetooth.svg",
+    }
+}
+
+fn nav_icon(page: Page) -> &'static str {
+    match page {
+        Page::Live => "icons/mic.svg",
+        Page::History => "icons/history.svg",
+        Page::Calendar => "icons/calendar.svg",
+        Page::Memories => "icons/lightbulb.svg",
+        Page::Tasks => "icons/list-checks.svg",
+        Page::Chat => "icons/message-circle.svg",
+        Page::Settings => "icons/settings.svg",
+        Page::About => "icons/info.svg",
+    }
+}
+
+fn settings_tab_description(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::Processing => {
+            "음성을 글자로 바꾸고(STT) 요약(LLM)할 엔진과 외부 전송 차단 정책, 자체 서버·API 키를 고릅니다."
+        }
+        SettingsTab::Audio => {
+            "녹음에 쓸 마이크·시스템 소리(Process Tap)·Omi BLE 기기와 원본 오디오 보관 기간을 설정합니다."
+        }
+        SettingsTab::Models => {
+            "인터넷 없이 기기 안에서 바로 전사할 수 있는 TinyASR 언어팩을 내려받거나 재설치합니다."
+        }
+        SettingsTab::Calendar => {
+            "macOS 로컬 캘린더 일정을 읽기 전용으로 타임라인에 함께 표시합니다. 외부로 전송하지 않습니다."
+        }
+        SettingsTab::Replacements => {
+            "자주 틀리는 고유명사(용어 힌트)와 자동 치환 규칙을 관리해 전사 정확도를 높입니다."
+        }
+        SettingsTab::Queue => {
+            "전사·요약·노트 저장 중 대기하거나 보류된 작업을 확인하고 다시 시도합니다."
+        }
+        SettingsTab::Vault => {
+            "대화와 날짜별 요약을 Markdown(.md)으로 저장할 Obsidian 폴더를 고릅니다."
+        }
+        SettingsTab::Mcp => "로컬/Tailscale 경계 안에서만 동작하는 읽기 전용 MCP 연결 안내입니다.",
+        SettingsTab::Backup => {
+            "대화·메모리·태스크·설정을 JSON 백업 파일로 내보내거나 합쳐 가져옵니다."
+        }
+        SettingsTab::Stats => "현재 로컬 데이터베이스에 저장된 기록 건수를 한눈에 확인합니다.",
+        SettingsTab::Speakers => {
+            "화자 구분용 로컬 음성 프로필입니다. 백업 및 외부 전송에서 항상 제외됩니다."
+        }
+    }
+}
+
+fn append_pcm_file(slot: &Arc<Mutex<Option<std::fs::File>>>, pcm: &[i16]) {
+    use std::io::Write;
+    if let Ok(mut guard) = slot.lock()
+        && let Some(file) = guard.as_mut()
+    {
+        let _ = file.write_all(&weft_core::audio::pcm_to_bytes(pcm));
+    }
+}
+
 fn source_id(mode: CaptureMode) -> &'static str {
     match mode {
         CaptureMode::MicOnly => "mic",
@@ -170,6 +236,8 @@ struct WeftView {
     ble_central: Option<OmiCentralManager>,
     audio_player: AudioPlayer,
     playing_conversation_id: Option<String>,
+    session_pcm_file: Arc<Mutex<Option<std::fs::File>>>,
+    audio_retention: weft_core::settings::AudioRetention,
     download_tx: mpsc::Sender<(String, Result<(), String>)>,
     download_rx: mpsc::Receiver<(String, Result<(), String>)>,
     downloading_pack: Option<String>,
@@ -316,8 +384,23 @@ impl WeftView {
             log::info!("event=audio_retention_sweep removed={swept}");
         }
 
-        let input_devices = list_input_devices();
-        let selected_device_uid = input_devices.first().map(|d| d.uid.clone());
+        let input_devices = list_cpal_input_devices();
+        let saved_mic = engine
+            .as_ref()
+            .and_then(|e| {
+                e.with_store(|s| s.get::<String>("selected_mic_name"))
+                    .ok()
+                    .flatten()
+            })
+            .filter(|name| input_devices.iter().any(|d| &d.name == name));
+        let selected_device_uid = saved_mic
+            .or_else(|| {
+                input_devices
+                    .iter()
+                    .find(|d| d.is_default)
+                    .map(|d| d.uid.clone())
+            })
+            .or_else(|| input_devices.first().map(|d| d.uid.clone()));
         let calendar_auth = query_calendar_auth_state();
         let local_calendars = list_local_calendars();
         let local_events =
@@ -363,6 +446,8 @@ impl WeftView {
             ble_central: None,
             audio_player: AudioPlayer::default(),
             playing_conversation_id: None,
+            session_pcm_file: Arc::new(Mutex::new(None)),
+            audio_retention,
             download_tx,
             download_rx,
             downloading_pack: None,
@@ -576,6 +661,7 @@ impl WeftView {
             self.cloud_llm = s.cloud_llm;
             self.custom_llm_url = s.custom_llm_url;
             self.custom_llm_model = s.custom_llm_model;
+            self.audio_retention = s.audio_retention;
             self.servers = s.servers;
             self.terms = s.terms;
             self.replacements = s.replacements;
@@ -601,14 +687,47 @@ impl WeftView {
             if let Some(engine) = &self.engine {
                 engine.stop();
             }
+            // 보관 정책이 즉시 삭제가 아니면 방금 녹음한 PCM을 recordings/<대화ID>.wav로 보존한다.
+            if let Ok(mut guard) = self.session_pcm_file.lock() {
+                drop(guard.take());
+            }
+            let raw_tmp = state::app_data_dir().join("recordings/.active_session.pcm");
+            self.refresh_data(cx);
+            if raw_tmp.is_file() {
+                if self.audio_retention
+                    != weft_core::settings::AudioRetention::DeleteAfterTranscribe
+                    && let Some(latest) = self.conversations.first()
+                    && let Ok(pcm_bytes) = std::fs::read(&raw_tmp)
+                    && !pcm_bytes.is_empty()
+                {
+                    let wav_path = state::app_data_dir()
+                        .join("recordings")
+                        .join(format!("{}.wav", latest.id));
+                    let mut wav = weft_core::audio::wav_header(pcm_bytes.len() as u32).to_vec();
+                    wav.extend_from_slice(&pcm_bytes);
+                    let _ = std::fs::write(&wav_path, wav);
+                }
+                let _ = std::fs::remove_file(&raw_tmp);
+            }
             self.recording = false;
             self.paused = false;
             self.status_toast = Some("녹음을 종료하고 저장했습니다".into());
             send_local_notification("Weft", "녹음을 종료하고 저장했습니다");
-            self.refresh_data(cx);
         } else {
             let eng_opt = self.engine.clone();
             let stats = self.live_audio_stats.clone();
+            let pcm_slot = self.session_pcm_file.clone();
+            if self.audio_retention != weft_core::settings::AudioRetention::DeleteAfterTranscribe {
+                let rec_dir = state::app_data_dir().join("recordings");
+                let _ = std::fs::create_dir_all(&rec_dir);
+                if let Ok(file) = std::fs::File::create(rec_dir.join(".active_session.pcm"))
+                    && let Ok(mut guard) = pcm_slot.lock()
+                {
+                    *guard = Some(file);
+                }
+            } else if let Ok(mut guard) = pcm_slot.lock() {
+                *guard = None;
+            }
             let source = match self.capture_mode {
                 CaptureMode::OmiBle => Source::Omi,
                 _ => Source::PhoneMic,
@@ -638,17 +757,19 @@ impl WeftView {
                                 st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                                 st.last_level = Some(pkt.level);
                             }
+                            append_pcm_file(&pcm_slot, &pkt.pcm);
                             if let Some(engine) = &eng_opt {
                                 engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
                             }
                         },
                     ) {
                         Ok(handle) => {
+                            let active_name = handle.device_name.clone();
                             self.mic_stop_flag.store(false, Ordering::Relaxed);
                             self.mic_handle = Some(handle);
                             self.recording = true;
                             self.paused = false;
-                            self.status_toast = Some("마이크 녹음을 시작했습니다".into());
+                            self.status_toast = Some(format!("녹음 시작 ({active_name})"));
                         }
                         Err(err) => {
                             if let Some(engine) = &self.engine {
@@ -669,6 +790,7 @@ impl WeftView {
                             st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                             st.last_level = Some(level);
                         }
+                        append_pcm_file(&pcm_slot, &scratch);
                         if let Some(engine) = &eng_opt {
                             engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&scratch));
                         }
@@ -716,6 +838,7 @@ impl WeftView {
                                 st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
                                 st.last_level = Some(level);
                             }
+                            append_pcm_file(&pcm_slot, &pcm);
                             if let Some(engine) = &mic_eng {
                                 engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pcm));
                             }
@@ -994,6 +1117,36 @@ impl WeftView {
         t(self.lang, k)
     }
 
+    fn select_input_device(&mut self, uid: String, cx: &mut Context<Self>) {
+        self.selected_device_uid = Some(uid.clone());
+        if let Some(engine) = &self.engine {
+            let _ = engine.with_store(|s| s.put("selected_mic_name", &uid));
+        }
+        self.status_toast = Some(format!("입력 장치 선택됨: {uid}"));
+        cx.notify();
+    }
+
+    fn refresh_input_devices(&mut self, cx: &mut Context<Self>) {
+        self.input_devices = list_cpal_input_devices();
+        let still_present = self
+            .selected_device_uid
+            .as_deref()
+            .is_some_and(|u| self.input_devices.iter().any(|d| d.uid == u));
+        if !still_present {
+            self.selected_device_uid = self
+                .input_devices
+                .iter()
+                .find(|d| d.is_default)
+                .or_else(|| self.input_devices.first())
+                .map(|d| d.uid.clone());
+        }
+        self.status_toast = Some(format!(
+            "입력 장치 {}개를 다시 조회했습니다",
+            self.input_devices.len()
+        ));
+        cx.notify();
+    }
+
     fn render_live(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tr = |k: Key| t(self.lang, k);
         let rt_text = match self.metrics.realtime_factor() {
@@ -1011,12 +1164,33 @@ impl WeftView {
         } else {
             "macOS 14.4 이상 필요"
         };
+        let level_opt = self
+            .live_audio_stats
+            .lock()
+            .ok()
+            .and_then(|st| st.last_level);
+        let (db, clipped) = level_opt
+            .map(|l| (l.rms_dbfs, l.clipped))
+            .unwrap_or((-96.0, false));
+        let pct = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        let uses_mic = matches!(
+            self.capture_mode,
+            CaptureMode::MicOnly | CaptureMode::MicAndSystem
+        );
 
-        div()
+        let mut root = div()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .child(div().text_xl().text_color(p.text).child(tr(Key::NavLive)))
+            .gap(px(16.))
+            .max_w(px(760.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(assets::icon("icons/mic.svg", 20., p.accent))
+                    .child(div().text_xl().text_color(p.text).child(tr(Key::NavLive))),
+            )
             .child(
                 div().flex().flex_wrap().gap(px(6.)).children(
                     [
@@ -1028,15 +1202,20 @@ impl WeftView {
                     .into_iter()
                     .map(|mode| {
                         let active = self.capture_mode == mode;
+                        let icon_color = if active { p.accent } else { p.muted };
                         div()
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .py(px(7.))
+                            .rounded(px(999.))
                             .border_1()
                             .border_color(if active { p.accent } else { p.border })
                             .bg(if active { p.accent_soft } else { p.surface })
                             .text_xs()
                             .text_color(if active { p.accent } else { p.text })
+                            .cursor_pointer()
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
@@ -1045,201 +1224,419 @@ impl WeftView {
                                     cx.notify();
                                 }),
                             )
+                            .child(assets::icon(source_icon(mode), 14., icon_color))
                             .child(tr(source_label_key(mode)))
                     }),
                 ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .bg(if self.recording { p.danger } else { p.accent })
-                            .text_sm()
-                            .text_color(gpui::rgb(0xFFFFFF))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.toggle_recording(cx)),
-                            )
-                            .child(if self.recording {
-                                tr(Key::ActionStop)
-                            } else {
-                                tr(Key::ActionStart)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface)
-                            .text_sm()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.toggle_pause(cx)),
-                            )
-                            .child(if self.paused {
-                                tr(Key::ActionResume)
-                            } else {
-                                tr(Key::ActionPause)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface)
-                            .text_sm()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.import_audio_via_dialog(cx)),
-                            )
-                            .child("파일 가져오기… (Cmd+O)"),
-                    )
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface)
-                            .text_sm()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.copy_selected_transcript(CopyPreset::MeetingFull, cx);
-                                }),
-                            )
-                            .child(tr(Key::ActionCopyAll)),
-                    ),
-            )
+            // 녹음 주 동작 히어로 카드
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .p(px(14.))
-                    .rounded(px(10.))
+                    .gap(px(14.))
+                    .p(px(20.))
+                    .rounded(px(16.))
                     .border_1()
-                    .border_color(p.border)
+                    .border_color(if self.recording { p.danger } else { p.border })
                     .bg(p.surface)
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(p.text)
-                            .child(format!("입력 장치: {device_name}")),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(tap_status))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .justify_between()
+                            .gap(px(16.))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .child(format!("마이크 Gain: {:+.1} dB", self.gain_db)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_xs().text_color(p.muted).child(
+                                        if self.paused {
+                                            "녹음 일시 중지됨 · 이어서 녹음하려면 재개를 누르세요"
+                                        } else if self.recording {
+                                            "녹음 진행 중 · 중지하면 로컬에 저장됩니다"
+                                        } else {
+                                            "준비됨 · 소스와 마이크를 확인하고 시작하세요"
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_3xl()
+                                            .text_color(if self.recording {
+                                                p.danger
+                                            } else {
+                                                p.text
+                                            })
+                                            .child(format_clock_ms(self.metrics.recorded_ms)),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| this.adjust_gain(-3.0, cx)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .px(px(20.))
+                                            .py(px(12.))
+                                            .rounded(px(999.))
+                                            .bg(if self.recording { p.danger } else { p.accent })
+                                            .text_sm()
+                                            .text_color(gpui::rgb(0xFFFFFF))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.toggle_recording(cx);
+                                                }),
+                                            )
+                                            .child(assets::icon(
+                                                if self.recording {
+                                                    "icons/square.svg"
+                                                } else {
+                                                    "icons/mic.svg"
+                                                },
+                                                16.,
+                                                gpui::rgb(0xFFFFFF),
+                                            ))
+                                            .child(if self.recording {
+                                                tr(Key::ActionStop)
+                                            } else {
+                                                tr(Key::ActionStart)
+                                            }),
                                     )
-                                    .child("-3 dB"),
-                            )
-                            .child(
-                                div()
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| this.adjust_gain(3.0, cx)),
-                                    )
-                                    .child("+3 dB"),
+                                    .when(self.recording, |d| {
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .px(px(14.))
+                                                .py(px(10.))
+                                                .rounded(px(999.))
+                                                .border_1()
+                                                .border_color(p.border)
+                                                .bg(p.bg)
+                                                .text_sm()
+                                                .text_color(p.text)
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.toggle_pause(cx);
+                                                    }),
+                                                )
+                                                .child(assets::icon(
+                                                    if self.paused {
+                                                        "icons/play.svg"
+                                                    } else {
+                                                        "icons/pause.svg"
+                                                    },
+                                                    14.,
+                                                    p.text,
+                                                ))
+                                                .child(if self.paused {
+                                                    tr(Key::ActionResume)
+                                                } else {
+                                                    tr(Key::ActionPause)
+                                                }),
+                                        )
+                                    }),
                             ),
                     )
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "녹음 {} · 전사 {} · 밀림 {} · 속도 {rt_text}",
-                        format_clock_ms(self.metrics.recorded_ms),
-                        format_clock_ms(self.metrics.transcribed_ms),
-                        format_clock_ms(self.metrics.backlog_ms()),
-                    )))
-                    .child({
-                        let level_opt = self
-                            .live_audio_stats
-                            .lock()
-                            .ok()
-                            .and_then(|st| st.last_level);
-                        let (db, clipped) = level_opt
-                            .map(|l| (l.rms_dbfs, l.clipped))
-                            .unwrap_or((-96.0, false));
-                        let pct = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+                    .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
-                            .child(div().text_xs().text_color(p.muted).child(format!(
-                                "입력 레벨: {db:.1} dBFS{}",
-                                if clipped { " [클리핑]" } else { "" }
-                            )))
+                            .gap(px(6.))
                             .child(
-                                div().w_full().h(px(6.)).rounded(px(3.)).bg(p.bg).child(
-                                    div()
-                                        .h(px(6.))
-                                        .w(px(280. * pct))
-                                        .rounded(px(3.))
-                                        .bg(if clipped { p.danger } else { p.ok }),
-                                ),
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(format!(
+                                        "입력 레벨: {db:.1} dBFS{}",
+                                        if clipped { " · 클리핑 주의" } else { "" }
+                                    ))
+                                    .child(format!(
+                                        "전사 {} · 밀림 {} · {rt_text}",
+                                        format_clock_ms(self.metrics.transcribed_ms),
+                                        format_clock_ms(self.metrics.backlog_ms()),
+                                    )),
                             )
-                    })
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "화면 공유 숨김: {} · 요약: {}",
-                        if self.hide_screen_share {
-                            "켜짐"
-                        } else {
-                            "꺼짐"
-                        },
-                        if self.llm_disabled {
-                            tr(Key::LlmDisabled)
-                        } else {
-                            "활성"
-                        }
-                    ))),
-            )
-            .into_any_element()
+                            .child(
+                                div().w_full().h(px(8.)).rounded(px(4.)).bg(p.bg).child(
+                                    div()
+                                        .h(px(8.))
+                                        .w(px((680. * pct).max(4.)))
+                                        .rounded(px(4.))
+                                        .bg(if clipped {
+                                            p.danger
+                                        } else if self.recording {
+                                            p.ok
+                                        } else {
+                                            p.border
+                                        }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.bg)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.import_audio_via_dialog(cx);
+                                        }),
+                                    )
+                                    .child(assets::icon("icons/folder-open.svg", 13., p.muted))
+                                    .child("파일 가져오기 (Cmd+O)"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.bg)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.copy_selected_transcript(
+                                                CopyPreset::MeetingFull,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                    .child(assets::icon("icons/copy.svg", 13., p.muted))
+                                    .child(tr(Key::ActionCopyAll)),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(format!(
+                                "원본 보관: {} · 요약: {}",
+                                match self.audio_retention {
+                                    weft_core::settings::AudioRetention::DeleteAfterTranscribe =>
+                                        "즉시 삭제",
+                                    weft_core::settings::AudioRetention::Keep7Days => "7일",
+                                    weft_core::settings::AudioRetention::Keep30Days => "30일",
+                                    weft_core::settings::AudioRetention::KeepUntilDeleted =>
+                                        "직접 삭제",
+                                },
+                                if self.llm_disabled {
+                                    tr(Key::LlmDisabled)
+                                } else {
+                                    "활성"
+                                }
+                            ))),
+                    ),
+            );
+
+        // 마이크 선택 및 Gain 카드 (Live에서 바로 변경 가능)
+        if uses_mic {
+            let mut mic_card = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(16.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(assets::icon("icons/audio-lines.svg", 15., p.accent))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(format!("마이크 선택 · 현재: {device_name}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border)
+                                .text_xs()
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| this.refresh_input_devices(cx)),
+                                )
+                                .child(assets::icon("icons/refresh-cw.svg", 12., p.muted))
+                                .child("장치 새로고침"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("아래 목록에서 녹음에 사용할 마이크를 직접 선택하세요. 선택한 장치는 다음 실행에도 유지됩니다."),
+                );
+
+            if self.input_devices.is_empty() {
+                mic_card = mic_card.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.warn)
+                        .child("감지된 마이크 입력 장치가 없습니다. 연결 후 새로고침을 누르세요."),
+                );
+            } else {
+                for dev in &self.input_devices {
+                    let uid = dev.uid.clone();
+                    let active = self.selected_device_uid.as_deref() == Some(uid.as_str());
+                    mic_card = mic_card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(if active { p.accent } else { p.border })
+                            .bg(if active { p.accent_soft } else { p.bg })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.select_input_device(uid.clone(), cx);
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(assets::icon(
+                                        if active {
+                                            "icons/check.svg"
+                                        } else {
+                                            "icons/mic.svg"
+                                        },
+                                        14.,
+                                        if active { p.accent } else { p.muted },
+                                    ))
+                                    .child(div().text_xs().text_color(p.text).child(format!(
+                                        "{}{}",
+                                        dev.name,
+                                        if dev.is_default { " [기본]" } else { "" }
+                                    ))),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(format!(
+                                "{} Hz · {}ch",
+                                dev.sample_rate, dev.input_channels
+                            ))),
+                    );
+                }
+            }
+
+            mic_card = mic_card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text)
+                            .child(format!("입력 증폭(Gain): {:+.1} dB", self.gain_db)),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.bg)
+                            .text_xs()
+                            .text_color(p.text)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.adjust_gain(-3.0, cx)),
+                            )
+                            .child("-3 dB"),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.bg)
+                            .text_xs()
+                            .text_color(p.text)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.adjust_gain(3.0, cx)),
+                            )
+                            .child("+3 dB"),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(tap_status)),
+            );
+            root = root.child(mic_card);
+        }
+
+        root.into_any_element()
     }
 
     fn render_history(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tr = |k: Key| t(self.lang, k);
-        let mut list = div().flex().flex_col().gap(px(6.)).w(px(300.));
+        let mut list = div()
+            .id("history-list-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .w(px(300.))
+            .min_h_0()
+            .overflow_y_scroll();
         if self.conversations.is_empty() {
             list = list.child(
                 div()
@@ -1285,12 +1682,15 @@ impl WeftView {
             let conv_id = conv.id.clone();
             let conv_id_sp = conv.id.clone();
             let mut panel = div()
+                .id("history-detail-scroll")
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .flex_1()
-                .p(px(14.))
-                .rounded(px(10.))
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(16.))
+                .rounded(px(12.))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
@@ -1406,26 +1806,39 @@ impl WeftView {
                         })
                         .child({
                             let cid = conv.id.clone();
-                            let retained = find_retained_audio(
-                                &state::app_data_dir().join("recordings"),
-                                &cid,
-                            );
+                            let retained = self
+                                .engine
+                                .as_ref()
+                                .and_then(|e| e.retained_audio_path(&cid).ok().flatten())
+                                .or_else(|| {
+                                    find_retained_audio(
+                                        &state::app_data_dir().join("recordings"),
+                                        &cid,
+                                    )
+                                });
                             let playing =
                                 self.playing_conversation_id.as_deref() == Some(cid.as_str());
                             div()
                                 .flex()
+                                .items_center()
                                 .gap(px(6.))
                                 .when_some(retained, |d, audio_path| {
                                     let cid_play = cid.clone();
+                                    let path_del = audio_path.clone();
                                     d.child(
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
                                             .px(px(10.))
                                             .py(px(4.))
                                             .rounded(px(6.))
                                             .border_1()
                                             .border_color(if playing { p.accent } else { p.border })
+                                            .bg(if playing { p.accent_soft } else { p.bg })
                                             .text_xs()
                                             .text_color(if playing { p.accent } else { p.text })
+                                            .cursor_pointer()
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(move |this, _, _, cx| {
@@ -1444,11 +1857,42 @@ impl WeftView {
                                                     cx.notify();
                                                 }),
                                             )
+                                            .child(assets::icon(
+                                                if playing {
+                                                    "icons/square.svg"
+                                                } else {
+                                                    "icons/play.svg"
+                                                },
+                                                12.,
+                                                if playing { p.accent } else { p.text },
+                                            ))
                                             .child(if playing {
                                                 "재생 중지"
                                             } else {
                                                 "오디오 재생"
                                             }),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.audio_player.stop();
+                                                    this.playing_conversation_id = None;
+                                                    let _ = crate::platform::retention::delete_audio_immediately(&path_del);
+                                                    this.status_toast = Some("원본 오디오를 삭제했습니다".into());
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child("원음 삭제"),
                                     )
                                 })
                                 .child({
@@ -1699,14 +2143,80 @@ impl WeftView {
                 } else {
                     let initial_text = seg.text.clone();
                     let cid_edit = cid.clone();
+                    let seg_start = seg.start.max(0.0);
+                    let seg_audio = self
+                        .engine
+                        .as_ref()
+                        .and_then(|e| e.retained_audio_path(&cid).ok().flatten())
+                        .or_else(|| {
+                            find_retained_audio(&state::app_data_dir().join("recordings"), &cid)
+                        });
+                    let ts_label = format_clock_ms((seg_start * 1_000.0) as u64);
                     panel = panel.child(
                         div()
                             .flex()
                             .justify_between()
+                            .items_start()
                             .gap(px(8.))
+                            .py(px(4.))
+                            .border_b_1()
+                            .border_color(p.bg)
                             .text_sm()
                             .text_color(p.text)
-                            .child(format!("{speaker}: {}", seg.text))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(8.))
+                                    .flex_1()
+                                    .when_some(seg_audio, |d, audio_path| {
+                                        let cid_jump = cid.clone();
+                                        let ts_toast = ts_label.clone();
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .px(px(6.))
+                                                .py(px(2.))
+                                                .rounded(px(4.))
+                                                .bg(p.accent_soft)
+                                                .text_xs()
+                                                .text_color(p.accent)
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        match this
+                                                            .audio_player
+                                                            .play_from(&audio_path, seg_start)
+                                                        {
+                                                            Ok(()) => {
+                                                                this.playing_conversation_id =
+                                                                    Some(cid_jump.clone());
+                                                                this.status_toast = Some(format!(
+                                                                    "{ts_toast}부터 오디오 재생"
+                                                                ));
+                                                            }
+                                                            Err(err) => {
+                                                                this.status_toast = Some(format!(
+                                                                    "구간 재생 실패: {err}"
+                                                                ));
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                                .child(assets::icon(
+                                                    "icons/play.svg",
+                                                    10.,
+                                                    p.accent,
+                                                ))
+                                                .child(ts_label.clone()),
+                                        )
+                                    })
+                                    .child(format!("{speaker}: {}", seg.text)),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -1715,6 +2225,7 @@ impl WeftView {
                                         div()
                                             .text_xs()
                                             .text_color(p.accent)
+                                            .cursor_pointer()
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(move |this, _, _, cx| {
@@ -1777,7 +2288,7 @@ impl WeftView {
                     );
                 }
             }
-            panel
+            panel.into_any_element()
         } else {
             div()
                 .flex_1()
@@ -1792,12 +2303,16 @@ impl WeftView {
                         .text_color(p.muted)
                         .child("목록에서 대화를 선택하세요."),
                 )
+                .into_any_element()
         };
 
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .h_full()
             .child(
                 div()
                     .flex()
@@ -1855,7 +2370,15 @@ impl WeftView {
                             .child("검색"),
                     ),
             )
-            .child(div().flex().gap(px(14.)).child(list).child(detail))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(14.))
+                    .child(list)
+                    .child(detail),
+            )
             .into_any_element()
     }
 
@@ -1912,6 +2435,9 @@ impl WeftView {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .h_full()
             .child(
                 div()
                     .flex()
@@ -1989,43 +2515,91 @@ impl WeftView {
 
     fn render_settings(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tr = |k: Key| t(self.lang, k);
-        let tabs = [
-            (SettingsTab::Processing, tr(Key::SettingsProcessing)),
-            (SettingsTab::Audio, tr(Key::SettingsAudio)),
-            (SettingsTab::Models, tr(Key::SettingsModels)),
-            (SettingsTab::Calendar, tr(Key::SettingsCalendar)),
-            (SettingsTab::Replacements, tr(Key::SettingsReplacements)),
-            (SettingsTab::Queue, tr(Key::SettingsQueue)),
-            (SettingsTab::Vault, tr(Key::SettingsVault)),
-            (SettingsTab::Mcp, tr(Key::SettingsMcp)),
-            (SettingsTab::Backup, tr(Key::SettingsBackup)),
-            (SettingsTab::Stats, tr(Key::SettingsStats)),
-            (SettingsTab::Speakers, "화자 프로필"),
+        type SettingsGroup = (
+            &'static str,
+            &'static [(SettingsTab, &'static str, &'static str)],
+        );
+        let groups: [SettingsGroup; 4] = [
+            (
+                "처리 · AI",
+                &[
+                    (
+                        SettingsTab::Processing,
+                        "처리 구성",
+                        "icons/sliders-horizontal.svg",
+                    ),
+                    (SettingsTab::Models, "온디바이스 모델", "icons/box.svg"),
+                    (SettingsTab::Speakers, "화자 프로필", "icons/users.svg"),
+                ],
+            ),
+            (
+                "오디오 · 기기",
+                &[
+                    (SettingsTab::Audio, "오디오 · 기기", "icons/audio-lines.svg"),
+                    (SettingsTab::Calendar, "로컬 캘린더", "icons/calendar.svg"),
+                ],
+            ),
+            (
+                "편집 · 자동화",
+                &[
+                    (SettingsTab::Replacements, "용어 · 치환", "icons/pencil.svg"),
+                    (SettingsTab::Queue, "대기열", "icons/hourglass.svg"),
+                    (SettingsTab::Vault, "Markdown 노트", "icons/file-text.svg"),
+                    (SettingsTab::Mcp, "MCP 서버", "icons/plug.svg"),
+                ],
+            ),
+            (
+                "데이터 · 정보",
+                &[
+                    (SettingsTab::Backup, "백업", "icons/download.svg"),
+                    (SettingsTab::Stats, "통계", "icons/history.svg"),
+                ],
+            ),
         ];
-        let mut tab_bar = div().flex().flex_wrap().gap(px(6.));
-        for (tab, label) in tabs {
-            let active = self.settings_tab == tab;
-            tab_bar = tab_bar.child(
+        let mut tab_bar = div().flex().flex_col().gap(px(8.));
+        for (group_title, items) in groups {
+            let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).child(
                 div()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if active { p.accent } else { p.border })
-                    .bg(if active { p.accent_soft } else { p.surface })
+                    .w(px(92.))
                     .text_xs()
-                    .text_color(if active { p.accent } else { p.text })
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.settings_tab = tab;
-                            this.refresh_data(cx);
-                            cx.notify();
-                        }),
-                    )
-                    .child(label),
+                    .text_color(p.muted)
+                    .child(group_title),
             );
+            for &(tab, label, icon_path) in items {
+                let active = self.settings_tab == tab;
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if active { p.accent } else { p.border })
+                        .bg(if active { p.accent_soft } else { p.surface })
+                        .text_xs()
+                        .text_color(if active { p.accent } else { p.text })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.settings_tab = tab;
+                                this.refresh_data(cx);
+                                cx.notify();
+                            }),
+                        )
+                        .child(assets::icon(
+                            icon_path,
+                            13.,
+                            if active { p.accent } else { p.muted },
+                        ))
+                        .child(label),
+                );
+            }
+            tab_bar = tab_bar.child(row);
         }
+        let tab_desc = settings_tab_description(self.settings_tab);
 
         let content = match self.settings_tab {
             SettingsTab::Processing => {
@@ -2035,9 +2609,35 @@ impl WeftView {
                     .gap(px(10.))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(p.text)
-                            .child("전송 정책(보안 모드)"),
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(assets::icon("icons/shield-check.svg", 14., p.accent))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(p.text)
+                                            .child("전송 정책(보안 모드)"),
+                                    ),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(
+                                match self.egress_policy {
+                                    EgressPolicy::Standard => {
+                                        "현재: 표준 — 온디바이스·자체 서버·클라우드를 모두 허용합니다."
+                                    }
+                                    EgressPolicy::PrivateOnly => {
+                                        "현재: 사설망·로컬 전용 — 클라우드를 차단하고 로컬 확인된 자체 서버만 허용합니다."
+                                    }
+                                    EgressPolicy::DeviceOnly => {
+                                        "현재: 기기 내 완결 — 모든 원격 서버·클라우드 전송을 차단하고 기기 안에서만 처리합니다."
+                                    }
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -2049,9 +2649,23 @@ impl WeftView {
                                     .py(px(6.))
                                     .rounded(px(6.))
                                     .border_1()
-                                    .border_color(p.border)
+                                    .border_color(if self.egress_policy == EgressPolicy::Standard {
+                                        p.accent
+                                    } else {
+                                        p.border
+                                    })
+                                    .bg(if self.egress_policy == EgressPolicy::Standard {
+                                        p.accent_soft
+                                    } else {
+                                        p.bg
+                                    })
                                     .text_xs()
-                                    .text_color(p.text)
+                                    .text_color(if self.egress_policy == EgressPolicy::Standard {
+                                        p.accent
+                                    } else {
+                                        p.text
+                                    })
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -2066,9 +2680,21 @@ impl WeftView {
                                     .py(px(6.))
                                     .rounded(px(6.))
                                     .border_1()
-                                    .border_color(p.border)
+                                    .border_color(
+                                        if self.egress_policy == EgressPolicy::PrivateOnly {
+                                            p.warn
+                                        } else {
+                                            p.border
+                                        },
+                                    )
+                                    .bg(if self.egress_policy == EgressPolicy::PrivateOnly {
+                                        p.accent_soft
+                                    } else {
+                                        p.bg
+                                    })
                                     .text_xs()
                                     .text_color(p.warn)
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -2083,9 +2709,21 @@ impl WeftView {
                                     .py(px(6.))
                                     .rounded(px(6.))
                                     .border_1()
-                                    .border_color(p.border)
+                                    .border_color(
+                                        if self.egress_policy == EgressPolicy::DeviceOnly {
+                                            p.ok
+                                        } else {
+                                            p.border
+                                        },
+                                    )
+                                    .bg(if self.egress_policy == EgressPolicy::DeviceOnly {
+                                        p.accent_soft
+                                    } else {
+                                        p.bg
+                                    })
                                     .text_xs()
                                     .text_color(p.ok)
+                                    .cursor_pointer()
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
@@ -3454,11 +4092,15 @@ impl WeftView {
             .child(tab_bar)
             .child(
                 div()
-                    .p(px(14.))
-                    .rounded(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p(px(16.))
+                    .rounded(px(12.))
                     .border_1()
                     .border_color(p.border)
                     .bg(p.surface)
+                    .child(div().text_xs().text_color(p.muted).child(tab_desc))
                     .child(content),
             )
             .child(
@@ -3523,12 +4165,16 @@ impl Render for WeftView {
                 self.page == page || (page == Page::History && self.page == Page::Calendar);
             sidebar = sidebar.child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
                     .px(px(10.))
                     .py(px(8.))
                     .rounded(px(8.))
                     .bg(if active { p.accent_soft } else { p.sidebar })
                     .text_sm()
                     .text_color(if active { p.accent } else { p.text })
+                    .cursor_pointer()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -3538,6 +4184,11 @@ impl Render for WeftView {
                             cx.notify();
                         }),
                     )
+                    .child(assets::icon(
+                        nav_icon(page),
+                        15.,
+                        if active { p.accent } else { p.muted },
+                    ))
                     .child(tr(key)),
             );
         }
@@ -4029,9 +4680,28 @@ impl Render for WeftView {
             .flex()
             .flex_col()
             .flex_1()
+            .min_h_0()
             .h_full()
             .child(header)
-            .child(div().flex_1().p(px(24.)).child(body));
+            .child(if self.page == Page::History {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(24.))
+                    .child(body)
+                    .into_any_element()
+            } else {
+                div()
+                    .id("main-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(24.))
+                    .child(body)
+                    .into_any_element()
+            });
         if let Some(toast) = &self.status_toast {
             main = main.child(
                 div()
@@ -4140,7 +4810,7 @@ impl Render for WeftView {
 }
 
 fn main() {
-    let app = gpui_platform::application();
+    let app = gpui_platform::application().with_assets(assets::EmbeddedAssets);
     app.on_reopen(|cx| cx.activate(true));
     app.on_open_urls(|urls| {
         for url in urls {

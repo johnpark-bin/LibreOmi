@@ -692,6 +692,8 @@
     <!-- 설정 -->
     <string name="settings_device">Device</string>
     <string name="settings_processing">Processing</string>
+    <string name="settings_processing_desc">Choose where audio is transcribed and summarized, plus on-device models and privacy mode.</string>
+    <string name="settings_data_desc">Obsidian Markdown sync, Tailscale read-only MCP, JSON backup, and usage stats.</string>
     <string name="settings_processing_mixed">Transcription: %1$s, summaries: %2$s</string>
     <string name="settings_data">Data</string>
     <string name="settings_notifications">Notifications</string>

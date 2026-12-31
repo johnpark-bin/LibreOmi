@@ -692,6 +692,8 @@
     <!-- 설정 -->
     <string name="settings_device">기기</string>
     <string name="settings_processing">처리</string>
+    <string name="settings_processing_desc">음성을 글자로 바꾸고 요약할 위치(기기·자체 서버·클라우드), 모델, 전송 보안 모드를 설정합니다.</string>
+    <string name="settings_data_desc">Obsidian Markdown 내보내기, Tailscale 읽기 전용 MCP, JSON 백업 및 통계를 관리합니다.</string>
     <string name="settings_processing_mixed">전사 %1$s, 요약 %2$s</string>
     <string name="settings_data">데이터</string>
     <string name="settings_notifications">알림</string>

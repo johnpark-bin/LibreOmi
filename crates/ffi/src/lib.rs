@@ -579,6 +579,14 @@ impl Core {
         Ok(self.engine.set_conversation_pinned(&id, pinned)?)
     }
 
+    /// 보존된 대화 원본 오디오 파일 절대 경로(파일이 실제 존재할 때만).
+    pub fn retained_audio_path(&self, id: String) -> Result<Option<String>, CoreError> {
+        Ok(self
+            .engine
+            .retained_audio_path(&id)?
+            .map(|p| p.display().to_string()))
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리한다.
     pub fn resolve_vault_conflicts_skip(&self) -> Result<u32, CoreError> {
         Ok(self.engine.resolve_vault_conflicts_skip()?)

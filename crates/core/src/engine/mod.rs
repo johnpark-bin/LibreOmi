@@ -989,6 +989,27 @@ impl Engine {
         store.put("pinned_conversations", &ids)
     }
 
+    /// 보존된 대화 원본 오디오 파일 절대 경로를 반환한다(파일이 실제 존재할 때만).
+    pub fn retained_audio_path(&self, id: &str) -> store::Result<Option<PathBuf>> {
+        let rel = self
+            .shared
+            .store()
+            .get::<String>(&format!("retained_audio:{id}"))?;
+        if let Some(rel_name) = rel {
+            let full = self.shared.recordings.join(rel_name);
+            if full.is_file() {
+                return Ok(Some(full));
+            }
+        }
+        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3"] {
+            let full = self.shared.recordings.join(format!("{id}.{ext}"));
+            if full.is_file() {
+                return Ok(Some(full));
+            }
+        }
+        Ok(None)
+    }
+
     /// 외부 수정으로 멈춘 노트 경고 작업을 파일을 건드리지 않고 일괄 정리(건너뛰기)한다.
     pub fn resolve_vault_conflicts_skip(&self) -> store::Result<u32> {
         let store = self.shared.store();
@@ -1878,7 +1899,23 @@ impl Core {
             }
             Ok(true)
         })?;
-        remove_file(&self.shared.recordings.join(&recording.path));
+        let keep_audio = wanted && {
+            let store = self.shared.store();
+            let settings = Settings::load(&store)?;
+            let pinned = store
+                .get::<Vec<String>>("pinned_conversations")?
+                .unwrap_or_default();
+            let keep = settings.audio_retention
+                != crate::settings::AudioRetention::DeleteAfterTranscribe
+                || pinned.iter().any(|p| p == id);
+            if keep {
+                let _ = store.put(&format!("retained_audio:{id}"), &recording.path);
+            }
+            keep
+        };
+        if !keep_audio {
+            remove_file(&self.shared.recordings.join(&recording.path));
+        }
         if live && wanted {
             self.session.late_segments(segments, now);
         }

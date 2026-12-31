@@ -1,5 +1,6 @@
 package org.libreomi.app.ui
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ fun SettingsScreen() {
     CardScreen(stringResource(R.string.tab_settings), canGoBack = false) {
         DeviceSection(settings)
         Section(R.string.settings_processing) {
+            Hint(stringResource(R.string.settings_processing_desc), androidx.compose.ui.Modifier.padding(horizontal = Space.l, vertical = Space.xs))
             val stages = if (settings.stt == settings.llm) {
                 stringResource(settings.stt.label())
             } else {
@@ -45,6 +47,7 @@ fun SettingsScreen() {
             Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), R.drawable.ic_audio_lines, onClick = { ui.go(Routes.AUDIO_TEST) })
         }
         Section(R.string.settings_data) {
+            Hint(stringResource(R.string.settings_data_desc), androidx.compose.ui.Modifier.padding(horizontal = Space.l, vertical = Space.xs))
             Line(
                 stringResource(R.string.notes_title),
                 stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),
