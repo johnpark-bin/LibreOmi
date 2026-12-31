@@ -35,7 +35,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | `hairline` | `#45475A` (`Surface1`) | `#CCD0DA` (`Surface0`) | 구분선·최소 외곽선(단일 계층) |
 | `text` | `#CDD6F4` (`Text`) | `#4C4F69` (`Text`) | 기본 제목·본문 |
 | `text_secondary` | `#BAC2DE` (`Subtext1`) | `#5C5F77` (`Subtext1`) | 설명·보조 메타 |
-| `text_tertiary` | `#A6ADC8` (`Subtext0`) | `#6C6F85` (`Subtext0`) | 타임스탬프·섹션 소제목 |
+| `text_tertiary` | `#A6ADC8` (`Subtext0`) | `#55586E` (Subtext0 AA 보정) | 타임스탬프·섹션 소제목 |
 | `primary` / `onPrimary` | `#CBA6F7` (`Mauve`) / `#11111B` | `#7227D6` (Mauve AA) / `#FFFFFF` | 시작 버튼·유일한 주 강조·선택 상태 |
 | `primaryContainer` | `#3D2C59` / `#EFE2FE` | `#E8DCF9` / `#5C1CB8` | 활성 내비게이션·선택 배지 바탕 |
 | `recording` / `onRecording` | `#D20F39` (Latte Red) / `#FFFFFF` | `#D20F39` (Latte Red) / `#FFFFFF` | **녹음 중 표시·듣기 중지 버튼 전용** |
@@ -69,7 +69,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
 | **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
 | **질문하기 (`Chat`)** | 통일 유동 폭(`w_full()`). 대화 스트림(사용자 `accent_soft` 우측 정렬, 응답 `card` 좌측 정렬) + 입력 컴포저 | Android `ChatScreen` |
-| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `자동화 · 연결` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**) | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
+| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `편집 · 자동화` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**) | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
 | **로컬 캘린더 선택** | `[✓]`/`[ ]` ASCII 텍스트 체크 금지. EventKit 권한 배지 + `source_name`별 `inset_group` + 행마다 **실제 슬라이딩 `toggle_switch`** | Android `PrivacyScreen`/`HistoryCalendar` 캘린더 필터 동일 |
 | **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
 | **오디오 · 기기** | 마이크 선택·Gain·Process Tap(`시스템 소리 캡처` 용도 설명)·Omi BLE(`Omi 웨어러블 연결` 용도 설명)만 두고, UUID 등 진단 문자열은 접힌 보조 정보로 내린다 | Android `DeviceScreen` / `AudioTestScreen` |
@@ -91,8 +91,9 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 1. **녹음 시작 비블로킹**: `cpal` / Process Tap 장치 초기화와 로컬 알림(`osascript`)은 반드시 백그라운드 스레드에서 실행하고 UI는 즉시 `준비 중…` 상태를 표시해 절대 행(hang) 걸리지 않게 한다.
 2. **모델 미설치 시 명확한 안내**: 온디바이스 STT 선택 상태에서 모델이 없으면 녹음 버튼 위에 **1클릭 다운로드 CTA** 배너를 표시한다.
 3. **`DeviceOnly` 모드 모델 다운로드**: `DeviceOnly`가 차단하는 것은 **사용자 음성·전사문·일정의 외부 전송**이다. SHA-256 검증된 공개 오픈웨이트 모델 파일 내려받기는 사용자 명시 클릭 시 허용하고, *"음성 데이터는 전송되지 않으며 공개 모델만 검증 후 내려받습니다"* 안내를 표시한다.
-4. **원본 오디오 재생·타임라인 동기화**: 기본 보관 정책(`7일 보관`, `즉시 삭제`로 변경 가능) 또는 대화 고정(`Pin`)으로 원음이 보존된 녹음은 모든 수집원(마이크·시스템 소리·혼합·Omi BLE·가져온 파일)에서 전체 재생과 개별 전사문 `▶ MM:SS` 즉시 점프 재생을 제공한다. 기록 상세 툴바 바로 아래에 **항상 전용 오디오 재생 바**를 두며, 원음이 있을 때는 재생/중지·총 길이·활성 구간 표시·`원음 삭제`를, 원음이 없을 때는 사유 안내(`녹음 당시 '즉시 삭제' 정책 적용됨 또는 삭제됨`)와 `보관 설정` 바로가기를 보여 준다. 구간 시크 시각은 앞 무음·일시정지 오차까지 제거한 녹음 앵커(`stream_ms ↔ wall_ms`)를 우선 사용한다.
-5. **Lucide 아이콘**: Android(`docs/11-ui-guide.md` §7)와 동일한 24×24 stroke-2 Lucide SVG를 내장(`AssetSource`)해 사용한다.
+4. **원본 오디오 재생·타임라인 동기화**: 기본 보관 정책(`7일 보관`, `즉시 삭제`로 변경 가능) 또는 대화 고정(`Pin`)으로 원음이 보존된 녹음은 모든 수집원(마이크·시스템 소리·혼합·Omi BLE·가져온 파일)에서 전체 재생과 개별 전사문 `▶ MM:SS` 즉시 점프 재생을 제공한다. 기록 상세 툴바 바로 아래에 **항상 전용 오디오 재생 바**를 두며, 원음이 있을 때는 재생/중지·총 길이·활성 구간 표시·`원음 삭제`를, 원음이 없을 때는 사유 안내(`녹음 당시 '즉시 삭제' 정책 적용됨 또는 삭제됨`)와 `보관 설정` 바로가기를 보여 준다. 구간 시크 시각은 앞 무음·일시정지 오차까지 제거한 녹음 앵커(`stream_ms ↔ wall_ms`)를 우선 사용하되, **표시 시각은 실제 발화 오프셋을 유지하고 원음 길이를 벗어난 구간은 클램핑된 시크 값과 구분해 표시한다.**
+5. **상단 헤더·토스트·줄바꿈**: 상단 헤더 좌측은 `Live` 화면이나 녹음 중일 때만 입력 소스를 보여 주고, 나머지 화면에서는 현재 화면 이름을 표시한다. 토스트 알림은 본문 높이를 밀어내지 않는 플로팅 오버레이로 배치하고, `accent_soft` 배경 위에는 짝 토큰 `on_accent_soft`를 사용한다. GPUI 텍스트 엔진은 CSS `word-break: keep-all`을 지원하지 않으므로 핵심 배너·설명은 짧고 낱말 경계가 명확하게 작성한다.
+6. **Lucide 아이콘**: Android(`docs/11-ui-guide.md` §7)와 동일한 24×24 stroke-2 Lucide SVG를 내장(`AssetSource`)해 사용한다.
 
 ## 5. 시스템 메뉴·HIG·접근성
 
