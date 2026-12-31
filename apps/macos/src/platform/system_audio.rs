@@ -386,6 +386,48 @@ impl DualChannelProcessor {
     }
 }
 
+/// 이중 채널(`MicAndSystem`) 캡처에서 시스템 오디오 참조 버퍼를 최대 1초(16,000샘플)로 제한해
+/// 마이크 크로스톡 억제 및 혼합을 수행한다.
+pub struct DualChannelMixer {
+    processor: DualChannelProcessor,
+    sys_buf: std::collections::VecDeque<i16>,
+    max_samples: usize,
+}
+
+impl DualChannelMixer {
+    pub fn new(gain_db: f32) -> Self {
+        Self {
+            processor: DualChannelProcessor::new(gain_db, false, true),
+            sys_buf: std::collections::VecDeque::with_capacity(16_000),
+            max_samples: 16_000,
+        }
+    }
+
+    pub fn push_system(&mut self, pcm: &[i16]) {
+        for &s in pcm {
+            if self.sys_buf.len() >= self.max_samples {
+                self.sys_buf.pop_front();
+            }
+            self.sys_buf.push_back(s);
+        }
+    }
+
+    /// 마이크 프레임을 크로스톡 억제·DSP 처리 후 대기 중인 시스템 오디오와 소프트 혼합한다.
+    pub fn mix_mic_frame(&mut self, mic: &mut [i16]) -> AudioLevel {
+        let take = mic.len().min(self.sys_buf.len());
+        if take == 0 {
+            return self.processor.process_mic(mic, None);
+        }
+        let sys: Vec<i16> = self.sys_buf.drain(..take).collect();
+        let level = self.processor.process_mic(mic, Some(&sys));
+        for (m, &s) in mic.iter_mut().zip(sys.iter()) {
+            let mixed = (*m as i32 + s as i32).clamp(i16::MIN as i32, i16::MAX as i32);
+            *m = mixed as i16;
+        }
+        level
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +440,18 @@ mod tests {
         let level = proc.process_mic(&mut mic, Some(&sys));
         assert!(level.rms_dbfs < -20.0);
         assert!(mic[0].abs() < 100);
+    }
+
+    #[test]
+    fn dual_channel_mixer_bounds_buffer_and_mixes_with_suppression() {
+        let mut mixer = DualChannelMixer::new(0.0);
+        mixer.push_system(&vec![2_000i16; 20_000]);
+        assert!(mixer.sys_buf.len() <= 16_000);
+        let mut mic = [50i16; 320];
+        let level = mixer.mix_mic_frame(&mut mic);
+        assert!(level.rms_dbfs.is_finite());
+        // 시스템 오디오가 혼합되어 출력 진폭이 시스템 신호와 비슷하게 유지된다.
+        assert!(mic[0] >= 1_900 && mic[0] <= 2_100);
     }
 
     #[test]
