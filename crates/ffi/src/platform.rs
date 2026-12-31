@@ -180,7 +180,29 @@ pub(crate) fn install_log(sink: Arc<dyn LogSink>) {
     // 프로세스에 하나뿐이다. 코어를 다시 열어도 처음 것을 쓴다.
     if log::set_logger(BRIDGE.get_or_init(|| LogBridge(sink))).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
+        install_panic_hook();
     }
+}
+
+/// Android에서는 stderr가 logcat에 남지 않으므로 Rust 패닉을 로그로 옮긴다.
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string panic");
+        log::error!("task=panic thread={name} at={loc} message={msg}");
+        default(info);
+    }));
 }
 
 struct Secrets(Arc<dyn SecretStore>);

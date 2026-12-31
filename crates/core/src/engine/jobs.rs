@@ -1,6 +1,7 @@
 //! 전사, 요약, 노트 작업. 종류마다 스레드 하나가 대기열에서 꺼내 한다.
 
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         PoisonError,
         mpsc::{self, Sender},
@@ -63,11 +64,11 @@ pub(super) fn run(shared: &Shared, tx: &Sender<Msg>, kind: &'static str) {
                 let started = Instant::now();
                 shared.progress.begin(&job, duration_ms, started_at);
                 shared.changed(&[Topic::Jobs]);
-                let result = match kind {
-                    TRANSCRIBE => transcribe(shared, tx, &job),
+                let result = run_caught(kind, || match kind {
+                    TRANSCRIBE => transcribe(shared, tx, &job, duration_ms),
                     SUMMARIZE => summarize(shared, &job),
                     _ => note(shared, &job),
-                };
+                });
                 let elapsed_ms = started.elapsed().as_millis() as i64;
                 log::info!(
                     "task={kind} attempt={} took_ms={} result={}",
@@ -192,7 +193,36 @@ fn storage(e: &StoreError) -> BackendError {
     BackendError::Retryable(format!("storage: {e}"))
 }
 
-fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Outcome> {
+/// 작업 중 패닉이 나도 워커 스레드를 살려 두고, 진행 상태를 해제해 오류로 남긴다.
+fn run_caught(
+    kind: &'static str,
+    f: impl FnOnce() -> BackendResult<Outcome>,
+) -> BackendResult<Outcome> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        let msg = panic_message(payload.as_ref());
+        log::error!("task={kind}.panic message={msg}");
+        Err(BackendError::Permanent(format!(
+            "internal error: worker panicked ({msg})"
+        )))
+    })
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_owned()
+    }
+}
+
+fn transcribe(
+    shared: &Shared,
+    tx: &Sender<Msg>,
+    job: &Job,
+    duration_ms: Option<i64>,
+) -> BackendResult<Outcome> {
     let (recording, settings) = {
         let store = shared.store();
         let recordings = store.recordings().map_err(|e| storage(&e))?;
@@ -263,6 +293,26 @@ fn transcribe(shared: &Shared, tx: &Sender<Msg>, job: &Job) -> BackendResult<Out
                             Some(&on_progress),
                         )
                     })
+                }
+                providers::Candidate::OnDevice
+                    if crate::backend::tinyasr::is_tinyasr_model(&settings.on_device_stt_model) =>
+                {
+                    if shared.tinyasr.dir().is_none() {
+                        Err(BackendError::NotConfigured("stt model"))
+                    } else {
+                        let on_progress = |p: f32| {
+                            if shared.progress.update(&job.id, p) {
+                                shared.changed(&[Topic::Jobs]);
+                            }
+                        };
+                        shared.tinyasr.transcribe_with_progress(
+                            &file,
+                            &options,
+                            &shared.shutdown,
+                            duration_ms,
+                            Some(&on_progress),
+                        )
+                    }
                 }
                 _ => providers::stt_for_candidate(shared, &settings, &candidate)
                     .and_then(|stt| stt.transcribe(&file, &options, &shared.shutdown)),
@@ -640,5 +690,23 @@ mod tests {
     fn retries_back_off_to_a_ceiling() {
         let minutes: Vec<_> = (1..=10).map(|n| retry_delay(n) / 60_000).collect();
         assert_eq!(minutes, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]);
+    }
+
+    #[test]
+    fn run_caught_turns_panics_into_errors() {
+        let ok = run_caught("transcribe", || Ok(Outcome::Finish));
+        assert!(matches!(ok, Ok(Outcome::Finish)));
+
+        let err = run_caught("transcribe", || panic!("boom"));
+        assert!(matches!(
+            err,
+            Err(BackendError::Permanent(ref msg)) if msg.contains("boom")
+        ));
+
+        let owned = run_caught("summarize", || panic!("{}", "owned boom".to_owned()));
+        assert!(matches!(
+            owned,
+            Err(BackendError::Permanent(ref msg)) if msg.contains("owned boom")
+        ));
     }
 }

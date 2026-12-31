@@ -19,7 +19,8 @@
 ## 수정 사항
 
 - `Cargo.toml`: `[profile.release]`(비루트 패키지 경고)를 제거하고 `[lints.rust]`(`unsafe_code = "deny"`, `dead_code = "allow"`) 및 `[lints.clippy]`(`all = "allow"`)를 추가해 업스트림 코드 수정 없이 워크스페이스 `clippy -- -D warnings`와 공존하게 했다. (업스트림 `src/kernels.rs`·`src/par.rs`가 ARM NEON·스레드풀에서 제한적 `#[allow(unsafe_code)]`를 쓰므로 `forbid` 대신 `deny`로 맞추고, `crates/core`·`crates/ffi`·`crates/server`의 루트 `unsafe_code = "forbid"`는 그대로 유지한다.)
-- `src/` 이하 코드는 원본 그대로 유지했다. `crates/core`에서는 기본 feature(`std`)만 켜고 `c-api`는 사용하지 않는다.
+- `src/` 이하 코드는 원본 그대로 유지하되, `src/kernels.rs`의 `Path::Mmla`(`aarch64` `i8mm`) 블록 오프셋 계산(`(2 * p0 - r0) * stride - c0` → `row_off + (j0 - c0)`) 1곳을 수정했다. 멀티스레드 열 분할(`c0 > 0`) 시 디버그 빌드에서 정수 언더플로 패닉이 나던 업스트림 버그다.
+- `crates/core`에서는 기본 feature(`std`)만 켜고 `c-api`는 사용하지 않는다.
 
 ## 갱신 절차
 
