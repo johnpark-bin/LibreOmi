@@ -22,6 +22,7 @@ use crate::{model::Segment, recording::RecordingFile};
 
 pub const PROTOCOL_HEADER: (&str, &str) = ("x-weft-protocol", "1");
 pub const LEGACY_PROTOCOL_HEADER: (&str, &str) = ("x-libreomi-protocol", "1");
+pub const LOCAL_ONLY_HEADER: (&str, &str) = ("x-weft-local-only", "1");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 새 서버명(`weft-server`)과 구 서버명(`libreomi-server`)을 모두 유효 서버로 인정한다.
@@ -50,6 +51,19 @@ pub struct QueueInfo {
     pub overloaded: bool,
 }
 
+/// `/v1/info`가 선택적으로 돌려주는 외부 전송·로컬 전용 지원 상태.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct EgressInfo {
+    #[serde(default)]
+    pub local_only_capable: bool,
+    #[serde(default)]
+    pub stt_uses_external: bool,
+    #[serde(default)]
+    pub llm_uses_external: bool,
+    #[serde(default)]
+    pub llm_uses_acp: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ServerInfo {
     pub name: String,
@@ -58,12 +72,15 @@ pub struct ServerInfo {
     pub llm: ModelStatus,
     #[serde(default)]
     pub queue: Option<QueueInfo>,
+    #[serde(default)]
+    pub egress: Option<EgressInfo>,
 }
 
 #[derive(Clone)]
 pub struct Server {
     url: String,
     token: String,
+    local_only: bool,
     timing: Timing,
     request_timeout: Duration,
     poll: (Duration, Duration),
@@ -77,6 +94,7 @@ impl Server {
         Self {
             url: url.trim().trim_end_matches('/').to_owned(),
             token: token.trim().to_owned(),
+            local_only: false,
             timing: Timing {
                 // server-protocol.md의 값.
                 ping: Duration::from_secs(20),
@@ -89,13 +107,34 @@ impl Server {
         }
     }
 
+    /// `PrivateOnly` 모드에서 모든 요청에 `X-Weft-Local-Only: 1`을 붙이고 `/v1/info` 보장을 확인한다.
+    pub fn with_local_only(mut self, local_only: bool) -> Self {
+        self.local_only = local_only;
+        self
+    }
+
+    /// Fail-Closed: 구 버전 서버(`egress` 없음)나 `local_only_capable != true`이면 전송 전에 차단한다.
+    pub fn verify_local_only(&self, cancel: &Cancel) -> BackendResult<()> {
+        let info = self.info(cancel)?;
+        if info.egress.as_ref().is_some_and(|e| e.local_only_capable) {
+            Ok(())
+        } else {
+            Err(BackendError::BlockedByPolicy(
+                "server does not guarantee local-only mode".into(),
+            ))
+        }
+    }
+
     /// 연결 시험. 서버가 준 이름과 모델 상태를 돌려준다.
     pub fn info(&self, cancel: &Cancel) -> BackendResult<ServerInfo> {
         self.check()?;
-        let request = agent(self.request_timeout)
+        let mut request = agent(self.request_timeout)
             .get(format!("{}/v1/info", self.url))
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
+        if self.local_only {
+            request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
+        }
         cancellable(cancel, move || {
             let json = read_json(request.call())?;
             serde_json::from_value(json)
@@ -106,10 +145,13 @@ impl Server {
     /// 서버에 남은 결과와 오디오를 지운다. 결과를 저장한 뒤 부른다.
     pub fn forget(&self, recording: &RecordingFile, cancel: &Cancel) -> BackendResult<()> {
         self.check()?;
-        let request = agent(self.request_timeout)
+        let mut request = agent(self.request_timeout)
             .delete(self.recording_url(recording)?)
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
+        if self.local_only {
+            request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
+        }
         cancellable(cancel, move || {
             let response = request.call().map_err(transport_error)?;
             if response.status().is_success() {
@@ -139,10 +181,13 @@ impl Server {
 
     /// 서버가 모르는 녹음이면 없다.
     fn status(&self, url: &str, cancel: &Cancel) -> BackendResult<Option<Value>> {
-        let request = agent(self.request_timeout)
+        let mut request = agent(self.request_timeout)
             .get(url)
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
+        if self.local_only {
+            request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
+        }
         cancellable(cancel, move || match request.call() {
             Ok(response) if response.status() == 404 => Ok(None),
             other => read_json(other).map(Some),
@@ -160,7 +205,7 @@ impl Server {
         let len = file.metadata().map_err(|e| file_error(&e))?.len();
         // 1 Mbps로 올려도 되는 시간.
         let timeout = self.request_timeout + Duration::from_secs(len / 125_000);
-        let request = agent(timeout)
+        let mut request = agent(timeout)
             .put(url)
             .query("codec", recording.format.as_str())
             .query("started_at", recording.started_at.to_string())
@@ -171,6 +216,9 @@ impl Server {
             .header("Content-Length", len.to_string())
             // 거절할 본문을 올리지 않는다. 없으면 401이 끊긴 연결로 보여 계속 다시 시도한다.
             .header("Expect", "100-continue");
+        if self.local_only {
+            request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
+        }
         let mut body = Upload {
             file: file.take(len),
             cancel: cancel.clone(),
@@ -188,6 +236,9 @@ impl Server {
         on_progress: Option<&dyn Fn(f32)>,
     ) -> BackendResult<Vec<Segment>> {
         self.check()?;
+        if self.local_only {
+            self.verify_local_only(cancel)?;
+        }
         let url = self.recording_url(recording)?;
         // 앞선 시도가 올려 둔 것이 있으면 다시 올리지 않는다.
         let mut state = self.status(&url, cancel)?;
@@ -253,10 +304,16 @@ impl SttBackend for Server {
         sink: SttSink,
     ) -> BackendResult<Box<dyn LiveTranscriber>> {
         self.check()?;
-        let headers = [
+        if self.local_only {
+            self.verify_local_only(&Cancel::default())?;
+        }
+        let mut headers = vec![
             ("authorization", bearer(&self.token)),
             (PROTOCOL_HEADER.0, PROTOCOL_HEADER.1.to_owned()),
         ];
+        if self.local_only {
+            headers.push((LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1.to_owned()));
+        }
         let request = live::request(&format!("{}/v1/stream", self.url), &headers)?;
         let start = json!({
             "type": "start",

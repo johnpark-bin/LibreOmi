@@ -1060,8 +1060,11 @@ fn merge_conversation(
     store.save_conversation(&conversation)?;
     // 더해진 말은 아직 판정하지 않았다. 요약이 멈춰 있어도 노트에서 빠지지 않게 한다.
     store.judge_fragment(id, false)?;
-    store.put_job(SUMMARIZE, id, "", now)?;
-    if !Settings::load(store)?.vault_folder.is_empty() {
+    let settings = Settings::load(store)?;
+    if settings.llm != Backend::Disabled {
+        store.put_job(SUMMARIZE, id, "", now)?;
+    }
+    if !settings.vault_folder.is_empty() {
         store.put_job(NOTE, id, "", now)?;
     }
     // 늦게 온 녹음이 시작을 전날로 당겼으면 있던 날에서 빠진다. 새 날은 노트를 쓴 뒤에 등록된다.

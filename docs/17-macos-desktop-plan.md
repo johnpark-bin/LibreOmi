@@ -721,7 +721,7 @@ flowchart LR
 - **남은 쟁점**: —
 
 #### DT-11 · 코어·FFI 3단계 전송 정책 및 요약 끄기 구현
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: DT-10
 - **할 일**:
   - `crates/core/src/{settings,model,backend/mod,backend/server,engine/providers,engine/jobs,engine/mod}.rs`에
@@ -734,8 +734,8 @@ flowchart LR
     테스트를 추가한다.
 - **완료 조건**: DAC-2(코어), DAC-4(코어). 기존 `engine/tests.rs`·`settings.rs` 회귀 없음.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app --platform android`(바인딩 테스트), `./build.sh build --platform ios`.
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `cargo clippy --locked -p weft-core -p weft-ffi --all-targets -- -D warnings` 0경고, `cargo test --locked -p weft-core -p weft-ffi --quiet` 전체 통과(`weft-core` 315+11+3, `weft-ffi` 4, 실패 0). 신규 테스트: `device_only_blocks_all_remote_candidates_with_zero_connections`(0회 연결), `private_only_blocks_cloud_and_fails_closed_on_legacy_server`(`x-weft-local-only: 1` 및 Fail-Closed), `disabled_llm_is_normalized_and_produces_no_candidates`.
+- **남은 쟁점**: Android/iOS 바인딩 빌드는 `DT-04` 병합 후 전체 검증(`DT-70`)에서 함께 확인한다.
 
 #### DT-12 · `libreomi-server` `X-LibreOmi-Local-Only: 1` 강제 및 `egress` 상태 노출
 - **상태**: 대기
@@ -1145,3 +1145,4 @@ flowchart LR
 | 2026-12-31 | — | Weft 새 앱 아이콘 자산 제작(DD-21, Apple Liquid Glass 트렌드 반영: `assets/app-icon/` Default/Dark 1024px PNG, macOS `Weft.icns`, 적응형·단색·메뉴 막대 SVG) 및 `DT-04`·`DT-20`·`DT-61`·`11-ui-guide.md` §7 적용 계획 반영 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | DT-01, DT-02, DT-10, DT-30, DT-40, DT-50 | Phase 0 스펙 6종 작성·갱신(`rebranding.md`, `timeline-events.md`, `18-desktop-ui-guide.md`, `meeting-session.md`, `calendar-view.md`, `diarization.md`, `processing-backends.md`, `server-protocol.md`, `server.md`, `03-architecture.md`, `08-dev-workflow.md`, `13-model-selection.md`, `storage.md`, `README.md`, `AGENTS.md`). `DT-01`은 GPUI 0.3.0 컴파일·API 스파이크 진행 중, `DT-50` 한국어 실측은 평가셋 부재로 `DQ-2` 잔여 기록 | `docs/2026-12-31-phase0-specs` |
 | 2026-12-31 | DT-01, DT-03 | `DT-01` 스크래치 스파이크(GPUI 0.3.0/macOS 27.3.1 빌드 통과·API 확정) 완료. `DT-03` 코어·FFI·서버 `weft-*` 전환, `weft.db`·`weft-server`·`X-Weft-*`·`%% weft:begin/end %%`·`weft-export-*`·`WEFT_BUILD` 하위 호환 및 `CaptureSource`/`TimelineItem` 구현 완료 | `feat/2026-12-31-dt03-weft-rebrand` |
+| 2026-12-31 | DT-11 | `weft-core`·`weft-ffi` 3단계 전송 정책(`EgressPolicy`), `Backend::Disabled`(요약 끄기), `BlockedByPolicy`, `X-Weft-Local-Only: 1` 및 Fail-Closed `/v1/info` 검증 완료(315+11+3+4 통과) | `feat/2026-12-31-dt11-egress-policy` |

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{
     BackendError, BackendResult, Cancel, LlmBackend, LlmReply, LlmRequest,
     http::{agent, bearer, cancellable, is_rejected_shape, read_json},
-    server::PROTOCOL_HEADER,
+    server::{LOCAL_ONLY_HEADER, PROTOCOL_HEADER},
 };
 
 /// 가장 싸고 빠른 현재 모델. 근거는 docs/13-model-selection.md §4.
@@ -32,6 +32,8 @@ pub struct OpenAi {
     reasoning: bool,
     /// 자체 서버만 받는 버전 헤더를 붙인다.
     own_server: bool,
+    /// `PrivateOnly` 모드에서 서버에 로컬 전용 강제 헤더를 붙인다.
+    local_only: bool,
     timeout: Duration,
 }
 
@@ -88,6 +90,7 @@ impl OpenAi {
             max_input_chars: 24_000,
             reasoning: false,
             own_server: false,
+            local_only: false,
             timeout: TIMEOUT,
         }
     }
@@ -107,6 +110,12 @@ impl OpenAi {
             max_input_chars: 16_000,
             ..Self::custom(&format!("{url}/v1"), token, "server")
         }
+    }
+
+    /// `PrivateOnly` 모드에서 `X-Weft-Local-Only: 1` 헤더를 붙인다.
+    pub fn with_local_only(mut self, local_only: bool) -> Self {
+        self.local_only = local_only;
+        self
     }
 
     /// 사용량을 셀 때 쓰는 이름.
@@ -137,6 +146,9 @@ impl OpenAi {
         }
         if self.own_server {
             request = request.header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
+            if self.local_only {
+                request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
+            }
         }
         let body = body.clone();
         cancellable(cancel, move || read_json(request.send_json(body)))

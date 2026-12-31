@@ -13,7 +13,7 @@ use weft_core::{
     store::{Recording, StoreError},
 };
 pub use weft_core::{
-    backend::server::{ModelStatus, QueueInfo, ServerInfo},
+    backend::server::{EgressInfo, ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
     engine::{ActiveJob, QueueProgress, Snapshot as SessionSnapshot, StageProgress, Topic},
@@ -23,7 +23,10 @@ pub use weft_core::{
     path_rule::{PathRuleError, PathRuleKind},
     replacements::{CorrectionSuggestion, ReplacementRule},
     session::{Haptic, Link, Notice, State},
-    settings::{ButtonAction, CloudLlm, CloudStt, LlmPrice, SecretKey, ServerProfile, Settings},
+    settings::{
+        ButtonAction, CloudLlm, CloudStt, EgressPolicy, LlmPrice, SecretKey, ServerProfile,
+        Settings,
+    },
     store::Job,
 };
 
@@ -39,6 +42,14 @@ pub enum Backend {
     OnDevice,
     Cloud,
     Server,
+    Disabled,
+}
+
+#[uniffi::remote(Enum)]
+pub enum EgressPolicy {
+    Standard,
+    PrivateOnly,
+    DeviceOnly,
 }
 
 #[uniffi::remote(Enum)]
@@ -308,6 +319,9 @@ pub struct ServerProfile {
 pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
+    pub egress_policy: EgressPolicy,
+    pub allow_model_download_in_device_only: bool,
+    pub allow_loopback_mcp_in_device_only: bool,
     pub stt_fallbacks: Vec<Backend>,
     pub llm_fallbacks: Vec<Backend>,
     pub speech_language: String,
@@ -360,12 +374,21 @@ pub struct QueueInfo {
 }
 
 #[uniffi::remote(Record)]
+pub struct EgressInfo {
+    pub local_only_capable: bool,
+    pub stt_uses_external: bool,
+    pub llm_uses_external: bool,
+    pub llm_uses_acp: bool,
+}
+
+#[uniffi::remote(Record)]
 pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub stt: ModelStatus,
     pub llm: ModelStatus,
     pub queue: Option<QueueInfo>,
+    pub egress: Option<EgressInfo>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -497,6 +520,8 @@ pub enum FailureKind {
     Retryable,
     /// 키나 설정을 고쳐야 한다.
     Permanent,
+    /// 전송 정책(`EgressPolicy`)에 의해 차단됐다.
+    BlockedByPolicy,
     /// 키, 주소, 모델이 없다. `message`가 무엇이 없는지 말한다.
     NotConfigured,
     Cancelled,
@@ -514,6 +539,7 @@ impl From<BackendError> for Failure {
             BackendError::Retryable(m) => (FailureKind::Retryable, m),
             BackendError::Permanent(m) => (FailureKind::Permanent, m),
             BackendError::NotConfigured(what) => (FailureKind::NotConfigured, what.to_owned()),
+            BackendError::BlockedByPolicy(m) => (FailureKind::BlockedByPolicy, m),
             BackendError::Cancelled => (FailureKind::Cancelled, String::new()),
         };
         Self { kind, message }

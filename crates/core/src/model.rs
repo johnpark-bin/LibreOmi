@@ -84,6 +84,8 @@ pub enum Backend {
     OnDevice,
     Cloud,
     Server,
+    /// 요약 끄기(전사 전용). LLM에만 허용한다.
+    Disabled,
 }
 
 macro_rules! text_enum {
@@ -99,7 +101,7 @@ macro_rules! text_enum {
     };
 }
 text_enum!(Source { Omi = "omi", PhoneMic = "phone_mic", Sdcard = "sdcard" });
-text_enum!(Backend { OnDevice = "on_device", Cloud = "cloud", Server = "server" });
+text_enum!(Backend { OnDevice = "on_device", Cloud = "cloud", Server = "server", Disabled = "disabled" });
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conversation {

@@ -28,6 +28,9 @@ pub enum BackendError {
     /// 키, 주소, 모델이 없다. 요청을 보내지 않았다.
     #[error("not configured: {0}")]
     NotConfigured(&'static str),
+    /// 전송 정책(`EgressPolicy`)에 의해 외부 또는 원격 전송이 차단됐다. 요청을 보내지 않았다.
+    #[error("blocked by egress policy: {0}")]
+    BlockedByPolicy(String),
     #[error("cancelled")]
     Cancelled,
 }
