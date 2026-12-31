@@ -223,9 +223,11 @@ function egressInfo(s) {
   if (e.stt_uses_external) parts.push("전사 외부");
   if (e.llm_uses_external) parts.push("요약 외부");
   if (e.llm_uses_acp) parts.push("ACP");
-  const external = parts.length ? parts.join(" · ") : "없음 (로컬 전용)";
+  const hasExternal = parts.length > 0;
+  const external = hasExternal ? parts.join(" · ") : "없음 (로컬 전용)";
   const localOnly = e.local_only_capable ? "로컬 전용 전환 가능" : "로컬 전용 미지원";
-  return { e, hasExternal: parts.length > 0, external, localOnly, text: `외부 전송: ${external} · ${localOnly}` };
+  const factValue = hasExternal ? `${external} · ${localOnly}` : external;
+  return { e, hasExternal, external, localOnly, factValue, text: `외부 전송: ${factValue}` };
 }
 
 function show() {
@@ -252,7 +254,7 @@ function show() {
   const queueFact = `대기 ${q.queued} · 실행 ${q.running} · 오디오 ${formatAudio(q.pending_audio_ms)}${q.overloaded ? " (과부하)" : ""}`;
   draw("facts", [config.listen, config.users, s.version, s.build, ago(seen), config.tokens.length, queueFact, egress.text], () =>
     [["주소", `http://${config.listen}`], ["사용자", config.users.join(", ")], ["폰", `토큰 ${config.tokens.length}개, 마지막 요청 ${ago(seen)}`],
-      ["대기열", queueFact], ["외부 전송", `${egress.external} · ${egress.localOnly}`],
+      ["대기열", queueFact], ["외부 전송", egress.factValue],
       ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
   draw("models", [s.models, config.stt_model, config.llm_model, s.active_runtime, download], () =>
@@ -296,9 +298,11 @@ function showRouting(config, q, cloud, secrets, egress) {
   egressBox.hidden = false;
   const externalStatus = egress.hasExternal
     ? make("span", { className: "egress-group" }, state("warn", "외부 전송 중"), make("span", { className: "soft" }, egress.external))
-    : state("ok", "외부 전송 없음 (로컬 전용)");
-  const capabilityStatus = state(egress.e.local_only_capable ? "ok" : "off", egress.localOnly);
-  egressBox.replaceChildren(externalStatus, capabilityStatus);
+    : state("ok", "로컬 전용으로 동작 중");
+  const capabilityStatus = egress.hasExternal
+    ? [state(egress.e.local_only_capable ? "ok" : "off", egress.localOnly)]
+    : [];
+  egressBox.replaceChildren(externalStatus, ...capabilityStatus);
 
   const sttForm = $("stt-form");
   if (!dirty.stt && !sttForm.contains(document.activeElement)) {

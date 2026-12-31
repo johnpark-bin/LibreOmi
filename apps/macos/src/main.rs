@@ -4546,10 +4546,13 @@ impl WeftView {
             (i18n::tr(lang, "데이터 · 앱", "Data · App"), &data_items),
         ];
         let mut nav_pane = div()
+            .id("settings-nav-scroll")
             .flex()
             .flex_col()
             .gap(px(2.))
             .w(px(200.))
+            .min_h_0()
+            .overflow_y_scroll()
             .flex_shrink_0();
         for (group_title, items) in groups {
             nav_pane = nav_pane.child(ui::components::section_label(group_title, p));
@@ -5404,11 +5407,16 @@ impl WeftView {
                 let mut ble_group =
                     ui::components::inset_group(p).child(ui::components::setting_row(
                         i18n::tr(lang, "주변 Omi 기기 검색 및 연결", "Scan and Connect Nearby Omi Devices"),
-                        match lang { Lang::Ko => format!("Omi 웨어러블을 Mac에 직접 붙여 오디오와 밀린 녹음을 받습니다. (블루투스 권한: {:?})",
-                            ble_auth
-                        ), Lang::En => format!("Pair an Omi wearable directly with your Mac to stream audio and sync backlog. (Bluetooth auth: {:?})",
-                            ble_auth
-                        ) },
+                        match lang {
+                            Lang::Ko => format!(
+                                "Omi 웨어러블을 Mac에 직접 붙여 오디오와 밀린 녹음을 받습니다. (블루투스 권한: {})",
+                                ble_auth_label(ble_auth, lang)
+                            ),
+                            Lang::En => format!(
+                                "Pair an Omi wearable directly with your Mac to stream audio and sync backlog. (Bluetooth permission: {})",
+                                ble_auth_label(ble_auth, lang)
+                            ),
+                        },
                         ui::components::primary_button(
                             if is_scanning { i18n::tr(lang, "검색 중지", "Stop Scan") } else { i18n::tr(lang, "기기 검색", "Scan Devices") },
                             Some("icons/bluetooth.svg"),
@@ -5595,52 +5603,61 @@ impl WeftView {
                         i18n::tr(lang, "전사 언어 고정 (TinyASR)", "Pin Transcription Language (TinyASR)"),
                         p,
                     ))
-                    .child({
-                        let mut track = ui::components::segmented_track(p);
-                        for (code, label) in [
-                            ("", i18n::tr(lang, "자동 감지", "Auto Detect")),
-                            ("ko", i18n::tr(lang, "한국어", "Korean")),
-                            ("en", "English"),
-                            ("ja", "日本語"),
-                            ("zh", "中文"),
-                        ] {
-                            let active = self.speech_language == code;
-                            let code_owned = code.to_owned();
-                            track = track.child(ui::components::segmented_item(
-                                label,
-                                None,
-                                active,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(engine) = &this.engine
-                                        && let Ok(mut s) = engine.settings()
-                                    {
-                                        s.speech_language = code_owned.clone();
-                                        let _ = engine.save_settings(&s);
-                                        this.speech_language = code_owned.clone();
-                                        this.status_toast = Some(if code_owned.is_empty() {
-                                            i18n::tr(
-                                                this.lang,
-                                                "전사 언어: 자동 감지 (TinyLID 사용)",
-                                                "Speech language: Auto Detect (TinyLID)",
-                                            )
-                                            .into()
-                                        } else {
-                                            match this.lang {
-                                                Lang::Ko => format!("전사 언어 고정: {label}"),
-                                                Lang::En => format!("Speech language pinned: {label}"),
-                                            }
-                                        });
-                                        cx.notify();
+                    .child(
+                        ui::components::inset_group(p).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.))
+                                .p(px(16.))
+                                .child({
+                                    let mut track = ui::components::segmented_track(p).self_start().flex_wrap();
+                                    for (code, label) in [
+                                        ("", i18n::tr(lang, "자동 감지", "Auto Detect")),
+                                        ("ko", i18n::tr(lang, "한국어", "Korean")),
+                                        ("en", "English"),
+                                        ("ja", "日本語"),
+                                        ("zh", "中文"),
+                                    ] {
+                                        let active = self.speech_language == code;
+                                        let code_owned = code.to_owned();
+                                        track = track.child(ui::components::segmented_item(
+                                            label,
+                                            None,
+                                            active,
+                                            p,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine
+                                                    && let Ok(mut s) = engine.settings()
+                                                {
+                                                    s.speech_language = code_owned.clone();
+                                                    let _ = engine.save_settings(&s);
+                                                    this.speech_language = code_owned.clone();
+                                                    this.status_toast = Some(if code_owned.is_empty() {
+                                                        i18n::tr(
+                                                            this.lang,
+                                                            "전사 언어: 자동 감지 (TinyLID 사용)",
+                                                            "Speech language: Auto Detect (TinyLID)",
+                                                        )
+                                                        .into()
+                                                    } else {
+                                                        match this.lang {
+                                                            Lang::Ko => format!("전사 언어 고정: {label}"),
+                                                            Lang::En => format!("Speech language pinned: {label}"),
+                                                        }
+                                                    });
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ));
                                     }
-                                }),
-                            ));
-                        }
-                        track
-                    })
-                    .child(div().text_xs().text_color(p.subtle).child(
-                        i18n::tr(lang, "자동 감지가 부정확할 때 특정 언어를 고정하면 TinyLID 오판 없이 더 정확하게 전사합니다.", "Pin a language when auto-detection misidentifies speech to avoid TinyLID errors."),
-                    ))
+                                    track
+                                })
+                                .child(div().text_xs().text_color(p.subtle).child(
+                                    i18n::tr(lang, "자동 감지가 부정확할 때 특정 언어를 고정하면 TinyLID 오판 없이 더 정확하게 전사합니다.", "Pin a language when auto-detection misidentifies speech to avoid TinyLID errors."),
+                                )),
+                        ),
+                    )
                     .child(ui::components::section_label(
                         i18n::tr(lang, "필수 · 보조 기능성 모델 (언어팩 아님)", "Required · Helper Models (Not Language Packs)"),
                         p,
@@ -6203,41 +6220,80 @@ impl WeftView {
                     .gap(px(14.))
                     .child(
                         ui::components::inset_group(p)
-                            .child(ui::components::setting_row(
-                                match pct {
-                                    Some(pc) => match lang { Lang::Ko => format!("처리 진행률 {pc}%"), Lang::En => format!("Progress {pc}%") },
-                                    None => match lang { Lang::Ko => format!("대기 {}건 · 진행 {}건 · 보류 {}건",
-                                        qp.queued, qp.active, qp.held
-                                    ), Lang::En => format!("Queued {} · Active {} · Held {}",
-                                        qp.queued, qp.active, qp.held
-                                    ) },
-                                },
-                                match lang { Lang::Ko => format!("전사 {} · 요약 {} · 노트 {} · {eta_text}",
-                                    qp.transcribe.active + qp.transcribe.queued + qp.transcribe.held,
-                                    qp.summarize.active + qp.summarize.queued + qp.summarize.held,
-                                    qp.note.active + qp.note.queued + qp.note.held
-                                ), Lang::En => format!("Transcribe {} · Summary {} · Notes {} · {eta_text}",
-                                    qp.transcribe.active + qp.transcribe.queued + qp.transcribe.held,
-                                    qp.summarize.active + qp.summarize.queued + qp.summarize.held,
-                                    qp.note.active + qp.note.queued + qp.note.held
-                                ) },
-                                ui::components::soft_button(
-                                    i18n::tr(lang, "전체 재시도", "Retry All"),
-                                    Some("icons/refresh-cw.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        if let Some(engine) = &this.engine {
-                                            let _ = engine.retry_jobs();
-                                            this.refresh_data(cx);
-                                            this.status_toast =
-                                                Some(i18n::tr(this.lang, "보류·대기 작업을 다시 시작했습니다", "Retried held and queued jobs").into());
-                                            cx.notify();
-                                        }
-                                    }),
-                                ),
-                                p,
-                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(px(16.))
+                                    .px(px(18.))
+                                    .py(px(14.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(p.text)
+                                                    .child(match pct {
+                                                        Some(pc) => match lang {
+                                                            Lang::Ko => format!("처리 진행률 {pc}%"),
+                                                            Lang::En => format!("Progress {pc}%"),
+                                                        },
+                                                        None => match lang {
+                                                            Lang::Ko => format!(
+                                                                "대기 {}건 · 진행 {}건 · 보류 {}건",
+                                                                qp.queued, qp.active, qp.held
+                                                            ),
+                                                            Lang::En => format!(
+                                                                "Queued {} · Active {} · Held {}",
+                                                                qp.queued, qp.active, qp.held
+                                                            ),
+                                                        },
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(if qp.held > 0 { p.warn } else { p.muted })
+                                                    .child(match lang {
+                                                        Lang::Ko => format!(
+                                                            "전사 {} · 요약 {} · 노트 {} · {eta_text}",
+                                                            qp.transcribe.active + qp.transcribe.queued + qp.transcribe.held,
+                                                            qp.summarize.active + qp.summarize.queued + qp.summarize.held,
+                                                            qp.note.active + qp.note.queued + qp.note.held
+                                                        ),
+                                                        Lang::En => format!(
+                                                            "Transcribe {} · Summary {} · Notes {} · {eta_text}",
+                                                            qp.transcribe.active + qp.transcribe.queued + qp.transcribe.held,
+                                                            qp.summarize.active + qp.summarize.queued + qp.summarize.held,
+                                                            qp.note.active + qp.note.queued + qp.note.held
+                                                        ),
+                                                    }),
+                                            ),
+                                    )
+                                    .child(ui::components::soft_button(
+                                        i18n::tr(lang, "전체 재시도", "Retry All"),
+                                        Some("icons/refresh-cw.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(engine) = &this.engine {
+                                                let _ = engine.retry_jobs();
+                                                this.refresh_data(cx);
+                                                this.status_toast =
+                                                    Some(i18n::tr(this.lang, "보류·대기 작업을 다시 시작했습니다", "Retried held and queued jobs").into());
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )),
+                            )
                             .when_some(qp.progress, |card, v| {
                                 card.child(
                                     div()
@@ -6300,24 +6356,50 @@ impl WeftView {
                             }
                             _ => match lang { Lang::Ko => format!("{state_label} · 시도 {}회", job.attempts), Lang::En => format!("{state_label} · attempt {}", job.attempts) },
                         };
-                        list_card = list_card.child(ui::components::setting_row(
-                            format!("{kind_label} · {target_label}"),
-                            desc,
-                            ui::components::soft_button(
-                                i18n::tr(lang, "재시도", "Retry"),
-                                Some("icons/refresh-cw.svg"),
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(engine) = &this.engine {
-                                        let _ = engine.retry_jobs();
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                            p,
-                        ));
+                        list_card = list_card.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(16.))
+                                .px(px(18.))
+                                .py(px(14.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(p.text)
+                                                .child(format!("{kind_label} · {target_label}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if job.held { p.warn } else { p.muted })
+                                                .child(desc),
+                                        ),
+                                )
+                                .child(ui::components::soft_button(
+                                    i18n::tr(lang, "재시도", "Retry"),
+                                    Some("icons/refresh-cw.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(engine) = &this.engine {
+                                            let _ = engine.retry_jobs();
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                        );
                     }
                     col = col.child(list_card);
                 }
@@ -6354,27 +6436,50 @@ impl WeftView {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(ui::components::primary_button(
-                                if self.vault_folder.is_empty() {
-                                    i18n::tr(lang, "폴더 선택…", "Choose Folder…")
-                                } else {
-                                    i18n::tr(lang, "폴더 변경…", "Change Folder…")
-                                },
-                                Some("icons/folder-open.svg"),
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(folder) =
-                                        choose_folder(i18n::tr(this.lang, "Markdown 노트 폴더를 선택하세요", "Select a Markdown notes folder"))
-                                        && let Some(engine) = &this.engine
-                                        && let Ok(mut s) = engine.settings()
-                                    {
-                                        s.vault_folder = folder.display().to_string();
-                                        let _ = engine.save_settings(&s);
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            ))
+                            .child(if self.vault_folder.is_empty() {
+                                ui::components::primary_button(
+                                    i18n::tr(lang, "폴더 선택…", "Choose Folder…"),
+                                    Some("icons/folder-open.svg"),
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(folder) = choose_folder(i18n::tr(
+                                            this.lang,
+                                            "Markdown 노트 폴더를 선택하세요",
+                                            "Select a Markdown notes folder",
+                                        )) && let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.vault_folder = folder.display().to_string();
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .into_any_element()
+                            } else {
+                                ui::components::soft_button(
+                                    i18n::tr(lang, "폴더 변경…", "Change Folder…"),
+                                    Some("icons/folder-open.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(folder) = choose_folder(i18n::tr(
+                                            this.lang,
+                                            "Markdown 노트 폴더를 선택하세요",
+                                            "Select a Markdown notes folder",
+                                        )) && let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.vault_folder = folder.display().to_string();
+                                            let _ = engine.save_settings(&s);
+                                            this.refresh_data(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .into_any_element()
+                            })
                             .when(!self.vault_folder.is_empty(), |d| {
                                 d.child(ui::components::soft_button(
                                     i18n::tr(lang, "끄기", "Disable"),
@@ -6493,9 +6598,10 @@ impl WeftView {
                                 .flex()
                                 .gap(px(6.))
                                 .child(div().flex_1().min_w_0().child(self.note_rule_input.clone()))
-                                .child(ui::components::primary_button(
+                                .child(ui::components::soft_button(
                                     i18n::tr(lang, "저장", "Save"),
                                     None,
+                                    false,
                                     p,
                                     cx.listener(|this, _, _, cx| {
                                         let rule = this
@@ -6544,7 +6650,7 @@ impl WeftView {
                             p.danger
                         }).child(match note_preview {
                             Ok(ex) => match lang { Lang::Ko => format!("예시 경로: {ex}.md"), Lang::En => format!("Example path: {ex}.md") },
-                            Err(err) => match lang { Lang::Ko => format!("규칙 오류: {err:?}"), Lang::En => format!("Rule error: {err:?}") },
+                            Err(err) => path_rule_error_message(&err, lang),
                         }))
                         .when(self.daily_notes, |d| {
                             d.child(ui::components::section_label(i18n::tr(lang, "날짜 노트 경로 규칙", "Daily Note Path Rule"), p))
@@ -6553,9 +6659,10 @@ impl WeftView {
                                         .flex()
                                         .gap(px(6.))
                                         .child(div().flex_1().min_w_0().child(self.daily_rule_input.clone()))
-                                        .child(ui::components::primary_button(
+                                        .child(ui::components::soft_button(
                                             i18n::tr(lang, "저장", "Save"),
                                             None,
+                                            false,
                                             p,
                                             cx.listener(|this, _, _, cx| {
                                                 let rule = this
@@ -7116,17 +7223,24 @@ impl WeftView {
         div()
             .flex()
             .gap(px(24.))
+            .flex_1()
             .w_full()
             .min_w_0()
+            .min_h_0()
+            .h_full()
             .child(nav_pane)
             .child(
                 div()
+                    .id("settings-detail-scroll")
                     .flex()
                     .flex_col()
                     .gap(px(14.))
                     .flex_1()
                     .w_full()
                     .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pb(px(24.))
                     .child(
                         div()
                             .flex()
@@ -8019,29 +8133,31 @@ impl Render for WeftView {
             .min_h_0()
             .h_full()
             .child(header)
-            .child(if matches!(self.page, Page::History | Page::Calendar) {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .p(px(24.))
-                    .child(body)
-                    .into_any_element()
-            } else {
-                div()
-                    .id("main-scroll")
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(px(24.))
-                    .child(body)
-                    .into_any_element()
-            });
+            .child(
+                if matches!(self.page, Page::History | Page::Calendar | Page::Settings) {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .p(px(24.))
+                        .child(body)
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("main-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(px(24.))
+                        .child(body)
+                        .into_any_element()
+                },
+            );
         if let Some(toast) = &self.status_toast {
             main = main.child(
                 div()
@@ -8228,6 +8344,58 @@ fn main() {
         )
         .detach();
     });
+}
+
+fn ble_auth_label(state: crate::platform::ble::BleAuthState, lang: Lang) -> &'static str {
+    use crate::platform::ble::BleAuthState;
+    match state {
+        BleAuthState::NotDetermined => i18n::tr(lang, "미요청", "Not requested"),
+        BleAuthState::AllowedAlways => i18n::tr(lang, "허용됨", "Allowed"),
+        BleAuthState::Denied => i18n::tr(lang, "거부됨", "Denied"),
+        BleAuthState::Restricted => i18n::tr(lang, "제한됨", "Restricted"),
+    }
+}
+
+fn path_rule_error_message(err: &weft_core::path_rule::PathRuleError, lang: Lang) -> String {
+    use weft_core::path_rule::PathRuleError;
+    match err {
+        PathRuleError::Absolute => i18n::tr(
+            lang,
+            "상대 경로만 사용할 수 있습니다.",
+            "Path must be relative to the folder.",
+        )
+        .into(),
+        PathRuleError::EmptyPart => i18n::tr(
+            lang,
+            "경로에 빈 구간(//)이 있습니다.",
+            "Path contains an empty segment.",
+        )
+        .into(),
+        PathRuleError::BadPart { part } => match lang {
+            Lang::Ko => format!("\"{part}\" 부분은 점(.)이나 공백으로 시작·끝날 수 없습니다."),
+            Lang::En => format!("\"{part}\" cannot start or end with a dot or space."),
+        },
+        PathRuleError::UnknownToken { token } => match lang {
+            Lang::Ko => format!("알 수 없는 토큰입니다: {token}"),
+            Lang::En => format!("Unknown token: {token}"),
+        },
+        PathRuleError::ForbiddenCharacter { character } => match lang {
+            Lang::Ko => format!("파일명에 쓸 수 없는 문자입니다: {character}"),
+            Lang::En => format!("Character cannot be used in a file name: {character}"),
+        },
+        PathRuleError::TooLong { part } => match lang {
+            Lang::Ko => format!("\"{part}\" 부분이 너무 깁니다."),
+            Lang::En => format!("\"{part}\" is too long for a file name."),
+        },
+        PathRuleError::MissingDate { token } => match lang {
+            Lang::Ko => format!("날짜 노트 규칙에는 {token} 토큰이 필요합니다."),
+            Lang::En => format!("Daily note rule requires {token}."),
+        },
+        PathRuleError::NotForDaily { token } => match lang {
+            Lang::Ko => format!("날짜 노트에서는 {token} 토큰을 쓸 수 없습니다."),
+            Lang::En => format!("{token} cannot be used for daily notes."),
+        },
+    }
 }
 
 fn queue_eta_summary(qp: &weft_core::engine::QueueProgress, lang: Lang) -> String {
