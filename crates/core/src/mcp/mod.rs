@@ -292,6 +292,7 @@ mod tests {
             is_user: false,
             start_at: None,
             end_at: None,
+            raw_text: None,
         };
         Conversation {
             id: id.to_string(),

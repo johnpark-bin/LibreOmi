@@ -35,6 +35,8 @@ struct Fake {
     file_gate: Mutex<()>,
     sink: Mutex<Option<Arc<SttSink>>>,
     transcribed: Mutex<Vec<RecordingFile>>,
+    live_terms: Mutex<Vec<Vec<String>>>,
+    file_terms: Mutex<Vec<Vec<String>>>,
     /// 녹음 파일에서 더 찾는 말. 녹음이 시작한 때부터의 밀리초.
     also_at: Mutex<Vec<i64>>,
 }
@@ -53,6 +55,7 @@ fn segment(text: &str, at: i64) -> Segment {
         is_user: false,
         start_at: Some(at),
         end_at: Some(at + 500),
+        raw_text: None,
     }
 }
 
@@ -79,7 +82,12 @@ impl LiveTranscriber for Live {
 }
 
 impl SttBackend for Arc<Fake> {
-    fn open_live(&self, _: &SttOptions, sink: SttSink) -> BackendResult<Box<dyn LiveTranscriber>> {
+    fn open_live(
+        &self,
+        options: &SttOptions,
+        sink: SttSink,
+    ) -> BackendResult<Box<dyn LiveTranscriber>> {
+        lock(&self.live_terms).push(options.terms.clone());
         let sink = Arc::new(sink);
         *lock(&self.sink) = Some(sink.clone());
         if !self.offline.load(Relaxed) {
@@ -93,10 +101,11 @@ impl SttBackend for Arc<Fake> {
     fn transcribe(
         &self,
         recording: &RecordingFile,
-        _: &SttOptions,
+        options: &SttOptions,
         _: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
         lock(&self.transcribed).push(recording.clone());
+        lock(&self.file_terms).push(options.terms.clone());
         drop(lock(&self.file_gate));
         if self.silent.load(Relaxed) {
             return Ok(Vec::new());
@@ -2205,4 +2214,294 @@ fn no_speech_retry_forgets_best_effort_across_all_active_servers() {
         s1.lines().iter().any(|l| l.starts_with("DELETE "))
             && s2.lines().iter().any(|l| l.starts_with("DELETE "))
     });
+}
+
+#[test]
+fn live_partial_and_segment_apply_replacements_and_keep_raw_text() {
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            replacements: vec![ReplacementRule {
+                from: "리버오미".into(),
+                to: "LibreOmi".into(),
+                ignore_case: true,
+            }],
+            ..on_device()
+        })
+        .unwrap();
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait("listening", |r| {
+        r.engine.snapshot().state == State::Listening
+    });
+
+    let sink = lock(&rig.fake.sink).clone().unwrap();
+    sink(SttEvent::Partial("리버오미의 자막".into()));
+    rig.wait("partial replaced", |r| {
+        r.engine.snapshot().partial == "LibreOmi의 자막"
+    });
+    sink(SttEvent::Segment(segment("리버오미 테스트", now_ms())));
+    rig.wait("segment replaced", |r| {
+        r.engine.snapshot().segments.len() == 1
+    });
+    let seg = &rig.engine.snapshot().segments[0];
+    assert_eq!(seg.text, "LibreOmi 테스트");
+    assert_eq!(seg.raw_text.as_deref(), Some("리버오미 테스트"));
+
+    rig.engine.stop();
+    rig.wait("saved", |r| !r.conversations().is_empty());
+    let id = rig.conversations()[0].id.clone();
+    let stored = rig
+        .engine
+        .with_store(|s| s.conversation(&id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.segments[0].text, "LibreOmi 테스트");
+    assert_eq!(
+        stored.segments[0].raw_text.as_deref(),
+        Some("리버오미 테스트")
+    );
+}
+
+#[test]
+fn file_transcription_applies_replacements_after_no_speech_check() {
+    // 1) `녹음`을 빈 문자열로 치환해도 NO_SPEECH 판정은 치환 전에 수행되므로 실패하지 않는다.
+    let rig_empty = Rig::new();
+    rig_empty
+        .engine
+        .save_settings(&Settings {
+            replacements: vec![ReplacementRule {
+                from: "녹음".into(),
+                to: "".into(),
+                ignore_case: true,
+            }],
+            ..on_device()
+        })
+        .unwrap();
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+        ring: false,
+    };
+    rig_empty.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig_empty.engine.sd_packet(&packet);
+    }
+    rig_empty.engine.sd_packet(&[100]);
+    rig_empty.wait("transcribe job settled without NO_SPEECH", |r| {
+        r.engine.with_store(|s| s.jobs()).unwrap().is_empty()
+            && !lock(&r.fake.transcribed).is_empty()
+    });
+    assert!(rig_empty.conversations().is_empty());
+
+    // 2) 일반 치환은 대화 저장 시 교정된 text와 최초 raw_text를 모두 보존한다.
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            replacements: vec![ReplacementRule {
+                from: "녹음".into(),
+                to: "교정됨".into(),
+                ignore_case: true,
+            }],
+            ..on_device()
+        })
+        .unwrap();
+    rig.engine.sd_start(pending).unwrap();
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    rig.wait("conversation saved", |r| !r.conversations().is_empty());
+    let id = rig.conversations()[0].id.clone();
+    let stored = rig
+        .engine
+        .with_store(|s| s.conversation(&id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.segments[0].text, "교정됨");
+    assert_eq!(stored.segments[0].raw_text.as_deref(), Some("녹음"));
+}
+
+#[test]
+fn reapply_and_suggestions_lifecycle_and_delete_cleanup() {
+    use crate::backend::http::fake as http;
+
+    let llm = http::serve(|_| {
+        http::ok(
+            r#"{"choices":[{"message":{"content":"{\"title\":\"회의\",\"summary\":\"요약\",\"memories\":[],\"tasks\":[],\"topics\":[],\"fragment\":false,\"corrections\":[{\"from\":\"오미앱\",\"to\":\"LibreOmi\"},{\"from\":\"러스트어\",\"to\":\"Rust\"}]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}"#,
+        )
+    });
+
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            llm: Backend::Cloud,
+            cloud_llm: crate::settings::CloudLlm::Custom,
+            custom_llm_url: llm.url.clone(),
+            custom_llm_model: "fake-model".into(),
+            vault_folder: "vault".into(),
+            ..on_device()
+        })
+        .unwrap();
+
+    let id = "conv-repl";
+    let conv = Conversation {
+        id: id.into(),
+        created_at: 1_000_000,
+        title: "원래".into(),
+        summary: "".into(),
+        segments: vec![segment("오미앱과 러스트어", 1_000_000)],
+        source: Some(Source::Omi),
+        stt_backend: Some(Backend::OnDevice),
+        llm_backend: None,
+        topics: vec![],
+        fragment: false,
+    };
+    rig.engine
+        .with_store(|s| s.save_conversation(&conv))
+        .unwrap();
+    rig.engine.reprocess(id).unwrap();
+    rig.wait("suggestions stored", |r| {
+        r.engine.correction_suggestions(id).unwrap().len() == 2
+    });
+
+    // 무시: 제안만 제거되고 규칙과 전사문은 그대로다.
+    rig.engine
+        .dismiss_correction_suggestion(id, "러스트어")
+        .unwrap();
+    assert_eq!(
+        rig.engine.correction_suggestions(id).unwrap(),
+        [CorrectionSuggestion {
+            from: "오미앱".into(),
+            to: "LibreOmi".into(),
+        }]
+    );
+    assert!(rig.engine.settings().unwrap().replacements.is_empty());
+
+    // 수락: 규칙 저장 + 대화 재적용 + TinyASR 힌트 동기화 + 제안 제거.
+    let changed = rig
+        .engine
+        .accept_correction_suggestion(id, "오미앱", "LibreOmi")
+        .unwrap();
+    assert_eq!(changed, 1);
+    assert!(rig.engine.correction_suggestions(id).unwrap().is_empty());
+    assert_eq!(
+        rig.engine.settings().unwrap().replacements,
+        [ReplacementRule {
+            from: "오미앱".into(),
+            to: "LibreOmi".into(),
+            ignore_case: true,
+        }]
+    );
+    assert_eq!(rig.engine.shared.tinyasr.replacement_hints(), ["오미앱"]);
+    let updated = rig
+        .engine
+        .with_store(|s| s.conversation(id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.segments[0].text, "LibreOmi과 러스트어");
+    assert_eq!(
+        updated.segments[0].raw_text.as_deref(),
+        Some("오미앱과 러스트어")
+    );
+
+    // 수동 재적용: 새 규칙을 추가하고 호출하면 최초 raw_text는 유지된다.
+    rig.engine
+        .save_settings(&Settings {
+            replacements: vec![ReplacementRule {
+                from: "러스트어".into(),
+                to: "Rust".into(),
+                ignore_case: true,
+            }],
+            ..rig.engine.settings().unwrap()
+        })
+        .unwrap();
+    assert_eq!(
+        rig.engine.apply_replacements_to_conversation(id).unwrap(),
+        1
+    );
+    assert_eq!(
+        rig.engine.apply_replacements_to_conversation(id).unwrap(),
+        0
+    );
+    let twice = rig
+        .engine
+        .with_store(|s| s.conversation(id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(twice.segments[0].text, "LibreOmi과 Rust");
+    assert_eq!(
+        twice.segments[0].raw_text.as_deref(),
+        Some("오미앱과 러스트어")
+    );
+
+    // 대화 삭제 시 kv 제안 키도 함께 정리된다.
+    rig.engine
+        .with_store(|s| {
+            s.put(
+                &replacements::suggestions_key(id),
+                &vec![CorrectionSuggestion {
+                    from: "남은오타".into(),
+                    to: "정답".into(),
+                }],
+            )
+        })
+        .unwrap();
+    rig.engine.delete_conversation(id).unwrap();
+    assert!(rig.engine.correction_suggestions(id).unwrap().is_empty());
+}
+
+#[test]
+fn tinyasr_hints_sync_without_polluting_cloud_terms() {
+    let rig = Rig::new();
+    rig.engine
+        .save_settings(&Settings {
+            terms: vec!["LibreOmi".into()],
+            replacements: vec![ReplacementRule {
+                from: "리버오미".into(),
+                to: "LibreOmi".into(),
+                ignore_case: true,
+            }],
+            ..on_device()
+        })
+        .unwrap();
+
+    // TinyASR에는 `from` 오인식어가 힌트로 동기화된다.
+    assert_eq!(rig.engine.shared.tinyasr.replacement_hints(), ["리버오미"]);
+
+    // 엔진 재오픈 시에도 TinyASR 힌트가 복원된다.
+    let engine2 = open(rig.dir.path(), &rig.fake, &rig.events);
+    assert_eq!(engine2.shared.tinyasr.replacement_hints(), ["리버오미"]);
+    engine2.shutdown();
+
+    // 실시간·파일 전사 `SttOptions.terms`(Deepgram/Gemini 공유 경로)에는 오인식어가 섞이지 않는다.
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait("live options captured", |r| {
+        !lock(&r.fake.live_terms).is_empty()
+    });
+    assert_eq!(lock(&rig.fake.live_terms)[0], ["LibreOmi"]);
+    rig.engine.stop();
+    rig.wait("stopped", |r| r.engine.snapshot().state == State::Idle);
+
+    let pending = Pending {
+        codec: Codec::Opus,
+        offset: 0,
+        total: 88_000,
+        seconds: 11,
+        ring: false,
+    };
+    rig.engine.sd_start(pending).unwrap();
+    let mut packet = vec![0u8; 440];
+    packet[0] = 80;
+    for _ in 0..200 {
+        rig.engine.sd_packet(&packet);
+    }
+    rig.engine.sd_packet(&[100]);
+    rig.wait("file options captured", |r| {
+        !lock(&r.fake.file_terms).is_empty()
+    });
+    assert_eq!(lock(&rig.fake.file_terms)[0], ["LibreOmi"]);
 }

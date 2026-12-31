@@ -14,6 +14,9 @@ pub struct Segment {
     pub start_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_at: Option<i64>,
+    /// 전사 교정 규칙을 적용하기 전의 최초 원문. 교정이 일어나지 않았으면 비어 있다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_text: Option<String>,
 }
 
 /// 예전 앱과 손으로 고친 파일이 필드를 빠뜨리거나 `speaker`로 적은 것까지 읽는다.
@@ -29,6 +32,7 @@ impl<'de> Deserialize<'de> for Segment {
             is_user: Option<bool>,
             start_at: Option<f64>,
             end_at: Option<f64>,
+            raw_text: Option<String>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(Self {
@@ -39,6 +43,7 @@ impl<'de> Deserialize<'de> for Segment {
             is_user: raw.is_user.unwrap_or(false),
             start_at: raw.start_at.map(|v| v as i64),
             end_at: raw.end_at.map(|v| v as i64),
+            raw_text: raw.raw_text,
         })
     }
 }
@@ -253,6 +258,14 @@ mod tests {
         // 벽시계가 없으면 키를 쓰지 않는다.
         let text = serde_json::to_string(&sparse).unwrap();
         assert!(!text.contains("start_at"), "{text}");
+        assert!(!text.contains("raw_text"), "{text}");
+        let corrected = segment(r#"{"text":"LibreOmi","raw_text":"리버오미"}"#);
+        assert_eq!(corrected.raw_text.as_deref(), Some("리버오미"));
+        assert!(
+            serde_json::to_string(&corrected)
+                .unwrap()
+                .contains("raw_text")
+        );
     }
 
     #[test]

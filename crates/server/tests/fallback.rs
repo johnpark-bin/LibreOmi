@@ -173,6 +173,7 @@ impl SttBackend for FakeCloudStt {
                 is_user: false,
                 start_at: Some(recording.started_at),
                 end_at: Some(recording.started_at + 1_000),
+                raw_text: None,
             }]),
         }
     }
@@ -202,6 +203,7 @@ impl LiveTranscriber for FakeLive {
                 is_user: false,
                 start_at: Some(at),
                 end_at: Some(at + 500),
+                raw_text: None,
             }));
         }
     }

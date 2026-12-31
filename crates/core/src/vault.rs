@@ -640,6 +640,7 @@ mod tests {
                 is_user: false,
                 start_at: Some(AT),
                 end_at: Some(AT + 65_000),
+                raw_text: None,
             }],
             source: Some(Source::Omi),
             stt_backend: Some(Backend::OnDevice),

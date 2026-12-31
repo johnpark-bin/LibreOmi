@@ -453,6 +453,7 @@ mod tests {
             is_user: false,
             start_at: Some(at),
             end_at: Some(at + 1_000),
+            raw_text: None,
         }
     }
 

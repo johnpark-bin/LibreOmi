@@ -49,7 +49,7 @@ import uniffi.libreomi.Task
 class ScreenLogicTest {
     private val settings = Settings(
         stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE, sttFallbacks = emptyList(), llmFallbacks = emptyList(),
-        speechLanguage = "", terms = emptyList(),
+        speechLanguage = "", terms = emptyList(), replacements = emptyList(),
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         customLlmUrl = "", customLlmModel = "", serverUrl = "", servers = emptyList(),
         onDeviceSttModel = "", tinyasrThreads = 0.toUByte(), onDeviceLlmModel = "",
@@ -319,7 +319,7 @@ class ScreenLogicTest {
             Conversation("$at", at, "", "", segments.toList(), null, null, null, emptyList(), false)
         val totals = totals(
             sequenceOf(
-                conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null)),
+                conversation(now - day, Segment("두 단어", 0, 0.0, 2.0, false, null, null, null), Segment(" one ", 1, 2.0, 5.5, false, null, null, null)),
                 conversation(now - 8 * day),
             ),
             listOf(Memory("m", "x", "general", 0, null)),
@@ -358,9 +358,9 @@ class ScreenLogicTest {
     @Test
     fun segmentTimestampsAndDurationFallBackCleanlyWhenStartAtIsMissing() {
         val created = 1_700_000_000_000L
-        val withStartAt = Segment("a", 0, 1.5, 4.0, false, created + 5_200L, created + 8_900L)
-        val missingStartAt = Segment("b", 1, 12.6, 20.4, false, null, null)
-        val nonFinite = Segment("c", 0, Double.NaN, 2.0, false, null, null)
+        val withStartAt = Segment("a", 0, 1.5, 4.0, false, created + 5_200L, created + 8_900L, null)
+        val missingStartAt = Segment("b", 1, 12.6, 20.4, false, null, null, null)
+        val nonFinite = Segment("c", 0, Double.NaN, 2.0, false, null, null, null)
 
         assertEquals(created + 5_200L, segmentTimestampMs(created, withStartAt))
         assertEquals(created + 12_600L, segmentTimestampMs(created, missingStartAt))

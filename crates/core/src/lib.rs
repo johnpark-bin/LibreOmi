@@ -13,6 +13,7 @@ pub mod path_rule;
 pub mod platform;
 pub mod protocol;
 pub mod recording;
+pub mod replacements;
 pub mod ring;
 pub mod sdcard;
 pub mod session;

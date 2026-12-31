@@ -618,6 +618,7 @@ mod tests {
             is_user: false,
             start_at: Some(created_at + i as i64 * 1_000),
             end_at: Some(created_at + i as i64 * 1_000 + 1_000),
+            raw_text: None,
         };
         Conversation {
             id: id.into(),

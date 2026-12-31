@@ -255,6 +255,7 @@ pub fn segment(text: &str, speaker_id: i64, start: i64, end: i64) -> Segment {
         is_user: false,
         start_at: Some(start),
         end_at: Some(end.max(start)),
+        raw_text: None,
     }
 }
 

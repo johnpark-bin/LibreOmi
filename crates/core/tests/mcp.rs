@@ -63,6 +63,7 @@ fn server() -> Server {
                 is_user: false,
                 start_at: None,
                 end_at: None,
+                raw_text: None,
             }],
             source: None,
             stt_backend: None,

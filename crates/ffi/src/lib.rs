@@ -260,6 +260,31 @@ impl Core {
         Ok(self.engine.reprocess(id)?)
     }
 
+    /// 기존 대화의 전사 조각에 현재 교정 규칙을 다시 적용한다. 바뀐 조각 수를 돌려준다.
+    pub fn apply_replacements_to_conversation(&self, id: &str) -> Result<u32, CoreError> {
+        Ok(self.engine.apply_replacements_to_conversation(id)? as u32)
+    }
+
+    /// 요약이 제안한 전사 교정 후보 목록.
+    pub fn correction_suggestions(&self, id: &str) -> Result<Vec<CorrectionSuggestion>, CoreError> {
+        Ok(self.engine.correction_suggestions(id)?)
+    }
+
+    /// 교정 제안을 규칙에 추가 저장하고 해당 대화에 즉시 재적용한 뒤 제안을 제거한다.
+    pub fn accept_correction_suggestion(
+        &self,
+        id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<u32, CoreError> {
+        Ok(self.engine.accept_correction_suggestion(id, from, to)? as u32)
+    }
+
+    /// 교정 제안만 제거하고 규칙에는 추가하지 않는다.
+    pub fn dismiss_correction_suggestion(&self, id: &str, from: &str) -> Result<(), CoreError> {
+        Ok(self.engine.dismiss_correction_suggestion(id, from)?)
+    }
+
     pub fn memories(&self) -> Result<Vec<Memory>, CoreError> {
         Ok(self.engine.with_store(|s| s.memories())?)
     }

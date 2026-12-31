@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     model::{Backend, clean_terms},
+    replacements::{ReplacementRule, clean_rules},
     store::{Result, Store},
 };
 
@@ -164,6 +165,9 @@ pub struct Settings {
     pub speech_language: String,
     /// 이름과 용어. 요약과 질문에, 그리고 지원하는 업체의 전사에 넘긴다. 저장할 때 [`clean_terms`]를 거친다.
     pub terms: Vec<String>,
+    /// 전사 교정 규칙. 저장할 때 [`clean_rules`]를 거친다.
+    #[serde(default)]
+    pub replacements: Vec<ReplacementRule>,
     pub cloud_stt: CloudStt,
     pub cloud_llm: CloudLlm,
     /// 비어 있으면 업체별 기본 모델.
@@ -220,6 +224,7 @@ impl Default for Settings {
             llm_fallbacks: Vec::new(),
             speech_language: String::new(),
             terms: Vec::new(),
+            replacements: Vec::new(),
             cloud_stt: CloudStt::Gemini,
             cloud_llm: CloudLlm::Gemini,
             cloud_stt_model: String::new(),
@@ -270,6 +275,7 @@ impl Settings {
     /// 저장 전 정규화 규칙을 적용한 사본.
     pub(crate) fn normalized(&self, prev: Option<&Self>) -> Self {
         let terms = clean_terms(&self.terms);
+        let replacements = clean_rules(&self.replacements);
         let mut servers = clean_servers(&self.servers);
         let raw_url = normalize_server_url(&self.server_url);
         let server_url = if !servers.is_empty() {
@@ -301,6 +307,7 @@ impl Settings {
         let tinyasr_threads = self.tinyasr_threads.min(8);
         Self {
             terms,
+            replacements,
             servers,
             server_url,
             stt_fallbacks,
@@ -443,6 +450,7 @@ mod tests {
         assert_eq!(old.button_single_tap, ButtonAction::Ask);
         assert_eq!(old.button_double_tap, ButtonAction::SaveConversation);
         assert!(old.servers.is_empty() && old.stt_fallbacks.is_empty());
+        assert!(old.replacements.is_empty());
     }
 
     #[test]
@@ -599,6 +607,41 @@ mod tests {
         settings(&terms).save(&store).unwrap();
         let saved = Settings::load(&store).unwrap().terms;
         assert_eq!((saved.len(), saved[99].as_str()), (100, "용어96"));
+    }
+
+    #[test]
+    fn saved_replacements_are_normalized() {
+        let store = Store::open_in_memory().unwrap();
+        let settings = Settings {
+            replacements: vec![
+                ReplacementRule {
+                    from: " 리버오미 ".into(),
+                    to: " LibreOmi ".into(),
+                    ignore_case: true,
+                },
+                ReplacementRule {
+                    from: "".into(),
+                    to: "무시".into(),
+                    ignore_case: true,
+                },
+                ReplacementRule {
+                    from: "리버오미".into(),
+                    to: "중복".into(),
+                    ignore_case: false,
+                },
+            ],
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        let saved = Settings::load(&store).unwrap().replacements;
+        assert_eq!(
+            saved,
+            [ReplacementRule {
+                from: "리버오미".into(),
+                to: "LibreOmi".into(),
+                ignore_case: true,
+            }]
+        );
     }
 
     #[test]
