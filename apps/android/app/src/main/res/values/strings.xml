@@ -96,6 +96,7 @@
     <string name="permission_bluetooth_denied">Bluetooth permission is needed to find and connect to your Omi.</string>
     <string name="permission_microphone_denied">Microphone permission is needed to record with the phone.</string>
     <string name="permission_notifications_denied">Without notification permission you won\'t see answers and reminders.</string>
+    <string name="permission_calendar_denied">Calendar permission is optional and only needed to overlay local calendar events.</string>
     <string name="permission_blocked">%1$s Turn it on in app settings.</string>
 
     <!-- 실시간 -->
@@ -836,6 +837,8 @@
     <string name="privacy_notifications_body">Shows that recording is running, and tells you about answers and reminders.</string>
     <string name="privacy_service">Running in the background</string>
     <string name="privacy_service_body">Keeps recording while the screen is off, and keeps AI assistant access open while you have it on. A notification shows the whole time.</string>
+    <string name="privacy_calendar">Local calendar (read-only)</string>
+    <string name="privacy_calendar_body">Optional. No OAuth login. Only calendars you choose are read in memory for the Calendar view, never copied to the database or backup, and never sent externally.</string>
     <string name="privacy_exact_body">Optional. Delivers task reminders at the exact minute.</string>
     <string name="privacy_battery_body">Optional. Exempt means some phones no longer stop a recording early.</string>
     <string name="privacy_note">This screen doesn\'t ask for anything. Each permission is requested when you first use what needs it.</string>
@@ -923,4 +926,67 @@
     <string name="corrections_dismiss">Dismiss</string>
     <string name="corrections_accepted_updated">Added to dictionary. Updated segments: %1$d</string>
     <string name="corrections_accepted_none">Added to dictionary. No segments changed.</string>
+
+    <!-- 회의 세션: 전체 복사, 마커, 화자, 전사 편집 (DT-33) -->
+    <string name="conversation_copy_transcript">Copy full transcript</string>
+    <string name="conversation_copied">Copied to clipboard</string>
+    <string name="copy_dialog_title">Copy transcript</string>
+    <string name="copy_dialog_action">Copy</string>
+    <string name="copy_preset_meeting_full">Meeting full</string>
+    <string name="copy_preset_meeting_full_hint">Includes title, time range, duration, speakers, timestamps and markers.</string>
+    <string name="copy_preset_transcript_only">Transcript only</string>
+    <string name="copy_preset_transcript_only_hint">Speaker names and text only, without headers, timestamps or markers.</string>
+    <string name="copy_option_merge_speakers">Merge consecutive turns by same speaker</string>
+    <string name="copy_option_use_corrected">Use edited and corrected text</string>
+    <string name="marker_kind_decision">Decision</string>
+    <string name="marker_kind_action">Action</string>
+    <string name="marker_kind_question">Question</string>
+    <string name="marker_kind_bookmark">Bookmark</string>
+    <string name="marker_add">Add marker</string>
+    <string name="marker_edit">Edit marker</string>
+    <string name="marker_delete_title">Delete this marker?</string>
+    <string name="marker_delete_body">The marker is removed from this conversation.</string>
+    <string name="marker_kind_label">Type</string>
+    <string name="marker_note_label">Note (optional)</string>
+    <string name="marker_saved">Marker saved</string>
+    <string name="speakers_manage">Speakers</string>
+    <string name="speakers_title">Speakers</string>
+    <string name="speakers_empty">No speakers in this conversation yet.</string>
+    <string name="speakers_name_hint">Display name (blank for default)</string>
+    <string name="speakers_segment_count">Segments: %1$d</string>
+    <string name="speakers_rename">Rename</string>
+    <string name="speakers_renamed">Speaker name saved</string>
+    <string name="speakers_merge">Merge</string>
+    <string name="speakers_merge_into">Merge %1$s into…</string>
+    <string name="speakers_merged">Merged segments: %1$d</string>
+    <string name="segment_edit">Edit</string>
+    <string name="segment_edit_title">Edit segment</string>
+    <string name="segment_text_label">Transcript text</string>
+    <string name="segment_mask_redacted">Mask ([REDACTED])</string>
+    <string name="segment_restore_raw">Restore original</string>
+    <string name="segment_restored">Original text restored</string>
+    <string name="segment_user_edited">Edited</string>
+
+    <!-- 기록 캘린더 뷰 및 로컬 캘린더 (DT-43) -->
+    <string name="history_view_list">List</string>
+    <string name="history_view_calendar">Calendar</string>
+    <string name="calendar_span_month">Month</string>
+    <string name="calendar_span_week">Week</string>
+    <string name="calendar_prev">Previous</string>
+    <string name="calendar_next">Next</string>
+    <string name="calendar_today">Today</string>
+    <string name="calendar_filter">Local calendars</string>
+    <string name="calendar_filter_title">Local calendar filter</string>
+    <string name="calendar_filter_permission_body">Overlay events from calendars on this device alongside your conversations. Access is read-only with no OAuth login.</string>
+    <string name="calendar_filter_allow">Allow local calendars</string>
+    <string name="calendar_filter_privacy_note">Events are kept in memory for display only—never copied to the database, backups or external services.</string>
+    <string name="calendar_filter_empty">No calendars found on this device.</string>
+    <string name="calendar_filter_clear">Hide all</string>
+    <string name="calendar_day_summary">Conversations: %1$d · %2$s</string>
+    <string name="calendar_day_empty">Nothing on this day</string>
+    <string name="calendar_day_empty_hint">No conversations or selected calendar events.</string>
+    <string name="calendar_event_badge">Calendar</string>
+    <string name="calendar_all_day">All day</string>
+    <string name="calendar_day_conversations_cd">%1$s, conversations: %2$d</string>
+    <string name="calendar_untitled_event">Untitled event</string>
 </resources>

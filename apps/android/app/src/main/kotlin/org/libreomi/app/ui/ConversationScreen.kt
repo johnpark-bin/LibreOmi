@@ -1,38 +1,60 @@
 package org.libreomi.app.ui
 
+import android.content.ClipData
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import org.libreomi.app.R
 import uniffi.weft.Conversation
+import uniffi.weft.CopyPreset
 import uniffi.weft.CorrectionSuggestion
 import uniffi.weft.Job
+import uniffi.weft.Marker
+import uniffi.weft.MarkerKind
+import uniffi.weft.Segment
 import uniffi.weft.Source
 import uniffi.weft.Topic
 
@@ -40,9 +62,10 @@ private data class ConversationDetail(
     val conversation: Conversation?,
     val jobs: List<Job>,
     val suggestions: List<CorrectionSuggestion>,
+    val markers: List<Marker>,
 )
 
-/** 상세. 요약이 끝나거나 전사가 합쳐지면 열어 둔 채로 바뀐다. */
+/** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
 @Composable
 fun ConversationScreen(id: String) {
     val ui = LocalUi.current
@@ -52,10 +75,12 @@ fun ConversationScreen(id: String) {
             val jobs = jobs()
             val conv = conversation(id)
             val suggestions = if (conv != null) correctionSuggestions(id) else emptyList()
-            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions)
+            val markers = if (conv != null) markersFor(id) else emptyList()
+            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions, markers)
         }
     }
-    val conversation = model.valueOrNull()?.conversation
+    val detail = model.valueOrNull()
+    val conversation = detail?.conversation
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf(false) }
 
@@ -63,9 +88,24 @@ fun ConversationScreen(id: String) {
         stringResource(R.string.conversation_title),
         actions = {
             if (conversation != null) {
+                IconAction(R.drawable.ic_copy, R.string.conversation_copy_transcript) { dialog = "copy" }
                 IconAction(R.drawable.ic_pencil, R.string.conversation_edit) { dialog = "edit" }
                 IconAction(R.drawable.ic_ellipsis_vertical, R.string.common_more) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(
+                        { Text(stringResource(R.string.marker_add)) },
+                        {
+                            menu = false
+                            dialog = "marker_add"
+                        },
+                    )
+                    DropdownMenuItem(
+                        { Text(stringResource(R.string.speakers_manage)) },
+                        {
+                            menu = false
+                            dialog = "speakers"
+                        },
+                    )
                     DropdownMenuItem(
                         { Text(stringResource(R.string.conversation_reprocess)) },
                         {
@@ -85,15 +125,22 @@ fun ConversationScreen(id: String) {
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            LoadContent(model) { detail ->
-                if (detail.conversation == null) {
+            LoadContent(model) { loaded ->
+                if (loaded.conversation == null) {
                     Placeholder(
                         R.drawable.ic_search_x,
                         stringResource(R.string.conversation_missing),
                         stringResource(R.string.conversation_missing_hint),
                     )
                 } else {
-                    Details(detail.conversation, detail.jobs, detail.suggestions)
+                    Details(
+                        loaded.conversation,
+                        loaded.jobs,
+                        loaded.suggestions,
+                        loaded.markers,
+                        onOpenSpeakers = { dialog = "speakers" },
+                        onOpenAddMarker = { dialog = "marker_add" },
+                    )
                 }
             }
         }
@@ -101,7 +148,18 @@ fun ConversationScreen(id: String) {
     if (conversation == null) return
     val close = { dialog = null }
     when (dialog) {
+        "copy" -> CopyTranscriptDialog(conversation, close)
         "edit" -> EditDialog(conversation, close)
+        "speakers" -> SpeakersDialog(conversation, close)
+        "marker_add" -> MarkerDialog(
+            titleRes = R.string.marker_add,
+            initialKind = MarkerKind.BOOKMARK,
+            initialNote = "",
+            onDismiss = close,
+        ) { kind, note ->
+            val atMs = conversation.createdAt + conversationDurationMs(conversation)
+            ui.act.run(R.string.marker_saved) { ui.data.io { addMarker(conversation.id, atMs, kind, note) } }
+        }
         "reprocess" -> ConfirmDialog(
             stringResource(R.string.conversation_reprocess),
             stringResource(R.string.conversation_reprocess_body),
@@ -126,6 +184,9 @@ private fun Details(
     conversation: Conversation,
     jobs: List<Job>,
     suggestions: List<CorrectionSuggestion>,
+    markers: List<Marker>,
+    onOpenSpeakers: () -> Unit,
+    onOpenAddMarker: () -> Unit,
 ) {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
@@ -135,6 +196,17 @@ private fun Details(
     var remembering by rememberSaveable { mutableStateOf<String?>(null) }
     var addingRuleFrom by rememberSaveable { mutableStateOf<String?>(null) }
     var showRawIndices by rememberSaveable(conversation.id) { mutableStateOf(IntArray(0)) }
+    var editingSegmentIndex by rememberSaveable(conversation.id) { mutableStateOf<Int?>(null) }
+    var addingMarkerAtMs by rememberSaveable(conversation.id) { mutableStateOf<Long?>(null) }
+    var editingMarkerId by rememberSaveable(conversation.id) { mutableStateOf<Long?>(null) }
+    var deletingMarkerId by rememberSaveable(conversation.id) { mutableStateOf<Long?>(null) }
+
+    val timeline = remember(conversation.createdAt, conversation.segments, markers) {
+        mergeConversationTimeline(conversation.createdAt, conversation.segments, markers)
+    }
+    val hasSpeakers = remember(conversation.segments, conversation.speakerNames) {
+        conversationSpeakerIds(conversation).isNotEmpty()
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -176,53 +248,102 @@ private fun Details(
         if (suggestions.isNotEmpty()) {
             item("corrections") { CorrectionSuggestionsCard(conversation.id, suggestions) }
         }
-        item { Heading(R.string.conversation_transcript) }
-        if (conversation.segments.isEmpty()) item { Hint(stringResource(R.string.conversation_no_transcript)) }
-        items(conversation.segments.size) { index ->
-            val segment = conversation.segments[index]
-            val timestamp = segmentTimestampMs(conversation.createdAt, segment)?.let(clock::timeWithSeconds)
-            val rawText = segment.rawText
-            val showRaw = rawText != null && index in showRawIndices
-            SelectionContainer {
-                SegmentRow(
-                    segment,
-                    timestamp = timestamp,
-                    displayText = if (showRaw) rawText else segment.text,
-                    below = {
-                        if (showRaw) {
-                            Hint(
-                                stringResource(R.string.conversation_showing_raw),
-                                Modifier.padding(top = Space.hair),
-                            )
-                        }
-                        FlowRow(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (rawText != null) {
-                                TextAction(
-                                    if (showRaw) R.string.conversation_show_corrected else R.string.conversation_show_raw,
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Heading(R.string.conversation_transcript)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasSpeakers) {
+                        IconAction(R.drawable.ic_users, R.string.speakers_manage, onClick = onOpenSpeakers)
+                    }
+                    IconAction(R.drawable.ic_flag, R.string.marker_add, onClick = onOpenAddMarker)
+                }
+            }
+        }
+        if (timeline.isEmpty()) item { Hint(stringResource(R.string.conversation_no_transcript)) }
+        items(
+            timeline,
+            key = { item ->
+                when (item) {
+                    is ConversationTimelineItem.SegmentItem -> "seg_${item.index}"
+                    is ConversationTimelineItem.MarkerItem -> "mrk_${item.marker.id}"
+                }
+            },
+        ) { item ->
+            when (item) {
+                is ConversationTimelineItem.MarkerItem -> {
+                    MarkerRow(
+                        marker = item.marker,
+                        timestamp = clock.timeWithSeconds(item.marker.atMs),
+                        onEdit = { editingMarkerId = item.marker.id },
+                        onDelete = { deletingMarkerId = item.marker.id },
+                    )
+                }
+                is ConversationTimelineItem.SegmentItem -> {
+                    val index = item.index
+                    val segment = item.segment
+                    val timestamp = item.atMs?.let(clock::timeWithSeconds)
+                    val speakerLabel = resolveSpeakerName(segment.speakerId, conversation.speakerNames) {
+                        resources.getString(R.string.speaker, it)
+                    }
+                    val rawText = segment.rawText
+                    val showRaw = rawText != null && index in showRawIndices
+                    SelectionContainer {
+                        SegmentRow(
+                            segment,
+                            timestamp = timestamp,
+                            displayText = if (showRaw) rawText else segment.text,
+                            speakerName = speakerLabel,
+                            below = {
+                                if (showRaw) {
+                                    Hint(
+                                        stringResource(R.string.conversation_showing_raw),
+                                        Modifier.padding(top = Space.hair),
+                                    )
+                                } else if (segment.userEdited) {
+                                    Hint(
+                                        stringResource(R.string.segment_user_edited),
+                                        Modifier.padding(top = Space.hair),
+                                    )
+                                }
+                                FlowRow(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    showRawIndices = if (showRaw) {
-                                        showRawIndices.filterNot { it == index }.toIntArray()
-                                    } else {
-                                        showRawIndices + index
+                                    if (rawText != null) {
+                                        TextAction(
+                                            if (showRaw) R.string.conversation_show_corrected else R.string.conversation_show_raw,
+                                        ) {
+                                            showRawIndices = if (showRaw) {
+                                                showRawIndices.filterNot { it == index }.toIntArray()
+                                            } else {
+                                                showRawIndices + index
+                                            }
+                                        }
+                                    }
+                                    TextAction(R.string.segment_edit) { editingSegmentIndex = index }
+                                    IconAction(R.drawable.ic_flag, R.string.marker_add) {
+                                        addingMarkerAtMs = item.atMs ?: conversation.createdAt
+                                    }
+                                    IconAction(R.drawable.ic_pencil, R.string.replacements_add_from_segment) {
+                                        addingRuleFrom = rawText ?: segment.text
+                                    }
+                                    IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) {
+                                        remembering = segment.text
                                     }
                                 }
-                            }
-                            IconAction(R.drawable.ic_pencil, R.string.replacements_add_from_segment) {
-                                addingRuleFrom = rawText ?: segment.text
-                            }
-                            IconAction(R.drawable.ic_bookmark_plus, R.string.conversation_remember) {
-                                remembering = segment.text
-                            }
-                        }
-                    },
-                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }
+
     remembering?.let { text ->
         MemoryDialog(R.string.conversation_remember, text, { remembering = null }) { content ->
             saveMemory(null, content, conversation.id)
@@ -249,6 +370,358 @@ private fun Details(
             },
         )
     }
+    editingSegmentIndex?.let { index ->
+        val segment = conversation.segments.getOrNull(index)
+        if (segment != null) {
+            EditSegmentDialog(
+                segment = segment,
+                onDismiss = { editingSegmentIndex = null },
+                onSave = { newText ->
+                    ui.act.run(R.string.common_saved) {
+                        ui.data.io { editSegmentText(conversation.id, index.toUInt(), newText) }
+                    }
+                },
+                onRestoreRaw = {
+                    ui.act.run(R.string.segment_restored) {
+                        ui.data.io { restoreSegmentRawText(conversation.id, index.toUInt()) }
+                    }
+                },
+            )
+        }
+    }
+    addingMarkerAtMs?.let { atMs ->
+        MarkerDialog(
+            titleRes = R.string.marker_add,
+            initialKind = MarkerKind.BOOKMARK,
+            initialNote = "",
+            onDismiss = { addingMarkerAtMs = null },
+        ) { kind, note ->
+            ui.act.run(R.string.marker_saved) {
+                ui.data.io { addMarker(conversation.id, atMs, kind, note) }
+            }
+        }
+    }
+    editingMarkerId?.let { id ->
+        val marker = markers.firstOrNull { it.id == id }
+        if (marker != null) {
+            MarkerDialog(
+                titleRes = R.string.marker_edit,
+                initialKind = marker.kind,
+                initialNote = marker.note,
+                onDismiss = { editingMarkerId = null },
+            ) { kind, note ->
+                ui.act.run(R.string.marker_saved) {
+                    ui.data.io { updateMarker(marker.id, kind, note) }
+                }
+            }
+        }
+    }
+    deletingMarkerId?.let { id ->
+        ConfirmDialog(
+            stringResource(R.string.marker_delete_title),
+            stringResource(R.string.marker_delete_body),
+            R.string.common_delete,
+            onDismiss = { deletingMarkerId = null },
+        ) {
+            ui.act.run(R.string.common_deleted) { ui.data.io { deleteMarker(id) } }
+        }
+    }
+}
+
+@Composable
+private fun MarkerRow(
+    marker: Marker,
+    timestamp: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val kindLabel = stringResource(marker.kind.label())
+    AppCard(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(marker.kind.icon(), null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.hair)) {
+                Text(
+                    timestamp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
+                Text(
+                    markerDisplayText(kindLabel, marker.note),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            IconAction(R.drawable.ic_pencil, R.string.marker_edit, onClick = onEdit)
+            IconAction(R.drawable.ic_trash, R.string.common_delete, onClick = onDelete)
+        }
+    }
+}
+
+@Composable
+private fun CopyTranscriptDialog(conversation: Conversation, onDismiss: () -> Unit) {
+    val ui = LocalUi.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val localeTag = stringResource(R.string.locale_tag)
+    var preset by rememberSaveable { mutableStateOf(CopyPreset.MEETING_FULL) }
+    var mergeSpeakers by rememberSaveable { mutableStateOf(true) }
+    var useCorrected by rememberSaveable { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.copy_dialog_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.xs)) {
+                for (option in CopyPreset.entries) {
+                    RadioLine(
+                        title = stringResource(option.label()),
+                        subtitle = stringResource(option.hint()),
+                        selected = preset == option,
+                    ) { preset = option }
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
+                        .toggleable(mergeSpeakers, role = Role.Checkbox) { mergeSpeakers = it },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                ) {
+                    Checkbox(mergeSpeakers, onCheckedChange = null)
+                    Text(stringResource(R.string.copy_option_merge_speakers))
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
+                        .toggleable(useCorrected, role = Role.Checkbox) { useCorrected = it },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                ) {
+                    Checkbox(useCorrected, onCheckedChange = null)
+                    Text(stringResource(R.string.copy_option_use_corrected))
+                }
+            }
+        },
+        dismissButton = { TextAction(R.string.common_cancel, onClick = onDismiss) },
+        confirmButton = {
+            TextAction(R.string.copy_dialog_action) {
+                val options = defaultCopyOptions(
+                    localeTag = localeTag,
+                    mergeConsecutiveSpeaker = mergeSpeakers,
+                    useCorrectedText = useCorrected,
+                )
+                val tzOffset = tzOffsetMinutesAt(conversation.createdAt)
+                onDismiss()
+                scope.launch {
+                    try {
+                        val formatted = ui.data.io {
+                            formatTranscriptForCopy(conversation.id, preset, options, tzOffset)
+                        }
+                        clipboard.setClipEntry(ClipData.newPlainText(conversation.id, formatted).toClipEntry())
+                        ui.act.show(R.string.conversation_copied)
+                    } catch (e: uniffi.weft.CoreException) {
+                        ui.act.show(e.problem().toText())
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun MarkerDialog(
+    titleRes: Int,
+    initialKind: MarkerKind,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onSave: (MarkerKind, String) -> Unit,
+) {
+    var kind by rememberSaveable { mutableStateOf(initialKind) }
+    var note by rememberSaveable { mutableStateOf(initialNote) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(titleRes)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
+                Text(stringResource(R.string.marker_kind_label), style = MaterialTheme.typography.titleSmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+                ) {
+                    for (option in MarkerKind.entries) {
+                        FilterChip(
+                            selected = kind == option,
+                            onClick = { kind = option },
+                            label = { Text(stringResource(option.label())) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    note,
+                    { note = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.marker_note_label)) },
+                    minLines = 2,
+                )
+            }
+        },
+        dismissButton = { TextAction(R.string.common_cancel, onClick = onDismiss) },
+        confirmButton = {
+            TextAction(R.string.common_save) {
+                onDismiss()
+                onSave(kind, note)
+            }
+        },
+    )
+}
+
+@Composable
+private fun EditSegmentDialog(
+    segment: Segment,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onRestoreRaw: () -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf(segment.text) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.segment_edit_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
+                OutlinedTextField(
+                    draft,
+                    { draft = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.segment_text_label)) },
+                    minLines = 3,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    TextAction(R.string.segment_mask_redacted) { draft = REDACTED_MASK }
+                    if (segment.rawText != null) {
+                        TextAction(R.string.segment_restore_raw) {
+                            onDismiss()
+                            onRestoreRaw()
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = { TextAction(R.string.common_cancel, onClick = onDismiss) },
+        confirmButton = {
+            val changed = draft.trim().isNotEmpty() && draft.trim() != segment.text.trim()
+            TextAction(R.string.common_save, enabled = changed) {
+                onDismiss()
+                onSave(draft.trim())
+            }
+        },
+    )
+}
+
+@Composable
+private fun SpeakersDialog(conversation: Conversation, onDismiss: () -> Unit) {
+    val ui = LocalUi.current
+    val resources = LocalResources.current
+    val speakerIds = remember(conversation.segments, conversation.speakerNames) {
+        conversationSpeakerIds(conversation)
+    }
+    var mergingFromId by rememberSaveable { mutableLongStateOf(-1L) }
+
+    if (mergingFromId >= 0L) {
+        val fromName = resolveSpeakerName(mergingFromId, conversation.speakerNames) {
+            resources.getString(R.string.speaker, it)
+        }
+        val targets = speakerIds.filter { it != mergingFromId }
+        AlertDialog(
+            onDismissRequest = { mergingFromId = -1L },
+            title = { Text(stringResource(R.string.speakers_merge_into, fromName)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (targetId in targets) {
+                        val targetName = resolveSpeakerName(targetId, conversation.speakerNames) {
+                            resources.getString(R.string.speaker, it)
+                        }
+                        RadioLine(targetName, null, selected = false) {
+                            val from = mergingFromId
+                            mergingFromId = -1L
+                            ui.act.run {
+                                val merged = ui.data.io { mergeSpeakers(conversation.id, from, targetId) }
+                                ui.act.show(text(R.string.speakers_merged, merged.toInt()))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextAction(R.string.common_cancel) { mergingFromId = -1L } },
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.speakers_title)) },
+        text = {
+            if (speakerIds.isEmpty()) {
+                Hint(stringResource(R.string.speakers_empty))
+            } else {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
+                    for (speakerId in speakerIds) {
+                        val count = conversation.segments.count { it.speakerId == speakerId }
+                        val savedName = conversation.speakerNames[speakerId].orEmpty()
+                        var nameDraft by rememberSaveable(conversation.id, speakerId, savedName) {
+                            mutableStateOf(savedName)
+                        }
+                        val number = speakerId.toInt() + 1
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            ) {
+                                Box(
+                                    Modifier.size(Sizes.badge).background(
+                                        SpeakerColors[speakerId.mod(SpeakerColors.size)],
+                                        CircleShape,
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("$number", color = OnSpeaker, style = MaterialTheme.typography.labelMedium)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        resolveSpeakerName(speakerId, conversation.speakerNames) {
+                                            resources.getString(R.string.speaker, it)
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Hint(stringResource(R.string.speakers_segment_count, count))
+                                }
+                            }
+                            OutlinedTextField(
+                                nameDraft,
+                                { nameDraft = it },
+                                Modifier.fillMaxWidth(),
+                                label = { Text(stringResource(R.string.speakers_name_hint)) },
+                                singleLine = true,
+                            )
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                if (speakerIds.size >= 2) {
+                                    TextAction(R.string.speakers_merge) { mergingFromId = speakerId }
+                                }
+                                TextAction(R.string.speakers_rename, enabled = nameDraft.trim() != savedName.trim()) {
+                                    ui.act.run(R.string.speakers_renamed) {
+                                        ui.data.io { renameSpeaker(conversation.id, speakerId, nameDraft.trim()) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextAction(R.string.common_close, onClick = onDismiss) },
+    )
 }
 
 @Composable

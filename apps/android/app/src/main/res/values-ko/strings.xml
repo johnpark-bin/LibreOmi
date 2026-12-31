@@ -96,6 +96,7 @@
     <string name="permission_bluetooth_denied">Omi를 찾고 연결하려면 블루투스 권한이 필요합니다.</string>
     <string name="permission_microphone_denied">휴대폰으로 녹음하려면 마이크 권한이 필요합니다.</string>
     <string name="permission_notifications_denied">알림 권한이 없으면 답변과 리마인더를 볼 수 없습니다.</string>
+    <string name="permission_calendar_denied">캘린더 권한은 선택 사항이며 로컬 일정을 겹쳐 보여 줄 때만 필요합니다.</string>
     <string name="permission_blocked">%1$s 앱 설정에서 켜세요.</string>
 
     <!-- 실시간 -->
@@ -836,6 +837,8 @@
     <string name="privacy_notifications_body">녹음 중임을 보이고 답변과 리마인더를 알립니다.</string>
     <string name="privacy_service">백그라운드 실행</string>
     <string name="privacy_service_body">화면이 꺼져 있어도 녹음을 이어 가고, AI 도구 연결을 켜 두면 계속 열어 둡니다. 그동안 알림이 계속 보입니다.</string>
+    <string name="privacy_calendar">로컬 캘린더(읽기 전용)</string>
+    <string name="privacy_calendar_body">선택 사항입니다. OAuth 연동 없이 고른 기기 캘린더만 화면 표시용 메모리에서 읽으며, DB·백업에 저장하거나 외부로 전송하지 않습니다.</string>
     <string name="privacy_exact_body">선택 사항입니다. 태스크 리마인더를 정한 시각에 맞춰 보냅니다.</string>
     <string name="privacy_battery_body">선택 사항입니다. 제외하면 녹음이 일찍 끊기는 일을 막습니다.</string>
     <string name="privacy_note">이 화면은 권한을 요청하지 않습니다. 권한은 필요한 기능을 처음 쓸 때 묻습니다.</string>
@@ -923,4 +926,67 @@
     <string name="corrections_dismiss">무시</string>
     <string name="corrections_accepted_updated">교정 사전에 추가했어요. 바뀐 발화: %1$d</string>
     <string name="corrections_accepted_none">교정 사전에 추가했어요. 바뀐 발화가 없어요.</string>
+
+    <!-- 회의 세션: 전체 복사, 마커, 화자, 전사 편집 (DT-33) -->
+    <string name="conversation_copy_transcript">전체 대화 복사</string>
+    <string name="conversation_copied">클립보드에 복사했습니다</string>
+    <string name="copy_dialog_title">대화 복사</string>
+    <string name="copy_dialog_action">복사</string>
+    <string name="copy_preset_meeting_full">회의록용 전체</string>
+    <string name="copy_preset_meeting_full_hint">제목, 시간 범위, 길이, 참여 화자, 시분초와 마커를 포함합니다.</string>
+    <string name="copy_preset_transcript_only">전사 본문만</string>
+    <string name="copy_preset_transcript_only_hint">머리말·시각·마커 없이 화자명과 발화만 복사합니다.</string>
+    <string name="copy_option_merge_speakers">같은 화자의 연속 발화 합치기</string>
+    <string name="copy_option_use_corrected">편집·교정된 문장 사용</string>
+    <string name="marker_kind_decision">결정</string>
+    <string name="marker_kind_action">액션</string>
+    <string name="marker_kind_question">질문</string>
+    <string name="marker_kind_bookmark">북마크</string>
+    <string name="marker_add">마커 추가</string>
+    <string name="marker_edit">마커 수정</string>
+    <string name="marker_delete_title">이 마커를 삭제할까요?</string>
+    <string name="marker_delete_body">이 대화에서 마커를 제거합니다.</string>
+    <string name="marker_kind_label">종류</string>
+    <string name="marker_note_label">메모(선택)</string>
+    <string name="marker_saved">마커를 저장했습니다</string>
+    <string name="speakers_manage">화자</string>
+    <string name="speakers_title">화자 관리</string>
+    <string name="speakers_empty">이 대화에는 아직 화자가 없습니다.</string>
+    <string name="speakers_name_hint">표시 이름(비우면 기본 이름)</string>
+    <string name="speakers_segment_count">발화 %1$d개</string>
+    <string name="speakers_rename">이름 저장</string>
+    <string name="speakers_renamed">화자 이름을 저장했습니다</string>
+    <string name="speakers_merge">병합</string>
+    <string name="speakers_merge_into">%1$s 발화를 합칠 대상…</string>
+    <string name="speakers_merged">병합된 발화: %1$d</string>
+    <string name="segment_edit">편집</string>
+    <string name="segment_edit_title">전사 조각 편집</string>
+    <string name="segment_text_label">전사 문장</string>
+    <string name="segment_mask_redacted">마스킹([REDACTED])</string>
+    <string name="segment_restore_raw">원문 복원</string>
+    <string name="segment_restored">원문으로 복원했습니다</string>
+    <string name="segment_user_edited">편집됨</string>
+
+    <!-- 기록 캘린더 뷰 및 로컬 캘린더 (DT-43) -->
+    <string name="history_view_list">목록</string>
+    <string name="history_view_calendar">캘린더</string>
+    <string name="calendar_span_month">월</string>
+    <string name="calendar_span_week">주</string>
+    <string name="calendar_prev">이전</string>
+    <string name="calendar_next">다음</string>
+    <string name="calendar_today">오늘</string>
+    <string name="calendar_filter">로컬 캘린더</string>
+    <string name="calendar_filter_title">로컬 캘린더 필터</string>
+    <string name="calendar_filter_permission_body">기기 캘린더 일정을 대화와 함께 겹쳐 보여 줍니다. OAuth 로그인 없이 읽기 전용으로만 접근합니다.</string>
+    <string name="calendar_filter_allow">로컬 캘린더 허용</string>
+    <string name="calendar_filter_privacy_note">일정은 화면 표시용 메모리에서만 다루며 DB·백업에 복제하거나 외부로 전송하지 않습니다.</string>
+    <string name="calendar_filter_empty">이 기기에서 찾은 캘린더가 없습니다.</string>
+    <string name="calendar_filter_clear">모두 숨기기</string>
+    <string name="calendar_day_summary">대화 %1$d건 · %2$s</string>
+    <string name="calendar_day_empty">이 날에는 기록이 없습니다</string>
+    <string name="calendar_day_empty_hint">대화나 선택한 캘린더 일정이 없습니다.</string>
+    <string name="calendar_event_badge">캘린더</string>
+    <string name="calendar_all_day">종일</string>
+    <string name="calendar_day_conversations_cd">%1$s, 대화 %2$d건</string>
+    <string name="calendar_untitled_event">제목 없는 일정</string>
 </resources>

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -16,16 +17,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -35,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -44,8 +52,12 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.libreomi.app.AppData
 import org.libreomi.app.R
+import org.libreomi.app.platform.LocalCalendarInfo
+import org.libreomi.app.platform.hasCalendarPermission
+import org.libreomi.app.platform.queryLocalCalendars
 import uniffi.weft.ConversationSummary
 import uniffi.weft.Topic
 
@@ -106,13 +118,32 @@ class HistoryModel(private val data: AppData) : ViewModel() {
 @Composable
 fun HistoryScreen() {
     val ui = LocalUi.current
+    val context = LocalContext.current
     val model = viewModel { HistoryModel(ui.data) }
     val list = rememberLoad("history") { model.page }
     val query by model.query.collectAsStateWithLifecycle()
     val selected by model.selected.collectAsStateWithLifecycle()
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var viewMode by rememberSaveable { mutableStateOf(HistoryViewMode.LIST) }
+    var selectedDateIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var showCalendarFilter by rememberSaveable { mutableStateOf(false) }
+    val selectedDate = remember(selectedDateIso) { LocalDate.parse(selectedDateIso) }
     val selecting = selected != null
+
+    val calendarGranted = rememberOnResume { hasCalendarPermission(context) }
+    var localCalendars by remember { mutableStateOf<List<LocalCalendarInfo>>(emptyList()) }
+    LaunchedEffect(calendarGranted, viewMode, showCalendarFilter) {
+        localCalendars = if (calendarGranted && (viewMode == HistoryViewMode.CALENDAR || showCalendarFilter)) {
+            withContext(Dispatchers.IO) { queryLocalCalendars(context) }
+        } else {
+            emptyList()
+        }
+    }
+    val requestCalendarPermission = rememberPermission(Need.CALENDAR) {
+        showCalendarFilter = true
+    }
 
     fun stopSearching() {
         searching = false
@@ -135,6 +166,11 @@ fun HistoryScreen() {
                 IconAction(R.drawable.ic_trash, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
                     deleting = true
                 }
+            } else if (viewMode == HistoryViewMode.CALENDAR) {
+                IconAction(R.drawable.ic_sliders_horizontal, R.string.calendar_filter) {
+                    showCalendarFilter = true
+                }
+                IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
             } else {
                 IconAction(R.drawable.ic_search, R.string.common_search) {
                     if (searching) stopSearching() else searching = true
@@ -145,21 +181,50 @@ fun HistoryScreen() {
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (searching) SearchField(query, model::search, ::stopSearching)
+            if (!selecting && !searching) {
+                SingleChoiceSegmentedButtonRow(
+                    Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+                ) {
+                    SegmentedButton(
+                        selected = viewMode == HistoryViewMode.LIST,
+                        onClick = { viewMode = HistoryViewMode.LIST },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = { AppIcon(R.drawable.ic_list, null, Modifier.size(Sizes.iconSmall)) },
+                    ) { Text(stringResource(R.string.history_view_list)) }
+                    SegmentedButton(
+                        selected = viewMode == HistoryViewMode.CALENDAR,
+                        onClick = { viewMode = HistoryViewMode.CALENDAR },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = { AppIcon(R.drawable.ic_calendar, null, Modifier.size(Sizes.iconSmall)) },
+                    ) { Text(stringResource(R.string.history_view_calendar)) }
+                }
+            }
+            if (searching && viewMode == HistoryViewMode.LIST) SearchField(query, model::search, ::stopSearching)
             HeldJobsCard()
-            LoadContent(list) { page ->
-                when {
-                    page.items.isNotEmpty() -> ConversationList(page, model, selected)
-                    page.query.isNotEmpty() -> Placeholder(
-                        R.drawable.ic_search_x,
-                        stringResource(R.string.history_no_results, page.query),
-                        stringResource(R.string.history_no_results_hint),
-                    )
-                    else -> Placeholder(
-                        R.drawable.ic_rotate_ccw_clock,
-                        stringResource(R.string.history_empty),
-                        stringResource(R.string.history_empty_hint),
-                    ) { MainButton(R.string.history_go_live) { ui.go(Routes.LIVE) } }
+            if (viewMode == HistoryViewMode.CALENDAR && !selecting) {
+                val calendarColors = remember(localCalendars) {
+                    localCalendars.associate { it.id to it.colorArgb }
+                }
+                HistoryCalendarView(
+                    selectedDate = selectedDate,
+                    onSelectDate = { selectedDateIso = it.toString() },
+                    calendarColors = calendarColors,
+                )
+            } else {
+                LoadContent(list) { page ->
+                    when {
+                        page.items.isNotEmpty() -> ConversationList(page, model, selected)
+                        page.query.isNotEmpty() -> Placeholder(
+                            R.drawable.ic_search_x,
+                            stringResource(R.string.history_no_results, page.query),
+                            stringResource(R.string.history_no_results_hint),
+                        )
+                        else -> Placeholder(
+                            R.drawable.ic_rotate_ccw_clock,
+                            stringResource(R.string.history_empty),
+                            stringResource(R.string.history_empty_hint),
+                        ) { MainButton(R.string.history_go_live) { ui.go(Routes.LIVE) } }
+                    }
                 }
             }
         }
@@ -171,6 +236,20 @@ fun HistoryScreen() {
             R.string.common_delete,
             onDismiss = { deleting = false },
         ) { ui.act.run(R.string.common_deleted) { model.deleteSelected() } }
+    }
+    if (showCalendarFilter) {
+        CalendarFilterDialog(
+            calendars = localCalendars,
+            permissionGranted = calendarGranted,
+            visibleIds = settings.visibleCalendarIds.toSet(),
+            onRequestPermission = requestCalendarPermission,
+            onSave = { nextIds ->
+                ui.act.run(R.string.common_saved) {
+                    ui.data.updateSettings { copy(visibleCalendarIds = nextIds.toList().sorted()) }
+                }
+            },
+            onDismiss = { showCalendarFilter = false },
+        )
     }
 }
 

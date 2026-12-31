@@ -1,0 +1,580 @@
+package org.libreomi.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.libreomi.app.R
+import org.libreomi.app.platform.LocalCalendarEvent
+import org.libreomi.app.platform.LocalCalendarInfo
+import org.libreomi.app.platform.hasCalendarPermission
+import org.libreomi.app.platform.queryLocalCalendarEvents
+import org.libreomi.app.platform.queryLocalCalendars
+import uniffi.weft.ConversationSummary
+import uniffi.weft.DayBucket
+import uniffi.weft.Topic
+
+enum class HistoryViewMode {
+    LIST,
+    CALENDAR,
+}
+
+enum class CalendarSpan {
+    MONTH,
+    WEEK,
+}
+
+/** 날짜의 `[자정, 다음 날 자정)` 밀리초 범위. */
+fun dayRangeMs(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> {
+    val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return start to end
+}
+
+/** 월의 `[1일 자정, 다음 달 1일 자정)` 밀리초 범위. */
+fun monthRangeMs(month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> {
+    val start = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return start to end
+}
+
+/** `date`가 속한 주의 시작일. */
+fun weekStartOf(date: LocalDate, firstDay: DayOfWeek = DayOfWeek.SUNDAY): LocalDate {
+    val diff = (date.dayOfWeek.value - firstDay.value + 7) % 7
+    return date.minusDays(diff.toLong())
+}
+
+/** `date`가 속한 주의 7일 목록. */
+fun weekDaysOf(date: LocalDate, firstDay: DayOfWeek = DayOfWeek.SUNDAY): List<LocalDate> {
+    val start = weekStartOf(date, firstDay)
+    return (0L..6L).map { start.plusDays(it) }
+}
+
+/** 7열 월간 달력 격자. 앞뒤 빈 칸은 `null`이다. */
+fun monthGridDays(month: YearMonth, firstDay: DayOfWeek = DayOfWeek.SUNDAY): List<LocalDate?> {
+    val first = month.atDay(1)
+    val leading = (first.dayOfWeek.value - firstDay.value + 7) % 7
+    val cells = mutableListOf<LocalDate?>()
+    repeat(leading) { cells.add(null) }
+    for (day in 1..month.lengthOfMonth()) {
+        cells.add(month.atDay(day))
+    }
+    while (cells.size % 7 != 0) {
+        cells.add(null)
+    }
+    return cells
+}
+
+/** `DayBucket.day`(`YYYY-MM-DD`)를 `LocalDate` 키 맵으로 바꾼다. */
+fun dayBucketsByDate(buckets: List<DayBucket>): Map<LocalDate, DayBucket> = buildMap {
+    for (bucket in buckets) {
+        runCatching { LocalDate.parse(bucket.day) }.getOrNull()?.let { put(it, bucket) }
+    }
+}
+
+/** 정오 시각 기준 시간대 오프셋(분). DST 경계에서도 날짜 기준이 안정적이다. */
+fun tzOffsetMinutesFor(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int =
+    date.atTime(12, 0).atZone(zone).offset.totalSeconds / 60
+
+/** 로컬 캘린더 일정이 해당 현지 날짜와 겹치는지 판정한다. */
+fun localCalendarEventOverlapsDay(
+    event: LocalCalendarEvent,
+    day: LocalDate,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Boolean {
+    if (event.allDay) {
+        val startDate = Instant.ofEpochMilli(event.startAt).atZone(ZoneOffset.UTC).toLocalDate()
+        val rawEndDate = Instant.ofEpochMilli(event.endAt).atZone(ZoneOffset.UTC).toLocalDate()
+        val endDate = if (rawEndDate.isAfter(startDate)) rawEndDate else startDate.plusDays(1)
+        return !day.isBefore(startDate) && day.isBefore(endDate)
+    }
+    val (dayStart, dayEnd) = dayRangeMs(day, zone)
+    val effectiveEnd = if (event.endAt > event.startAt) event.endAt else event.startAt + 1L
+    return event.startAt < dayEnd && effectiveEnd > dayStart
+}
+
+/** 선택된 날짜의 타임라인 항목. */
+sealed interface DayTimelineEntry {
+    val sortMs: Long
+
+    data class CalendarEntry(val event: LocalCalendarEvent, override val sortMs: Long) : DayTimelineEntry
+    data class ConversationEntry(val conversation: ConversationSummary, override val sortMs: Long) : DayTimelineEntry
+}
+
+/** 로컬 일정(종일 우선)과 Weft 대화를 시간순으로 합친다. */
+fun mergeDayTimeline(
+    conversations: List<ConversationSummary>,
+    events: List<LocalCalendarEvent>,
+    day: LocalDate,
+    zone: ZoneId = ZoneId.systemDefault(),
+): List<DayTimelineEntry> {
+    val (dayStart, _) = dayRangeMs(day, zone)
+    val calendarEntries = events
+        .filter { localCalendarEventOverlapsDay(it, day, zone) }
+        .map { event ->
+            val sort = if (event.allDay) dayStart - 1L else maxOf(event.startAt, dayStart)
+            DayTimelineEntry.CalendarEntry(event, sort)
+        }
+    val conversationEntries = conversations.map { conv ->
+        DayTimelineEntry.ConversationEntry(conv, maxOf(conv.createdAt, dayStart))
+    }
+    return (calendarEntries + conversationEntries).sortedWith(
+        compareBy<DayTimelineEntry> { it.sortMs }
+            .thenBy {
+                when (it) {
+                    is DayTimelineEntry.CalendarEntry -> if (it.event.allDay) 0 else 1
+                    is DayTimelineEntry.ConversationEntry -> 2
+                }
+            },
+    )
+}
+
+@Composable
+fun HistoryCalendarView(
+    selectedDate: LocalDate,
+    onSelectDate: (LocalDate) -> Unit,
+    calendarColors: Map<String, Int>,
+) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val locale = resources.shownLocale
+    val zone = remember { ZoneId.systemDefault() }
+    val firstDay = remember(locale) { WeekFields.of(locale).firstDayOfWeek }
+    val settings by ui.data.settings.collectAsStateWithLifecycle()
+
+    var span by rememberSaveable { mutableStateOf(CalendarSpan.MONTH) }
+    val currentMonth = YearMonth.from(selectedDate)
+    val (gridStartMs, gridEndMs) = remember(span, selectedDate, firstDay, zone) {
+        if (span == CalendarSpan.MONTH) {
+            monthRangeMs(currentMonth, zone)
+        } else {
+            val start = weekStartOf(selectedDate, firstDay)
+            dayRangeMs(start, zone).first to dayRangeMs(start.plusDays(6), zone).second
+        }
+    }
+    val (dayStartMs, dayEndMs) = remember(selectedDate, zone) { dayRangeMs(selectedDate, zone) }
+    val tzOffset = remember(selectedDate, zone) { tzOffsetMinutesFor(selectedDate, zone) }
+
+    val buckets by produceState(emptyList<DayBucket>(), gridStartMs, gridEndMs, tzOffset) {
+        ui.data.watch(Topic.CONVERSATIONS) {
+            dailyConversationStats(gridStartMs, gridEndMs, tzOffset)
+        }.collect { value = it }
+    }
+    val dayConversations by produceState(emptyList<ConversationSummary>(), dayStartMs, dayEndMs) {
+        ui.data.watch(Topic.CONVERSATIONS) {
+            conversationsInRange(dayStartMs, dayEndMs)
+        }.collect { value = it }
+    }
+
+    val bucketsByDate = remember(buckets) { dayBucketsByDate(buckets) }
+    val visibleIds = remember(settings.visibleCalendarIds) { settings.visibleCalendarIds.toSet() }
+    val permissionGranted = rememberOnResume { hasCalendarPermission(context) }
+
+    // 로컬 캘린더 일정은 메모리에서만 조회하며 DB·백업·로그에 남기지 않는다.
+    var dayEvents by remember { mutableStateOf<List<LocalCalendarEvent>>(emptyList()) }
+    LaunchedEffect(permissionGranted, visibleIds, dayStartMs, dayEndMs) {
+        dayEvents = if (permissionGranted && visibleIds.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                queryLocalCalendarEvents(context, dayStartMs, dayEndMs, visibleIds)
+            }
+        } else {
+            emptyList()
+        }
+    }
+
+    val timeline = remember(dayConversations, dayEvents, selectedDate, zone) {
+        mergeDayTimeline(dayConversations, dayEvents, selectedDate, zone)
+    }
+
+    val monthTitle = remember(currentMonth, locale) {
+        val pattern = if (locale.language == "ko") "yyyy년 M월" else "MMMM yyyy"
+        currentMonth.format(DateTimeFormatter.ofPattern(pattern, locale))
+    }
+    val weekdayLabels = remember(firstDay, locale) {
+        (0..6).map { firstDay.plus(it.toLong()).getDisplayName(TextStyle.SHORT, locale) }
+    }
+    val gridDays = remember(span, currentMonth, selectedDate, firstDay) {
+        if (span == CalendarSpan.MONTH) monthGridDays(currentMonth, firstDay) else weekDaysOf(selectedDate, firstDay)
+    }
+    val today = remember { LocalDate.now() }
+    val dayHeader = remember(selectedDate, locale) {
+        selectedDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+    }
+    val selectedBucket = bucketsByDate[selectedDate]
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        item("controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconAction(R.drawable.ic_chevron_left, R.string.calendar_prev) {
+                        onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.minusMonths(1) else selectedDate.minusWeeks(1))
+                    }
+                    Text(monthTitle, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextAction(R.string.calendar_today) { onSelectDate(today) }
+                        IconAction(R.drawable.ic_chevron_right, R.string.calendar_next) {
+                            onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.plusMonths(1) else selectedDate.plusWeeks(1))
+                        }
+                    }
+                }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = span == CalendarSpan.MONTH,
+                        onClick = { span = CalendarSpan.MONTH },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    ) { Text(stringResource(R.string.calendar_span_month)) }
+                    SegmentedButton(
+                        selected = span == CalendarSpan.WEEK,
+                        onClick = { span = CalendarSpan.WEEK },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    ) { Text(stringResource(R.string.calendar_span_week)) }
+                }
+            }
+        }
+        item("grid") {
+            AppCard {
+                Column(Modifier.padding(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        for (label in weekdayLabels) {
+                            Text(
+                                label,
+                                Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    for (week in gridDays.chunked(7)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (day in week) {
+                                if (day == null) {
+                                    Spacer(Modifier.weight(1f))
+                                } else {
+                                    CalendarDayCell(
+                                        day = day,
+                                        selected = day == selectedDate,
+                                        isToday = day == today,
+                                        conversationCount = bucketsByDate[day]?.count?.toInt() ?: 0,
+                                        modifier = Modifier.weight(1f),
+                                    ) { onSelectDate(day) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item("day_header") {
+            Column(Modifier.padding(top = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.hair)) {
+                Heading(dayHeader)
+                if (selectedBucket != null && selectedBucket.count > 0u) {
+                    Hint(
+                        stringResource(
+                            R.string.calendar_day_summary,
+                            selectedBucket.count.toInt(),
+                            resources.duration(selectedBucket.totalDurationMs),
+                        ),
+                    )
+                }
+            }
+        }
+        if (timeline.isEmpty()) {
+            item("empty") {
+                AppCard {
+                    Column(
+                        Modifier.fillMaxWidth().padding(Space.l),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(stringResource(R.string.calendar_day_empty), style = MaterialTheme.typography.titleMedium)
+                        Hint(stringResource(R.string.calendar_day_empty_hint))
+                    }
+                }
+            }
+        } else {
+            items(
+                timeline,
+                key = { entry ->
+                    when (entry) {
+                        is DayTimelineEntry.CalendarEntry -> "ev_${entry.event.id}"
+                        is DayTimelineEntry.ConversationEntry -> "cv_${entry.conversation.id}"
+                    }
+                },
+            ) { entry ->
+                when (entry) {
+                    is DayTimelineEntry.CalendarEntry -> {
+                        CalendarEventCard(
+                            event = entry.event,
+                            colorArgb = calendarColors[entry.event.calendarId],
+                            zone = zone,
+                        )
+                    }
+                    is DayTimelineEntry.ConversationEntry -> {
+                        val conv = entry.conversation
+                        val open = { ui.go(Routes.conversation(conv.id)) }
+                        AppCard {
+                            Column(
+                                Modifier.clickable(onClick = open).fillMaxWidth().padding(Space.l),
+                                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                            ) {
+                                Text(
+                                    conv.title.ifBlank { stringResource(R.string.untitled) },
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (conv.summary.isNotBlank()) {
+                                    Text(
+                                        conv.summary,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Hint(
+                                    listOfNotNull(
+                                        formatTimeRange(conv.createdAt, conv.durationMs, zone),
+                                        resources.duration(conv.durationMs),
+                                        conv.source?.let { stringResource(it.label()) },
+                                        if (conv.fragment) stringResource(R.string.fragment_label) else null,
+                                    ).joinToString(" · "),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarDayCell(
+    day: LocalDate,
+    selected: Boolean,
+    isToday: Boolean,
+    conversationCount: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cd = stringResource(R.string.calendar_day_conversations_cd, day.toString(), conversationCount)
+    val bg = when {
+        selected -> scheme.primaryContainer
+        isToday -> scheme.secondaryContainer
+        else -> Color.Transparent
+    }
+    val fg = when {
+        selected -> scheme.onPrimaryContainer
+        isToday -> scheme.onSecondaryContainer
+        else -> scheme.onSurface
+    }
+    Column(
+        modifier
+            .heightIn(min = Sizes.touch)
+            .clip(MaterialTheme.shapes.small)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .semantics {
+                this.selected = selected
+                contentDescription = cd
+            }
+            .padding(vertical = Space.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            "${day.dayOfMonth}",
+            color = fg,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (conversationCount > 0) {
+            Box(
+                Modifier.padding(top = Space.hair).clip(CircleShape).background(scheme.primary)
+                    .padding(horizontal = Space.xs),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$conversationCount",
+                    color = scheme.onPrimary,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Spacer(Modifier.size(Space.xs))
+        }
+    }
+}
+
+@Composable
+private fun CalendarEventCard(
+    event: LocalCalendarEvent,
+    colorArgb: Int?,
+    zone: ZoneId,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dotColor = if (colorArgb != null && colorArgb != 0) Color(colorArgb) else scheme.tertiary
+    val timeText = if (event.allDay) {
+        stringResource(R.string.calendar_all_day)
+    } else {
+        formatTimeRange(event.startAt, (event.endAt - event.startAt).coerceAtLeast(0L), zone)
+    }
+    AppCard(color = scheme.surfaceContainerLow) {
+        Row(
+            Modifier.fillMaxWidth().padding(Space.l),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).background(dotColor, CircleShape))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.hair)) {
+                Text(
+                    event.title.ifBlank { stringResource(R.string.calendar_untitled_event) },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Hint(listOf(stringResource(R.string.calendar_event_badge), timeText).joinToString(" · "))
+            }
+        }
+    }
+}
+
+@Composable
+fun CalendarFilterDialog(
+    calendars: List<LocalCalendarInfo>,
+    permissionGranted: Boolean,
+    visibleIds: Set<String>,
+    onRequestPermission: () -> Unit,
+    onSave: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(visibleIds) { mutableStateOf(visibleIds) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.calendar_filter_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
+                if (!permissionGranted) {
+                    Text(stringResource(R.string.calendar_filter_permission_body))
+                    Hint(stringResource(R.string.calendar_filter_privacy_note))
+                } else {
+                    Hint(stringResource(R.string.calendar_filter_privacy_note))
+                    if (calendars.isEmpty()) {
+                        Hint(stringResource(R.string.calendar_filter_empty))
+                    } else {
+                        for (calendar in calendars) {
+                            val checked = calendar.id in draft
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
+                                    .toggleable(checked, role = Role.Checkbox) { next ->
+                                        draft = if (next) draft + calendar.id else draft - calendar.id
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            ) {
+                                Checkbox(checked, onCheckedChange = null)
+                                Box(
+                                    Modifier.size(10.dp).background(
+                                        if (calendar.colorArgb != 0) Color(calendar.colorArgb) else MaterialTheme.colorScheme.tertiary,
+                                        CircleShape,
+                                    ),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(calendar.title.ifBlank { calendar.id })
+                                    if (calendar.sourceName.isNotBlank()) Hint(calendar.sourceName)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            Row {
+                if (permissionGranted && draft.isNotEmpty()) {
+                    TextAction(R.string.calendar_filter_clear) { draft = emptySet() }
+                }
+                TextAction(R.string.common_cancel, onClick = onDismiss)
+            }
+        },
+        confirmButton = {
+            if (!permissionGranted) {
+                TextAction(R.string.calendar_filter_allow) {
+                    onDismiss()
+                    onRequestPermission()
+                }
+            } else {
+                TextAction(R.string.common_save) {
+                    onDismiss()
+                    onSave(draft)
+                }
+            }
+        },
+    )
+}
