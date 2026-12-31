@@ -261,15 +261,15 @@ flowchart TD
 
 #### PL-04 — Android 컴파일 경고 정리, 원음 재생 바 보완 및 원음 보관·만료 경로 점검
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `ConversationScreen.kt`의 `runCatching` 미사용 반환값 경고 4건과 `values-ko/strings.xml`의 `settings_battery_hint` 포맷 경고를 해소한다.
   - `ConversationScreen.kt` 원음 없음 안내 카드에 `보관 설정` 바로가기(처리 구성 화면 이동)를 추가해 macOS와 동등하게 맞춘다(한/영 문자열 동시 추가).
   - Android 녹음(`PhoneMic`·Omi)의 원음 보관(`Keep7Days` 기본)과 만료 자동 정리(`sweep`, `Pin` 보호 제외)가 실제 동작하는지 코드·단위 테스트로 검증하고 누락이 있으면 보완한다.
   - `ThemeTest` 및 (연결 시 `adb screencap`으로) Catppuccin Latte/Mocha 화면 확인.
 - **완료 조건**: PAC-3(Android 부분), PAC-4 충족, `./build.sh test --target app --platform android` 0경고·통과.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `ConversationScreen.kt`(4건 `runCatching` → `releaseMediaPlayer`/`try-catch`, 원음 없음 안내 `NoticeCard` + `보관 설정`→`Routes.PROCESSING`), `NotesScreen.kt`·`DeviceOverviewTest.kt` 추가 경고 해소, `values*/strings.xml`(`settings_battery_hint` `formatted="false"` 및 `conversation_audio_retention_settings` 한/영 추가), `ProcessingScreen.kt`(`AudioRetentionSection` 최상위 분리), `AudioRetention.kt`+`AppGraph.kt`(포그라운드 유휴 시 만료 정리 및 Pin·미전사 녹음·dotfile 보호). 코어 보완(`fix/2027-01-01-core-retained-wav`): `transcribed()` 내 `retained_audio:{id}` 저장을 `delete_recording` 트랜잭션 안으로 통합하고 스필 `.rec`를 재생 가능한 `.wav`로 변환 보관(`retained_audio_path`에 `"rec"` 폴백 추가). Android 단위 테스트 `122`건 통과(`skipped=2`, `ThemeTest` 2/2, `AudioRetentionTest` 3/3), `compileDebugKotlin`/`UnitTest` 경고 0건, `lintDebug` 오류 0건(기존 비차단 경고 31건), dev APK 빌드 통과, `weft-core` 332/332 통과(1 ignored) 및 `clippy -D warnings` 0경고.
+- **남은 쟁점**: (1) `crates/core`의 비스필 실시간 녹음(`Link::Ready` 정상 종료)은 아직 코어에서 원음 WAV를 별도 저장하지 않음(macOS는 `.recovery_session.pcm`으로 보관하나 Android는 미보유 — Cycle 1 검토 대상). (2) `adb` 실기기 캡처는 `PQ-2` 기본안·안전 규칙상 Cycle 1/최종 설치 시점 확인.
 
 #### PL-05 — Server TUI/Web 시각·접근성·공용 모델 디렉터리 전수 점검
 - **선행**: 없음
@@ -353,3 +353,5 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | 기준 커밋 `a324e1e` 기반 전 플랫폼 보완 및 최소 3회 재귀 검수·개선 루프 계획 작성, 관련 가이드라인 충돌(`docs/18` `#C62828`→`#D20F39`, `docs/specs/meeting-session.md`·`docs/17`·`SUMMARY.ko.md` `DQ-3` 기본값 `Keep7Days` 통일, `AGENTS.md`·`README.md` 목차 연결) 해소 | `docs/2027-01-01-polish-audit-loop-plan` |
 | 2027-01-01 | PL-01 | `.recovery_session.meta` 기반 크래시 복구 원음 자동 연결·sweep 보호·실패 정리·복구 배너 보관 정책 반영 및 `vault.rs` clippy 수정. `clippy -D warnings` 0경고, `weft-core` 332/332(1 ignored), `weft-macos` 27/27, `afplay -v 0` rc=0 | `fix/2027-01-01-pl01-recovery-e2e` |
+| 2027-01-01 | PL-04 | Android 경고 0건, 원음 없음 `NoticeCard`+`보관 설정` 바로가기, `AudioRetentionSection` 최상위 분리, `AudioRetention.kt` 만료 정리·Pin 보호 추가. 단위 122건 통과(`ThemeTest` 2/2, `AudioRetentionTest` 3/3), `lintDebug` 오류 0건, dev APK 통과 | `fix/2027-01-01-pl04-android` |
+| 2027-01-01 | 코어 원음 보완 | `transcribed()` 내 `retained_audio:{id}` 저장 트랜잭션 통합, 스필 `.rec`→재생 가능 `.wav` 원자적 변환 보관, `retained_audio_path` `"rec"` 폴백 추가. `clippy -D warnings` 0경고, `weft-core` 332/332(1 ignored) | `fix/2027-01-01-core-retained-wav` |

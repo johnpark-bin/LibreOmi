@@ -1016,7 +1016,7 @@ impl Engine {
                 return Ok(Some(full));
             }
         }
-        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3"] {
+        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3", "rec"] {
             let full = self.shared.recordings.join(format!("{id}.{ext}"));
             if full.is_file() {
                 return Ok(Some(full));
@@ -1954,10 +1954,50 @@ impl Core {
         let (own, others): (Vec<_>, Vec<_>) =
             talks.drain(..).partition(|talk| continues(&near, talk));
         let segments: Vec<Segment> = own.into_iter().flatten().collect();
-        let wanted = self.shared.store().transaction(|s| {
+        // 보관 정책이 유지 대상이면 트랜잭션 밖에서 `.rec`를 재생 가능한 `.wav`로 변환해 둔다.
+        let src_path = self.shared.recordings.join(&recording.path);
+        let should_try_keep = {
+            let store = self.shared.store();
+            let settings = Settings::load(&store)?;
+            let pinned = store
+                .get::<Vec<String>>("pinned_conversations")?
+                .unwrap_or_default();
+            settings.audio_retention != crate::settings::AudioRetention::DeleteAfterTranscribe
+                || pinned.iter().any(|p| p == id)
+        };
+        let mut converted_wav_name: Option<String> = None;
+        if should_try_keep
+            && src_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("rec"))
+            && let Some(format) = crate::backend::AudioFormat::parse(&recording.codec)
+        {
+            let wav_name = format!("{}.wav", recording.id);
+            let wav_dst = self.shared.recordings.join(&wav_name);
+            let wav_tmp = self
+                .shared
+                .recordings
+                .join(format!(".{}.wav.tmp", recording.id));
+            let rec_file = crate::recording::RecordingFile {
+                path: src_path.clone(),
+                format,
+                started_at: recording.started_at,
+            };
+            if rec_file.write_wav(&wav_tmp).is_ok() && fs::rename(&wav_tmp, &wav_dst).is_ok() {
+                converted_wav_name = Some(wav_name);
+            } else {
+                remove_file(&wav_tmp);
+            }
+        }
+        let retained_candidate = converted_wav_name
+            .as_deref()
+            .unwrap_or(recording.path.as_str())
+            .to_owned();
+        let (wanted, keep_audio) = self.shared.store().transaction(|s| {
             // 전사하는 동안 사용자가 대화를 지웠다.
             if !s.recordings()?.iter().any(|r| r.id == recording.id) {
-                return Ok(false);
+                return Ok((false, false));
             }
             s.delete_recording(&recording.id)?;
             if live {
@@ -1970,24 +2010,25 @@ impl Core {
             for talk in others {
                 merge_conversation(s, &new_id(), talk, recording.source, stt)?;
             }
-            Ok(true)
-        })?;
-        let keep_audio = wanted && {
-            let store = self.shared.store();
-            let settings = Settings::load(&store)?;
-            let pinned = store
+            let settings = Settings::load(s)?;
+            let pinned = s
                 .get::<Vec<String>>("pinned_conversations")?
                 .unwrap_or_default();
             let keep = settings.audio_retention
                 != crate::settings::AudioRetention::DeleteAfterTranscribe
                 || pinned.iter().any(|p| p == id);
             if keep {
-                let _ = store.put(&format!("retained_audio:{id}"), &recording.path);
+                s.put(&format!("retained_audio:{id}"), &retained_candidate)?;
             }
-            keep
-        };
-        if !keep_audio {
-            remove_file(&self.shared.recordings.join(&recording.path));
+            Ok((true, keep))
+        })?;
+        if let Some(wav_name) = &converted_wav_name {
+            if !keep_audio {
+                remove_file(&self.shared.recordings.join(wav_name));
+            }
+            remove_file(&src_path);
+        } else if !keep_audio {
+            remove_file(&src_path);
         }
         if live && wanted {
             self.session.late_segments(segments, now);
