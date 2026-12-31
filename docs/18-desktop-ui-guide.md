@@ -24,23 +24,24 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 
 ## 2. 디자인 토큰 (`apps/macos/src/theme.rs`)
 
-### 2.1 표면·글자·상태 색 (라이트/다크 자동 대응)
+### 2.1 표면·글자·상태 색 (Android `Theme.kt` 기준선 정렬, 라이트/다크 자동 대응)
 
-| 역할 | Dark (Linear-inspired Obsidian) | Light (Crisp Neutral Paper) | 쓰임 |
-|------|---------------------------------|-----------------------------|------|
-| `canvas` | `#0B0D12` | `#F5F6F8` | 우측 작업 영역 바탕 |
-| `sidebar` | `#11141B` | `#ECEEF2` | 좌측 레일·설정 카테고리 목록 |
-| `card` | `#161A23` | `#FFFFFF` | 불투명 인셋 그룹 카드·대화 상세 |
-| `elevated` | `#1E2430` | `#F0F2F6` | 세그먼트 트랙·호버/활성 컨트롤 |
-| `hairline` | `#252C3B` | `#DFE3EB` | 구분선·최소 외곽선(단일 계층) |
-| `text` | `#F2F4F8` | `#141821` | 기본 제목·본문(고대비 ≥ 10:1) |
-| `text_secondary` | `#9CA6BA` | `#535D72` | 설명·보조 메타(대비 ≥ 4.5:1) |
-| `text_tertiary` | `#6D778C` | `#7A8499` | 타임스탬프·섹션 소제목 |
-| `accent` | `#5B8DEF` | `#2563EB` | 유일한 주 강조·선택 상태 |
-| `accent_soft` | `#1C2942` | `#E8F0FE` | 활성 내비게이션·선택 칩 바탕 |
-| `danger` | `#EF6461` | `#DC2626` | 녹음 중지·파괴적 삭제 전용 |
-| `warn` | `#F0B44C` | `#B45309` | 주의·`PrivateOnly` 배지 |
-| `ok` | `#2EC48A` | `#059669` | 정상·`DeviceOnly` 배지 |
+| 역할 | Dark | Light | 쓰임 |
+|------|------|-------|------|
+| `canvas` | `#131318` | `#FCF8FF` | 우측 작업 영역 바탕 |
+| `sidebar` | `#1C1B20` | `#F1ECF4` | 좌측 레일·설정 카테고리 목록 |
+| `card` | `#201F25` | `#FFFFFF` | 불투명 인셋 그룹 카드·대화 상세 |
+| `elevated` | `#2A292F` | `#EBE6EF` | 세그먼트 트랙·호버/보조 버튼 |
+| `hairline` | `#35343A` | `#C9C5D0` | 구분선·최소 외곽선(단일 계층) |
+| `text` | `#E5E1E9` | `#1C1B20` | 기본 제목·본문 |
+| `text_secondary` | `#C9C5D0` | `#47464F` | 설명·보조 메타 |
+| `text_tertiary` | `#928F99` | `#787680` | 타임스탬프·섹션 소제목 |
+| `primary` / `onPrimary` | `#C6BFFF` / `#2E295F` | `#5341CD` / `#FFFFFF` | 시작 버튼·유일한 주 강조·선택 상태 |
+| `primaryContainer` | `#3D2BA8` | `#E4DFFF` | 활성 내비게이션·선택 배지 바탕 |
+| `recording` / `onRecording` | `#C62828` / `#FFFFFF` | `#C62828` / `#FFFFFF` | **녹음 중 표시·듣기 중지 버튼 전용** |
+| `error` | `#FFB4AB` | `#BA1A1A` | 실패·파괴적 삭제 전용 (`recording`과 구분) |
+| `warn` | `#FFB95C` | `#8A5100` | 일시 중지·주의·`PrivateOnly` 배지 |
+| `ok` | `#7EDB8A` | `#1B6E2D` | 정상·`DeviceOnly` 배지 |
 
 ### 2.2 동심 곡률(Concentric Radii) & 타이포 리듬
 
@@ -54,8 +55,10 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 
 | 화면 | TO-BE 레이아웃 (macOS) | 교차 플랫폼 정렬 (`Android` / `Server`) |
 |------|------------------------|-----------------------------------------|
-| **공통 프레임** | 좌측 **2단 접이식 사이드바(LedgerMind 패턴)**: 펼침(224px: 브랜드 마크+`Weft`+우측 `panel-left-close`, Lucide 아이콘+이름+우측 단축키 `⌘1..5`/`⌘,`, 하단 보안·상태 요약) ↔ 접힘(64px 아이콘 레일: 브랜드 마크/`panel-left-open`, 중앙 아이콘 목록, 하단 상태 점). 단축키 **`Ctrl+Z`**(`Cmd+Z` Undo 보존) 또는 `Opt+Cmd+S`로 토글 | Android 하단 탭/레일, Server 상단 상태바 |
-| **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 미설치 언어 모델 경고 배너(`tinyasr_installed` 실검사, 1클릭 다운로드 CTA) → 세그먼트 입력 소스 바 → 히어로 타이머·단일 `녹음 시작`/`중지` 알약 버튼·레벨 미터 → 헤어라인 마이크 선택 카드(`cpal` 실목록 + 새로고침) | Android `LiveScreen` 단일 주 동작 원칙 동일 |
+| **공통 프레임** | 좌측 **2단 접이식 사이드바**: 펼침(224px: 브랜드 마크+`Weft`+우측 `panel-left-close`, Lucide 아이콘+이름+우측 단축키 `⌘1..5`/`⌘,`) ↔ 접힘(64px 아이콘 레일: 브랜드 마크/`panel-left-open`, 중앙 아이콘 목록). **계정이 없으므로 하단 사용자 아바타/프로필 영역은 두지 않는다.** 단축키 **`Ctrl+Z`**(`Cmd+Z` Undo 보존) 또는 `Opt+Cmd+S`로 토글 | Android 하단 탭/레일, Server 상단 상태바 |
+| **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 상태별 버튼 색은 Android `LiveScreen` 기준선 엄수: 대기=`primary`/`onPrimary`+`mic`, 녹음 중=`recording`(`#C62828`)/`onRecording`+`circle-stop`, 일시 중지=`warn`+`play` | Android `LiveScreen` 상태색·아이콘 100% 동일 |
+| **처리 구성 (`Settings`)** | **4개 독립 인셋 카드 + 엄격한 좌측 정렬(`setting_row` 그리드)**: (1) `보안 · 전송 정책`, (2) `전사 · 요약 경로`(`STT`·`대화 자동 요약` 스위치·`LLM`), (3) `자체 서버`, (4) `클라우드 업체 · API 키` | Android `ProcessingScreen` 동일 4섹션 |
+| **공용 모델 저장소** | macOS/Linux 공용 경로: `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → **`~/.local/share/weft/models`**(`Weft.app`·`weft-server` 공유, 기존 `Weft/models`·`weft-server/models` 자동 인식). `Cohere Transcribe 2`·`Cohere Nano`·`Nemotron 3.5` 로드맵을 `TinyASR`와 함께 표시 | Android는 OS 샌드박스로 앱 전용 `filesDir/models` 유지 |
 | **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
 | **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
 | **질문하기 (`Chat`)** | 통일 유동 폭(`w_full()`). 대화 스트림(사용자 `accent_soft` 우측 정렬, 응답 `card` 좌측 정렬) + 입력 컴포저 | Android `ChatScreen` |

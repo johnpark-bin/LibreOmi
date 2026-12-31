@@ -215,7 +215,7 @@ pub fn soft_button(
     el.child(label.into())
 }
 
-/// 단일 주 강조 버튼(한 화면에 하나).
+/// 단일 주 강조 버튼(한 화면에 하나, Android `primary`/`onPrimary` 대비 준수).
 pub fn primary_button(
     label: impl Into<String>,
     icon_path: Option<&'static str>,
@@ -231,11 +231,11 @@ pub fn primary_button(
         .rounded(px(8.))
         .bg(p.accent)
         .text_xs()
-        .text_color(rgb(0xFFFFFF))
+        .text_color(p.on_accent)
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, on_click);
     if let Some(ic) = icon_path {
-        el = el.child(assets::icon(ic, 13., rgb(0xFFFFFF)));
+        el = el.child(assets::icon(ic, 13., p.on_accent));
     }
     el.child(label.into())
 }
