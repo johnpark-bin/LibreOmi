@@ -39,6 +39,7 @@ import uniffi.libreomi.FailureKind
 import uniffi.libreomi.Job
 import uniffi.libreomi.Memory
 import uniffi.libreomi.QueueProgress
+import uniffi.libreomi.ReplacementRule
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.Segment
 import uniffi.libreomi.ServerProfile
@@ -666,5 +667,50 @@ class ScreenLogicTest {
         assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_MODEL_ID))
         assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_KO_ID))
         assertEquals(listOf("", "ko", "en", "ja", "zh"), SPOKEN_LANGUAGE_CHOICES.map { it.first })
+    }
+
+    @Test
+    fun replacementRuleHelpersAddEditRemoveValidateAndSort() {
+        val initial = emptyList<ReplacementRule>()
+        assertEquals(ReplacementDraftIssue.EMPTY_FROM, validateReplacementDraft(initial, "   "))
+        assertNull(validateReplacementDraft(initial, "리버오미"))
+
+        val added = addReplacementRule(initial, " 리버오미 ", " LibreOmi ", ignoreCase = true)
+        assertEquals(listOf(ReplacementRule("리버오미", "LibreOmi", true)), added)
+
+        // 대소문자 무시 중복 방지 및 빈 from 무시
+        assertEquals(added, addReplacementRule(added, " ", "X"))
+        val withLatin = addReplacementRule(added, "omi", "Omi", ignoreCase = true)
+        assertEquals(ReplacementDraftIssue.DUPLICATE_FROM, validateReplacementDraft(withLatin, " OMI "))
+        assertEquals(withLatin, addReplacementRule(withLatin, "OMI", "Other"))
+
+        // 편집 시 자기 자신의 from(대소문자 변경 포함)은 허용하고 다른 규칙과 겹치면 막는다.
+        assertNull(validateReplacementDraft(withLatin, "OMI", editingIndex = 1))
+        assertEquals(ReplacementDraftIssue.DUPLICATE_FROM, validateReplacementDraft(withLatin, "리버오미", editingIndex = 1))
+        val edited = updateReplacementRule(withLatin, 1, "OMI", "Omi Device", ignoreCase = false)
+        assertEquals(ReplacementRule("OMI", "Omi Device", false), edited[1])
+        assertEquals(edited, updateReplacementRule(edited, 1, "리버오미", "Bad", ignoreCase = true))
+        assertEquals(edited, updateReplacementRule(edited, 99, "x", "y", ignoreCase = true))
+
+        // 긴 표현 우선 정렬(원래 인덱스 유지)
+        val unsorted = listOf(
+            ReplacementRule("ai", "AI", true),
+            ReplacementRule("libre omi", "LibreOmi", true),
+            ReplacementRule("omi", "Omi", true),
+        )
+        val sorted = sortedReplacementEntries(unsorted)
+        assertEquals(listOf(1, 2, 0), sorted.map { it.index })
+        assertEquals(listOf("libre omi", "omi", "ai"), sorted.map { it.value.from })
+
+        // 삭제 및 범위 밖 인덱스 무시
+        val removed = removeReplacementRule(edited, 0)
+        assertEquals(listOf(ReplacementRule("OMI", "Omi Device", false)), removed)
+        assertEquals(removed, removeReplacementRule(removed, 5))
+
+        // 최대 개수 제한(500건)
+        val full = (0 until MAX_REPLACEMENT_RULES).map { ReplacementRule("w$it", "r$it", true) }
+        assertEquals(ReplacementDraftIssue.LIMIT_REACHED, validateReplacementDraft(full, "extra"))
+        assertNull(validateReplacementDraft(full, "w0", editingIndex = 0))
+        assertEquals(full, addReplacementRule(full, "extra", "r"))
     }
 }

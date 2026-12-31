@@ -107,7 +107,19 @@ fun ProcessingScreen() {
         if (settings.usesCloudStt()) CloudSttSection(settings, secrets, isFallback = settings.stt != Backend.CLOUD, ::save)
         if (settings.usesCloudLlm()) CloudLlmSection(settings, secrets, isFallback = settings.llm != Backend.CLOUD, ::save)
         if (settings.usesBackend(Backend.SERVER)) ServerSection(settings, servers, serverTokens, ::save)
-        Section(R.string.terms_title) { TermsField(settings.terms) { save { copy(terms = it) } } }
+        Section(R.string.terms_title) {
+            TermsField(settings.terms) { save { copy(terms = it) } }
+            val count = settings.replacements.size
+            Line(
+                stringResource(R.string.replacements_title),
+                if (count == 0) {
+                    stringResource(R.string.replacements_count_empty)
+                } else {
+                    stringResource(R.string.replacements_count, count)
+                },
+                onClick = { ui.go(Routes.REPLACEMENTS) },
+            )
+        }
         Hint(stringResource(R.string.processing_note))
     }
 }

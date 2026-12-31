@@ -863,4 +863,39 @@
     <string name="widget_disconnected">Omi 연결 안 됨</string>
     <string name="widget_last_seen">Omi 마지막 확인 %1$s</string>
     <string name="widget_no_device">등록한 Omi 없음</string>
+
+    <!-- 전사 교정 사전 -->
+    <string name="replacements_title">교정 사전</string>
+    <string name="replacements_count_empty">등록된 규칙 없음</string>
+    <string name="replacements_count">규칙: %1$d</string>
+    <string name="replacements_count_limit">규칙: %1$d / %2$d</string>
+    <string name="replacements_guide">모든 전사 백엔드에 공통으로 적용되며 최초 원문은 보존됩니다. 긴 표현부터 한 번만 치환하고, TinyASR 바이어싱에는 오인식어가 자동 병합됩니다.</string>
+    <string name="replacements_empty">등록된 교정 규칙이 없어요</string>
+    <string name="replacements_empty_hint">자주 잘못 인식되는 이름이나 용어를 추가해 실시간·기존 전사에 적용하세요.</string>
+    <string name="replacements_add">규칙 추가</string>
+    <string name="replacements_edit">규칙 편집</string>
+    <string name="replacements_add_from_segment">교정 사전에 추가</string>
+    <string name="replacements_from">잘못 인식되는 말</string>
+    <string name="replacements_to">바꿀 단어</string>
+    <string name="replacements_to_hint">비워 두면 해당 표현을 지웁니다.</string>
+    <string name="replacements_to_deleted">(삭제)</string>
+    <string name="replacements_ignore_case">대소문자 무시</string>
+    <string name="replacements_badge_ignore_case">대소문자 무시</string>
+    <string name="replacements_badge_match_case">대소문자 구분</string>
+    <string name="replacements_pair">%1$s → %2$s</string>
+    <string name="replacements_delete_title">이 규칙을 지울까요?</string>
+    <string name="replacements_error_empty">잘못 인식되는 말을 입력하세요.</string>
+    <string name="replacements_error_duplicate">같은 표현의 규칙이 이미 있어요.</string>
+    <string name="replacements_error_limit">규칙은 최대 500개까지 저장할 수 있어요.</string>
+    <string name="replacements_saved_updated">규칙을 저장했어요. 바뀐 발화: %1$d</string>
+    <string name="replacements_saved_none">규칙을 저장했어요. 바뀐 발화가 없어요.</string>
+    <string name="conversation_show_raw">원문 보기</string>
+    <string name="conversation_show_corrected">교정문 보기</string>
+    <string name="conversation_showing_raw">원문을 표시하는 중</string>
+    <string name="corrections_title">요약 교정 제안</string>
+    <string name="corrections_hint">요약 결과에서 찾은 후보입니다. 자동으로 등록되지 않습니다.</string>
+    <string name="corrections_accept">추가</string>
+    <string name="corrections_dismiss">무시</string>
+    <string name="corrections_accepted_updated">교정 사전에 추가했어요. 바뀐 발화: %1$d</string>
+    <string name="corrections_accepted_none">교정 사전에 추가했어요. 바뀐 발화가 없어요.</string>
 </resources>

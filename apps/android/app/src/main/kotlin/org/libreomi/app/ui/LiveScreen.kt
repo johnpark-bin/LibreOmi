@@ -465,7 +465,13 @@ private fun RecordingBadge() {
 private const val PULSE_MS = 1_600
 
 @Composable
-fun SegmentRow(segment: Segment, timestamp: String? = null, trailing: @Composable () -> Unit = {}) = Row(
+fun SegmentRow(
+    segment: Segment,
+    timestamp: String? = null,
+    displayText: String = segment.text,
+    below: (@Composable () -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) = Row(
     Modifier.fillMaxWidth().padding(vertical = Space.xs),
     horizontalArrangement = Arrangement.spacedBy(Space.m),
 ) {
@@ -487,7 +493,8 @@ fun SegmentRow(segment: Segment, timestamp: String? = null, trailing: @Composabl
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )
         }
-        Text(segment.text)
+        Text(displayText)
+        below?.invoke()
     }
     trailing()
 }

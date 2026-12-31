@@ -68,9 +68,11 @@ import org.libreomi.app.platform.McpService
 import uniffi.libreomi.ActiveJob
 import uniffi.libreomi.Backend
 import uniffi.libreomi.ButtonAction
+import uniffi.libreomi.CloudLlm
 import uniffi.libreomi.ImportMode
 import uniffi.libreomi.QueueInfo
 import uniffi.libreomi.QueueProgress
+import uniffi.libreomi.ReplacementRule
 import uniffi.libreomi.SdPending
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.StageProgress
@@ -1142,5 +1144,194 @@ class ScreensTest {
         compose.onNodeWithText("Telegram TinyASR").performScrollTo().performClick()
         waitFor(hasText("Apache License", substring = true) and hasAnyAncestor(isDialog()))
         tap("Close")
+    }
+
+    @Test
+    fun replacementsScreenAddsEditsValidatesDuplicateAndDeletesRule() {
+        val before = data.settings.value
+        runBlocking { data.updateSettings { copy(replacements = emptyList()) } }
+        try {
+            open()
+            tab("Settings")
+            waitFor(hasText("On-device models"))
+            compose.onAllNodesWithText("Processing").onLast().performClick()
+
+            compose.onNodeWithText("Correction dictionary").performScrollTo().performClick()
+            waitFor(hasText("No correction rules"))
+            compose.onNodeWithText("Applied across every transcription backend", substring = true).assertIsDisplayed()
+
+            // 규칙 추가
+            compose.onNodeWithContentDescription("Add rule").performClick()
+            waitFor(hasText("Misheard text") and hasAnyAncestor(isDialog()))
+            val fields = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(isDialog()))
+            fields[0].performTextInput("리버오미")
+            fields[1].performTextInput("LibreOmi")
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+
+            waitFor(hasText("리버오미 → LibreOmi"))
+            compose.onNodeWithText("Ignore case").assertIsDisplayed()
+            compose.waitUntil(5_000) {
+                data.settings.value.replacements == listOf(ReplacementRule("리버오미", "LibreOmi", true))
+            }
+
+            // 중복 검증
+            compose.onNodeWithContentDescription("Add rule").performClick()
+            waitFor(hasText("Misheard text") and hasAnyAncestor(isDialog()))
+            val dupFields = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(isDialog()))
+            dupFields[0].performTextInput("리버오미")
+            waitFor(hasText("A rule for this text already exists.") and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).assertIsNotEnabled()
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+
+            // 규칙 편집(대소문자 구분으로 변경)
+            compose.onNodeWithContentDescription("Edit").performClick()
+            waitFor(hasText("Edit rule") and hasAnyAncestor(isDialog()))
+            val editFields = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(isDialog()))
+            editFields[1].performTextReplacement("LibreOmi App")
+            compose.onNode(hasText("Ignore case") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+
+            waitFor(hasText("리버오미 → LibreOmi App"))
+            compose.onNodeWithText("Case-sensitive").assertIsDisplayed()
+            compose.waitUntil(5_000) {
+                data.settings.value.replacements == listOf(ReplacementRule("리버오미", "LibreOmi App", false))
+            }
+
+            // 삭제 확인 취소 후 삭제 확정
+            compose.onNodeWithContentDescription("Delete").performClick()
+            waitFor(hasText("Delete this rule?"))
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNodeWithText("리버오미 → LibreOmi App").assertIsDisplayed()
+
+            compose.onNodeWithContentDescription("Delete").performClick()
+            waitFor(hasText("Delete this rule?"))
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            waitFor(hasText("No correction rules"))
+            compose.waitUntil(5_000) { data.settings.value.replacements.isEmpty() }
+        } finally {
+            runBlocking { data.updateSettings { before } }
+        }
+    }
+
+    @Test
+    fun conversationScreenAddsRuleTogglesRawAndHandlesSuggestions() {
+        val before = data.settings.value
+        val core = app.graph.core
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val responseBody = """{"choices":[{"message":{"content":"{\"title\":\"주말 모임 준비\",\"summary\":\"도서관 앞 모임 요약\",\"memories\":[],\"tasks\":[],\"topics\":[],\"fragment\":false,\"corrections\":[{\"from\":\"도서관\",\"to\":\"Library\"},{\"from\":\"과일\",\"to\":\"Fruit\"}]}"}}]}"""
+            .toByteArray()
+        val worker = kotlin.concurrent.thread(isDaemon = true) {
+            while (!server.isClosed) {
+                try {
+                    server.accept().use { socket ->
+                        val input = socket.getInputStream()
+                        val headerBuf = java.io.ByteArrayOutputStream()
+                        while (true) {
+                            val b = input.read()
+                            if (b < 0) break
+                            headerBuf.write(b)
+                            val arr = headerBuf.toByteArray()
+                            val n = arr.size
+                            if (n >= 4 &&
+                                arr[n - 4] == '\r'.code.toByte() &&
+                                arr[n - 3] == '\n'.code.toByte() &&
+                                arr[n - 2] == '\r'.code.toByte() &&
+                                arr[n - 1] == '\n'.code.toByte()
+                            ) {
+                                break
+                            }
+                        }
+                        val headers = headerBuf.toString(Charsets.ISO_8859_1.name())
+                        val contentLength = Regex("""(?im)^content-length:\s*(\d+)""")
+                            .find(headers)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        var remaining = contentLength
+                        val scratch = ByteArray(1024)
+                        while (remaining > 0) {
+                            val read = input.read(scratch, 0, minOf(remaining, scratch.size))
+                            if (read < 0) break
+                            remaining -= read
+                        }
+                        val out = socket.getOutputStream()
+                        out.write(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
+                                .toByteArray(),
+                        )
+                        out.write(responseBody)
+                        out.flush()
+                    }
+                } catch (_: java.io.IOException) {
+                    // 서버를 닫는 중이다.
+                }
+            }
+        }
+        try {
+            runBlocking {
+                data.updateSettings {
+                    copy(
+                        llm = Backend.CLOUD,
+                        cloudLlm = CloudLlm.CUSTOM,
+                        customLlmUrl = "http://127.0.0.1:${server.localPort}/v1",
+                        customLlmModel = "fake",
+                        replacements = emptyList(),
+                    )
+                }
+            }
+            open()
+            tab("History")
+            waitFor(hasText("주말 모임 준비"))
+            tap("주말 모임 준비")
+            waitFor(hasContentDescription("More options"))
+
+            // 요약 재실행으로 실제 코어에 교정 제안 2건을 생성한다.
+            compose.onNodeWithContentDescription("More options").performClick()
+            tap("Reprocess")
+            waitFor(hasText("Reprocess") and hasAnyAncestor(isDialog()))
+            compose.onAllNodes(hasText("Reprocess") and hasAnyAncestor(isDialog())).onLast().performClick()
+
+            waitFor(hasText("Suggested corrections"))
+            compose.onNodeWithText("도서관 → Library").assertIsDisplayed()
+            compose.onNodeWithText("과일 → Fruit").assertIsDisplayed()
+            // 자동 등록 금지 확인
+            assertTrue(data.settings.value.replacements.isEmpty())
+
+            // 두 번째 제안 무시
+            compose.onAllNodesWithText("Dismiss").onLast().performClick()
+            compose.waitUntilDoesNotExist(hasText("과일 → Fruit"), 10_000)
+            assertEquals(1, runBlocking { data.io { correctionSuggestions("demo-0") } }.size)
+
+            // 첫 번째 제안 추가 → 즉시 재적용 + 설정 반영
+            compose.onNodeWithText("Add").performClick()
+            compose.waitUntilDoesNotExist(hasText("Suggested corrections"), 10_000)
+            waitFor(hasText("이번 주말에 Library 앞에서 만날까요?"))
+            compose.waitUntil(5_000) {
+                data.settings.value.replacements.any { it.from == "도서관" && it.to == "Library" }
+            }
+
+            // 원문 보기 / 교정문 보기 토글
+            compose.onNodeWithText("Show original").performScrollTo().performClick()
+            waitFor(hasText("이번 주말에 도서관 앞에서 만날까요?"))
+            compose.onNodeWithText("Showing original text").assertIsDisplayed()
+            compose.onNodeWithText("Show corrected").performClick()
+            waitFor(hasText("이번 주말에 Library 앞에서 만날까요?"))
+
+            // 발화 행에서 교정 사전 추가 (rawText가 미리 채워짐)
+            compose.onAllNodesWithContentDescription("Add to dictionary").onFirst().performScrollTo().performClick()
+            waitFor(hasText("Add rule") and hasAnyAncestor(isDialog()))
+            val fields = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("이번 주말에 도서관 앞에서 만날까요?") and hasAnyAncestor(isDialog())).assertExists()
+            fields[0].performTextReplacement("ten")
+            fields[1].performTextInput("10")
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
+
+            waitFor(hasText("Sounds good. Let's meet at 10."))
+            waitFor(hasText("Rule saved. Updated segments: 1"))
+            compose.waitUntil(5_000) {
+                core.conversation("demo-0")?.segments?.any { it.text == "Sounds good. Let's meet at 10." } == true
+            }
+        } finally {
+            server.close()
+            worker.join(1_000)
+            runBlocking { data.updateSettings { before } }
+        }
     }
 }

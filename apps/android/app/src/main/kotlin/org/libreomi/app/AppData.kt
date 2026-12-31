@@ -71,4 +71,9 @@ class AppData(private val core: Core, source: CoreEvents, scope: CoroutineScope)
             }
         }
     }
+
+    /** 코어가 직접 설정을 바꾼 뒤(예: 교정 제안 수락) 메모리 상태를 맞춘다. */
+    suspend fun refreshSettings() = settingsLock.withLock {
+        settingsState.value = io { settings() }
+    }
 }
