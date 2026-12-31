@@ -32,6 +32,7 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | `sidebar` | `#181825` (`Mantle`) | `#E6E9EF` (`Mantle`) | 좌측 레일·설정 카테고리 목록 |
 | `card` | `#252636` (Base–Surface0) | `#FFFFFF` | 불투명 인셋 그룹 카드·대화 상세 |
 | `elevated` | `#313244` (`Surface0`) | `#E6E9EF` (`Mantle`) | 세그먼트 트랙·재생 바·보조 표면 |
+| `thumb` (활성 세그먼트) | `#45475A` (`Surface1`) | `#FFFFFF` (`surface`) | 다크·라이트 모두 트랙 위로 명확히 떠오르는 활성 세그먼트 |
 | `hairline` | `#45475A` (`Surface1`) | `#CCD0DA` (`Surface0`) | 구분선·최소 외곽선(단일 계층) |
 | `text` | `#CDD6F4` (`Text`) | `#4C4F69` (`Text`) | 기본 제목·본문 |
 | `text_secondary` | `#BAC2DE` (`Subtext1`) | `#5C5F77` (`Subtext1`) | 설명·보조 메타 |
@@ -66,10 +67,10 @@ Apple **macOS Tahoe(Liquid Glass)** 가이드라인, **Linear**·**Raycast**·**
 | **실시간 (`Live`)** | 통일 유동 폭(`w_full()`). 상태별 버튼 색은 Android `LiveScreen` 기준선 엄수: 대기=`primary`/`onPrimary`+`mic`, 녹음 중=`recording`(`#D20F39`)/`onRecording`+`circle-stop`, 일시 중지=`warn`+`play` | Android `LiveScreen` 상태색·아이콘 100% 동일 |
 | **처리 구성 (`Settings`)** | **4개 독립 인셋 카드 + 엄격한 좌측 정렬(`setting_row` 그리드)**: (1) `보안 · 전송 정책`, (2) `전사 · 요약 경로`(`STT`·`대화 자동 요약` 스위치·`LLM`), (3) `자체 서버`, (4) `클라우드 업체 · API 키` | Android `ProcessingScreen` 동일 4섹션 |
 | **공용 모델 저장소** | macOS/Linux 공용 경로: `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → **`~/.local/share/weft/models`**(`Weft.app`·`weft-server` 공유, 기존 `Weft/models`·`weft-server/models` 자동 인식). `Cohere Transcribe 2`·`Cohere Nano`·`Nemotron 3.5` 로드맵을 `TinyASR`와 함께 표시 | Android는 OS 샌드박스로 앱 전용 `filesDir/models` 유지 |
-| **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·녹음 건수·일정 배지) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
+| **기록 (`History` ↔ `Calendar`)** | 상단 `목록` \| `캘린더` 세그먼트 전환. **목록**: 좌측 300px 검색·목록(제목·시각·길이·Pin) / 우측 전체 가변 읽기 캔버스(컴팩트 Lucide 툴바, 마커, `▶ MM:SS` 원음 점프 재생). **캘린더**: 7열 월간 그리드(오늘 강조·**보라 배지=녹음 건수**·초록 배지=일정 건수) / 우측 선택 날짜 아젠다 패널(녹음 + 선택된 로컬 일정) | Android `HistoryScreen` + `HistoryCalendar` 동등 |
 | **메모리·태스크** | 통일 유동 폭(`w_full()`). 상단 간결한 입력 컴포저 → 단일 불투명 카드 내부 헤어라인 행(`Tasks`는 원형 체크 토글, 우측 휴지통 아이콘) | Android `MemoriesScreen` / `TasksScreen` |
 | **질문하기 (`Chat`)** | 통일 유동 폭(`w_full()`). 대화 스트림(사용자 `accent_soft` 우측 정렬, 응답 `card` 좌측 정렬) + 입력 컴포저 | Android `ChatScreen` |
-| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `편집 · 자동화` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**) | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
+| **설정 (`Settings`)** | **macOS System Settings 마스터-디테일**: 좌측 200px 그룹 카테고리 목록(`처리 · AI` / `오디오 · 기기` / `편집 · 자동화` / `데이터 · 앱`) + 우측 `w_full()` 인셋 그룹 폼(왼쪽: 제목+1줄 설명 / 오른쪽: **토글 스위치·세그먼트 컨트롤·단일 버튼**). **중복 외곽 카드 래핑 및 하단 중복 `Weft 정보` 버튼 금지.** 내부 계획 코드(`DQ-2` 등)나 타 플랫폼 비교 문구는 사용자 UI에 노출하지 않고 평어로 적는다 | Android `SettingsScreen` 동일 4그룹·1줄 설명 유지 |
 | **로컬 캘린더 선택** | `[✓]`/`[ ]` ASCII 텍스트 체크 금지. EventKit 권한 배지 + `source_name`별 `inset_group` + 행마다 **실제 슬라이딩 `toggle_switch`** | Android `PrivacyScreen`/`HistoryCalendar` 캘린더 필터 동일 |
 | **온디바이스 모델** | **기능성 필수·보조 모델(`Silero VAD`, `TinyLID`)**과 **언어 전사 모델(Android 정본과 동일한 전체 38개 언어 + 검색창 + 전사 언어 고정)**을 명확히 분리 표시. `Nemotron`/`Cohere Nano` 로드맵 동등 표기(macOS 미포함 사유 명시) | Android `ModelsScreen` 38개 언어 검색·언어 고정과 100% 동등 |
 | **오디오 · 기기** | 마이크 선택·Gain·Process Tap(`시스템 소리 캡처` 용도 설명)·Omi BLE(`Omi 웨어러블 연결` 용도 설명)만 두고, UUID 등 진단 문자열은 접힌 보조 정보로 내린다 | Android `DeviceScreen` / `AudioTestScreen` |
