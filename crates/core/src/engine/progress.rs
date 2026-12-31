@@ -133,6 +133,13 @@ impl Tracker {
         changed
     }
 
+    /// 후보 전환 시 이전 후보가 보고한 세부 진행률을 비운다.
+    pub(crate) fn clear_progress(&self, job_id: &str) {
+        if let Some(active) = lock(&self.state).active.get_mut(job_id) {
+            active.progress = None;
+        }
+    }
+
     /// 작업이 끝났을 때 호출한다. 성공이면 완료 수와 EWMA 표본을 갱신하고,
     /// `remaining_non_held == 0`이면 배치 완료 카운터를 초기화한다.
     pub(crate) fn finish(

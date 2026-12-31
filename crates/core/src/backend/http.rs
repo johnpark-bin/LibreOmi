@@ -82,9 +82,10 @@ pub fn status_error(status: u16, body: &str) -> BackendError {
                 "/message",
                 "/err_msg",
                 "/error",
+                "/error/code",
             ]
             .iter()
-            .find_map(|path| v.pointer(path)?.as_str())
+            .find_map(|path| v.pointer(path)?.as_str().filter(|s| !s.is_empty()))
         })
         .unwrap_or_default();
     let message = format!("HTTP {status} {}", short(reason))

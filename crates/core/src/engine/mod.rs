@@ -39,7 +39,7 @@ use crate::{
     ring::{self, Ring},
     sdcard::{Pending, SdError, Step, Transfer},
     session::{Effect, Haptic, Link, Notice, SILENCE_MS, Session, State},
-    settings::Settings,
+    settings::{DEFAULT_SERVER_ID, SecretKey, Settings, server_token_key},
     store::{self, Recording, Store, StoreError},
     vault,
 };
@@ -138,6 +138,8 @@ enum Msg {
     Button(Vec<u8>),
     Audio(Vec<u8>, i64),
     Opened(u64, BackendResult<Box<dyn LiveTranscriber>>),
+    /// 1순위 활성 서버는 없지만 Fallback이 있어 실시간 연결 없이 스풀링만 한다.
+    SpoolOnly(u64, BackendError),
     Stt(u64, SttEvent),
     Answered,
     Transcribed(Recording, Vec<Segment>, Backend, Sender<store::Result<()>>),
@@ -218,6 +220,13 @@ impl Engine {
         fs::create_dir_all(&recordings)?;
         let mut store = Store::open(&dir.join(store::FILE_NAME))?;
         recover(&mut store, &recordings)?;
+        // 구 단일 server_url + server_token을 읽은 직후 토큰을 무손실 복사한다.
+        if let Ok(settings) = Settings::load(&store)
+            && settings.servers.iter().any(|s| s.id == DEFAULT_SERVER_ID)
+            && let Err(e) = providers::migrate_legacy_server_token(platform.secrets.as_ref())
+        {
+            log::warn!("task=settings.migrate_token result=failed error={e}");
+        }
 
         let session = Session::default();
         let shared = Arc::new(Shared {
@@ -479,18 +488,29 @@ impl Engine {
         }
         let mut store = self.shared.store();
         let old = Settings::load(&store)?;
+        let saved = settings.normalized(Some(&old));
         store.transaction(|s| {
             settings.save(s)?;
             let processing = |s: &Settings| {
                 (
-                    (s.stt, s.cloud_stt, s.cloud_stt_model.clone()),
-                    (s.llm, s.cloud_llm, s.cloud_llm_model.clone()),
+                    (
+                        s.stt,
+                        s.cloud_stt,
+                        s.cloud_stt_model.clone(),
+                        s.stt_fallbacks.clone(),
+                    ),
+                    (
+                        s.llm,
+                        s.cloud_llm,
+                        s.cloud_llm_model.clone(),
+                        s.llm_fallbacks.clone(),
+                    ),
                     (s.custom_llm_url.clone(), s.custom_llm_model.clone()),
-                    s.server_url.clone(),
+                    (s.server_url.clone(), s.servers.clone()),
                     (s.on_device_stt_model.clone(), s.on_device_llm_model.clone()),
                 )
             };
-            if processing(&old) != processing(settings) {
+            if processing(&old) != processing(&saved) {
                 s.release_jobs(now_ms())?;
             }
             // 폴더가 바뀌었으면 아래에서 모두 다시 등록한다.
@@ -510,16 +530,37 @@ impl Engine {
             self.shared.progress.reset_note_rate();
         }
         drop(store);
+        // 삭제된 서버 프로파일의 토큰도 함께 지운다.
+        let new_ids: HashSet<&str> = saved.servers.iter().map(|s| s.id.as_str()).collect();
+        for profile in &old.servers {
+            if !new_ids.contains(profile.id.as_str()) {
+                let key = server_token_key(&profile.id);
+                if let Err(e) = self.shared.platform.secrets.set(&key, "") {
+                    log::warn!("task=server_token.delete server={} error={e}", profile.id);
+                }
+                if profile.id == DEFAULT_SERVER_ID
+                    && let Err(e) = self
+                        .shared
+                        .platform
+                        .secrets
+                        .set(SecretKey::ServerToken.as_str(), "")
+                {
+                    log::warn!("task=server_token.delete_legacy error={e}");
+                }
+            }
+        }
         let stt_key = |s: &Settings| {
             (
                 s.stt,
                 s.cloud_stt,
                 s.cloud_stt_model.clone(),
                 s.server_url.clone(),
+                s.servers.clone(),
+                s.stt_fallbacks.clone(),
                 s.on_device_stt_model.clone(),
             )
         };
-        if stt_key(&old) != stt_key(settings) {
+        if stt_key(&old) != stt_key(&saved) {
             self.shared.progress.reset_stt_rate();
         }
         let llm_key = |s: &Settings| {
@@ -530,14 +571,16 @@ impl Engine {
                 s.custom_llm_url.clone(),
                 s.custom_llm_model.clone(),
                 s.server_url.clone(),
+                s.servers.clone(),
+                s.llm_fallbacks.clone(),
                 s.on_device_llm_model.clone(),
             )
         };
-        if llm_key(&old) != llm_key(settings) {
+        if llm_key(&old) != llm_key(&saved) {
             self.shared.progress.reset_llm_rate();
         }
-        if old.recording_paused != settings.recording_paused {
-            self.send(Msg::SetPaused(settings.recording_paused));
+        if old.recording_paused != saved.recording_paused {
+            self.send(Msg::SetPaused(saved.recording_paused));
         }
         self.jobs_changed();
         Ok(())
@@ -602,10 +645,43 @@ impl Engine {
         out
     }
 
-    /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다. 화면 스레드에서 부르지 않는다.
+    /// 저장한 주소와 토큰으로 1순위 활성 자체 서버에 닿는지 본다. 화면 스레드에서 부르지 않는다.
     pub fn test_server(&self) -> Result<ServerInfo, EngineError> {
         let settings = self.settings()?;
         Ok(providers::server(&self.shared, &settings)?.info(&self.shared.shutdown)?)
+    }
+
+    /// 지정한 프로파일 ID의 자체 서버 1대에 닿는지 본다(Fallback 없음). 화면 스레드에서 부르지 않는다.
+    pub fn test_server_profile(&self, id: &str) -> Result<ServerInfo, EngineError> {
+        let settings = self.settings()?;
+        Ok(providers::server_by_id(&self.shared, &settings, id)?.info(&self.shared.shutdown)?)
+    }
+
+    /// 구 `server_token`을 `server_token:default`로 복사한다(성공 전 원본 미삭제).
+    pub fn migrate_default_server_token(&self) -> Result<(), crate::platform::PlatformError> {
+        let default_key = server_token_key(DEFAULT_SERVER_ID);
+        if self
+            .shared
+            .platform
+            .secrets
+            .get(&default_key)?
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            return Ok(());
+        }
+        if let Some(value) = self
+            .shared
+            .platform
+            .secrets
+            .get(SecretKey::ServerToken.as_str())?
+            .filter(|v| !v.trim().is_empty())
+        {
+            self.shared
+                .platform
+                .secrets
+                .set(&default_key, value.trim())?;
+        }
+        Ok(())
     }
 
     /// 고른 LLM에 짧은 질문을 보내 키, 주소, 모델이 맞는지 본다. 화면 스레드에서 부르지 않는다.
@@ -961,6 +1037,7 @@ impl Core {
             }
             Msg::Audio(raw, at) => self.audio(&raw, at),
             Msg::Opened(generation, result) => self.opened(generation, result, now),
+            Msg::SpoolOnly(generation, error) => self.opened_spool_only(generation, error, now),
             Msg::Stt(generation, event) if generation == self.generation => {
                 self.stt_event(event, now);
             }
@@ -1119,10 +1196,29 @@ impl Core {
             let sink = Box::new(move |event| {
                 let _ = events.send(Msg::Stt(generation, event));
             });
-            let result =
-                providers::stt(&shared, &settings).and_then(|stt| stt.open_live(&options, sink));
-            let _ = tx.send(Msg::Opened(generation, result));
+            match providers::stt_live(&shared, &settings) {
+                Ok(providers::LiveTarget::Backend(stt)) => {
+                    let result = stt.open_live(&options, sink);
+                    let _ = tx.send(Msg::Opened(generation, result));
+                }
+                Ok(providers::LiveTarget::SpoolOnly(error)) => {
+                    let _ = tx.send(Msg::SpoolOnly(generation, error));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Opened(generation, Err(e)));
+                }
+            }
         });
+    }
+
+    fn opened_spool_only(&mut self, generation: u64, error: BackendError, now: i64) {
+        if generation != self.generation {
+            return;
+        }
+        self.transcriber = None;
+        self.session.opened(now);
+        self.session.set_link(Link::Down);
+        self.shared.emit(Event::TranscriberFailed(error));
     }
 
     fn opened(

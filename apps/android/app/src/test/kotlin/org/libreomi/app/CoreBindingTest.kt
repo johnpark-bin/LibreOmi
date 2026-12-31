@@ -35,6 +35,7 @@ import uniffi.libreomi.PathRuleException
 import uniffi.libreomi.PathRuleKind
 import uniffi.libreomi.SecretKey
 import uniffi.libreomi.SecretStore
+import uniffi.libreomi.ServerProfile
 import uniffi.libreomi.Source
 import uniffi.libreomi.State
 import uniffi.libreomi.SttSinkHandle
@@ -241,5 +242,65 @@ class CoreBindingTest {
         events.clear()
         core.onButton(byteArrayOf(1, 0, 0, 0))
         waitFor("toggle requested") { events.contains(Event.ToggleRecordingRequested) }
+    }
+
+    @Test
+    fun `다중 서버 프로파일과 토큰 및 개별 연결 시험이 바인딩을 넘는다`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/info") { ex ->
+            val body = """{"name":"mac-mini","version":"0.2.0","protocol":1,"stt":{"model":"m","ready":true},"llm":{"model":"l","ready":false},"queue":{"queued":2,"running":1,"pending_audio_ms":42000,"overloaded":true}}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            // 구 server_token 이행 확인.
+            secrets["server_token"] = "legacy-tok"
+            val migrated = core.settings().copy(
+                stt = Backend.SERVER,
+                serverUrl = url,
+            )
+            core.saveSettings(migrated)
+            val loaded = core.settings()
+            assertEquals("default", loaded.servers.single().id)
+            assertTrue(core.hasServerToken("default"))
+            assertEquals("legacy-tok", secrets["server_token:default"])
+
+            // 새 프로파일 추가 + fallback 저장 + 서버별 토큰 + 단독 연결 시험(queue 포함).
+            val profiles = listOf(
+                ServerProfile(id = "default", name = "Mac", url = "http://127.0.0.1:9", enabled = true),
+                ServerProfile(id = "linux-1", name = "Linux", url = url, enabled = false),
+            )
+            core.saveSettings(
+                loaded.copy(
+                    servers = profiles,
+                    sttFallbacks = listOf(Backend.SERVER, Backend.CLOUD, Backend.CLOUD),
+                    llmFallbacks = listOf(Backend.SERVER),
+                ),
+            )
+            val after = core.settings()
+            assertEquals(listOf("default", "linux-1"), after.servers.map { it.id })
+            assertEquals(listOf(Backend.CLOUD), after.sttFallbacks)
+            assertEquals(listOf(Backend.SERVER), after.llmFallbacks)
+            assertFalse(core.hasServerToken("linux-1"))
+            core.setServerToken("linux-1", " tok-2 ")
+            assertTrue(core.hasServerToken("linux-1"))
+            assertEquals("tok-2", secrets["server_token:linux-1"])
+
+            val info = core.testServerProfile("linux-1")
+            assertEquals("mac-mini", info.name)
+            assertEquals(true, info.stt.ready)
+            assertEquals(false, info.llm.ready)
+            assertEquals(2u, info.queue!!.queued)
+            assertEquals(1u, info.queue!!.running)
+            assertEquals(42_000uL, info.queue!!.pendingAudioMs)
+            assertTrue(info.queue!!.overloaded)
+
+            core.setServerToken("linux-1", "")
+            assertFalse(core.hasServerToken("linux-1"))
+        } finally {
+            server.stop(0)
+        }
     }
 }

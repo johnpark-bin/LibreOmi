@@ -35,12 +35,23 @@ fn null_as_empty<'de, D: serde::Deserializer<'de>>(value: D) -> Result<String, D
     Ok(<Option<String> as serde::Deserialize>::deserialize(value)?.unwrap_or_default())
 }
 
+/// `/v1/info`가 선택적으로 돌려주는 파일 전사 대기열 상태.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct QueueInfo {
+    pub queued: u32,
+    pub running: u32,
+    pub pending_audio_ms: u64,
+    pub overloaded: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub stt: ModelStatus,
     pub llm: ModelStatus,
+    #[serde(default)]
+    pub queue: Option<QueueInfo>,
 }
 
 #[derive(Clone)]
@@ -475,12 +486,58 @@ mod tests {
         let fake = script(&[(200, body)]);
         let info = server(&fake.url).info(&Cancel::default()).unwrap();
         assert_eq!((info.stt.ready, info.llm.ready), (true, false));
+        assert_eq!(info.queue, None);
         assert_eq!(fake.lines(), ["GET /v1/info"]);
+
+        let with_queue = json!({
+            "name": "mac", "version": "0.2.0", "protocol": 1,
+            "stt": {"model": "a", "ready": true},
+            "llm": {"model": "b", "ready": true},
+            "queue": {"queued": 2, "running": 1, "pending_audio_ms": 420_000, "overloaded": true}
+        });
+        let fake_q = script(&[(200, with_queue)]);
+        let info_q = server(&fake_q.url).info(&Cancel::default()).unwrap();
+        assert_eq!(
+            info_q.queue,
+            Some(QueueInfo {
+                queued: 2,
+                running: 1,
+                pending_audio_ms: 420_000,
+                overloaded: true,
+            })
+        );
+
         let other = script(&[(200, json!({"hello": 1}))]);
         assert!(matches!(
             server(&other.url).info(&Cancel::default()),
             Err(BackendError::Permanent(_))
         ));
+    }
+
+    #[test]
+    fn overloaded_upload_is_classified_as_retryable() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = http::recording(&dir, 1);
+        let fake = script(&[
+            (404, json!({})),
+            (
+                503,
+                json!({"error": {"code": "overloaded", "message": "queue full"}}),
+            ),
+        ]);
+        assert_eq!(
+            server(&fake.url).transcribe(&recording, &options(), &Cancel::default()),
+            Err(BackendError::Retryable("HTTP 503 queue full".into()))
+        );
+
+        let fake_no_msg = script(&[
+            (404, json!({})),
+            (503, json!({"error": {"code": "overloaded"}})),
+        ]);
+        assert_eq!(
+            server(&fake_no_msg.url).transcribe(&recording, &options(), &Cancel::default()),
+            Err(BackendError::Retryable("HTTP 503 overloaded".into()))
+        );
     }
 
     #[test]

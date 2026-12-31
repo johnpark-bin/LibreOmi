@@ -13,7 +13,7 @@ use libreomi_core::{
     store::{Recording, StoreError},
 };
 pub use libreomi_core::{
-    backend::server::{ModelStatus, ServerInfo},
+    backend::server::{ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
     engine::{ActiveJob, QueueProgress, Snapshot as SessionSnapshot, StageProgress, Topic},
@@ -22,7 +22,7 @@ pub use libreomi_core::{
     },
     path_rule::{PathRuleError, PathRuleKind},
     session::{Haptic, Link, Notice, State},
-    settings::{ButtonAction, CloudLlm, CloudStt, LlmPrice, SecretKey, Settings},
+    settings::{ButtonAction, CloudLlm, CloudStt, LlmPrice, SecretKey, ServerProfile, Settings},
     store::Job,
 };
 
@@ -282,9 +282,19 @@ pub struct LlmPrice {
 }
 
 #[uniffi::remote(Record)]
+pub struct ServerProfile {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+}
+
+#[uniffi::remote(Record)]
 pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
+    pub stt_fallbacks: Vec<Backend>,
+    pub llm_fallbacks: Vec<Backend>,
     pub speech_language: String,
     pub terms: Vec<String>,
     pub cloud_stt: CloudStt,
@@ -294,6 +304,7 @@ pub struct Settings {
     pub custom_llm_url: String,
     pub custom_llm_model: String,
     pub server_url: String,
+    pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
     pub on_device_llm_model: String,
     pub vault_folder: String,
@@ -324,11 +335,20 @@ pub struct ModelStatus {
 }
 
 #[uniffi::remote(Record)]
+pub struct QueueInfo {
+    pub queued: u32,
+    pub running: u32,
+    pub pending_audio_ms: u64,
+    pub overloaded: bool,
+}
+
+#[uniffi::remote(Record)]
 pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub stt: ModelStatus,
     pub llm: ModelStatus,
+    pub queue: Option<QueueInfo>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

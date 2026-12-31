@@ -17,7 +17,7 @@ use libreomi_core::{
     model::new_id,
     protocol,
     sdcard::Pending,
-    settings::Usage,
+    settings::{self, Usage},
     store,
 };
 
@@ -389,7 +389,64 @@ impl Core {
 
     /// 빈 값이면 지운다. 멈춰 있던 작업을 다시 시작한다.
     pub fn set_secret(&self, key: SecretKey, value: &str) -> Result<(), CoreError> {
-        self.engine.secrets().set(key.as_str(), value.trim())?;
+        let value = value.trim();
+        self.engine.secrets().set(key.as_str(), value)?;
+        if key == SecretKey::ServerToken {
+            self.engine.secrets().set(
+                &settings::server_token_key(settings::DEFAULT_SERVER_ID),
+                value,
+            )?;
+        }
+        Ok(self.engine.retry_jobs()?)
+    }
+
+    /// 자체 서버 프로파일별 토큰 존재 여부. 값은 돌려주지 않는다.
+    pub fn has_server_token(&self, id: &str) -> Result<bool, CoreError> {
+        let id = id.trim();
+        if !settings::is_valid_server_id(id) {
+            return Err(CoreError::Backend {
+                kind: FailureKind::Permanent,
+                reason: "invalid server id".into(),
+            });
+        }
+        let key = settings::server_token_key(id);
+        let value = self.engine.secrets().get(&key)?;
+        if value.is_some_and(|v| !v.trim().is_empty()) {
+            return Ok(true);
+        }
+        if id == settings::DEFAULT_SERVER_ID
+            && self
+                .engine
+                .settings()?
+                .servers
+                .iter()
+                .any(|s| s.id == settings::DEFAULT_SERVER_ID)
+        {
+            self.engine.migrate_default_server_token()?;
+            let migrated = self.engine.secrets().get(&key)?;
+            return Ok(migrated.is_some_and(|v| !v.trim().is_empty()));
+        }
+        Ok(false)
+    }
+
+    /// 자체 서버 프로파일별 토큰을 저장한다. 빈 값이면 지우고 멈춰 있던 작업을 다시 시작한다.
+    pub fn set_server_token(&self, id: &str, value: &str) -> Result<(), CoreError> {
+        let id = id.trim();
+        if !settings::is_valid_server_id(id) {
+            return Err(CoreError::Backend {
+                kind: FailureKind::Permanent,
+                reason: "invalid server id".into(),
+            });
+        }
+        let value = value.trim();
+        let key = settings::server_token_key(id);
+        self.engine.secrets().set(&key, value)?;
+        // 기본 프로파일 토큰을 비울 때 구 키가 되살아나지 않게 함께 지운다.
+        if id == settings::DEFAULT_SERVER_ID && value.is_empty() {
+            self.engine
+                .secrets()
+                .set(SecretKey::ServerToken.as_str(), "")?;
+        }
         Ok(self.engine.retry_jobs()?)
     }
 
@@ -461,9 +518,14 @@ impl Core {
         Ok(self.engine.network_available()?)
     }
 
-    /// 저장한 주소와 토큰으로 자체 서버에 닿는지 본다.
+    /// 저장한 주소와 토큰으로 1순위 활성 자체 서버에 닿는지 본다.
     pub fn test_server(&self) -> Result<ServerInfo, CoreError> {
         Ok(self.engine.test_server()?)
+    }
+
+    /// 지정한 자체 서버 프로파일 1대에 닿는지 본다(Fallback 없음).
+    pub fn test_server_profile(&self, id: &str) -> Result<ServerInfo, CoreError> {
+        Ok(self.engine.test_server_profile(id)?)
     }
 
     /// 저장한 설정으로 LLM에 짧은 질문을 보내 키, 주소, 모델이 맞는지 본다.
