@@ -85,6 +85,7 @@ Rust와 GPUI 기반의 macOS 데스크톱 앱(`apps/macos`, `Weft.app`), 회의�
 | DD-18 | **프로젝트명 `Weft` 리브랜딩(단계적 완전 전환)**: 프로젝트명을 `LibreOmi`에서 **Weft**로 변경한다. 제품명·문서·신규 macOS 앱(`weft-macos`, `Weft.app`)은 처음부터 `Weft`로 통일하고, 기존 기술 식별자(크레이트·바이너리·DB·서버 폴더·프로토콜 헤더·Obsidian 마커·백업 파일·환경변수)는 구 이름 읽기/자동 이행을 포함한 전용 리브랜딩 작업(`DT-02`–`DT-04`)으로 안전하게 전환한다 |
 | DD-19 | **앱 식별자 `org.weft.app`**: Android `applicationId`와 macOS·iOS `CFBundleIdentifier`의 목표 식별자는 `org.weft.app`(개발 빌드 `.next` 유지 → `org.weft.app.next`)로 정한다 |
 | DD-20 | **"삶의 이벤트와 개인 맥락" 제품 포지셔닝 및 확장 아키텍처**: Weft는 삶의 이벤트와 기록을 수집해 개인의 맥락을 기록·정리하는 로컬 우선 플랫폼이다. Omi·macOS·휴대폰 등에서 들어오는 음성 전사와 요약은 핵심 수집원 중 하나이며, 기존 `Conversation`·`Memory`·`Task`·캘린더·노트 구조 위에 확장 가능한 수집원·이벤트/타임라인 계층(`CaptureSource`/`TimelineItem`)을 두어 향후 다른 생활 기록 수집원으로 자연스럽게 확장할 수 있게 설계한다 |
+| DD-21 | **Weft 앱 아이콘(Apple Liquid Glass 트렌드) 재제작 및 전 플랫폼 적용**: [`assets/app-icon/`](../assets/app-icon/README.md)에 제작된 Weft 아이콘 자산(3개 프로스트 유리 날실 기둥과 웜 앰버–코랄 유리 씨실 파형이 앞·뒤·앞으로 교차하는 Liquid Glass 마크; Default/Dark 1024px PNG, macOS `Weft.icns`, 적응형/단색/메뉴 막대 SVG)을 macOS(`DT-20`·`DT-61`), Android(`DT-04`), iOS(`DT-04`)에 모두 설정한다 |
 
 ### 2.2 가정 (틀리면 소유자가 고친다)
 
@@ -225,6 +226,7 @@ Rust와 GPUI 기반의 macOS 데스크톱 앱(`apps/macos`, `Weft.app`), 회의�
 |------|-------------------|---------------|---------------------|------|
 | Rust 크레이트·라이브러리 | `libreomi-core`, `libreomi-ffi`(`liblibreomi.*`), `libreomi-server` | `weft-core`, `weft-ffi`(`libweft.*`), `weft-server`, 신규 `weft-macos` | `DT-03`에서 일괄 전환·`Cargo.lock` 갱신. `apps/macos`는 처음부터 `weft-macos`로 작성 | DT-03, DT-20 |
 | 앱 표시명·번들 | `LibreOmi`, `LibreOmi.app` | `Weft`, `Weft.app`, `WeftWidget.appex` | UI·알림·위젯·TUI·웹·매뉴얼 문구 전환 | DT-03, DT-04, DT-20 |
+| 앱 아이콘 | Omi 8점 고리 보라 아이콘 | [`assets/app-icon/`](../assets/app-icon/README.md) Weft Liquid Glass 아이콘(`Weft.icns`, Default/Dark 1024px, 전경·단색·메뉴 막대 SVG) | macOS `Weft.app`·메뉴 막대, Android 적응형/단색 런처 + `AboutScreen`, iOS `AppIcon` 일괄 적용 | DT-04, DT-20, DT-61 |
 | 앱/번들 ID | `org.libreomi.app` (dev `.next`) | `org.weft.app` (dev `.next`) | Android ID 변경은 별도 앱 설치이므로 기존 개발 기기 기록은 JSON v1 내보내기→가져오기로 이행 안내(`08` §7.4) | DT-04, DT-20 |
 | SQLite DB 파일 | `libreomi.db` | `weft.db` | `Store::open` 대상 폴더에 `weft.db`가 없고 `libreomi.db`가 있으면 안전하게 이름 변경(WAL 포함) 또는 기존 파일 열기 후 이행 | DT-03 |
 | 서버 데이터 폴더 | `~/Library/Application Support/libreomi-server`, `$XDG_DATA_HOME/libreomi-server` | `.../weft-server` (macOS 앱은 `~/Library/Application Support/Weft`) | `weft-server` 폴더가 없고 기존 `libreomi-server` 폴더가 있으면 기존 폴더를 우선 감지·안내하거나 안전 이행 | DT-03 |
@@ -665,9 +667,14 @@ flowchart LR
 - **선행**: DT-03
 - **할 일**:
   - `apps/android`의 `applicationId`(`org.weft.app`, dev `.next`), 앱 표시명(`Weft`), 문자열(한/영),
-    알림·위젯·고지 문구, 바인딩 패키지·라이브러리명(`libweft.so`)을 전환하고, 기존 `org.libreomi.app`
-    설치 사용자용 JSON 백업 이행 안내를 문서(`docs/08-dev-workflow.md` §7.4, `README.md`)에 반영한다.
-  - `apps/ios` 셸의 번들 ID(`org.weft.app`)·제품명(`Weft.app`)·Swift 바인딩을 맞추고 서명 없는 빌드를 검증한다.
+    알림·위젯·고지 문구, 바인딩 패키지·라이브러리명(`libweft.so`)을 전환하고, [`assets/app-icon/`](../assets/app-icon/README.md)의
+    `weft-glyph-foreground.svg`·`weft-glyph-monochrome.svg`와 딥 인디고 배경(`#162044`–`#293F7A`)으로
+    Android 적응형·단색 런처 아이콘(`ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`,
+    `ic_launcher_background`) 및 `AboutScreen` 히어로 아이콘·[`11-ui-guide.md`](11-ui-guide.md) §7을 갱신한다.
+    기존 `org.libreomi.app` 설치 사용자용 JSON 백업 이행 안내를 문서(`docs/08-dev-workflow.md` §7.4, `README.md`)에 반영한다.
+  - `apps/ios` 셸의 번들 ID(`org.weft.app`)·제품명(`Weft.app`)·Swift 바인딩을 맞추고,
+    `assets/app-icon/weft-icon-{default,dark}-1024.png`·`weft-glyph-monochrome.svg` 기반 iOS `AppIcon`(Default/Dark/Tinted,
+    가능 시 Apple Icon Composer `.icon` 레이어 포함)을 설정해 서명 없는 빌드를 검증한다.
   - `build.sh`, `scripts/build_test.sh`, `scripts/release.sh`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md)를
     `weft-*` 산출물·`WEFT_*`(구 `LIBREOMI_*` 폴백) 환경변수로 갱신한다.
 - **완료 조건**: DAC-21(Android·iOS·빌드). `ScreensTest`·`RecorderTest`·`build_test.sh`·iOS 셸 빌드 전부 통과.
@@ -773,10 +780,11 @@ flowchart LR
     Apple macOS HIG 기본 동작(공통 텍스트 입력·선택 텍스트의 `Cmd+C`/`V`/`X`/`A`/`Z`/`Shift+Cmd+Z`/우클릭 메뉴/
     단어·줄 커서 이동/한글 IME, `Cmd+,` 설정, `Cmd+W` 창 닫기, `Cmd+M` 최소화, `Cmd+H` 가리기, `Cmd+Q` 종료,
     `Ctrl+Cmd+F` 전체 화면, Dock 클릭 창 복원)을 앱 골격 단계부터 공통 기반으로 배선한다.
-  - `ui/about.rs`에 **정보(About) 페이지**(버전·빌드 코드·빌드 커밋·빌드 일자·번들 ID·빌드 유형·macOS 버전·
-    아키텍처·`전체 복사`·라이선스 고지)를 구현하고 `Weft → Weft에 관하여` 메뉴와 연결한다.
+  - `ui/about.rs`에 **정보(About) 페이지**(Weft 앱 아이콘·버전·빌드 코드·빌드 커밋·빌드 일자·번들 ID·빌드 유형·
+    macOS 버전·아키텍처·`전체 복사`·라이선스 고지)를 구현하고 `Weft → Weft에 관하여` 메뉴와 연결한다.
   - `build.sh`, `scripts/build_test.sh`, [`specs/build-entrypoint.md`](specs/build-entrypoint.md)에
-    `--platform macos`(`build`·`run`·`test`)와 `Weft.app` 번들 조립(`Info.plist` 버전·빌드 코드 치환 포함)을 추가한다.
+    `--platform macos`(`build`·`run`·`test`)와 `Weft.app` 번들 조립(`Info.plist` 버전·빌드 코드·`CFBundleIconFile`
+    치환 및 [`assets/app-icon/Weft.icns`](../assets/app-icon/README.md) 번들링, 가능 시 Liquid Glass `.icon` Asset Catalog 포함)을 추가한다.
 - **완료 조건**: DAC-1, DAC-19(기본 뼈대·텍스트 편집·창 수명주기), DAC-20. 빈 데이터 폴더에서 `Weft.app`이
   기동되고 시스템 메뉴·Copy/Paste·정보 페이지·Keychain·로컬 Vault·SQLite 초기화가 동작하며, Linux 대상 크레이트(`core`, `server`) 체크가 깨지지 않는다.
 - **검증**: `./scripts/build_test.sh`, `./build.sh test --target app --platform macos`, `./build.sh build --platform macos`, `./build.sh test --target core`, `./build.sh test --target server`.
@@ -1042,8 +1050,9 @@ flowchart LR
 - **상태**: 대기
 - **선행**: DT-23, DT-60
 - **할 일**:
-  - `apps/macos/src/platform/menubar.rs`와 팝오버 UI를 구현해 창을 닫아도 메뉴 막대에 상주하며 녹음 상태·경과 시간
-    아이콘을 표시하고, 팝오버에서 녹음 시작/일시 중지/중단·입력 소스 전환·실시간 레벨·빠른 Gain·전송 정책 배지·
+  - `apps/macos/src/platform/menubar.rs`와 팝오버 UI를 구현해 창을 닫아도 메뉴 막대에 상주하며
+    [`assets/app-icon/weft-menubar-template.svg`](../assets/app-icon/README.md) 기반 템플릿 아이콘과 녹음 상태·경과 시간
+    표시를 제공하고, 팝오버에서 녹음 시작/일시 중지/중단·입력 소스 전환·실시간 레벨·빠른 Gain·전송 정책 배지·
     대기열 진행률·ETA·최근 대화 복사를 제어·조망할 수 있게 한다.
   - 위젯 상태 스냅샷 변환 순수 로직 단위 테스트(전사 원문·제목·요약 무노출 검증 포함)를 추가한다.
 - **완료 조건**: DAC-13. 전체화면 앱 위에서도 메뉴 막대 아이콘과 팝오버가 정상 동작하고 민감 텍스트가 노출되지 않는다.
@@ -1133,3 +1142,4 @@ flowchart LR
 | 2026-12-31 | — | 계획 문서 작성, 소유자 확인(DD-1–DD-14) 반영, 기존 계획·지침 충돌 정리(`AGENTS.md`, `README.md`, `SUMMARY.ko.md`, `docs/03`·`08`·`10`·`12`·`15`·`16` 및 관련 스펙 예고 연결). 구현 없음 | 이 문서를 추가한 커밋 |
 | 2026-12-31 | — | 소유자 추가 요구 반영(DD-15–DD-17, DAC-19–DAC-20): macOS 시스템 메뉴 확장, Apple macOS HIG 기본 동작 배선(Copy/Paste/Cut/Undo/Redo/Select All/한글 IME/창·Dock 수명주기 및 `Cmd+M` 충돌 방지로 북마크 `Cmd+Shift+M` 조정), 정보(About) 페이지의 버전·빌드 코드·빌드 커밋·빌드 일자 가시화 및 `08-dev-workflow.md` §7.1 동기화 예고 추가 | 이 갱신을 추가한 커밋 |
 | 2026-12-31 | — | 소유자 브랜드·포지셔닝 결정 반영(DD-18–DD-20, DA-17–DA-19, DAC-21–DAC-22): 프로젝트명 `Weft` 단계적 완전 전환(`org.weft.app`, `Weft.app`, 구 DB/폴더/프로토콜 헤더/Obsidian 마커/환경변수 하위 호환 이행), "삶의 이벤트와 개인 맥락" 플랫폼 재포지셔닝 및 `CaptureSource`/`TimelineItem` 확장 계층 추가(`DT-02`–`DT-04`) | 이 갱신을 추가한 커밋 |
+| 2026-12-31 | — | Weft 새 앱 아이콘 자산 제작(DD-21, Apple Liquid Glass 트렌드 반영: `assets/app-icon/` Default/Dark 1024px PNG, macOS `Weft.icns`, 적응형·단색·메뉴 막대 SVG) 및 `DT-04`·`DT-20`·`DT-61`·`11-ui-guide.md` §7 적용 계획 반영 | 이 갱신을 추가한 커밋 |
