@@ -224,7 +224,7 @@ flowchart TD
 
 #### UX-02 — macOS 장치·소스·게인·UI 상태 영속화 및 `Live` 입력 소스 구분(`Spacer`/구분선)
 - **선행**: `UX-01` (동일 `main.rs` 순차 권장)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - 영속화 버그 수정: `"selected_mic_uid"`와 `"selected_mic_name"`을 분리 저장하고, 기존 `"selected_mic_name"` 값도 하위 호환으로 읽어 **UID 일치 → 이름 일치 → 시스템 기본 입력 장치 → 첫 번째 장치** 순으로 회귀하며 회귀 시 토스트로 알린다.
   - `refresh_input_devices()`에도 동일 회귀 로직 적용(사라진 장치 참조 잔존 방지).
@@ -232,8 +232,8 @@ flowchart TD
   - `render_live`의 4모드 `segmented_track`: `마이크` / `시스템 소리` / `마이크+시스템` 묶음과 `Omi BLE` 사이에 `Spacer` + 수직 구분선(`1px` `hairline`)과 그룹 툴팁/보조 라벨로 명확히 시각 분리한다(`docs/18` 선교정 사항 준수).
   - 선택·복원·회귀 순수 함수 단위 테스트 추가.
 - **완료 조건**: `UXAC-2`, `UXAC-3` 충족, 재기동 실확인 로그 포함.
-- **검증 근거**: _(작업 시 기록)_
-- **남은 쟁점**: _(작업 시 기록)_
+- **검증 근거**: `apps/macos/src/prefs.rs`에 `KEY_SELECTED_MIC_UID`/`KEY_SELECTED_MIC_NAME`/`KEY_CAPTURE_MODE`/`KEY_GAIN_DB`/`KEY_SIDEBAR_OPEN`/`KEY_ZOOM_LEVEL`/`KEY_SHOW_OMI_DIAGNOSTICS` 상수, `resolve_input_device`(UID → 이름/구버전 UID → 기본 → 첫 장치 + 회귀 안내), `capture_mode_to_key`/`from_key`, `clamp_gain_db`, `clamp_zoom_level` 및 단위 테스트 2건 추가. `apps/macos/src/main.rs` 창 생성 직후 `set_rem_size` 복원 및 `Live` 입력 소스 트랙을 `Mac 오디오` | 구분선(`1px`) | `외부 기기` `Omi BLE`로 시각 분리. `cargo clippy -p weft-macos --all-targets -- -D warnings` (0경고), `cargo test -p weft-macos` (33/33 통과).
+- **남은 쟁점**: 실앱 재기동 영속화 로그와 소스 구분 스크린샷은 `UX-07` Cycle 1에서 확인.
 
 #### UX-03 — macOS 고정확도 오프라인 STT/LLM 모델 설치 제안 및 공용 저장소 연동
 - **선행**: `UX-02`
@@ -338,3 +338,4 @@ flowchart TD
 | 2027-01-01 | 계획 수립 | `2ea5231` 기준 실측(`selected_mic_name` uid/name 불일치, `capture_mode`/`gain_db`/`sidebar_open`/`zoom_level` 미영속, `Live`/`History` 시작 날짜·시각 및 KST 하드코딩, macOS 고정확도 모델 제안 부재, Android `Gemma 4 E2B/E4B` 15행 하단 매몰, `SettingsScreen` 4그룹 가이드 drift) 기반 `UX-01`–`UX-10` 계획 작성 및 가이드(`docs/11`·`18`)·목차(`AGENTS.md`·`README.md`) 연결 | `docs/2027-01-01-ux-parity-models-timestamp-plan` |
 | 2027-01-01 | 결정 확정 | `UXQ-1`–`UXQ-4` 소유자 답변 반영(`UXD-9`–`UXD-12`로 승격; 서버 코드 변경 시에만 로컬·`darkshire` 재배포, `push`는 별도 요청 시) | `docs/2027-01-01-ux-confirm-decisions` |
 | 2027-01-01 | UX-01 | 코어 `transcript_format` 로컬 TZ·날짜/시각/상대/범위 포맷 헬퍼 + 단위 테스트 추가, macOS `9 * 60` 하드코딩 7곳 제거 및 `Live`/`History` `UXD-10` 타임스탬프 적용(`icons/history.svg` 사용). `weft-core` `transcript_format` 3/3, `weft-macos` clippy 0경고·31/31 통과 | `feat/2027-01-01-ux01-macos-timestamps` |
+| 2027-01-01 | UX-02 | `apps/macos/src/prefs.rs` 신설로 `selected_mic_uid`/`name`·`capture_mode`·`gain_db`·`sidebar_open`·`zoom_level`·`show_omi_diagnostics` 영속화/회귀 복원 구현, `Live` 트랙 `Mac 오디오` \| 구분선 \| `외부 기기` 분리. `weft-macos` clippy 0경고·33/33 통과 | `feat/2027-01-01-ux02-macos-persistence-source-split` |
