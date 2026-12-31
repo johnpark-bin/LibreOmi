@@ -9,7 +9,7 @@ mod types;
 
 use std::{net::IpAddr, path::Path, sync::Arc};
 
-use libreomi_core::{
+use weft_core::{
     capture::{CaptureEvent, Channel, link_line},
     device,
     engine::{self, Engine, now_ms},
@@ -128,12 +128,12 @@ pub fn default_path_rule(kind: PathRuleKind) -> String {
 /// 가져오기 전에 파일에 든 건수를 본다.
 #[uniffi::export]
 pub fn inspect_backup(json: &str) -> Result<BackupCounts, CoreError> {
-    Ok(libreomi_core::backup::inspect(json)?)
+    Ok(weft_core::backup::inspect(json)?)
 }
 
 #[uniffi::export]
 pub fn backup_file_name() -> String {
-    libreomi_core::backup::file_name(now_ms())
+    weft_core::backup::file_name(now_ms())
 }
 
 #[derive(uniffi::Object)]
@@ -208,12 +208,8 @@ impl Core {
 
     /// 모은 소리(최대 30초)를 WAV로 돌려준다.
     pub fn audio_test_stop(&self) -> Result<Vec<u8>, CoreError> {
-        let pcm = libreomi_core::audio::pcm_to_bytes(&self.engine.audio_test_stop()?);
-        Ok([
-            &libreomi_core::audio::wav_header(pcm.len() as u32)[..],
-            &pcm,
-        ]
-        .concat())
+        let pcm = weft_core::audio::pcm_to_bytes(&self.engine.audio_test_stop()?);
+        Ok([&weft_core::audio::wav_header(pcm.len() as u32)[..], &pcm].concat())
     }
 
     /// 화면에서 보낸 질문. 답은 채팅에 저장되고 `Answer`나 `AnswerFailed`로 알린다.

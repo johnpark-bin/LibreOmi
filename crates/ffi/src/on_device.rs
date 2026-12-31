@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use weft_core::{
     audio::pcm_to_bytes,
     backend::{
         AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, LlmBackend, LlmReply,
@@ -356,7 +356,7 @@ impl LlmBackend for LocalLlm {
 mod tests {
     use std::sync::{Mutex, atomic::AtomicU32, atomic::Ordering::Relaxed};
 
-    use libreomi_core::recording::RecordingWriter;
+    use weft_core::recording::RecordingWriter;
 
     use super::*;
 

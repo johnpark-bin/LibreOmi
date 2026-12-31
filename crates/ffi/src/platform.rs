@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use libreomi_core::{
+use weft_core::{
     engine::{self, Platform},
     platform::{self as core, PlatformResult},
 };

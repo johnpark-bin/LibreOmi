@@ -177,7 +177,7 @@ async function send(command) {
   try {
     const response = await fetch("/admin/api", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-LibreOmi-Admin": "1" },
+      headers: { "Content-Type": "application/json", "X-Weft-Admin": "1" },
       body: JSON.stringify(command),
     });
     if (response.status === 403) throw new Error("이 Tailscale 사용자는 관리할 수 없습니다");
@@ -376,7 +376,7 @@ function showView(focus) {
     if (link.hash === `#${view.dataset.view}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = `${view.querySelector("h1").textContent} · LibreOmi 서버`;
+  document.title = `${view.querySelector("h1").textContent} · Weft 서버`;
   scrollTo(0, 0);
   if (focus) view.querySelector("h1").focus();
   if (view.dataset.view === "logs-view") $("logs").scrollTop = $("logs").scrollHeight;

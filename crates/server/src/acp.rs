@@ -401,7 +401,7 @@ fn run(
             "protocolVersion": 1,
             // 파일과 터미널을 내주지 않는다.
             "clientCapabilities": {},
-            "clientInfo": {"name": "libreomi-server", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "weft-server", "version": env!("CARGO_PKG_VERSION")},
         }),
     )?;
     if hello["protocolVersion"] != 1 {

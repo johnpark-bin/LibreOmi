@@ -1,5 +1,5 @@
 //! OP-35 종단 간 통합 테스트: 실제 `libreomi-server` HTTP 인스턴스 2대와
-//! 실제 `libreomi_core::{engine::Engine, backend::server::Server}` 클라이언트를 연결해
+//! 실제 `weft_core::{engine::Engine, backend::server::Server}` 클라이언트를 연결해
 //! 1순위 과부하(`503 overloaded`)·중지/연결 불가 시 2순위 자동 전환, `DELETE` 정리,
 //! `/v1/info`의 `queue` 상태 조회를 검증한다.
 
@@ -18,7 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use libreomi_core::{
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::sync::oneshot;
+use weft_core::{
     backend::{
         BackendError, BackendResult, Cancel, LlmBackend, SttBackend,
         server::{QueueInfo, Server as CoreServer},
@@ -30,16 +33,13 @@ use libreomi_core::{
     settings::{ServerProfile, Settings},
     store::Recording,
 };
-use libreomi_server::{
+use weft_server::{
     MAX_UPLOAD, Service, api,
     config::Store as ServerStore,
     infer::{InferError, Inference, RoleStatus},
     models::Role,
     queue::Status,
 };
-use serde_json::{Value, json};
-use tempfile::TempDir;
-use tokio::sync::oneshot;
 
 const AT: i64 = 1_790_000_000_000;
 const HOLD_ID: &str = "aaaaaaaa-1111-4111-8111-000000000001";

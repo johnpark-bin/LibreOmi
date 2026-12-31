@@ -3,12 +3,12 @@
 
 use std::{fs, path::Path};
 
-use libreomi_core::{
+use serde_json::{Value, json};
+use weft_core::{
     audio::OpusDecoder,
     capture::{CaptureEvent, Channel, parse_capture},
     protocol::*,
 };
-use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

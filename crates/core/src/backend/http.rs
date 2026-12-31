@@ -32,7 +32,7 @@ pub fn agent(total: Duration) -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(Some(total))
-        .user_agent("LibreOmi")
+        .user_agent("Weft")
         .build()
         .into()
 }

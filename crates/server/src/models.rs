@@ -11,9 +11,9 @@ use std::{
     time::Duration,
 };
 
-use libreomi_core::backend::Cancel;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use weft_core::backend::Cancel;
 
 use crate::{acp, config::hex};
 
@@ -499,7 +499,7 @@ fn receive(
     cancel: &Cancel,
     progress: &mut impl FnMut(u64),
 ) -> io::Result<bool> {
-    let agent = libreomi_core::backend::http::agent(REQUEST_LIMIT);
+    let agent = weft_core::backend::http::agent(REQUEST_LIMIT);
     let request = agent
         .get(file.url)
         .header("Accept-Encoding", "identity")

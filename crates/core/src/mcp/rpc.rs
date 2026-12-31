@@ -74,7 +74,7 @@ pub(super) fn handle(store: &Store, request: &Request) -> Reply {
         };
     }
 
-    let info = json!({ "name": "LibreOmi", "version": env!("CARGO_PKG_VERSION") });
+    let info = json!({ "name": "Weft", "version": env!("CARGO_PKG_VERSION") });
     let mut result = match (modern, method) {
         (true, "server/discover") => json!({
             "supportedVersions": supported(),

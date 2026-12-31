@@ -12,10 +12,10 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::StreamExt;
-use libreomi_core::backend::AudioFormat;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
+use weft_core::backend::AudioFormat;
 
 use crate::{
     Service,
@@ -119,7 +119,8 @@ fn check(service: &Service, headers: &HeaderMap) -> Result<String, ApiError> {
             "unauthorized",
             "missing or unknown token",
         ))?;
-    if header("x-libreomi-protocol") != Some("1") {
+    let protocol = header("x-weft-protocol").or_else(|| header("x-libreomi-protocol"));
+    if protocol != Some("1") {
         return Err(ApiError(
             StatusCode::UPGRADE_REQUIRED,
             "unsupported_protocol",

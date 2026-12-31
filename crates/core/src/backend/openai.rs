@@ -406,7 +406,7 @@ mod tests {
             .unwrap();
         let sent = server.request(0);
         assert_eq!(sent.line, "POST /v1/chat/completions");
-        assert_eq!(sent.header("x-libreomi-protocol"), Some("1"));
+        assert_eq!(sent.header("x-weft-protocol"), Some("1"));
         assert_eq!(sent.header("authorization"), Some("Bearer t"));
     }
 }
