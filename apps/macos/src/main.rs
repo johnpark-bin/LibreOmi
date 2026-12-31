@@ -470,6 +470,16 @@ impl WeftView {
             self.playing_conversation_id = None;
             changed = true;
         }
+        if self.recording {
+            let prev_sec = self.metrics.recorded_ms / 1_000;
+            if let Ok(stats) = self.live_audio_stats.lock() {
+                self.metrics.recorded_ms = stats.recorded_ms;
+            }
+            if self.metrics.recorded_ms / 1_000 != prev_sec {
+                self.sync_widget_snapshot();
+            }
+            changed = true;
+        }
         if self.tap_handle.is_some()
             || self
                 .ble_central
@@ -573,6 +583,10 @@ impl WeftView {
             if let Some(handle) = self.mic_handle.take() {
                 handle.stop();
             }
+            let _ = self.tap_handle.take();
+            if let Some(central) = &self.ble_central {
+                central.set_audio_callback(|_| {});
+            }
             if let Some(engine) = &self.engine {
                 engine.stop();
             }
@@ -582,41 +596,173 @@ impl WeftView {
             send_local_notification("Weft", "녹음을 종료하고 저장했습니다");
             self.refresh_data(cx);
         } else {
-            let preferred = self
-                .input_devices
-                .iter()
-                .find(|d| self.selected_device_uid.as_deref() == Some(d.uid.as_str()))
-                .map(|d| d.name.as_str());
             let eng_opt = self.engine.clone();
             let stats = self.live_audio_stats.clone();
+            let source = match self.capture_mode {
+                CaptureMode::OmiBle => Source::Omi,
+                _ => Source::PhoneMic,
+            };
             if let Some(engine) = &self.engine {
-                let _ = engine.start(Source::PhoneMic, None);
+                let _ = engine.start(source, None);
             }
             if let Ok(mut st) = self.live_audio_stats.lock() {
                 *st = LiveAudioStats::default();
             }
-            match MicCaptureHandle::start_with_sink(preferred, self.gain_db, false, move |pkt| {
-                let chunk_ms = (pkt.pcm.len() as u64 * 1_000) / 16_000;
-                if let Ok(mut st) = stats.lock() {
-                    st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
-                    st.last_level = Some(pkt.level);
+            self.metrics.recorded_ms = 0;
+
+            match self.capture_mode {
+                CaptureMode::MicOnly => {
+                    let preferred = self
+                        .input_devices
+                        .iter()
+                        .find(|d| self.selected_device_uid.as_deref() == Some(d.uid.as_str()))
+                        .map(|d| d.name.as_str());
+                    match MicCaptureHandle::start_with_sink(
+                        preferred,
+                        self.gain_db,
+                        false,
+                        move |pkt| {
+                            let chunk_ms = (pkt.pcm.len() as u64 * 1_000) / 16_000;
+                            if let Ok(mut st) = stats.lock() {
+                                st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
+                                st.last_level = Some(pkt.level);
+                            }
+                            if let Some(engine) = &eng_opt {
+                                engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
+                            }
+                        },
+                    ) {
+                        Ok(handle) => {
+                            self.mic_stop_flag.store(false, Ordering::Relaxed);
+                            self.mic_handle = Some(handle);
+                            self.recording = true;
+                            self.paused = false;
+                            self.status_toast = Some("마이크 녹음을 시작했습니다".into());
+                        }
+                        Err(err) => {
+                            if let Some(engine) = &self.engine {
+                                engine.stop();
+                            }
+                            self.status_toast = Some(format!("녹음 시작 실패: {err}"));
+                        }
+                    }
                 }
-                if let Some(engine) = &eng_opt {
-                    engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
+                CaptureMode::SystemOnly => {
+                    let mut meter =
+                        weft_core::audio::MicDsp::new(weft_core::audio::MicDspConfig::default());
+                    match ProcessTapCaptureHandle::start_global_mono(move |pcm| {
+                        let chunk_ms = (pcm.len() as u64 * 1_000) / 16_000;
+                        let mut scratch = pcm.to_vec();
+                        let level = meter.process_frame(&mut scratch);
+                        if let Ok(mut st) = stats.lock() {
+                            st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
+                            st.last_level = Some(level);
+                        }
+                        if let Some(engine) = &eng_opt {
+                            engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&scratch));
+                        }
+                    }) {
+                        Ok(tap) => {
+                            self.tap_error = None;
+                            self.tap_handle = Some(tap);
+                            self.recording = true;
+                            self.paused = false;
+                            self.status_toast = Some("시스템 오디오 녹음을 시작했습니다".into());
+                        }
+                        Err(err) => {
+                            self.tap_error = Some(err.clone());
+                            if let Some(engine) = &self.engine {
+                                engine.stop();
+                            }
+                            self.status_toast = Some(format!("시스템 오디오 시작 실패: {err}"));
+                        }
+                    }
                 }
-            }) {
-                Ok(handle) => {
-                    self.mic_stop_flag.store(false, Ordering::Relaxed);
-                    self.mic_handle = Some(handle);
+                CaptureMode::MicAndSystem => {
+                    let preferred = self
+                        .input_devices
+                        .iter()
+                        .find(|d| self.selected_device_uid.as_deref() == Some(d.uid.as_str()))
+                        .map(|d| d.name.as_str());
+                    let mic_eng = eng_opt.clone();
+                    let mic_stats = stats.clone();
+                    let mic_res = MicCaptureHandle::start_with_sink(
+                        preferred,
+                        self.gain_db,
+                        false,
+                        move |pkt| {
+                            let chunk_ms = (pkt.pcm.len() as u64 * 1_000) / 16_000;
+                            if let Ok(mut st) = mic_stats.lock() {
+                                st.recorded_ms = st.recorded_ms.saturating_add(chunk_ms);
+                                st.last_level = Some(pkt.level);
+                            }
+                            if let Some(engine) = &mic_eng {
+                                engine.mic_pcm(&weft_core::audio::pcm_to_bytes(&pkt.pcm));
+                            }
+                        },
+                    );
+                    let tap_res = ProcessTapCaptureHandle::start_global_mono(move |pcm| {
+                        if let Some(engine) = &eng_opt {
+                            engine.mic_pcm(&weft_core::audio::pcm_to_bytes(pcm));
+                        }
+                    });
+                    match (mic_res, tap_res) {
+                        (Ok(mic), Ok(tap)) => {
+                            self.mic_stop_flag.store(false, Ordering::Relaxed);
+                            self.mic_handle = Some(mic);
+                            self.tap_error = None;
+                            self.tap_handle = Some(tap);
+                            self.recording = true;
+                            self.paused = false;
+                            self.status_toast =
+                                Some("마이크 + 시스템 오디오 녹음을 시작했습니다".into());
+                        }
+                        (Ok(mic), Err(tap_err)) => {
+                            self.mic_stop_flag.store(false, Ordering::Relaxed);
+                            self.mic_handle = Some(mic);
+                            self.tap_error = Some(tap_err.clone());
+                            self.recording = true;
+                            self.paused = false;
+                            self.status_toast = Some(format!(
+                                "마이크 녹음 시작(시스템 탭 실패로 마이크만 진행): {tap_err}"
+                            ));
+                        }
+                        (Err(mic_err), Ok(tap)) => {
+                            self.tap_error = None;
+                            self.tap_handle = Some(tap);
+                            self.recording = true;
+                            self.paused = false;
+                            self.status_toast =
+                                Some(format!("시스템 오디오 녹음 시작(마이크 실패): {mic_err}"));
+                        }
+                        (Err(mic_err), Err(tap_err)) => {
+                            self.tap_error = Some(tap_err.clone());
+                            if let Some(engine) = &self.engine {
+                                engine.stop();
+                            }
+                            self.status_toast =
+                                Some(format!("녹음 시작 실패: 마이크({mic_err}) / 탭({tap_err})"));
+                        }
+                    }
+                }
+                CaptureMode::OmiBle => {
+                    let central = self.ble_central.get_or_insert_with(OmiCentralManager::new);
+                    let ble_eng = eng_opt;
+                    central.set_audio_callback(move |bytes| {
+                        if let Some(engine) = &ble_eng {
+                            engine.audio_packet(bytes);
+                        }
+                    });
+                    if central.snapshot().connected_id.is_none() {
+                        central.start_scan();
+                        self.ble.start_scan();
+                        self.status_toast =
+                            Some("Omi BLE 스캔 후 연결되면 자동으로 녹음을 시작합니다".into());
+                    } else {
+                        self.status_toast = Some("Omi BLE 녹음을 시작했습니다".into());
+                    }
                     self.recording = true;
                     self.paused = false;
-                    self.status_toast = Some("마이크 녹음을 시작했습니다".into());
-                }
-                Err(err) => {
-                    if let Some(engine) = &self.engine {
-                        engine.stop();
-                    }
-                    self.status_toast = Some(format!("녹음 시작 실패: {err}"));
                 }
             }
         }
@@ -849,6 +995,38 @@ impl WeftView {
             .flex_col()
             .gap(px(14.))
             .child(div().text_xl().text_color(p.text).child(tr(Key::NavLive)))
+            .child(
+                div().flex().flex_wrap().gap(px(6.)).children(
+                    [
+                        CaptureMode::MicOnly,
+                        CaptureMode::SystemOnly,
+                        CaptureMode::MicAndSystem,
+                        CaptureMode::OmiBle,
+                    ]
+                    .into_iter()
+                    .map(|mode| {
+                        let active = self.capture_mode == mode;
+                        div()
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(if active { p.accent } else { p.border })
+                            .bg(if active { p.accent_soft } else { p.surface })
+                            .text_xs()
+                            .text_color(if active { p.accent } else { p.text })
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.capture_mode = mode;
+                                    this.sync_widget_snapshot();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(tr(source_label_key(mode)))
+                    }),
+                ),
+            )
             .child(
                 div()
                     .flex()
@@ -3838,6 +4016,10 @@ impl Render for WeftView {
                                                 cx.listener(|this, _, _, cx| {
                                                     if let Some(handle) = this.mic_handle.take() {
                                                         handle.stop();
+                                                    }
+                                                    let _ = this.tap_handle.take();
+                                                    if let Some(central) = &this.ble_central {
+                                                        central.set_audio_callback(|_| {});
                                                     }
                                                     if let Some(engine) = &this.engine {
                                                         engine.stop();

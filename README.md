@@ -14,7 +14,7 @@ Omi 웨어러블(Friend / DevKit / CV 1), macOS, 휴대폰 등에서 들어오�
 - **로컬 우선**: 기록의 원본은 앱 전용 저장소에 있습니다. JSON으로 내보내고 가져올 수 있습니다.
 - **고른 곳으로만 전송**: 오디오와 전사문은 사용자가 고른 업체나 자기 서버로만 나갑니다. 전사와 요약을 모두
   폰에서 하면 키도 네트워크도 필요 없습니다. 키는 Android Keystore로 보호합니다.
-- **Android·macOS 지원**: Android 앱이 운영 중이며 Rust·GPUI 기반 macOS 앱을 추가할 계획입니다([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)). iOS는 빌드되는 상태만 유지합니다.
+- **Android·macOS 지원**: Android 앱과 Rust·GPUI 기반 macOS 앱(`Weft.app`)을 지원합니다([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)). iOS는 빌드되는 상태만 유지합니다.
 
 ## 현재 상태
 
@@ -23,7 +23,7 @@ Flutter 앱을 Rust 코어와 네이티브 앱으로 다시 썼고 Flutter 코�
 | 구현 | 위치 | 상태 |
 |------|------|------|
 | Android 앱 | `apps/android`, `crates/core`, `crates/ffi` | 기능 구현을 마치고 실기기 검증 중 |
-| macOS 앱 | `apps/macos`, `crates/core` | Rust·GPUI 골격·메뉴·정보 페이지·`Weft.app` 번들 빌드 완료([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)) |
+| macOS 앱 | `apps/macos`, `crates/core` | Rust·GPUI 전체 기능 구현·`Weft.app` 릴리스 설치 완료, 실기기 QA 잔여([`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md)) |
 | 자체 서버 | `crates/server` | Apple Silicon Mac·Linux에서 도는 선택 기능. 폰과 이어 확인했습니다 |
 | iOS 셸 | `apps/ios` | 코어를 링크한 최소 앱. 서명 없이 빌드만 됩니다 |
 
