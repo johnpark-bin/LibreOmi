@@ -43,7 +43,8 @@
 | Omi 펌웨어 `3.0.23+` 업그레이드 | **밀린 녹음 전체 동기화 후 가능 시 업그레이드** | [`upstream-features`](docs/specs/upstream-features.md) C-3 |
 | Google AI / Claude 구독 요금제 | **웹 조사 반영 완료(2027-01-01)**: Pro $19.99($10 크레딧) · Ultra 5x $99.99($40) · Ultra 20x $199.99($100) · Claude Pro $20($0) · Max $100($100) · Ultra $200($200) | [`13`](docs/13-model-selection.md) RW-03 |
 | Android `Nemotron 3.5` 유지 여부 | **유지하되 앱에서 권장 모델(`TinyASR`) 명확히 제안** | [`16`](docs/16-operations-ux-plan.md) OQ-8 (`OP-53`) |
-| 오디오 보관·Pin 예외 | **설정에서 보관 기간 선택(`즉시 삭제`/`7일 권장`/`30일`/`직접 삭제`) + 대화별 Pin 보호(자동 삭제 예외)** | [`17`](docs/17-macos-desktop-plan.md) DQ-3 |
+| 오디오 보관·Pin 예외 | **기본값 `7일 보관(Keep7Days)` + 5단계 선택(`즉시 삭제`/`1일`/`7일`/`30일`/`직접 삭제`) + 대화별 Pin 보호(자동 삭제 예외)** | [`17`](docs/17-macos-desktop-plan.md) DQ-3 |
+| 전 플랫폼 완성도 보완·재귀 검수 루프 | **전 플랫폼 보완 후 독립 검수 에이전트 기반 최소 3회 재귀 검수·개선(`PL-01`–`PL-10`)** | [`19`](docs/19-polish-and-audit-loop-plan.md) |
 | `DQ-1`/`DQ-2`/`DQ-4`/`DQ-5`/`DQ-7`/`DQ-8`/`OQ-1`–`OQ-6`/`FQ-5`–`FQ-7` | **수용 확정** (`DQ-4` 글로벌 단축키·`DQ-8` 화상회의 배너는 기본 꺼짐·설정 토글 유지) | 각 계획 문서 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관
