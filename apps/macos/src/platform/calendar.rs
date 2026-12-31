@@ -45,6 +45,21 @@ pub fn query_calendar_auth_state() -> CalendarAuthState {
     }
 }
 
+/// macOS `EventKit` 전체 읽기 권한 요청 프롬프트를 띄운다(사용자가 캘린더 연동을 켤 때만 호출).
+pub fn request_calendar_access() {
+    // SAFETY: `requestFullAccessToEventsWithCompletion`에 유효한 RcBlock 포인터를 전달한다.
+    #[allow(unsafe_code)]
+    unsafe {
+        let store = EKEventStore::new();
+        let block = block2::RcBlock::new(
+            |_granted: objc2::runtime::Bool, _err: *mut objc2_foundation::NSError| {
+                // 결과는 사용자가 새로고침 시 authorizationStatus로 재조회한다.
+            },
+        );
+        store.requestFullAccessToEventsWithCompletion(block2::RcBlock::as_ptr(&block));
+    }
+}
+
 /// 권한 허용 상태일 때만 로컬 캘린더 목록을 메모리로 읽어 온다.
 pub fn list_local_calendars() -> Vec<LocalCalendar> {
     if query_calendar_auth_state() != CalendarAuthState::Authorized {

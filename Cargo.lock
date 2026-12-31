@@ -3987,6 +3987,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79b30b9eacc37434a61377866f68b27acef9fa5496f25cc9ca8b2549032e0394"
 dependencies = [
+ "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
@@ -4078,6 +4079,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51bc9ad7325642172110196bacd6af64027ec5549ded7fc6589ea03e0f792bf8"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
@@ -7093,12 +7095,14 @@ dependencies = [
 name = "weft-macos"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "cpal",
  "gpui",
  "gpui_platform",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-audio",
  "objc2-core-bluetooth",
  "objc2-event-kit",
  "objc2-foundation 0.3.2",
