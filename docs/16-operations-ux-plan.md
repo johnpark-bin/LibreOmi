@@ -548,7 +548,7 @@ flowchart LR
 - **남은 쟁점**: OQ-1·OQ-2·OQ-3·OQ-6은 기본값으로 스펙에 확정했으며, 기본값 변경이 필요할 때만 소유자가 조정한다. `OP-31`·`OP-32` 구현 시점의 외부 업체 API 문서 변동은 각 작업에서 재확인한다.
 
 #### OP-31 · 코어·FFI 다중 자체 서버 프로파일 및 Fallback 실행 엔진
-- **상태**: 대기
+- **상태**: 완료
 - **선행**: OP-30
 - **할 일**: `crates/core/src/settings.rs`에 `ServerProfile` 목록과 `stt_fallbacks`·`llm_fallbacks`를 추가하고
   구 `server_url` + `server_token`의 무손실 자동 이행을 구현한다. `engine/providers.rs`, `engine/jobs.rs`,
@@ -562,8 +562,8 @@ flowchart LR
     실패·구 설정 이행·기본값(Fallback 꺼짐) 회귀를 단위·통합 테스트로 검증한다.
 - **완료 조건**: OAC-5의 코어 부분, OAC-6, OAC-7.
 - **검증**: `./build.sh test --target core`, `./build.sh test --target app`(바인딩 테스트), `./build.sh build --platform ios`(macOS).
-- **검증 근거**: —
-- **남은 쟁점**: —
+- **검증 근거**: `feat/2026-12-31-multi-server-core`에서 `settings.rs`(`ServerProfile`, `stt_fallbacks`/`llm_fallbacks`, `server_url` 미러링·무손실 이행), `backend/{http,server}.rs`(`QueueInfo`, `ServerInfo.queue`, `503 overloaded` 코드 폴백), `engine/{providers,jobs,mod,progress}.rs`(실시간 1순위 고정·`SpoolOnly` Fallback, 파일 전사·요약·질문 체인 실행, 실제 백엔드·`Usage`·`DELETE` 대상 서버 반영, `no speech` 재시도 시 활성 서버 전체 최선 노력 `forget`, `servers`/Fallback 변경 시 EWMA 초기화), `ffi/{types,lib}.rs`(`ServerProfile`, `QueueInfo`, `has_server_token`, `set_server_token`, `test_server_profile`), Android 최소 호환(`ScreenLogicTest.kt`, `CoreBindingTest.kt`) 구현. `mise exec -- ./build.sh test --target core` 통과(unit 285/0/1 ignored, mcp 11, replay 3, ffi 4), `./build.sh test --target app` 통과(`generateBindings`·`testDebugUnitTest`·`lintDebug`), `./build.sh build --platform ios` 통과(`apps/ios/build/Debug-iphoneos/LibreOmi.app`).
+- **남은 쟁점**: Android 다중 서버·Fallback UI(`ProcessingScreen.kt`, `Processing.kt`, `PrivacyScreen.kt`, `strings.xml`)는 `OP-33`, 실제 다중 `libreomi-server` 인스턴스 통합 검증·매뉴얼은 `OP-35`에서 진행한다. 구 `set_secret(ServerToken, ...)`은 `OP-33` 전환 전 호환을 위해 `"server_token"`과 `"server_token:default"`에 함께 반영한다.
 
 #### OP-32 · `libreomi-server` 과부하 신호 및 로컬·ACP↔클라우드 Fallback 엔진
 - **상태**: 완료
@@ -794,3 +794,4 @@ flowchart LR
 | 2026-12-31 | OP-51 | `vendor/tinyasr/`(Apache-2.0 커밋 `c2e03f26`) 벤더링, 코어 `backend/tinyasr.rs`·`providers.rs`·`engine/mod.rs`·FFI `set_tinyasr_dir`, Android `ModelStore.kt` 단일 `.gz` 해제·`ModelCatalog.kt`(`TINYASR_CATALOG` 6종)·`ModelStoreTest.kt`, 실제 모델 통합 테스트(`tinyasr_models.rs`). core/app 테스트·iOS 빌드·실제 모델 통합 테스트 통과 | `feat/2026-12-31-tinyasr-core` |
 | 2026-12-31 | OP-42 | Android `Recorder` 일시 중지 토글(`Haptic::Medium`/`Long`, `ServiceBlocked` 햅틱 생략·`tapToRecord()`, `Ask` 일시 중지 차단 유지), `ButtonSettingsScreen`(미연결 `SettingsScreen`·`DeviceScreen` 진입, 기본값 복원, 길게 누르기 안내), 영/한 문자열 및 `ScreenLogicTest`·`RecorderTest`·`ScreensTest` 추가 | `feat/2026-12-31-button-actions-ui` |
 | 2026-12-31 | OP-34 | `libreomi-server` TUI(탭 6 `경로`, 키 입력 `•` 마스킹·삭제 확인, `대기열` 상한·과부하 요약)·웹(`#routing`, 읽기 전용 키 상태, `dirty` 폼 보호, `#jobs` 요약)·`admin_preview.py`·`14-server-ui-guide.md` 갱신 및 `TestBackend` 60×16·80×24·120×40·`agent-browser` 360·800·1280px 검증 통과 | `./build.sh test --target server` (unit 41, main 1, fallback 5, protocol 23 통과) |
+| 2026-12-31 | OP-31 | 코어·FFI `ServerProfile`·`stt_fallbacks`/`llm_fallbacks`·`QueueInfo`(`ServerInfo.queue`), 구 `server_url`/`server_token` 무손실 이행, 실시간 1순위 고정·`SpoolOnly` Fallback, 파일 전사·요약·질문 순차 전환 및 실제 백엔드/`Usage`/`DELETE` 반영, `has_server_token`/`set_server_token`/`test_server_profile` 바인딩·테스트 구현. core/app 테스트·iOS 셸 빌드 통과 | `feat/2026-12-31-multi-server-core` |
