@@ -531,6 +531,13 @@
     <string name="models_tinyasr_choice_vad_missing">%1$s (VAD 필요)</string>
     <string name="models_tinyasr_choice_lid_missing">%1$s (LID 필요)</string>
     <string name="models_tinyasr_choice_unsupported">%1$s (언어 미지원)</string>
+    <string name="models_tinyasr_advanced">TinyASR 고급 설정</string>
+    <string name="models_tinyasr_advanced_hint">전사 스레드 수와 성능 조정</string>
+    <string name="models_tinyasr_threads">전사 스레드 수</string>
+    <string name="models_tinyasr_threads_auto">자동 (권장, 최대 4)</string>
+    <string name="models_tinyasr_threads_1">1 (절전·최소 메모리)</string>
+    <string name="models_tinyasr_threads_8">8 (고부하·발열 주의)</string>
+    <string name="models_tinyasr_threads_hint">스레드를 늘리면 기기에 따라 전사가 크게 빨라집니다(예: MT6899 기준 1→4스레드 약 2.3배). 대신 메모리를 약 40–50MB 더 쓰고 발열·배터리가 늘 수 있습니다.</string>
     <string name="models_cohere_nano_name">Cohere Transcribe 2 Nano</string>
     <string name="models_cohere_nano_badge">탑재 대기 · 고정확도 · 한영 혼용</string>
     <string name="models_cohere_nano_specs">내려받기 516MB (설치 약 900MB) · 발화 단위 · 14언어 · 용어 목록 미지원</string>

@@ -176,6 +176,8 @@ pub struct Settings {
     /// 자체 서버 프로파일. 인덱스 0이 1순위다.
     pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
+    /// 코어 내장 TinyASR 스레드 수. 0이면 자동(코어 수 기준 최대 4스레드).
+    pub tinyasr_threads: u8,
     pub on_device_llm_model: String,
     /// 고른 폴더를 플랫폼이 알아보는 값. 비어 있으면 Markdown을 쓰지 않는다.
     pub vault_folder: String,
@@ -227,6 +229,7 @@ impl Default for Settings {
             server_url: String::new(),
             servers: Vec::new(),
             on_device_stt_model: String::new(),
+            tinyasr_threads: 0,
             on_device_llm_model: String::new(),
             vault_folder: String::new(),
             note_path_rule: String::new(),
@@ -295,12 +298,14 @@ impl Settings {
         };
         let stt_fallbacks = clean_fallbacks(self.stt, &self.stt_fallbacks);
         let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
+        let tinyasr_threads = self.tinyasr_threads.min(8);
         Self {
             terms,
             servers,
             server_url,
             stt_fallbacks,
             llm_fallbacks,
+            tinyasr_threads,
             ..self.clone()
         }
     }

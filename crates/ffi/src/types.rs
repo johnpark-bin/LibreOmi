@@ -306,6 +306,7 @@ pub struct Settings {
     pub server_url: String,
     pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
+    pub tinyasr_threads: u8,
     pub on_device_llm_model: String,
     pub vault_folder: String,
     pub note_path_rule: String,
