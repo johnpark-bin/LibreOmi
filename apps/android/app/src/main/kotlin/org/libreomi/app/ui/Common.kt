@@ -362,9 +362,14 @@ fun AppCard(
 
 /** 제목이 있는 묶음. 안에 든 것마다 바탕을 나누므로 줄 사이에 선을 긋지 않는다. */
 @Composable
-fun Section(@StringRes title: Int, content: @Composable () -> Unit) {
+fun Section(@StringRes title: Int, @StringRes description: Int? = null, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Heading(title)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Heading(title)
+            if (description != null) {
+                Hint(stringResource(description), Modifier.padding(horizontal = Space.xs))
+            }
+        }
         Segments(content)
     }
 }

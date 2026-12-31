@@ -104,8 +104,7 @@ fun SettingsScreen() {
     }
     CardScreen(stringResource(R.string.tab_settings), canGoBack = false) {
         // 1. 처리 · AI
-        Section(SettingsGroup.PROCESSING_AI.titleRes) {
-            GroupDescription(SettingsGroup.PROCESSING_AI.descriptionRes)
+        Section(SettingsGroup.PROCESSING_AI.titleRes, SettingsGroup.PROCESSING_AI.descriptionRes) {
             val stages = if (settings.stt == settings.llm) {
                 stringResource(settings.stt.label())
             } else {
@@ -128,8 +127,7 @@ fun SettingsScreen() {
         EditingAutomationSection(settings, ::save)
 
         // 4. 데이터 · 앱
-        Section(SettingsGroup.DATA_APP.titleRes) {
-            GroupDescription(SettingsGroup.DATA_APP.descriptionRes)
+        Section(SettingsGroup.DATA_APP.titleRes, SettingsGroup.DATA_APP.descriptionRes) {
             BackupLines()
             Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), R.drawable.ic_chart_column, onClick = { ui.go(Routes.STATS) })
             ChoiceLine(
@@ -186,11 +184,6 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun GroupDescription(@StringRes descRes: Int) {
-    Hint(stringResource(descRes), Modifier.padding(horizontal = Space.l, vertical = Space.s))
-}
-
-@Composable
 private fun DeviceAudioSection(settings: Settings) {
     val ui = LocalUi.current
     val controller = ui.services.device
@@ -200,8 +193,7 @@ private fun DeviceAudioSection(settings: Settings) {
         Need.BLUETOOTH,
         rememberBatteryPrompt { controller.connect(settings.savedDeviceId, settings.savedDeviceName) },
     )
-    Section(SettingsGroup.AUDIO_DEVICE.titleRes) {
-        GroupDescription(SettingsGroup.AUDIO_DEVICE.descriptionRes)
+    Section(SettingsGroup.AUDIO_DEVICE.titleRes, SettingsGroup.AUDIO_DEVICE.descriptionRes) {
         val connected = device.link == DeviceLink.CONNECTED
         if (settings.savedDeviceId.isEmpty() && !connected) {
             Line(stringResource(R.string.device_none), stringResource(R.string.device_none_hint), R.drawable.ic_bluetooth, onClick = { ui.go(Routes.LIVE) })
@@ -254,8 +246,7 @@ private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> S
             if (context.canUseExactAlarms()) save { copy(exactTaskReminders = true) } else ui.act.show(R.string.settings_exact_denied)
         }
     }
-    Section(SettingsGroup.EDITING_AUTOMATION.titleRes) {
-        GroupDescription(SettingsGroup.EDITING_AUTOMATION.descriptionRes)
+    Section(SettingsGroup.EDITING_AUTOMATION.titleRes, SettingsGroup.EDITING_AUTOMATION.descriptionRes) {
         Line(
             stringResource(R.string.notes_title),
             stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),

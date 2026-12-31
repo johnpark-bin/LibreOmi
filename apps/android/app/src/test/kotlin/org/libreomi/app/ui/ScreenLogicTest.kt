@@ -1144,4 +1144,13 @@ class ScreenLogicTest {
         val aboutText = formatAboutDetails("Weft", listOf("Version" to "0.1.0 (1)", "Build" to "abc12345"))
         assertEquals("Weft\nVersion: 0.1.0 (1)\nBuild: abc12345", aboutText)
     }
+
+    @Test
+    fun featuredLlmShortNameStripsPrefixAndAvoidsDownloadCollision() {
+        val e2b = CATALOG.first { it.id == "gemma-4-e2b" }.info
+        val e4b = CATALOG.first { it.id == "gemma-4-e4b" }.info
+        assertEquals("E2B", featuredLlmShortName(e2b))
+        assertEquals("E4B", featuredLlmShortName(e4b))
+        assertEquals("Demo Summary 2B", featuredLlmShortName(ModelInfo("demo-llm", ModelKind.LLM, "Demo Summary 2B", 1, true)))
+    }
 }
