@@ -20,9 +20,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::FluentBuilder, px, size,
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, Styled, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use weft_core::{
     audio::{AudioLevel, MAX_GAIN_DB, MIN_GAIN_DB},
@@ -43,12 +43,13 @@ use weft_core::{
 use crate::{
     i18n::{Key, Lang, t},
     menus::{
-        About, AddBookmark, CloseWindow, CopyTranscript, ExportBackup, Find, HideApp, HideOthers,
-        ImportBackup, ImportFile, OpenMainWindow, OpenSettings, PauseResume, PolicyDeviceOnly,
-        PolicyPrivateOnly, PolicyStandard, Quit, ShowAll, ShowLicenses, ShowPrivacy, ShowShortcuts,
-        SourceMicAndSystem, SourceMicOnly, SourceOmiBle, SourceSystemOnly, ToggleFullscreen,
-        ToggleRecording, ToggleScreenShareHide, ToggleSidebar, ViewCalendar, ViewChat, ViewHistory,
-        ViewLive, ViewMemories, ViewTasks,
+        About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, ExportBackup, Find,
+        HideApp, HideOthers, ImportBackup, ImportFile, Minimize, OpenMainWindow, OpenSettings,
+        PauseResume, PolicyDeviceOnly, PolicyPrivateOnly, PolicyStandard, Quit, ShowAll,
+        ShowLicenses, ShowPrivacy, ShowShortcuts, SourceMicAndSystem, SourceMicOnly, SourceOmiBle,
+        SourceSystemOnly, ToggleFullscreen, ToggleRecording, ToggleScreenShareHide, ToggleSidebar,
+        ViewCalendar, ViewChat, ViewHistory, ViewLive, ViewMemories, ViewTasks, ZoomIn, ZoomOut,
+        ZoomReset, ZoomWindow,
     },
     platform::{
         audio_capture::MicCaptureHandle,
@@ -177,6 +178,8 @@ struct WeftView {
     page: Page,
     settings_tab: SettingsTab,
     lang: Lang,
+    root_focus: FocusHandle,
+    zoom_level: f32,
     sidebar_open: bool,
     hide_screen_share: bool,
     recording: bool,
@@ -364,6 +367,8 @@ impl WeftView {
             page: Page::Live,
             settings_tab: SettingsTab::Processing,
             lang,
+            root_focus: cx.focus_handle(),
+            zoom_level: 1.0,
             sidebar_open: true,
             hide_screen_share: false,
             recording: false,
@@ -3822,10 +3827,28 @@ impl Render for WeftView {
         };
 
         let mut root = div()
+            .id("weft-root")
+            .track_focus(&self.root_focus)
             .flex()
             .w_full()
             .h_full()
             .bg(p.bg)
+            .text_color(p.text)
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.zoom_level = (this.zoom_level + 0.1).min(1.6);
+                this.status_toast = Some(format!("화면 크기: {:.0}%", this.zoom_level * 100.0));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.zoom_level = (this.zoom_level - 0.1).max(0.8);
+                this.status_toast = Some(format!("화면 크기: {:.0}%", this.zoom_level * 100.0));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                this.zoom_level = 1.0;
+                this.status_toast = Some("화면 크기: 100%".into());
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &About, _, cx| {
                 this.page = Page::About;
                 this.about_copied = false;
@@ -4089,9 +4112,26 @@ fn main() {
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| {
             if let Some(w) = cx.active_window() {
                 let _ = w.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+        cx.on_action(|_: &Minimize, cx| {
+            if let Some(w) = cx.active_window() {
+                let _ = w.update(cx, |_, window, _| window.minimize_window());
+            }
+        });
+        cx.on_action(|_: &ZoomWindow, cx| {
+            if let Some(w) = cx.active_window() {
+                let _ = w.update(cx, |_, window, _| window.zoom_window());
+            }
+        });
+        cx.on_action(|_: &BringAllToFront, cx| {
+            cx.activate(true);
+            for w in cx.windows() {
+                let _ = w.update(cx, |_, window, _| window.activate_window());
             }
         });
         cx.on_action(|_: &ToggleFullscreen, cx| {
@@ -4099,7 +4139,12 @@ fn main() {
                 let _ = w.update(cx, |_, window, _| window.toggle_fullscreen());
             }
         });
-        cx.on_action(|_: &OpenMainWindow, cx| cx.activate(true));
+        cx.on_action(|_: &OpenMainWindow, cx| {
+            cx.activate(true);
+            if let Some(w) = cx.windows().first() {
+                let _ = w.update(cx, |_, window, _| window.activate_window());
+            }
+        });
 
         let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
         cx.open_window(
@@ -4114,7 +4159,13 @@ fn main() {
                 app_owns_titlebar_drag: false,
                 ..Default::default()
             },
-            |_, cx| cx.new(WeftView::new),
+            |window, cx| {
+                let view = cx.new(WeftView::new);
+                let fh = view.read(cx).root_focus.clone();
+                window.focus(&fh, cx);
+                cx.activate(true);
+                view
+            },
         )
         .detach();
     });
