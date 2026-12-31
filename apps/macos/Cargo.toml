@@ -21,10 +21,26 @@ ureq = "3"
 log = "0.4"
 objc2 = "0.6"
 block2 = "0.6"
+dispatch2 = "0.3.1"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFBase",
+    "CFDictionary",
+    "CFString",
+    "CFNumber",
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CoreAudioBaseTypes",
+    "objc2",
+] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
+    "NSData",
     "NSDate",
+    "NSDictionary",
     "NSError",
     "NSObject",
     "NSPredicate",
@@ -36,6 +52,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSApplication",
+    "NSMenu",
+    "NSMenuItem",
     "NSResponder",
     "NSStatusBar",
     "NSStatusBarButton",
@@ -45,7 +63,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 objc2-core-audio = { version = "0.3.2", default-features = false, features = [
     "std",
     "AudioHardware",
+    "block2",
+    "dispatch2",
     "objc2",
+    "objc2-core-audio-types",
     "objc2-foundation",
 ] }
 objc2-event-kit = { version = "0.3.2", default-features = false, features = [
@@ -61,7 +82,12 @@ objc2-event-kit = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CBAttribute",
     "CBCentralManager",
+    "CBCharacteristic",
     "CBManager",
+    "CBPeer",
+    "CBPeripheral",
+    "CBService",
     "CBUUID",
 ] }

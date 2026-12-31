@@ -34,5 +34,16 @@
     <string>Weft reads selected local calendars on-device to show events alongside your recording timeline. Calendar data is never sent externally.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Weft connects directly to your Omi wearable over Bluetooth to stream audio and sync recordings.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>org.weft.app.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>weft</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
