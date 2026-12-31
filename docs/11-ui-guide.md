@@ -145,6 +145,7 @@ TUI와 웹 관리 화면은 [`14-server-ui-guide.md`](14-server-ui-guide.md)를 
 - **교차 플랫폼 TO-BE 정렬(2027-01-01)**:
   - **색상 기준선**: Android `Theme.kt`의 시맨틱 색(`recording` `#C62828` / `onRecording` `#FFFFFF`, `primary` Light `#5341CD`·Dark `#C6BFFF`, `ok`, `warn`, `error`)을 macOS([`18-desktop-ui-guide.md`](18-desktop-ui-guide.md))·Server([`14-server-ui-guide.md`](14-server-ui-guide.md))와 공유한다. `recording`은 듣기 중지·녹음 표시에만, `error`는 실패·삭제에만 쓴다.
   - **설정 정렬**: macOS와 같은 4개 그룹(`처리 · AI`, `오디오 · 기기`, `편집 · 자동화`, `데이터 · 앱`)과 `처리 구성` 4개 섹션(`보안 · 전송 정책`, `전사 · 요약 경로`, `자체 서버`, `클라우드 업체 · API 키`)을 유지하고 모든 행은 엄격한 좌측 정렬 + 1줄 평어 설명을 쓴다.
+  - **긴 본문 줄바꿈 규칙**: 모든 플랫폼의 우측/본문 영역에서 긴 텍스트는 `weight(1f)` / `min_w_0()`으로 경계 안에서 자연 줄바꿈하고, 우측 버튼·배지는 줄어들거나 잘리지 않게 고정한다.
   - **계정 없음**: Weft는 계정이 없으므로 어떤 플랫폼 사이드바에도 사용자 아바타/계정 전환 UI를 두지 않는다.
   - **모델 저장소 차이(불가피)**: macOS/Linux(`Weft.app`·`weft-server`)는 공용 경로(`WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`)를 쓰고, Android는 OS 샌드박스(Scoped Storage) 때문에 앱 전용 `filesDir/models`를 유지한다.
   - `DeviceOnly` 모드에서도 공개 모델 파일(SHA-256 검증) 내려받기는 허용한다.

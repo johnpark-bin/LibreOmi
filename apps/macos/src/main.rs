@@ -2156,7 +2156,8 @@ impl WeftView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .w(px(300.))
+            .w(px(260.))
+            .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll();
         if self.conversations.is_empty() {
@@ -2207,17 +2208,21 @@ impl WeftView {
                 .id("history-detail-scroll")
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(10.))
                 .flex_1()
+                .w_full()
+                .min_w_0()
                 .min_h_0()
                 .overflow_y_scroll()
-                .p(px(16.))
-                .rounded(px(12.))
+                .p(px(18.))
+                .rounded(px(14.))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_lg()
                         .text_color(p.text)
                         .child(if conv.title.is_empty() {
@@ -2238,7 +2243,8 @@ impl WeftView {
                                 .rounded(px(6.))
                                 .bg(p.accent)
                                 .text_xs()
-                                .text_color(gpui::rgb(0xFFFFFF))
+                                .text_color(p.on_accent)
+                                .cursor_pointer()
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -2487,10 +2493,13 @@ impl WeftView {
                 .child(
                     div()
                         .flex()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(6.))
-                        .child(div().flex_1().child(self.marker_input.clone()))
+                        .child(div().flex_1().min_w_0().child(self.marker_input.clone()))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px(px(10.))
                                 .py(px(6.))
                                 .rounded(px(6.))
@@ -2525,10 +2534,13 @@ impl WeftView {
                 .child(
                     div()
                         .flex()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(6.))
-                        .child(div().flex_1().child(self.speaker_input.clone()))
+                        .child(div().flex_1().min_w_0().child(self.speaker_input.clone()))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px(px(10.))
                                 .py(px(6.))
                                 .rounded(px(6.))
@@ -2682,8 +2694,10 @@ impl WeftView {
                             .flex()
                             .justify_between()
                             .items_start()
-                            .gap(px(8.))
-                            .py(px(4.))
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(12.))
+                            .py(px(6.))
                             .border_b_1()
                             .border_color(p.bg)
                             .text_sm()
@@ -2694,12 +2708,14 @@ impl WeftView {
                                     .items_start()
                                     .gap(px(8.))
                                     .flex_1()
+                                    .min_w_0()
                                     .when_some(seg_audio, |d, audio_path| {
                                         let cid_jump = cid.clone();
                                         let ts_toast = ts_label.clone();
                                         d.child(
                                             div()
                                                 .flex()
+                                                .flex_shrink_0()
                                                 .items_center()
                                                 .gap(px(4.))
                                                 .px(px(6.))
@@ -2707,7 +2723,7 @@ impl WeftView {
                                                 .rounded(px(4.))
                                                 .bg(p.accent_soft)
                                                 .text_xs()
-                                                .text_color(p.accent)
+                                                .text_color(p.on_accent_soft)
                                                 .cursor_pointer()
                                                 .on_mouse_down(
                                                     gpui::MouseButton::Left,
@@ -2735,17 +2751,23 @@ impl WeftView {
                                                 .child(assets::icon(
                                                     "icons/play.svg",
                                                     10.,
-                                                    p.accent,
+                                                    p.on_accent_soft,
                                                 ))
                                                 .child(ts_label.clone()),
                                         )
                                     })
-                                    .child(format!("{speaker}: {}", seg.text)),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(format!("{speaker}: {}", seg.text)),
+                                    ),
                             )
                             .child(
                                 div()
                                     .flex()
-                                    .gap(px(6.))
+                                    .flex_shrink_0()
+                                    .gap(px(8.))
                                     .child(
                                         div()
                                             .text_xs()
@@ -2877,7 +2899,7 @@ impl WeftView {
                 div()
                     .flex()
                     .gap(px(6.))
-                    .child(div().flex_1().child(self.search_input.clone()))
+                    .child(div().flex_1().min_w_0().child(self.search_input.clone()))
                     .child(
                         div()
                             .px(px(12.))
@@ -2901,6 +2923,8 @@ impl WeftView {
                 div()
                     .flex()
                     .flex_1()
+                    .w_full()
+                    .min_w_0()
                     .min_h_0()
                     .gap(px(14.))
                     .child(list)
@@ -3101,7 +3125,14 @@ impl WeftView {
                                 .bg(gpui::rgb(cal_rgb))
                                 .flex_shrink_0(),
                         )
-                        .child(div().flex_1().text_xs().text_color(p.text).child(ev.title)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text)
+                                .child(ev.title),
+                        ),
                 );
             }
             for c in day_convs {
@@ -4575,7 +4606,7 @@ impl WeftView {
                         div()
                             .flex()
                             .gap(px(6.))
-                            .child(div().flex_1().child(self.term_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.term_input.clone()))
                             .child(
                                 div()
                                     .px(px(10.))
@@ -4639,8 +4670,8 @@ impl WeftView {
                         div()
                             .flex()
                             .gap(px(6.))
-                            .child(div().flex_1().child(self.repl_from_input.clone()))
-                            .child(div().flex_1().child(self.repl_to_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.repl_from_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.repl_to_input.clone()))
                             .child(
                                 div()
                                     .px(px(10.))
@@ -4960,7 +4991,7 @@ impl WeftView {
                             div()
                                 .flex()
                                 .gap(px(6.))
-                                .child(div().flex_1().child(self.note_rule_input.clone()))
+                                .child(div().flex_1().min_w_0().child(self.note_rule_input.clone()))
                                 .child(ui::components::primary_button(
                                     "저장",
                                     None,
@@ -5020,7 +5051,7 @@ impl WeftView {
                                     div()
                                         .flex()
                                         .gap(px(6.))
-                                        .child(div().flex_1().child(self.daily_rule_input.clone()))
+                                        .child(div().flex_1().min_w_0().child(self.daily_rule_input.clone()))
                                         .child(ui::components::primary_button(
                                             "저장",
                                             None,
@@ -5180,7 +5211,7 @@ impl WeftView {
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(div().flex_1().child(self.speaker_profile_name_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.speaker_profile_name_input.clone()))
                             .child(ui::components::primary_button(
                                 "프로필 추가",
                                 Some("icons/plus.svg"),
@@ -5685,7 +5716,7 @@ impl Render for WeftView {
                             div()
                                 .flex()
                                 .gap(px(8.))
-                                .child(div().flex_1().child(self.memory_input.clone()))
+                                .child(div().flex_1().min_w_0().child(self.memory_input.clone()))
                                 .child(ui::components::primary_button(
                                     "추가",
                                     Some("icons/plus.svg"),
@@ -5798,7 +5829,7 @@ impl Render for WeftView {
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(div().flex_1().child(self.task_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.task_input.clone()))
                             .child(ui::components::primary_button(
                                 "추가",
                                 Some("icons/plus.svg"),
@@ -5957,7 +5988,7 @@ impl Render for WeftView {
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(div().flex_1().child(self.chat_input.clone()))
+                            .child(div().flex_1().min_w_0().child(self.chat_input.clone()))
                             .child(ui::components::primary_button(
                                 "질문",
                                 Some("icons/message-circle.svg"),
