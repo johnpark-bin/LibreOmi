@@ -15586,32 +15586,33 @@ impl WeftView {
             ))
             .when(self.stt_backend == Backend::OnDevice, |d| {
                 let stt_readiness = self.on_device_stt_readiness();
-                d.child(ui::components::hairline(p)).child(ui::components::setting_row(
-                    i18n::tr(lang, "활성 온디바이스 전사 모델", "Active On-Device STT Model"),
-                    on_device_stt_processing_desc(
-                        &self.on_device_stt_model,
-                        stt_readiness,
-                        lang,
-                    ),
-                    {
-                        let mut track = ui::components::segmented_track(p).flex_wrap();
-                        for id in prefs::ON_DEVICE_STT_MODELS {
-                            let selected =
-                                prefs::is_on_device_stt_selected(&self.on_device_stt_model, id);
-                            track = track.child(ui::components::segmented_item(
-                                prefs::on_device_stt_model_short_label(id),
-                                None,
-                                selected,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.save_on_device_stt_model(id, cx);
-                                }),
-                            ));
-                        }
-                        track
-                    },
-                    p,
-                ))
+                d.child(ui::components::hairline(p))
+                    .child(ui::components::setting_row_stacked(
+                        i18n::tr(lang, "활성 온디바이스 전사 모델", "Active On-Device STT Model"),
+                        on_device_stt_processing_desc(
+                            &self.on_device_stt_model,
+                            stt_readiness,
+                            lang,
+                        ),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for id in prefs::ON_DEVICE_STT_MODELS {
+                                let selected =
+                                    prefs::is_on_device_stt_selected(&self.on_device_stt_model, id);
+                                track = track.child(ui::components::segmented_item(
+                                    prefs::on_device_stt_model_short_label(id),
+                                    None,
+                                    selected,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.save_on_device_stt_model(id, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
             })
             .child(ui::components::hairline(p))
             .child(ui::components::setting_row(
@@ -15700,54 +15701,55 @@ impl WeftView {
             ))
             .when(self.llm_backend == Backend::OnDevice, |d| {
                 let llm_readiness = self.on_device_llm_readiness();
-                d.child(ui::components::hairline(p)).child(ui::components::setting_row(
-                    i18n::tr(lang, "활성 온디바이스 요약 모델", "Active On-Device LLM Model"),
-                    match llm_readiness {
-                        state::OnDeviceReadiness::Ready => i18n::tr(
-                            lang,
-                            "선택한 추론 모델과 llama-server 런타임이 준비됐습니다.",
-                            "Selected LLM model and llama-server runtime are ready.",
-                        ),
-                        state::OnDeviceReadiness::ModelMissing => i18n::tr(
-                            lang,
-                            "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
-                            "Model file is missing. Download it in On-Device Models.",
-                        ),
-                        state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
-                            lang,
-                            "llama.cpp 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
-                            "llama.cpp runtime is missing. Install it in On-Device Models.",
-                        ),
-                        state::OnDeviceReadiness::Unsupported => i18n::tr(
-                            lang,
-                            "Gemma 4, Qwen 또는 Hy-MT 모델을 선택하세요.",
-                            "Select a Gemma 4, Qwen, or Hy-MT model.",
-                        ),
-                    },
-                    {
-                        let mut track = ui::components::segmented_track(p).flex_wrap();
-                        for id in prefs::ON_DEVICE_LLM_OPTIONS {
-                            let selected =
-                                prefs::is_on_device_llm_selected(&self.on_device_llm_model, id);
-                            let label = if id.is_empty() {
-                                i18n::tr(lang, "미선택", "None")
-                            } else {
-                                prefs::on_device_llm_model_short_label(id)
-                            };
-                            track = track.child(ui::components::segmented_item(
-                                label,
-                                None,
-                                selected,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.save_on_device_llm_model(id, cx);
-                                }),
-                            ));
-                        }
-                        track
-                    },
-                    p,
-                ))
+                d.child(ui::components::hairline(p))
+                    .child(ui::components::setting_row_stacked(
+                        i18n::tr(lang, "활성 온디바이스 요약 모델", "Active On-Device LLM Model"),
+                        match llm_readiness {
+                            state::OnDeviceReadiness::Ready => i18n::tr(
+                                lang,
+                                "선택한 추론 모델과 llama-server 런타임이 준비됐습니다.",
+                                "Selected LLM model and llama-server runtime are ready.",
+                            ),
+                            state::OnDeviceReadiness::ModelMissing => i18n::tr(
+                                lang,
+                                "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
+                                "Model file is missing. Download it in On-Device Models.",
+                            ),
+                            state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+                                lang,
+                                "llama.cpp 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
+                                "llama.cpp runtime is missing. Install it in On-Device Models.",
+                            ),
+                            state::OnDeviceReadiness::Unsupported => i18n::tr(
+                                lang,
+                                "Gemma 4, Qwen 또는 Hy-MT 모델을 선택하세요.",
+                                "Select a Gemma 4, Qwen, or Hy-MT model.",
+                            ),
+                        },
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for id in prefs::ON_DEVICE_LLM_OPTIONS {
+                                let selected =
+                                    prefs::is_on_device_llm_selected(&self.on_device_llm_model, id);
+                                let label = if id.is_empty() {
+                                    i18n::tr(lang, "미선택", "None")
+                                } else {
+                                    prefs::on_device_llm_model_short_label(id)
+                                };
+                                track = track.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    selected,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.save_on_device_llm_model(id, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
             })
             .child(ui::components::hairline(p))
             .child(ui::components::setting_row(

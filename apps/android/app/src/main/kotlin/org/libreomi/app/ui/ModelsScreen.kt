@@ -1649,35 +1649,39 @@ private fun DiarizationSettingsSection(
                 "titanet" to stringResource(R.string.models_diarization_emb_titanet),
             ),
         ) { emb -> onUpdateSettings { updateDiarizationSettings(this, embeddingModel = emb) } }
-        ChoiceLine(
-            stringResource(R.string.models_diarization_threshold),
-            effectiveThreshold,
-            DIARIZATION_THRESHOLDS.map { value -> value to "%.1f".format(value) },
-        ) { value -> onUpdateSettings { updateDiarizationSettings(this, threshold = value) } }
-        Hint(
-            stringResource(R.string.models_diarization_threshold_hint),
-            Modifier.padding(horizontal = Space.l, vertical = Space.xs),
-        )
+        Column(Modifier.fillMaxWidth()) {
+            ChoiceLine(
+                stringResource(R.string.models_diarization_threshold),
+                effectiveThreshold,
+                DIARIZATION_THRESHOLDS.map { value -> value to "%.1f".format(value) },
+            ) { value -> onUpdateSettings { updateDiarizationSettings(this, threshold = value) } }
+            Hint(
+                stringResource(R.string.models_diarization_threshold_hint),
+                Modifier.padding(start = Space.l, end = Space.l, bottom = Space.s),
+            )
+        }
         ChoiceLine(
             stringResource(R.string.models_diarization_max_speakers),
             settings.diarizationMaxSpeakers,
             maxSpeakerOptions,
         ) { count -> onUpdateSettings { updateDiarizationSettings(this, maxSpeakers = count) } }
-        ChoiceLine(
-            stringResource(R.string.models_opt_threads),
-            settings.diarizationThreads,
-            THREAD_VALUES.map { count ->
-                count.toUByte() to if (count == 0) {
-                    stringResource(R.string.models_opt_threads_default, 2)
-                } else {
-                    count.toString()
-                }
-            },
-        ) { threads -> onUpdateSettings { updateDiarizationSettings(this, threads = threads) } }
-        Hint(
-            stringResource(R.string.models_diarization_threads_hint),
-            Modifier.padding(horizontal = Space.l, vertical = Space.xs),
-        )
+        Column(Modifier.fillMaxWidth()) {
+            ChoiceLine(
+                stringResource(R.string.models_opt_threads),
+                settings.diarizationThreads,
+                THREAD_VALUES.map { count ->
+                    count.toUByte() to if (count == 0) {
+                        stringResource(R.string.models_opt_threads_default, 2)
+                    } else {
+                        count.toString()
+                    }
+                },
+            ) { threads -> onUpdateSettings { updateDiarizationSettings(this, threads = threads) } }
+            Hint(
+                stringResource(R.string.models_diarization_threads_hint),
+                Modifier.padding(start = Space.l, end = Space.l, bottom = Space.s),
+            )
+        }
     }
 }
 

@@ -902,13 +902,9 @@ impl App {
                     }),
                 ))
             }
-            ModelOptField::UseItn(section) => {
+            ModelOptField::UseItn(_) => {
                 let mut next = opts.clone();
-                if section == "cohere" {
-                    next.cohere.use_itn = !next.cohere.use_itn;
-                } else {
-                    next.sense_voice.use_itn = !next.sense_voice.use_itn;
-                }
+                next.sense_voice.use_itn = !next.sense_voice.use_itn;
                 Err(Command::SetModelOptions { options: next })
             }
             ModelOptField::DisableThinking => {
@@ -1351,7 +1347,7 @@ impl App {
             let summary = model
                 .option_key
                 .as_deref()
-                .map(|k| format!("설정: {} (o로 편집)", model_options_summary(s, k)));
+                .map(|_| format!("설정: {} (o로 편집)", model_options_summary_for(s, model)));
             let mut lines = vec![Line::from(main_note)];
             if let Some(sum) = summary {
                 lines.push(Line::from(sum).dim());
@@ -2247,14 +2243,7 @@ fn format_model_option(s: &Snapshot, field: ModelOptField) -> (&'static str, Str
             ("언어 코드", lang_or_auto(lang))
         }
         ModelOptField::Threads(sec) => ("스레드 수", auto_or(model_threads(opts, sec), "")),
-        ModelOptField::UseItn(sec) => (
-            "역텍스트 정규화(ITN)",
-            on_off(if sec == "cohere" {
-                opts.cohere.use_itn
-            } else {
-                opts.sense_voice.use_itn
-            }),
-        ),
+        ModelOptField::UseItn(_) => ("역텍스트 정규화(ITN)", on_off(opts.sense_voice.use_itn)),
         ModelOptField::DisableThinking => ("사고 모드 끄기", on_off(opts.llm.disable_thinking)),
         ModelOptField::UseGpu => ("GPU/Metal 가속", on_off(opts.llm.use_gpu)),
         ModelOptField::ContextSize => ("컨텍스트 크기", format!("{} 토큰", opts.llm.context_size)),
@@ -2280,7 +2269,10 @@ fn format_model_option(s: &Snapshot, field: ModelOptField) -> (&'static str, Str
     }
 }
 
-fn model_options_summary(s: &Snapshot, opt_key: &str) -> String {
+fn model_options_summary_for(s: &Snapshot, model: &ModelRow) -> String {
+    let Some(opt_key) = model.option_key.as_deref() else {
+        return String::new();
+    };
     let opts = &s.config.model_options;
     let c = &s.config;
     match opt_key {
@@ -2296,16 +2288,13 @@ fn model_options_summary(s: &Snapshot, opt_key: &str) -> String {
             auto_or(opts.sense_voice.threads, "")
         ),
         "cohere" => format!(
-            "언어 {} · 문장부호 {} · ITN {} · 스레드 {}",
+            "언어 {} · 스레드 {}",
             lang_or_auto(&opts.cohere.language),
-            on_off(opts.cohere.use_punct),
-            on_off(opts.cohere.use_itn),
             auto_or(opts.cohere.threads, "")
         ),
         "qwen_asr" => format!(
-            "언어 {} · 청크 {}초 · 스레드 {}",
+            "언어 {} · 스레드 {}",
             lang_or_auto(&opts.qwen_asr.language),
-            opts.qwen_asr.chunk_seconds,
             auto_or(opts.qwen_asr.threads, "")
         ),
         "whisper" => format!(
@@ -2313,18 +2302,27 @@ fn model_options_summary(s: &Snapshot, opt_key: &str) -> String {
             lang_or_auto(&opts.whisper.language),
             auto_or(opts.whisper.threads, "")
         ),
-        "nemotron" => format!(
-            "지연 {}ms · 스레드 {}",
-            opts.nemotron.latency_ms,
-            auto_or(opts.nemotron.threads, "")
-        ),
-        "llm" => format!(
-            "사고 끄기 {} · GPU {} · 문맥 {} · 스레드 {}",
-            on_off(opts.llm.disable_thinking),
-            on_off(opts.llm.use_gpu),
-            opts.llm.context_size,
-            auto_or(opts.llm.threads, "")
-        ),
+        "nemotron" => format!("스레드 {}", auto_or(opts.nemotron.threads, "")),
+        "llm" => {
+            let is_qwen = model.family.eq_ignore_ascii_case("qwen")
+                || model.id.to_ascii_lowercase().starts_with("qwen");
+            if is_qwen {
+                format!(
+                    "사고 끄기 {} · GPU {} · 문맥 {} · 스레드 {}",
+                    on_off(opts.llm.disable_thinking),
+                    on_off(opts.llm.use_gpu),
+                    opts.llm.context_size,
+                    auto_or(opts.llm.threads, "")
+                )
+            } else {
+                format!(
+                    "GPU {} · 문맥 {} · 스레드 {}",
+                    on_off(opts.llm.use_gpu),
+                    opts.llm.context_size,
+                    auto_or(opts.llm.threads, "")
+                )
+            }
+        }
         "diarization" => format!(
             "{} · {} · 임계 {:.2} · 최대 {}",
             on_off(c.diarization_enabled),

@@ -672,7 +672,7 @@
     <string name="models_open_llm_download_hint">%1$s is not downloaded yet. Open the Inference tab to install it.</string>
     <string name="models_llm_not_downloaded_snack">Selected summary model is not downloaded yet.</string>
     <string name="models_tinyasr_name">Telegram TinyASR</string>
-    <string name="models_tinyasr_badge">Recommended · Streaming + 2-pass · Term biasing</string>
+    <string name="models_tinyasr_badge">Streaming + 2-pass · Term biasing</string>
     <string name="models_tinyasr_specs">33–39 MB per pack (~145 MB for all 4) · ~120 MB RAM · KO/EN/JA/ZH</string>
     <string name="models_tinyasr_packs">TinyASR language packs</string>
     <string name="models_tinyasr_aux">TinyASR helper files</string>

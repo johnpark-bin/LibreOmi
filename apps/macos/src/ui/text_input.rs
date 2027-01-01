@@ -6,7 +6,7 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, Render,
-    Styled, UTF16Selection, Window, div, px,
+    Styled, UTF16Selection, Window, canvas, div, px,
 };
 
 use crate::{
@@ -417,12 +417,11 @@ impl Render for TextInput {
             p.text
         };
 
-        // macOS IME 등록(현재 창 영역을 기준으로 조합 팝업 위치 바인딩)
+        // macOS IME 등록은 GPUI `DrawPhase::Paint` 단계에서 실제 레이아웃 bounds로 수행한다.
         let focus_handle = self.focus_handle.clone();
-        let bounds = Bounds::new(Point::new(px(0.), px(0.)), gpui::size(px(280.), px(32.)));
-        window.handle_input(&focus_handle, ElementInputHandler::new(bounds, entity), cx);
 
         div()
+            .relative()
             .track_focus(&self.focus_handle)
             .flex()
             .items_center()
@@ -485,6 +484,21 @@ impl Render for TextInput {
                 this.buffer.redo();
                 cx.notify();
             }))
+            .child(
+                div().absolute().inset_0().child(
+                    canvas(
+                        |bounds, _, _| bounds,
+                        move |bounds, _, window, cx| {
+                            window.handle_input(
+                                &focus_handle,
+                                ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                        },
+                    )
+                    .size_full(),
+                ),
+            )
             .child(display)
     }
 }

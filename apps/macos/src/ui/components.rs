@@ -70,6 +70,37 @@ pub fn setting_row(
         .child(div().flex_shrink_0().child(control))
 }
 
+/// 칩이 많거나 가로 폭이 넓은 컨트롤용 세로 적층 설정 행(제목·설명 위, 전체 폭 줄바꿈 컨트롤 아래).
+pub fn setting_row_stacked(
+    title: impl Into<String>,
+    description: impl Into<String>,
+    control: impl IntoElement,
+    p: Palette,
+) -> Div {
+    let desc = description.into();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.))
+        .px(px(18.))
+        .py(px(14.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .w_full()
+                .min_w_0()
+                .child(div().text_sm().text_color(p.text).child(title.into()))
+                .when_non_empty(desc, |d, text| {
+                    d.child(div().text_xs().text_color(p.muted).child(text))
+                }),
+        )
+        .child(div().w_full().min_w_0().child(control))
+}
+
 trait WhenNonEmpty: Sized {
     fn when_non_empty(self, text: String, f: impl FnOnce(Self, String) -> Self) -> Self;
 }

@@ -672,7 +672,7 @@
     <string name="models_open_llm_download_hint">%1$s 모델을 아직 받지 않았습니다. 추론 필터에서 바로 설치하세요.</string>
     <string name="models_llm_not_downloaded_snack">고른 요약 모델을 아직 내려받지 않았습니다.</string>
     <string name="models_tinyasr_name">Telegram TinyASR</string>
-    <string name="models_tinyasr_badge">권장 · 스트리밍 + 2-pass · 용어 목록 지원</string>
+    <string name="models_tinyasr_badge">스트리밍 + 2-pass · 용어 목록 지원</string>
     <string name="models_tinyasr_specs">팩당 33–39MB (4팩 합계 약 145MB) · RAM 약 120MB · 한/영/일/중</string>
     <string name="models_tinyasr_packs">TinyASR 언어팩</string>
     <string name="models_tinyasr_aux">TinyASR 보조 파일</string>
