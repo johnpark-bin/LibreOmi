@@ -62,7 +62,7 @@ Android `Theme.kt` **Catppuccin Latte(라이트) / Mocha(다크) · Mauve 보라
   시작하라고 알린다. 웹은 상태 화면의 `접속` 묶음에 같은 값을 적는다.
 - **입력**: 터미널의 커서를 글 끝에 둔다. 한글 조합이 그 자리에 보인다. 긴 글은 끝쪽을 보인다. 클라우드 API 키 입력은 `•`로 마스킹해 원문을 그리지 않는다.
 - **표**: 칸은 전각 글자의 너비로 맞춘다. 좁아지면 이름부터 줄이고 상태는 끝까지 남긴다.
-- **경로·과부하**: `경로` 화면(탭 6)에서 STT/LLM 1순위·Fallback, 클라우드/Custom 모델·주소, ACP 에이전트, 과부하 상한(`max_queued_jobs`, `max_pending_audio_minutes`), 클라우드 API 키(TUI 전용)를 관리하고, `대기열` 화면 상단에 현재 대기·실행·오디오 길이와 상한·과부하 상태를 한 줄로 보인다.
+- **경로·과부하**: `경로` 화면(탭 6)에서 STT/LLM 1순위·Fallback, 클라우드 모델, ACP 에이전트, 과부하 상한(`max_queued_jobs`, `max_pending_audio_minutes`), 클라우드 API 키(TUI 전용)를 관리한다. Custom 엔드포인트 URL·모델·추가 HTTP 헤더(`{{session_id}}` 치환·`OpenCode Go` 프리셋 포함)는 LLM 1순위 또는 Fallback에 `custom`이 선택된 경우에만 노출한다. `대기열` 화면 상단에 현재 대기·실행·오디오 길이와 상한·과부하 상태를 한 줄로 보인다.
 
 ## 6. 웹
 
@@ -79,7 +79,7 @@ Android `Theme.kt` **Catppuccin Latte(라이트) / Mocha(다크) · Mauve 보라
 - **누르는 영역**: 44px 이상. 아이콘만 있는 버튼에는 `aria-label`을 붙인다. 목록의 버튼은 대상의 이름까지 읽힌다.
 - **키보드와 읽어 주기**: 초점은 늘 보인다. 상태 줄은 `role="status"`, 실패는 `role="alert"`다. 2초마다 바뀌는 숫자는 읽어 주지 않는다.
 - **움직임**: 색과 막대의 짧은 전환만 둔다. `prefers-reduced-motion`이면 없앤다.
-- **경로·과부하·비밀 경계**: `#routing` 화면에서 STT/LLM 1순위·Fallback, 클라우드/Custom 모델·주소, ACP 에이전트, 과부하 상한, 클라우드 전송 고지를 TUI와 동등하게 제공한다. API 키는 OQ-1 기본값에 따라 설정 여부(`설정됨`/`미설정`)만 읽기 전용으로 보이고 입력·삭제 UI를 두지 않으며, `POST /admin/api`는 `SetSecret`을 `403`으로 거절한다.
+- **경로·과부하·비밀 경계**: `#routing` 화면에서 STT/LLM 1순위·Fallback, 클라우드 모델, ACP 에이전트, 과부하 상한, 클라우드 전송 고지를 TUI와 동등하게 제공한다. Custom URL·모델·추가 HTTP 헤더(`{{session_id}}` 치환·`OpenCode Go` 프리셋)는 LLM 1순위 또는 Fallback에 `custom`이 포함된 경우에만 표시한다. API 키는 OQ-1 기본값에 따라 설정 여부(`설정됨`/`미설정`)만 읽기 전용으로 보이고 입력·삭제 UI를 두지 않으며, `POST /admin/api`는 `SetSecret`을 `403`으로 거절한다.
 - **아이콘**: [Lucide](https://lucide.dev/icons)에서 먼저 찾고 앱과 같은 뜻에는 같은 아이콘을 쓴다. 다음 명령이 `admin.html`에
   넣는다. 넣을 이름을 모두 적으며, 손으로 고치지 않는다. 장식이면 `aria-hidden`이다.
 

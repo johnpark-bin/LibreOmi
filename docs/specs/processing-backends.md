@@ -254,6 +254,11 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
     `GET /v1/info`의 `egress.local_only_capable`이 `true`가 아니면(필드 없음·구 버전 서버 포함)
     전송 전에 `BlockedByPolicy`로 차단한다.
   - `DeviceOnly`에서는 모든 원격 STT/LLM/자체 서버 HTTP·WebSocket 연결 시도가 **0회**여야 한다.
+- **제공자별 모델 보존 · `/models` 조회 · Custom 추가 HTTP 헤더 (`PF-02`)**:
+  - `Settings`는 제공자별 선택 모델을 보존하는 맵(`cloud_llm_models`, `cloud_stt_models`)을 유지하며, 기존 단일 필드(`cloud_llm_model`, `cloud_stt_model`)는 하위 호환을 위해 현재 선택된 제공자 값으로 미러링한다.
+  - 코어는 OpenAI(`GET /v1/models`), Gemini(`GET /v1beta/openai/models`), Anthropic(`GET /v1/models`), Custom(`GET {url}/models`) 전 제공자의 모델 목록 조회(`list_cloud_llm_models`)를 지원하며, 엔드포인트가 미지원·오류이면 수동 모델명 입력으로 폴백한다.
+  - `Custom` OpenAI 호환 엔드포인트는 `Settings.custom_llm_headers: Vec<CustomHeader>`(및 서버 `Config.custom_llm_headers`)를 지원한다. 예약 헤더(`Authorization`, `Host`, `Content-Length`, `Transfer-Encoding`)와 CR/LF 문자는 저장·전송 시 거부하며, 헤더 값 원문은 로그·오류 메시지에 노출하지 않는다.
+  - `LlmRequest.session_id: Option<String>`이 주어지면 커스텀 헤더 값 안의 `{{session_id}}` 플레이스홀더를 요청별 안정 세션 ID로 치환한다(요약·청크 합치기: `conv-<conversation_id>`, 채팅 질문: 안정 `chat-<id>`, 연결 테스트: `test-<id>`). **OpenCode Go** 프리셋은 베이스 URL `https://opencode.ai/inference/go/openai/v1`과 헤더 `x-opencode-session: weft-{{session_id}}`를 기본 채운다.
 - **요약 끄기(`Backend::Disabled`, 전사 전용).**
   - `Settings.llm`에 `Backend::Disabled`를 허용한다(기본값은 기존 유지).
   - `Disabled`이면 대화 마무리·늦은 전사 합치기 시 `summarize` 작업을 대기열에 넣지 않는다(보류 경고 0건).
