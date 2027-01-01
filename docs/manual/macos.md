@@ -53,10 +53,10 @@ Rust·GPUI 기반 macOS 앱(`apps/macos`, `Weft.app`)의 빌드, 실행, 보안 
 ## 문제 해결 및 참고
 
 - **시스템 오디오·마이크 권한**: 시스템 설정 → 개인정보 보호 및 보안에서 `Weft` 권한을 확인한다.
-- **폐쇄망·Zscaler 보안 프록시(`invalid peer certificate`)**: 모델·런타임·`TinyASR` 다운로드 및 클라우드·자체 서버 HTTPS/WSS 통신은 macOS Keychain(`Security.framework`)을 자동 신뢰하며, `127.0.0.1` loopback 호출만 프록시를 우회(`proxy(None)`)한다. Keychain에 없는 사내 루트 CA가 있으면 `WEFT_CA_BUNDLE=/path/to/corp-ca.pem`(또는 `SSL_CERT_FILE`) 환경변수로 실행한다(OS 저장소와 병합, 손상·누락 시 fail-closed, 검증 비활성화 우회 없음).
+- **폐쇄망·Zscaler 보안 프록시(`invalid peer certificate`)**: 모델·런타임·`TinyASR` 다운로드 및 클라우드·자체 서버 HTTPS/WSS 통신은 `rustls-platform-verifier`(macOS에서 `Security.framework`/Keychain 위임)로 시스템 인증서를 자동 신뢰하며, `127.0.0.1` loopback 호출만 프록시를 우회(`proxy(None)`)한다. Keychain에 없는 사내 루트 CA가 있으면 `WEFT_CA_BUNDLE=/path/to/corp-ca.pem`(또는 `SSL_CERT_FILE`) 환경변수로 실행한다(OS 저장소와 병합, 손상·누락 시 fail-closed, 검증 비활성화 우회 없음).
 - **기존 `LibreOmi` 데이터 이행**: `weft.db`가 없는 폴더에 `libreomi.db`가 있으면 첫 실행 시 자동 이행한다.
 - **앱 표시 언어**: `설정 → 일반`에서 `시스템 기본 (OS)` / `English` / `한국어`를 바꾸면 메뉴 막대·본문·입력 안내·위젯 스냅샷(`app_language`)이 즉시 전환된다.
-- **설정 계층 분리 및 서버·클라우드·ACP 편집**: `처리 구성`(전송 정책·1순위·활성 온디바이스 모델 선택기·자동 요약·Fallback 순서·전사 언어·오디오 보관), `온디바이스 모델`(STT 3종·LLM 2종 선택 및 `로컬 추론 런타임` 설치/감지, TinyASR 스레드 `자동(0)/1/2/4/6/8` 포함), `클라우드 모델`(제공자별 Keychain 키·선택 모델·`/models` 조회·`Custom` 조건부 `OpenCode Go`/커스텀 헤더·연결 테스트), `로컬 ACP`(`SettingsTab::Acp`, `claude-haiku`/`claude-sonnet`/`codex`/`antigravity`/`opencode`/`custom` 6종 프리셋·자동 진단·비블로킹 연결 테스트, `Standard` 정책 전용), `자체 서버`(이름·URL·토큰·활성·우선순위 편집 및 연결 시험)를 같은 계층 탭으로 분리해 관리한다.
+- **설정 계층 분리 및 서버·클라우드·ACP 편집**: `처리 구성`(전송 정책·1순위·활성 온디바이스 모델 선택기·자동 요약·Fallback 순서·전사 언어·오디오 보관), `온디바이스 모델`(6대 전사·3대 추론·공용 화자 구분 선택 및 `로컬 추론 런타임` 설치/감지, TinyASR 스레드 `자동(0)/1/2/4/6/8` 포함), `클라우드 모델`(제공자별 Keychain 키·선택 모델·`/models` 조회·`Custom` 조건부 `OpenCode Go`/커스텀 헤더·연결 테스트), `로컬 ACP`(`SettingsTab::Acp`, `claude-haiku`/`claude-sonnet`/`codex`/`antigravity`/`opencode`/`custom` 6종 프리셋·자동 진단·비블로킹 연결 테스트, `Standard` 정책 전용), `자체 서버`(이름·URL·토큰·활성·우선순위 편집 및 연결 시험)를 같은 계층 탭으로 분리해 관리한다.
 - **권한 관리**: `설정 → 데이터 · 앱 → 권한 관리`(`SettingsTab::Permissions`)에서 마이크(필수)·블루투스·로컬 캘린더·시스템 오디오(Process Tap)·알림 상태를 확인하고 직접 요청하거나 시스템 설정으로 바로 이동한다.
 - **메모리·태스크·질문하기**: 빈 입력 시 포커스·안내 토스트와 IME 가드 `Enter` 제출을 지원하며, 메모리 인라인 수정, 태스크 제목·기한(`YYYY-MM-DD[ HH:MM]`, `내일 09:00`, `기한 해제`) 편집·정렬·지남 표시, 질문 응답 로딩·실시간 반영·미설정/정책 차단 바로가기 및 원본 대화 이동을 제공한다.
 - **캘린더 계정 그룹핑·인라인 상세**: `로컬 캘린더`에서 계정(`source_name`)별 `N/M` 헤더와 전체 선택/해제 토글을 제공하며, `캘린더` 뷰에서 대화를 클릭해도 좌측 6주 월간 격자를 유지한 채 우측 패널이 `아젠다 ↔ 인라인 대화 상세`로 전환된다.
