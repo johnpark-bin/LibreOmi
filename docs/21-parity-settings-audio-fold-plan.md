@@ -285,7 +285,7 @@ flowchart TD
 
 #### PF-03 — 전 플랫폼 자동 요약 꺼짐 시 수동 제목·요약 입력 UX
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `진행` (macOS 완료, Android 병합 전)
 - **범위**:
   - **macOS (`apps/macos/src/main.rs`)**:
     - 기록 상세 헤더·툴바에 **`제목·요약 편집`** 버튼(`Cmd+E`)과 인라인/편집 패널을 추가해 `engine.edit_conversation(&id, &title, &summary)` 호출.
@@ -296,8 +296,8 @@ flowchart TD
     - `HistoryScreen`: `summary.isBlank()`일 때 첫 전사 발췌(코어 `ConversationSummary`에 선택 필드 `preview: String` 추가 또는 안전한 조회)를 2줄까지 표시한다.
   - **코어 검증**: `edit_conversation` 후 FTS 검색(`conversations(query, ...)`)이 새 제목·요약으로 즉시 매칭되는지 단위 테스트 추가 및 필요 시 보완.
 - **완료 조건**: `PFAC-2` 충족, 한/영 문자열·i18n 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: 코어 `ConversationSummary.preview` 선행 병합(`80ddc1d`). macOS(`611a3b9`): `render_history` 인라인 제목·요약 편집(`engine.edit_conversation`, `Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 중 제출 방지), 빈 제목 `(제목 없음)` 옆 `제목 입력` 빠른 CTA(원클릭 포커스) + `자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 표시 및 단위 테스트 추가. `cargo fmt --check -p weft-macos`·`cargo test -p weft-macos`(41 passed)·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과. Android 병합 후 `완료`로 전환한다.
+- **남은 쟁점**: Android `PF-03` 병합 대기.
 
 #### PF-04 — macOS 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 서버 편집·클라우드 UX
 - **선행**: `PF-02`
@@ -364,14 +364,14 @@ flowchart TD
 
 #### PF-08 — 플랫폼 기능 동등화 (macOS 잔여 갭 해소)
 - **선행**: `PF-04`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `History` 상세: `다시 요약`(`reprocess_conversation`), 개별 전사 조각 직접 수정(`edit_segment`)·원문/교정 토글·교정 제안 수락/되돌리기·조각→메모리 추가, 좌측 목록 다중 선택 및 일괄 삭제.
   - `오디오 · 기기` (`SettingsTab::Audio`): Omi 물리 버튼(1회/2회 누르기 `button_single_tap`/`button_double_tap`) 매핑 설정, Omi 마이크 게인·LED 밝기 제어, Omi SD 카드 밀린 녹음 동기화 UI 연결(`docs/05-omi-ble-protocol.md` 상수 준수).
   - `Settings` `처리 구성`/`온디바이스 모델`: `stt_fallbacks`/`llm_fallbacks` 순서 편집 및 `tinyasr_threads` 선택.
 - **완료 조건**: `PFAC-9` macOS 항목 충족, `weft-macos` clippy 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: macOS Omi BLE SD 동기화·게인/LED 실기기 검증은 Omi 연결 상태에서 확인.
+- **검증 근거**: `History`(`reprocess` 확인 실행, 조각 편집/가리기/원문·교정 토글/원문 복원/메모리 추가, 교정 제안 수락·무시·직전 수락 되돌리기, 좌측 목록 다중 선택·전체 선택·일괄 삭제 확인), `SettingsTab::Audio`(Omi `button_single_tap`/`button_double_tap` 매핑+기본값 복원, `ble.rs` `weft_core::protocol::*` 기반 `TIME_SYNC`·`AUDIO_CODEC`·`LED_DIM` 0–100%·`MIC_GAIN` 0–8·`BUTTON_TRIGGER`·`STORAGE_CONTROL`/`STORAGE_DATA` 읽기/쓰기/알림 및 `state.rs` `SdBridgeEvent` 연동, 미연결 비활성 안내), `SettingsTab::Processing`(`stt_fallbacks`/`llm_fallbacks` 추가·삭제·↑/↓ 이동 및 클라우드 포함 경고), `SettingsTab::Models`(`tinyasr_threads` 0·1·2·4·6·8 선택), `prefs`·`ble` 순수 로직 단위 테스트 추가. `cargo fmt --check -p weft-macos`, `cargo test -p weft-macos`(43 passed, 0 failed — `no_untranslated_korean_literals_in_macos_ui_sources`·`latte_and_mocha_semantic_pairs_meet_wcag_aa` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과.
+- **남은 쟁점**: macOS Omi BLE 실기기 연결 상태에서 물리 버튼 알림, 마이크 게인(`0–8` CV1 펌웨어 범위 vs `docs/05` 원시 바이트 `0–100`), LED 밝기, 시간 동기화 및 SD 카드 동기화 동작 실확인 필요. 실앱 스크린샷 검수는 `PF-12`–`PF-14`에서 수행한다.
 
 #### PF-09 — 플랫폼 기능 동등화 (Android 잔여 갭 해소)
 - **선행**: `PF-07`
@@ -481,3 +481,5 @@ flowchart TD
 | 2027-01-01 | `PF-06` | 서버 `SetLlmRouting.custom_headers: Option<Vec<CustomHeader>>`(생략 시 보존·검증 유지·`Debug` 값 마스킹)·한국어 오류 매핑, Web(`admin.html`/`admin.js`)·TUI(`tui.rs` `RoutingRow` 동적 행) `custom` 조건부 노출·`custom_llm_headers` 조회/추가/수정/삭제·`OpenCode Go` 프리셋·`{{session_id}}` 안내(비밀 키 경계 유지, `Popup::Input` 래핑 높이·60×16 라벨 보정), `tests/custom_llm_ui.rs` 및 `tui` 단위 테스트 추가. `weft-server`(89 passed), `clippy -D warnings`, `fmt --check`, `node --check`, `admin_preview` 스냅샷 통과 | `feat/2027-01-01-pf06-server-ui` |
 | 2027-01-01 | `PF-04` | macOS `SettingsTab` 3분리(`처리 구성` / `클라우드 모델` / `자체 서버`, 사이드바 `처리 구성`·`온디바이스 모델`·`클라우드 모델`·`자체 서버`·`대기열`·`화자 이름 사전`), `처리 구성` 내 전송 정책·1순위·자동 요약·전사 언어·오디오 보관·미설정 백엔드 바로가기, `클라우드 모델` 제공자별 Keychain 키 상태/저장/삭제 확인·제공자별 모델 보존·`Custom` 조건부 노출(OpenCode Go/OpenRouter/Ollama 프리셋 + 검증/마스킹 헤더 편집기)·비동기 전 제공자 `/models` 조회 및 `test_llm()` 연결 테스트, `자체 서버` 추가·인라인 편집·토큰 교체/삭제·↑/↓ 이동·비동기 연결 시험·삭제 확인, Lucide 아이콘 4종 추가. `fmt --check`·`cargo test -p weft-macos`(40 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf04-macos-settings-cloud-servers` |
 | 2027-01-01 | `PF-05` | Android 설정 계층 분리(`처리 구성`/`온디바이스 모델`/`클라우드 모델`/`자체 서버`/`대기열`), `CloudModelsScreen` 신규(제공자별 API 키·상태·모델 보존, 전 제공자 `listCloudLlmModels` 조회+수동 폴백, `Custom` 조건부 프리셋·`opencodeGoPreset`·`validateCustomHeader` HTTP 헤더 편집기·값 마스킹/비저장 상태, `ConnectionTest`), `ServersScreen` 신규 승격, `ProcessingScreen` 슬림화 및 `GapsCard`·`ProcessingScreen` 백엔드 직행 연결, `ic_cloud`/`ic_server` Lucide 아이콘·한/영 문자열·`ScreenLogicTest` 추가. `weft-ffi` 빌드, `:app:generateBindings :app:testDebugUnitTest :app:lintDebug`(132건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf05-android-settings-cloud-servers` |
+| 2027-01-01 | `PF-03` (macOS) | macOS `render_history` 제목·요약 인라인 편집(`Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 가드), 빈 제목 `제목 입력` 빠른 CTA·`자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 및 단위 테스트 추가(`611a3b9`). `fmt --check`·`cargo test -p weft-macos`(41 passed)·`clippy -D warnings` 통과(Android 병합 전 `진행` 유지) | `feat/2027-01-01-pf03-08-macos` |
+| 2027-01-01 | `PF-08` | macOS 기능 동등화: `History`(`reprocess` 확인·조각 원문/교정 토글·메모리 추가·교정 제안 수락/무시/직전 되돌리기·목록 다중 선택 일괄 삭제), `SettingsTab::Audio`(Omi 버튼 매핑+기본값 복원, `ble.rs` `weft_core::protocol::*` 기반 GATT 읽기/쓰기/알림·시간 동기화·마이크 게인 `0–8`·LED `0–100%`·SD 동기화 및 `state.rs` `SdBridgeEvent` 연동), `SettingsTab::Processing`(STT/LLM Fallback 순서 편집·클라우드 경고), `SettingsTab::Models`(`tinyasr_threads` 선택). `fmt --check`·`cargo test -p weft-macos`(43 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf03-08-macos` |

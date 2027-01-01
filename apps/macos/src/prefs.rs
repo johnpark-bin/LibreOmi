@@ -1,11 +1,14 @@
 //! macOS 앱 UI·장치 선택 영속화 키와 순수 복원/회귀 헬퍼(UX-02, UXD-11).
 
+use std::collections::BTreeSet;
+
 use weft_core::{
     audio::{MAX_GAIN_DB, MIN_GAIN_DB},
+    model::Backend,
     settings::{
-        CloudLlm, CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER,
+        ButtonAction, CloudLlm, CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER,
         OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER, ServerProfile, Settings,
-        normalize_server_url, opencode_go_header, validate_custom_header,
+        clean_fallbacks, normalize_server_url, opencode_go_header, validate_custom_header,
     },
 };
 
@@ -242,6 +245,130 @@ pub fn validate_server_url(raw: &str) -> Result<String, ServerEditError> {
         return Err(ServerEditError::InvalidScheme);
     }
     Ok(normalized)
+}
+
+/// 기록 목록 카드의 발췌 보조 텍스트를 결정한다.
+/// 요약이 비어 있고 `preview`가 있을 때만 최대 2줄·약 110자로 정리해 반환한다.
+pub fn history_list_preview(summary: &str, preview: &str) -> Option<String> {
+    if !summary.trim().is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = preview
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(2)
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let had_more_lines = preview
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .count()
+        > 2;
+    let joined = lines.join("\n");
+    const MAX_CHARS: usize = 110;
+    if joined.chars().count() > MAX_CHARS {
+        let mut truncated: String = joined.chars().take(MAX_CHARS).collect();
+        truncated.push('…');
+        Some(truncated)
+    } else if had_more_lines {
+        Some(format!("{joined}…"))
+    } else {
+        Some(joined)
+    }
+}
+
+/// 제목·요약 수동 편집 값을 저장 전에 정리한다(공란 허용).
+pub fn normalize_conversation_edit(title: &str, summary: &str) -> (String, String) {
+    (title.trim().to_owned(), summary.trim().to_owned())
+}
+
+pub const FALLBACK_POOL: [Backend; 3] = [Backend::OnDevice, Backend::Server, Backend::Cloud];
+pub const TINYASR_THREAD_OPTIONS: [u8; 6] = [0, 1, 2, 4, 6, 8];
+pub const ALL_BUTTON_ACTIONS: [ButtonAction; 4] = [
+    ButtonAction::None,
+    ButtonAction::ToggleRecording,
+    ButtonAction::SaveConversation,
+    ButtonAction::Ask,
+];
+pub const DEFAULT_SINGLE_TAP_ACTION: ButtonAction = ButtonAction::Ask;
+pub const DEFAULT_DOUBLE_TAP_ACTION: ButtonAction = ButtonAction::SaveConversation;
+
+/// Fallback 목록에 추가할 수 있는 남은 백엔드 후보(1순위·Disabled·기등록 제외).
+pub fn fallback_candidates(primary: Backend, current: &[Backend]) -> Vec<Backend> {
+    if primary == Backend::Disabled {
+        return Vec::new();
+    }
+    let normalized = clean_fallbacks(primary, current);
+    FALLBACK_POOL
+        .into_iter()
+        .filter(|b| *b != primary && !normalized.contains(b))
+        .collect()
+}
+
+/// Fallback 목록에 백엔드를 추가한다(중복·1순위·Disabled 자동 제거).
+pub fn add_fallback(primary: Backend, current: &[Backend], backend: Backend) -> Vec<Backend> {
+    let mut next = current.to_vec();
+    next.push(backend);
+    clean_fallbacks(primary, &next)
+}
+
+/// Fallback 목록에서 지정 인덱스를 제거한다.
+pub fn remove_fallback(current: &[Backend], index: usize) -> Vec<Backend> {
+    let mut next = current.to_vec();
+    if index < next.len() {
+        next.remove(index);
+    }
+    next
+}
+
+/// Fallback 순서를 이동한다(`delta = -1` 위로, `+1` 아래로).
+pub fn move_fallback(current: &[Backend], index: usize, delta: isize) -> Option<Vec<Backend>> {
+    let target = index.checked_add_signed(delta)?;
+    if index >= current.len() || target >= current.len() || index == target {
+        return None;
+    }
+    let mut next = current.to_vec();
+    next.swap(index, target);
+    Some(next)
+}
+
+/// STT/LLM Fallback 목록에 외부 클라우드가 포함됐는지 판정한다.
+pub fn fallbacks_include_cloud(stt_fallbacks: &[Backend], llm_fallbacks: &[Backend]) -> bool {
+    stt_fallbacks.contains(&Backend::Cloud) || llm_fallbacks.contains(&Backend::Cloud)
+}
+
+/// TinyASR 스레드 수를 코어 정규화 범위(`0..=8`, 0=자동)로 제한한다.
+pub fn clamp_tinyasr_threads(threads: u8) -> u8 {
+    threads.min(8)
+}
+
+pub fn has_default_button_actions(single: ButtonAction, double: ButtonAction) -> bool {
+    single == DEFAULT_SINGLE_TAP_ACTION && double == DEFAULT_DOUBLE_TAP_ACTION
+}
+
+/// 기록 목록 다중 선택 토글.
+pub fn toggle_history_selection(selected: &mut BTreeSet<String>, id: &str) {
+    if !selected.remove(id) {
+        selected.insert(id.to_owned());
+    }
+}
+
+/// 현재 보이는 목록 ID 전체 선택/해제 전환 결과.
+pub fn toggle_select_all_history(
+    selected: &BTreeSet<String>,
+    visible_ids: &[String],
+) -> BTreeSet<String> {
+    let all_selected =
+        !visible_ids.is_empty() && visible_ids.iter().all(|id| selected.contains(id));
+    if all_selected {
+        BTreeSet::new()
+    } else {
+        visible_ids.iter().cloned().collect()
+    }
 }
 
 /// 자체 서버 프로파일 우선순위를 이동한다(`delta = -1` 위로, `+1` 아래로).
@@ -495,5 +622,77 @@ mod tests {
         assert!(!scrubbed.contains("hdr-tok-999"));
         assert!(scrubbed.contains("[redacted]"));
         assert!(!scrubbed.contains('\n'));
+    }
+
+    #[test]
+    fn history_list_preview_uses_excerpt_only_when_summary_blank() {
+        assert_eq!(history_list_preview("요약 있음", "첫 문장"), None);
+        assert_eq!(history_list_preview("   ", "   \n  "), None);
+        assert_eq!(
+            history_list_preview("", "  첫 줄  \n\n  둘째 줄  "),
+            Some("첫 줄\n둘째 줄".into())
+        );
+        assert_eq!(
+            history_list_preview("", "1줄\n2줄\n3줄"),
+            Some("1줄\n2줄…".into())
+        );
+        let long = "가".repeat(130);
+        let clamped = history_list_preview("", &long).unwrap();
+        assert!(clamped.ends_with('…'));
+        assert_eq!(clamped.chars().count(), 111);
+
+        assert_eq!(
+            normalize_conversation_edit("  제목  ", "  요약  "),
+            ("제목".into(), "요약".into())
+        );
+    }
+
+    #[test]
+    fn fallback_order_tinyasr_threads_buttons_and_bulk_selection() {
+        let initial = vec![Backend::Server];
+        assert_eq!(
+            fallback_candidates(Backend::OnDevice, &initial),
+            vec![Backend::Cloud]
+        );
+        assert!(fallback_candidates(Backend::Disabled, &[]).is_empty());
+
+        let added = add_fallback(Backend::OnDevice, &initial, Backend::Cloud);
+        assert_eq!(added, vec![Backend::Server, Backend::Cloud]);
+        assert_eq!(
+            add_fallback(Backend::OnDevice, &added, Backend::OnDevice),
+            vec![Backend::Server, Backend::Cloud]
+        );
+        assert!(fallbacks_include_cloud(&[], &added));
+        assert!(!fallbacks_include_cloud(&initial, &initial));
+
+        let moved = move_fallback(&added, 1, -1).unwrap();
+        assert_eq!(moved, vec![Backend::Cloud, Backend::Server]);
+        assert_eq!(move_fallback(&moved, 0, -1), None);
+        assert_eq!(remove_fallback(&moved, 0), vec![Backend::Server]);
+
+        assert_eq!(clamp_tinyasr_threads(0), 0);
+        assert_eq!(clamp_tinyasr_threads(4), 4);
+        assert_eq!(clamp_tinyasr_threads(32), 8);
+
+        assert!(has_default_button_actions(
+            DEFAULT_SINGLE_TAP_ACTION,
+            DEFAULT_DOUBLE_TAP_ACTION
+        ));
+        assert!(!has_default_button_actions(
+            ButtonAction::ToggleRecording,
+            DEFAULT_DOUBLE_TAP_ACTION
+        ));
+
+        let mut sel = BTreeSet::new();
+        toggle_history_selection(&mut sel, "c1");
+        assert!(sel.contains("c1"));
+        toggle_history_selection(&mut sel, "c1");
+        assert!(sel.is_empty());
+
+        let visible = vec!["c1".into(), "c2".into()];
+        let all = toggle_select_all_history(&sel, &visible);
+        assert_eq!(all.len(), 2);
+        let cleared = toggle_select_all_history(&all, &visible);
+        assert!(cleared.is_empty());
     }
 }

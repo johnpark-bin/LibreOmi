@@ -36,9 +36,11 @@ use weft_core::{
         Source, Task, new_id,
     },
     platform::SecretStore,
-    replacements::ReplacementRule,
+    replacements::{CorrectionSuggestion, ReplacementRule},
+    sdcard::Pending as SdPending,
     settings::{
-        CloudLlm, CloudStt, CustomHeader, EgressPolicy, SecretKey, ServerProfile, server_token_key,
+        ButtonAction, CloudLlm, CloudStt, CustomHeader, EgressPolicy, SecretKey, ServerProfile,
+        server_token_key,
     },
     store::Job,
     transcript_format::{
@@ -51,20 +53,23 @@ use weft_core::{
 use crate::{
     i18n::{Key, Lang, t},
     menus::{
-        About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, ExportBackup, Find,
-        HideApp, HideOthers, ImportBackup, ImportFile, Minimize, OpenMainWindow, OpenSettings,
-        PauseResume, PolicyDeviceOnly, PolicyPrivateOnly, PolicyStandard, Quit, ShowAll,
-        ShowLicenses, ShowPrivacy, ShowShortcuts, SourceMicAndSystem, SourceMicOnly, SourceOmiBle,
-        SourceSystemOnly, ToggleFullscreen, ToggleRecording, ToggleScreenShareHide, ToggleSidebar,
-        ViewCalendar, ViewChat, ViewHistory, ViewLive, ViewMemories, ViewTasks, ZoomIn, ZoomOut,
-        ZoomReset, ZoomWindow,
+        About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, EditConversation,
+        ExportBackup, Find, HideApp, HideOthers, ImportBackup, ImportFile, Minimize,
+        OpenMainWindow, OpenSettings, PauseResume, PolicyDeviceOnly, PolicyPrivateOnly,
+        PolicyStandard, Quit, ShowAll, ShowLicenses, ShowPrivacy, ShowShortcuts,
+        SourceMicAndSystem, SourceMicOnly, SourceOmiBle, SourceSystemOnly, ToggleFullscreen,
+        ToggleRecording, ToggleScreenShareHide, ToggleSidebar, ViewCalendar, ViewChat, ViewHistory,
+        ViewLive, ViewMemories, ViewTasks, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
     },
     platform::{
         audio_capture::{MicCaptureHandle, list_cpal_input_devices},
         audio_import,
         audio_input::AudioInputDevice,
         audio_player::AudioPlayer,
-        ble::{OmiBleAdapter, OmiCentralManager, bluetooth_auth_state, omi_gatt_ids},
+        ble::{
+            BleSnapshot, OmiBleAdapter, OmiCentralManager, bluetooth_auth_state, clamp_omi_led_dim,
+            clamp_omi_mic_gain, omi_gatt_ids,
+        },
         calendar::{
             CalendarAuthState, CalendarEvent, LocalCalendar, cell_day_range_ms, civil_from_unix_ms,
             conv_overlaps_day, days_in_month, event_overlaps_day, filter_events,
@@ -422,6 +427,23 @@ struct LiveAudioStats {
     last_level: Option<AudioLevel>,
 }
 
+#[derive(Debug, Clone)]
+struct LastCorrectionUndo {
+    conversation_id: String,
+    from: String,
+    to: String,
+    prev_replacements: Vec<ReplacementRule>,
+    prev_segments: Vec<weft_core::model::Segment>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SdSyncUiState {
+    Idle,
+    Syncing(f32),
+    Done,
+    Failed(String),
+}
+
 struct WeftView {
     engine: Option<Arc<Engine>>,
     engine_feed: Option<Arc<Mutex<state::EngineEventFeed>>>,
@@ -437,6 +459,11 @@ struct WeftView {
     tap_handle: Option<ProcessTapCaptureHandle>,
     tap_error: Option<String>,
     ble_central: Option<OmiCentralManager>,
+    sd_syncing_flag: Arc<AtomicBool>,
+    sd_sync_state: SdSyncUiState,
+    sd_pending: Option<SdPending>,
+    sd_confirm_clear: bool,
+    last_ble_snap: Option<BleSnapshot>,
     audio_player: AudioPlayer,
     playing_conversation_id: Option<String>,
     playing_segment: Option<(String, usize)>,
@@ -462,6 +489,13 @@ struct WeftView {
     download_progress: DownloadProgress,
     confirm_offline_download: Option<&'static str>,
     confirm_merge_speakers: Option<String>,
+    confirm_reprocess_id: Option<String>,
+    history_select_mode: bool,
+    history_selected_ids: BTreeSet<String>,
+    history_confirm_bulk_delete: bool,
+    show_raw_segments: BTreeSet<(String, usize)>,
+    selected_correction_suggestions: Vec<CorrectionSuggestion>,
+    last_correction_undo: Option<LastCorrectionUndo>,
     rename_speaker_id: i64,
     local_runtimes: LocalRuntimeStatus,
     mic_stop_flag: Arc<AtomicBool>,
@@ -480,6 +514,11 @@ struct WeftView {
     egress_policy: EgressPolicy,
     stt_backend: Backend,
     llm_backend: Backend,
+    stt_fallbacks: Vec<Backend>,
+    llm_fallbacks: Vec<Backend>,
+    tinyasr_threads: u8,
+    button_single_tap: ButtonAction,
+    button_double_tap: ButtonAction,
     llm_disabled: bool,
     cloud_stt: CloudStt,
     cloud_llm: CloudLlm,
@@ -518,6 +557,8 @@ struct WeftView {
     selected_conversation: Option<Conversation>,
     selected_markers: Vec<Marker>,
     editing_segment: Option<(String, usize)>,
+    editing_conversation_id: Option<String>,
+    conv_edit_error: Option<String>,
     cal_conversations: Vec<ConversationSummary>,
     memories: Vec<Memory>,
     tasks: Vec<Task>,
@@ -542,6 +583,8 @@ struct WeftView {
     marker_input: Entity<TextInput>,
     speaker_input: Entity<TextInput>,
     segment_edit_input: Entity<TextInput>,
+    conv_edit_title_input: Entity<TextInput>,
+    conv_edit_summary_input: Entity<TextInput>,
     memory_input: Entity<TextInput>,
     task_input: Entity<TextInput>,
     chat_input: Entity<TextInput>,
@@ -592,6 +635,11 @@ impl WeftView {
             lang,
             stt_backend,
             llm_backend,
+            stt_fallbacks,
+            llm_fallbacks,
+            tinyasr_threads,
+            button_single_tap,
+            button_double_tap,
             cloud_stt,
             cloud_llm,
             cloud_stt_models,
@@ -632,6 +680,11 @@ impl WeftView {
                     lang,
                     s.stt,
                     s.llm,
+                    s.stt_fallbacks,
+                    s.llm_fallbacks,
+                    s.tinyasr_threads,
+                    s.button_single_tap,
+                    s.button_double_tap,
                     s.cloud_stt,
                     s.cloud_llm,
                     s.cloud_stt_models,
@@ -663,6 +716,11 @@ impl WeftView {
                 Lang::from_system(),
                 Backend::OnDevice,
                 Backend::Cloud,
+                Vec::new(),
+                Vec::new(),
+                0u8,
+                prefs::DEFAULT_SINGLE_TAP_ACTION,
+                prefs::DEFAULT_DOUBLE_TAP_ACTION,
                 CloudStt::Gemini,
                 CloudLlm::Gemini,
                 BTreeMap::new(),
@@ -803,6 +861,20 @@ impl WeftView {
         let segment_edit_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(lang, "구간 전사 텍스트 편집…", "Edit segment transcript…"),
+                false,
+                cx,
+            )
+        });
+        let conv_edit_title_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "대화 제목 입력…", "Enter conversation title…"),
+                false,
+                cx,
+            )
+        });
+        let conv_edit_summary_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "대화 요약 입력 (선택)…", "Enter summary (optional)…"),
                 false,
                 cx,
             )
@@ -1177,6 +1249,11 @@ impl WeftView {
             tap_handle: None,
             tap_error: None,
             ble_central: None,
+            sd_syncing_flag: Arc::new(AtomicBool::new(false)),
+            sd_sync_state: SdSyncUiState::Idle,
+            sd_pending: None,
+            sd_confirm_clear: false,
+            last_ble_snap: None,
             audio_player: AudioPlayer::default(),
             playing_conversation_id: None,
             playing_segment: None,
@@ -1202,6 +1279,13 @@ impl WeftView {
             download_progress: Arc::new(Mutex::new((0, 0))),
             confirm_offline_download: None,
             confirm_merge_speakers: None,
+            confirm_reprocess_id: None,
+            history_select_mode: false,
+            history_selected_ids: BTreeSet::new(),
+            history_confirm_bulk_delete: false,
+            show_raw_segments: BTreeSet::new(),
+            selected_correction_suggestions: Vec::new(),
+            last_correction_undo: None,
             rename_speaker_id: 0,
             local_runtimes,
             mic_stop_flag: Arc::new(AtomicBool::new(false)),
@@ -1220,6 +1304,11 @@ impl WeftView {
             egress_policy,
             stt_backend,
             llm_backend,
+            stt_fallbacks,
+            llm_fallbacks,
+            tinyasr_threads,
+            button_single_tap,
+            button_double_tap,
             llm_disabled,
             cloud_stt,
             cloud_llm,
@@ -1258,6 +1347,8 @@ impl WeftView {
             selected_conversation: None,
             selected_markers: Vec::new(),
             editing_segment: None,
+            editing_conversation_id: None,
+            conv_edit_error: None,
             cal_conversations: Vec::new(),
             memories: Vec::new(),
             tasks: Vec::new(),
@@ -1288,6 +1379,8 @@ impl WeftView {
             marker_input,
             speaker_input,
             segment_edit_input,
+            conv_edit_title_input,
+            conv_edit_summary_input,
             memory_input,
             task_input,
             chat_input,
@@ -1470,18 +1563,25 @@ impl WeftView {
             self.playing_segment = None;
             changed = true;
         }
-        let (feed_err, feed_changed) = self
+        let (feed_err, feed_changed, sd_events) = self
             .engine_feed
             .as_ref()
             .and_then(|feed| feed.lock().ok())
             .map(|mut f| {
                 let err = f.last_error.take();
                 let chg = std::mem::take(&mut f.data_changed);
-                (err, chg)
+                let sd = std::mem::take(&mut f.sd_events);
+                (err, chg, sd)
             })
-            .unwrap_or((None, false));
+            .unwrap_or((None, false, Vec::new()));
         if let Some(err) = feed_err {
             self.status_toast = Some(err.format(self.lang));
+            changed = true;
+        }
+        if !sd_events.is_empty() {
+            for ev in sd_events {
+                self.handle_sd_bridge_event(ev, cx);
+            }
             changed = true;
         }
         if feed_changed {
@@ -1517,13 +1617,24 @@ impl WeftView {
             }
             changed = true;
         }
-        if self.tap_handle.is_some()
-            || self
-                .ble_central
-                .as_ref()
-                .is_some_and(|c| c.snapshot().scanning)
-        {
+        if self.tap_handle.is_some() {
             changed = true;
+        }
+        if let Some(central) = &self.ble_central {
+            let snap = central.snapshot();
+            if snap.scanning || self.last_ble_snap.as_ref() != Some(&snap) {
+                if let Some(raw) = snap.storage_control_raw.as_deref()
+                    && let Some(info) = self.ble.update_storage(raw, snap.codec_id)
+                {
+                    let _ = info;
+                    self.sd_pending = Engine::sd_pending(raw, snap.codec_id).ok();
+                } else if snap.connected_id.is_none() {
+                    self.ble.pending_recordings = 0;
+                    self.sd_pending = None;
+                }
+                self.last_ble_snap = Some(snap);
+                changed = true;
+            }
         }
         if changed {
             cx.notify();
@@ -1643,6 +1754,11 @@ impl WeftView {
         if let Ok(s) = engine.settings() {
             self.stt_backend = s.stt;
             self.llm_backend = s.llm;
+            self.stt_fallbacks = s.stt_fallbacks;
+            self.llm_fallbacks = s.llm_fallbacks;
+            self.tinyasr_threads = s.tinyasr_threads;
+            self.button_single_tap = s.button_single_tap;
+            self.button_double_tap = s.button_double_tap;
             self.llm_disabled = s.llm == Backend::Disabled;
             self.cloud_stt = s.cloud_stt;
             self.cloud_llm = s.cloud_llm;
@@ -1665,6 +1781,12 @@ impl WeftView {
             self.visible_calendar_ids = s.visible_calendar_ids;
             self.allow_loopback_mcp = s.allow_loopback_mcp_in_device_only;
         }
+        if let Some(cid) = self.selected_conversation.as_ref().map(|c| c.id.clone()) {
+            self.selected_correction_suggestions =
+                engine.correction_suggestions(&cid).unwrap_or_default();
+        }
+        self.history_selected_ids
+            .retain(|id| self.conversations.iter().any(|c| &c.id == id));
         if let Ok(stats) = self.live_audio_stats.lock() {
             self.metrics.recorded_ms = stats.recorded_ms;
         }
@@ -2502,7 +2624,7 @@ impl WeftView {
                     }
                 }
                 CaptureMode::OmiBle => {
-                    let central = self.ble_central.get_or_insert_with(OmiCentralManager::new);
+                    let central = self.ensure_ble_central();
                     let ble_eng = eng_opt;
                     let ble_decoder =
                         Arc::new(Mutex::new(weft_core::audio::OpusDecoder::new().ok()));
@@ -2561,12 +2683,383 @@ impl WeftView {
         cx.notify();
     }
 
+    fn ensure_ble_central(&mut self) -> &OmiCentralManager {
+        if self.ble_central.is_none() {
+            let central = OmiCentralManager::new();
+            let btn_eng = self.engine.clone();
+            central.set_button_callback(move |bytes| {
+                if let Some(engine) = &btn_eng {
+                    engine.button(bytes);
+                }
+            });
+            let sd_eng = self.engine.clone();
+            central.set_sd_packet_callback(move |bytes| {
+                if let Some(engine) = &sd_eng {
+                    engine.sd_packet(bytes);
+                }
+            });
+            let disc_eng = self.engine.clone();
+            let disc_flag = self.sd_syncing_flag.clone();
+            central.set_disconnect_callback(move || {
+                if disc_flag.swap(false, Ordering::SeqCst)
+                    && let Some(engine) = &disc_eng
+                {
+                    engine.sd_disconnected();
+                }
+            });
+            self.ble_central = Some(central);
+        }
+        self.ble_central
+            .as_ref()
+            .expect("ble_central initialized above")
+    }
+
+    fn handle_sd_bridge_event(&mut self, ev: state::SdBridgeEvent, cx: &mut Context<Self>) {
+        match ev {
+            state::SdBridgeEvent::Command(bytes) => {
+                if let Some(c) = &self.ble_central {
+                    let _ = c.send_storage_command(&bytes);
+                }
+            }
+            state::SdBridgeEvent::Clear(bytes) => {
+                let ok = self
+                    .ble_central
+                    .as_ref()
+                    .is_some_and(|c| c.send_storage_command(&bytes));
+                if let Some(engine) = &self.engine {
+                    engine.sd_cleared(ok);
+                }
+            }
+            state::SdBridgeEvent::Progress(pct) => {
+                self.sd_sync_state = SdSyncUiState::Syncing(pct.clamp(0.0, 1.0));
+            }
+            state::SdBridgeEvent::Done => {
+                self.sd_syncing_flag.store(false, Ordering::SeqCst);
+                if let Some(c) = &self.ble_central {
+                    let _ = c.set_storage_notify(false);
+                    let _ = c.refresh_storage_control();
+                }
+                self.sd_sync_state = SdSyncUiState::Done;
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "Omi SD 카드 녹음 동기화를 완료했습니다",
+                        "Omi SD card sync completed",
+                    )
+                    .into(),
+                );
+                self.refresh_data(cx);
+            }
+            state::SdBridgeEvent::Failed(err) => {
+                self.sd_syncing_flag.store(false, Ordering::SeqCst);
+                if let Some(c) = &self.ble_central {
+                    let _ = c.set_storage_notify(false);
+                }
+                let msg = format!("{err:?}");
+                self.sd_sync_state = SdSyncUiState::Failed(msg.clone());
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("Omi SD 동기화 실패: {msg}"),
+                    Lang::En => format!("Omi SD sync failed: {msg}"),
+                });
+            }
+        }
+    }
+
     fn select_conversation(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editing_conversation_id.as_deref() != Some(id) {
+            self.editing_conversation_id = None;
+            self.conv_edit_error = None;
+            self.confirm_reprocess_id = None;
+        }
+        if self
+            .last_correction_undo
+            .as_ref()
+            .is_some_and(|u| u.conversation_id != id)
+        {
+            self.last_correction_undo = None;
+        }
         if let Some(engine) = &self.engine {
             self.selected_conversation = engine.with_store(|s| s.conversation(id)).ok().flatten();
             self.selected_markers = engine.markers_for(id).unwrap_or_default();
+            self.selected_correction_suggestions =
+                engine.correction_suggestions(id).unwrap_or_default();
         }
         self.refresh_selected_audio();
+        cx.notify();
+    }
+
+    fn accept_correction_with_undo(
+        &mut self,
+        conv_id: &str,
+        from: &str,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let prev_replacements = engine
+            .settings()
+            .map(|s| s.replacements)
+            .unwrap_or_default();
+        let prev_segments = engine
+            .with_store(|s| s.conversation(conv_id))
+            .ok()
+            .flatten()
+            .map(|c| c.segments)
+            .unwrap_or_default();
+        match engine.accept_correction_suggestion(conv_id, from, to) {
+            Ok(changed) => {
+                self.last_correction_undo = Some(LastCorrectionUndo {
+                    conversation_id: conv_id.to_owned(),
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    prev_replacements,
+                    prev_segments,
+                });
+                self.refresh_data(cx);
+                self.select_conversation(conv_id, cx);
+                self.status_toast = Some(if changed > 0 {
+                    match self.lang {
+                        Lang::Ko => format!("교정 사전에 추가하고 {changed}개 조각에 적용했습니다"),
+                        Lang::En => {
+                            format!("Added to dictionary and updated {changed} segment(s)")
+                        }
+                    }
+                } else {
+                    i18n::tr(
+                        self.lang,
+                        "교정 사전에 추가했습니다 (바뀐 발화 없음)",
+                        "Added to dictionary (no segments changed)",
+                    )
+                    .into()
+                });
+            }
+            Err(err) => {
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("교정 수락 실패: {err}"),
+                    Lang::En => format!("Failed to accept suggestion: {err}"),
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn undo_last_correction(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.last_correction_undo.take() else {
+            return;
+        };
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        if let Ok(mut s) = engine.settings() {
+            s.replacements = undo.prev_replacements;
+            let _ = engine.save_settings(&s);
+        }
+        let cid = undo.conversation_id.clone();
+        let _ = engine.with_store(|store| {
+            if let Some(mut conv) = store.conversation(&cid)? {
+                conv.segments = undo.prev_segments;
+                store.save_conversation(&conv)?;
+            }
+            let key = weft_core::replacements::suggestions_key(&cid);
+            let mut list: Vec<CorrectionSuggestion> = store.get(&key)?.unwrap_or_default();
+            if !list
+                .iter()
+                .any(|item| item.from.trim().eq_ignore_ascii_case(undo.from.trim()))
+            {
+                list.push(CorrectionSuggestion {
+                    from: undo.from,
+                    to: undo.to,
+                });
+                store.put(&key, &list)?;
+            }
+            Ok(())
+        });
+        self.refresh_data(cx);
+        self.select_conversation(&cid, cx);
+        self.status_toast = Some(
+            i18n::tr(
+                self.lang,
+                "방금 적용한 교정을 되돌렸습니다",
+                "Undid the last applied correction",
+            )
+            .into(),
+        );
+    }
+
+    fn save_button_action(
+        &mut self,
+        is_double: bool,
+        action: ButtonAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        if let Ok(mut s) = engine.settings() {
+            if is_double {
+                s.button_double_tap = action;
+                self.button_double_tap = action;
+            } else {
+                s.button_single_tap = action;
+                self.button_single_tap = action;
+            }
+            let _ = engine.save_settings(&s);
+            self.status_toast = Some(
+                i18n::tr(
+                    self.lang,
+                    "Omi 버튼 설정을 저장했습니다",
+                    "Saved Omi button setting",
+                )
+                .into(),
+            );
+            cx.notify();
+        }
+    }
+
+    fn save_fallbacks(&mut self, is_llm: bool, next: Vec<Backend>, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        if let Ok(mut s) = engine.settings() {
+            if is_llm {
+                let cleaned = weft_core::settings::clean_fallbacks(s.llm, &next);
+                s.llm_fallbacks = cleaned.clone();
+                self.llm_fallbacks = cleaned;
+            } else {
+                let cleaned = weft_core::settings::clean_fallbacks(s.stt, &next);
+                s.stt_fallbacks = cleaned.clone();
+                self.stt_fallbacks = cleaned;
+            }
+            let _ = engine.save_settings(&s);
+            cx.notify();
+        }
+    }
+
+    fn save_tinyasr_threads(&mut self, threads: u8, cx: &mut Context<Self>) {
+        let clamped = prefs::clamp_tinyasr_threads(threads);
+        self.tinyasr_threads = clamped;
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.tinyasr_threads = clamped;
+            let _ = engine.save_settings(&s);
+        }
+        self.status_toast = Some(if clamped == 0 {
+            i18n::tr(self.lang, "TinyASR 스레드: 자동", "TinyASR threads: Auto").into()
+        } else {
+            match self.lang {
+                Lang::Ko => format!("TinyASR 스레드: {clamped}개"),
+                Lang::En => format!("TinyASR threads: {clamped}"),
+            }
+        });
+        cx.notify();
+    }
+
+    fn delete_selected_history_bulk(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.history_selected_ids.iter().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(playing) = self.playing_conversation_id.as_deref()
+            && ids.iter().any(|id| id == playing)
+        {
+            self.audio_player.stop();
+            self.playing_conversation_id = None;
+            self.playing_segment = None;
+        }
+        if let Some(engine) = &self.engine {
+            for id in &ids {
+                let _ = engine.delete_conversation(id);
+            }
+        }
+        if self
+            .selected_conversation
+            .as_ref()
+            .is_some_and(|c| ids.iter().any(|id| id == &c.id))
+        {
+            self.selected_conversation = None;
+            self.selected_audio = None;
+            self.selected_markers.clear();
+            self.selected_correction_suggestions.clear();
+            self.editing_conversation_id = None;
+        }
+        let count = ids.len();
+        self.history_selected_ids.clear();
+        self.history_confirm_bulk_delete = false;
+        self.history_select_mode = false;
+        self.refresh_data(cx);
+        self.status_toast = Some(match self.lang {
+            Lang::Ko => format!("선택한 대화 {count}건을 삭제했습니다"),
+            Lang::En => format!("Deleted {count} selected conversation(s)"),
+        });
+        cx.notify();
+    }
+
+    fn open_conversation_editor(
+        &mut self,
+        focus_title: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.selected_conversation.clone() else {
+            return;
+        };
+        let title = conv.title;
+        let summary = conv.summary;
+        self.conv_edit_title_input
+            .update(cx, |inp, cx| inp.set_value(title, cx));
+        self.conv_edit_summary_input
+            .update(cx, |inp, cx| inp.set_value(summary, cx));
+        self.editing_conversation_id = Some(conv.id);
+        self.conv_edit_error = None;
+        if focus_title {
+            let fh = self.conv_edit_title_input.read(cx).focus_handle(cx);
+            fh.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn save_conversation_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.editing_conversation_id.clone() else {
+            return;
+        };
+        let raw_title = self.conv_edit_title_input.read(cx).value().to_owned();
+        let raw_summary = self.conv_edit_summary_input.read(cx).value().to_owned();
+        let (title, summary) = prefs::normalize_conversation_edit(&raw_title, &raw_summary);
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        match engine.edit_conversation(&id, &title, &summary) {
+            Ok(()) => {
+                self.editing_conversation_id = None;
+                self.conv_edit_error = None;
+                self.refresh_data(cx);
+                self.select_conversation(&id, cx);
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "제목·요약을 저장했습니다",
+                        "Saved title and summary",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.conv_edit_error = Some(match self.lang {
+                    Lang::Ko => format!("저장 실패: {err}"),
+                    Lang::En => format!("Save failed: {err}"),
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_conversation_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing_conversation_id = None;
+        self.conv_edit_error = None;
         cx.notify();
     }
 
@@ -2898,6 +3391,14 @@ impl WeftView {
             (
                 &self.segment_edit_input,
                 i18n::tr(lang, "구간 전사 텍스트 편집…", "Edit segment transcript…"),
+            ),
+            (
+                &self.conv_edit_title_input,
+                i18n::tr(lang, "대화 제목 입력…", "Enter conversation title…"),
+            ),
+            (
+                &self.conv_edit_summary_input,
+                i18n::tr(lang, "대화 요약 입력 (선택)…", "Enter summary (optional)…"),
             ),
             (
                 &self.memory_input,
@@ -4144,8 +4645,7 @@ impl WeftView {
                             false,
                             p,
                             cx.listener(|this, _, _, cx| {
-                                let central =
-                                    this.ble_central.get_or_insert_with(OmiCentralManager::new);
+                                let central = this.ensure_ble_central();
                                 if central.snapshot().scanning {
                                     central.stop_scan();
                                     this.ble.disconnect();
@@ -4379,17 +4879,164 @@ impl WeftView {
     fn render_history(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let lang = self.lang;
         let tr = |k: Key| t(self.lang, k);
-        let mut list = div()
+        let select_mode = self.history_select_mode;
+        let visible_ids: Vec<String> = self.conversations.iter().map(|c| c.id.clone()).collect();
+        let selected_count = self.history_selected_ids.len();
+        let all_visible_selected = !visible_ids.is_empty()
+            && visible_ids
+                .iter()
+                .all(|id| self.history_selected_ids.contains(id));
+
+        let mut list_toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .bg(if select_mode {
+                        p.accent_soft
+                    } else {
+                        p.elevated
+                    })
+                    .text_xs()
+                    .text_color(if select_mode {
+                        p.on_accent_soft
+                    } else {
+                        p.text
+                    })
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.history_select_mode = !this.history_select_mode;
+                            if !this.history_select_mode {
+                                this.history_selected_ids.clear();
+                                this.history_confirm_bulk_delete = false;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(if select_mode {
+                        i18n::tr(lang, "선택 완료", "Done")
+                    } else {
+                        i18n::tr(lang, "선택", "Select")
+                    }),
+            );
+        if select_mode {
+            let visible_for_all = visible_ids.clone();
+            let mut right_actions = div().flex().items_center().gap(px(4.)).child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .bg(p.elevated)
+                    .text_xs()
+                    .text_color(p.text)
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.history_selected_ids = prefs::toggle_select_all_history(
+                                &this.history_selected_ids,
+                                &visible_for_all,
+                            );
+                            this.history_confirm_bulk_delete = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child(if all_visible_selected {
+                        i18n::tr(lang, "선택 해제", "Clear All")
+                    } else {
+                        i18n::tr(lang, "전체 선택", "Select All")
+                    }),
+            );
+            if selected_count > 0 {
+                if self.history_confirm_bulk_delete {
+                    right_actions = right_actions
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .bg(p.danger)
+                                .text_xs()
+                                .text_color(p.on_recording)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.delete_selected_history_bulk(cx);
+                                    }),
+                                )
+                                .child(i18n::tr(lang, "삭제 확인", "Confirm")),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.history_confirm_bulk_delete = false;
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(i18n::tr(lang, "취소", "Cancel")),
+                        );
+                } else {
+                    right_actions = right_actions.child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.danger)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.history_confirm_bulk_delete = true;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(match lang {
+                                Lang::Ko => format!("삭제 ({selected_count})"),
+                                Lang::En => format!("Delete ({selected_count})"),
+                            }),
+                    );
+                }
+            }
+            list_toolbar = list_toolbar.child(right_actions);
+        }
+
+        let mut list_scroll = div()
             .id("history-list-scroll")
             .flex()
             .flex_col()
             .gap(px(6.))
-            .w(px(300.))
-            .flex_shrink_0()
+            .flex_1()
+            .w_full()
             .min_h_0()
             .overflow_y_scroll();
         if self.conversations.is_empty() {
-            list = list.child(
+            list_scroll = list_scroll.child(
                 div()
                     .text_sm()
                     .text_color(p.muted)
@@ -4407,29 +5054,100 @@ impl WeftView {
                     .selected_conversation
                     .as_ref()
                     .is_some_and(|c| c.id == conv.id);
-                list = list.child(
+                let checked = self.history_selected_ids.contains(&conv.id);
+                let excerpt = prefs::history_list_preview(&conv.summary, &conv.preview);
+                list_scroll = list_scroll.child(
                     div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
                         .p(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
-                        .bg(if selected { p.accent_soft } else { p.surface })
+                        .border_color(if (select_mode && checked) || (!select_mode && selected) {
+                            p.accent
+                        } else {
+                            p.border
+                        })
+                        .bg(if (select_mode && checked) || (!select_mode && selected) {
+                            p.accent_soft
+                        } else {
+                            p.surface
+                        })
+                        .cursor_pointer()
                         .on_mouse_down(
                             gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| this.select_conversation(&id, cx)),
+                            cx.listener(move |this, _, _, cx| {
+                                if this.history_select_mode {
+                                    prefs::toggle_history_selection(
+                                        &mut this.history_selected_ids,
+                                        &id,
+                                    );
+                                    this.history_confirm_bulk_delete = false;
+                                    cx.notify();
+                                } else {
+                                    this.select_conversation(&id, cx);
+                                }
+                            }),
                         )
-                        .child(div().text_sm().text_color(p.text).child(title))
-                        .child(div().text_xs().text_color(p.muted).child(format!(
-                            "{} · {}",
-                            format_list_datetime(
-                                conv.created_at,
-                                local_tz_offset_minutes(conv.created_at),
-                            ),
-                            format_duration_ms(conv.duration_ms),
-                        ))),
+                        .when(select_mode, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .mt(px(2.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(if checked { p.accent } else { p.border })
+                                    .bg(if checked { p.accent } else { p.bg })
+                                    .when(checked, |cb| {
+                                        cb.child(assets::icon("icons/check.svg", 11., p.on_accent))
+                                    }),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(3.))
+                                .child(div().text_sm().text_color(p.text).child(title))
+                                .when_some(excerpt, |d, text| {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(text),
+                                    )
+                                })
+                                .child(div().text_xs().text_color(p.subtle).child(format!(
+                                    "{} · {}",
+                                    format_list_datetime(
+                                        conv.created_at,
+                                        local_tz_offset_minutes(conv.created_at),
+                                    ),
+                                    format_duration_ms(conv.duration_ms),
+                                ))),
+                        ),
                 );
             }
         }
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .w(px(300.))
+            .flex_shrink_0()
+            .min_h_0()
+            .when(!self.conversations.is_empty(), |d| d.child(list_toolbar))
+            .child(list_scroll);
 
         let detail = if let Some(conv) = &self.selected_conversation {
             let conv_id = conv.id.clone();
@@ -4459,17 +5177,174 @@ impl WeftView {
                 .p(px(18.))
                 .rounded(px(14.))
                 .bg(p.surface)
-                .child(
-                    div()
+                .child({
+                    let title_empty = conv.title.trim().is_empty();
+                    let is_editing_conv =
+                        self.editing_conversation_id.as_deref() == Some(conv.id.as_str());
+                    let mut header = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
                         .w_full()
                         .min_w_0()
-                        .text_lg()
-                        .text_color(p.text)
-                        .child(if conv.title.is_empty() {
-                            i18n::tr(lang, "(제목 없음)", "(Untitled)").into()
-                        } else {
-                            conv.title.clone()
-                        }),
+                        .gap(px(8.))
+                        .child(
+                            div().text_lg().text_color(p.text).child(if title_empty {
+                                i18n::tr(lang, "(제목 없음)", "(Untitled)").into()
+                            } else {
+                                conv.title.clone()
+                            }),
+                        );
+                    if title_empty && !is_editing_conv {
+                        header = header.child(
+                            ui::components::primary_button(
+                                i18n::tr(lang, "제목 입력", "Enter Title"),
+                                Some("icons/pencil.svg"),
+                                p,
+                                cx.listener(|this, _, window, cx| {
+                                    this.open_conversation_editor(true, window, cx);
+                                }),
+                            )
+                            .flex_shrink_0(),
+                        );
+                        if self.llm_disabled {
+                            header = header.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(3.))
+                                    .rounded(px(999.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(i18n::tr(
+                                        lang,
+                                        "자동 요약 꺼짐",
+                                        "Auto-summary off",
+                                    )),
+                            );
+                        }
+                    }
+                    header
+                })
+                .when(
+                    self.editing_conversation_id.as_deref() == Some(conv.id.as_str()),
+                    |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(8.))
+                                .p(px(12.))
+                                .rounded(px(10.))
+                                .bg(p.elevated)
+                                .border_1()
+                                .border_color(p.accent)
+                                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                                    let composing = this
+                                        .conv_edit_title_input
+                                        .read(cx)
+                                        .buffer
+                                        .marked
+                                        .is_some()
+                                        || this
+                                            .conv_edit_summary_input
+                                            .read(cx)
+                                            .buffer
+                                            .marked
+                                            .is_some();
+                                    if composing {
+                                        return;
+                                    }
+                                    match event.keystroke.key.as_str() {
+                                        "enter"
+                                            if !event.keystroke.modifiers.shift
+                                                && !event.keystroke.modifiers.platform =>
+                                        {
+                                            this.save_conversation_edit(cx);
+                                        }
+                                        "escape" => {
+                                            this.cancel_conversation_edit(cx);
+                                        }
+                                        _ => {}
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(i18n::tr(lang, "제목", "Title")),
+                                )
+                                .child(self.conv_edit_title_input.clone())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(i18n::tr(lang, "요약 (선택)", "Summary (optional)")),
+                                )
+                                .child(self.conv_edit_summary_input.clone())
+                                .when_some(self.conv_edit_error.clone(), |err_div, err| {
+                                    err_div.child(div().text_xs().text_color(p.danger).child(err))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.))
+                                        .child(div().text_xs().text_color(p.subtle).child(
+                                            i18n::tr(
+                                                lang,
+                                                "Enter로 저장 · Esc로 취소",
+                                                "Press Enter to save · Esc to cancel",
+                                            ),
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(ui::components::soft_button(
+                                                    i18n::tr(lang, "취소", "Cancel"),
+                                                    None,
+                                                    false,
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.cancel_conversation_edit(cx);
+                                                    }),
+                                                ))
+                                                .child(ui::components::primary_button(
+                                                    i18n::tr(lang, "저장", "Save"),
+                                                    Some("icons/check.svg"),
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.save_conversation_edit(cx);
+                                                    }),
+                                                )),
+                                        ),
+                                ),
+                        )
+                    },
+                )
+                .when(
+                    self.editing_conversation_id.as_deref() != Some(conv.id.as_str())
+                        && !conv.summary.trim().is_empty(),
+                    |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .px(px(12.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(p.elevated)
+                                .text_sm()
+                                .text_color(p.text)
+                                .child(conv.summary.clone()),
+                        )
+                    },
                 )
                 .child({
                     let dur_ms = weft_core::model::duration_ms(&conv.segments);
@@ -4501,6 +5376,110 @@ impl WeftView {
                         .flex()
                         .flex_wrap()
                         .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.open_conversation_editor(true, window, cx);
+                                    }),
+                                )
+                                .child(assets::icon("icons/pencil.svg", 12., p.muted))
+                                .child(i18n::tr(lang, "제목·요약 편집 (⌘E)", "Edit Title & Summary (⌘E)")),
+                        )
+                        .child({
+                            let cid_rp = conv.id.clone();
+                            let confirming_rp =
+                                self.confirm_reprocess_id.as_deref() == Some(cid_rp.as_str());
+                            if confirming_rp {
+                                let cid_yes = cid_rp.clone();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .bg(p.accent)
+                                            .text_xs()
+                                            .text_color(p.on_accent)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    if let Some(engine) = &this.engine {
+                                                        let _ = engine.reprocess(&cid_yes);
+                                                        this.confirm_reprocess_id = None;
+                                                        this.status_toast = Some(
+                                                            i18n::tr(
+                                                                this.lang,
+                                                                "다시 요약을 대기열에 추가했습니다",
+                                                                "Queued conversation for re-summarization",
+                                                            )
+                                                            .into(),
+                                                        );
+                                                        this.refresh_data(cx);
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "재요약 확인", "Confirm")),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(4.))
+                                            .rounded(px(6.))
+                                            .bg(p.elevated)
+                                            .text_xs()
+                                            .text_color(p.text)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.confirm_reprocess_id = None;
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "취소", "Cancel")),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.confirm_reprocess_id = Some(cid_rp.clone());
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(assets::icon("icons/refresh-cw.svg", 12., p.muted))
+                                    .child(i18n::tr(lang, "다시 요약", "Re-summarize"))
+                                    .into_any_element()
+                            }
+                        })
                         .child(
                             div()
                                 .px(px(10.))
@@ -5109,6 +6088,131 @@ impl WeftView {
                                 ),
                         )
                 });
+            let undo_for_this = self
+                .last_correction_undo
+                .as_ref()
+                .filter(|u| u.conversation_id == conv.id);
+            if !self.selected_correction_suggestions.is_empty() || undo_for_this.is_some() {
+                let mut card = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .rounded(px(8.))
+                    .bg(p.elevated);
+                card = card.child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                    lang,
+                    "전사 교정 제안",
+                    "Correction Suggestions",
+                )));
+                if let Some(undo) = undo_for_this {
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().text_xs().text_color(p.text).child(
+                                match lang {
+                                    Lang::Ko => {
+                                        format!("방금 적용됨: {} → {}", undo.from, undo.to)
+                                    }
+                                    Lang::En => format!("Applied: {} → {}", undo.from, undo.to),
+                                },
+                            ))
+                            .child(
+                                ui::components::soft_button(
+                                    i18n::tr(lang, "되돌리기", "Undo"),
+                                    Some("icons/refresh-cw.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.undo_last_correction(cx);
+                                    }),
+                                )
+                                .flex_shrink_0(),
+                            ),
+                    );
+                }
+                for sug in &self.selected_correction_suggestions {
+                    let cid_acc = conv.id.clone();
+                    let cid_dis = conv.id.clone();
+                    let from_acc = sug.from.clone();
+                    let to_acc = sug.to.clone();
+                    let from_dis = sug.from.clone();
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(p.text)
+                                    .child(format!("{} → {}", sug.from, sug.to)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(3.))
+                                            .rounded(px(6.))
+                                            .bg(p.accent)
+                                            .text_xs()
+                                            .text_color(p.on_accent)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.accept_correction_with_undo(
+                                                        &cid_acc, &from_acc, &to_acc, cx,
+                                                    );
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "수락", "Accept")),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(3.))
+                                            .rounded(px(6.))
+                                            .bg(p.surface)
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    if let Some(engine) = &this.engine {
+                                                        let _ = engine
+                                                            .dismiss_correction_suggestion(
+                                                                &cid_dis, &from_dis,
+                                                            );
+                                                        this.select_conversation(&cid_dis, cx);
+                                                    }
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "무시", "Dismiss")),
+                                    ),
+                            ),
+                    );
+                }
+                panel = panel.child(card);
+            }
             for m in &self.selected_markers {
                 let mid = m.id;
                 let cid = conv.id.clone();
@@ -5225,7 +6329,17 @@ impl WeftView {
                     );
                 } else {
                     let initial_text = seg.text.clone();
+                    let mem_text = seg.text.clone();
                     let cid_edit = cid.clone();
+                    let cid_mem = cid.clone();
+                    let cid_toggle = cid.clone();
+                    let showing_raw = self.show_raw_segments.contains(&(cid.clone(), idx))
+                        && seg.raw_text.is_some();
+                    let displayed_text = if showing_raw {
+                        seg.raw_text.as_deref().unwrap_or(&seg.text)
+                    } else {
+                        &seg.text
+                    };
                     let sync_ref = retained_audio.as_ref().and_then(|(_, _, s)| s.as_ref());
                     let seg_display = segment_display_seconds(seg, conv, sync_ref);
                     let seg_start = segment_seek_seconds(seg, conv, sync_ref);
@@ -5360,12 +6474,24 @@ impl WeftView {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(format!("{speaker}: {}", seg.text)),
+                                            .child(if showing_raw {
+                                                match lang {
+                                                    Lang::Ko => {
+                                                        format!("{speaker} (원문): {displayed_text}")
+                                                    }
+                                                    Lang::En => format!(
+                                                        "{speaker} (original): {displayed_text}"
+                                                    ),
+                                                }
+                                            } else {
+                                                format!("{speaker}: {displayed_text}")
+                                            }),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .flex_shrink_0()
                                     .gap(px(8.))
                                     .child(
@@ -5393,6 +6519,45 @@ impl WeftView {
                                         div()
                                             .text_xs()
                                             .text_color(p.muted)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    let content = mem_text.trim().to_owned();
+                                                    if let Some(engine) = &this.engine
+                                                        && !content.is_empty()
+                                                    {
+                                                        let mem = Memory {
+                                                            id: new_id(),
+                                                            content,
+                                                            category: "fact".into(),
+                                                            created_at: now_ms(),
+                                                            source_conversation_id: Some(
+                                                                cid_mem.clone(),
+                                                            ),
+                                                        };
+                                                        let _ = engine
+                                                            .with_store(|s| s.save_memory(&mem));
+                                                        this.refresh_data(cx);
+                                                        this.status_toast = Some(
+                                                            i18n::tr(
+                                                                this.lang,
+                                                                "이 발화를 메모리에 추가했습니다",
+                                                                "Added segment to Memories",
+                                                            )
+                                                            .into(),
+                                                        );
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                            .child(i18n::tr(lang, "메모리", "Remember")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .cursor_pointer()
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener({
@@ -5415,7 +6580,29 @@ impl WeftView {
                                         d.child(
                                             div()
                                                 .text_xs()
+                                                .text_color(p.muted)
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        let key = (cid_toggle.clone(), idx);
+                                                        if !this.show_raw_segments.remove(&key) {
+                                                            this.show_raw_segments.insert(key);
+                                                        }
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                                .child(if showing_raw {
+                                                    i18n::tr(lang, "교정본 보기", "Show Edited")
+                                                } else {
+                                                    i18n::tr(lang, "원문 보기", "Show Original")
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
                                                 .text_color(p.accent)
+                                                .cursor_pointer()
                                                 .on_mouse_down(
                                                     gpui::MouseButton::Left,
                                                     cx.listener(move |this, _, _, cx| {
@@ -5424,6 +6611,8 @@ impl WeftView {
                                                                 .restore_segment_raw_text(
                                                                     &cid, idx,
                                                                 );
+                                                            this.show_raw_segments
+                                                                .remove(&(cid.clone(), idx));
                                                             this.select_conversation(&cid, cx);
                                                         }
                                                     }),
@@ -6559,9 +7748,7 @@ impl WeftView {
                             Some("icons/bluetooth.svg"),
                             p,
                             cx.listener(|this, _, _, cx| {
-                                let central = this
-                                    .ble_central
-                                    .get_or_insert_with(OmiCentralManager::new);
+                                let central = this.ensure_ble_central();
                                 if central.snapshot().scanning {
                                     central.stop_scan();
                                     this.ble.disconnect();
@@ -6576,7 +7763,7 @@ impl WeftView {
                         ),
                         p,
                     ));
-                if let Some(snap) = ble_snap {
+                if let Some(ref snap) = ble_snap {
                     if let Some(name) = &snap.connected_name {
                         ble_group = ble_group.child(ui::components::hairline(p)).child(
                             ui::components::setting_row(
@@ -6650,7 +7837,539 @@ impl WeftView {
                     }
                 }
                 let diag_expanded = self.show_omi_diagnostics;
+                let omi_connected = ble_snap
+                    .as_ref()
+                    .is_some_and(|s| s.connected_id.is_some());
+                let cur_mic_gain = ble_snap.as_ref().and_then(|s| s.mic_gain);
+                let cur_led_dim = ble_snap.as_ref().and_then(|s| s.led_dim);
+                let cur_has_storage = ble_snap.as_ref().is_some_and(|s| s.has_storage);
+                let cur_storage_raw = ble_snap
+                    .as_ref()
+                    .and_then(|s| s.storage_control_raw.clone());
+                let cur_codec = ble_snap.as_ref().and_then(|s| s.codec_id);
+                let storage_info = cur_storage_raw
+                    .as_deref()
+                    .and_then(|raw| weft_core::device::DeviceStorage::parse(raw, cur_codec));
+                let is_sd_syncing = matches!(self.sd_sync_state, SdSyncUiState::Syncing(_));
+                let omi_controls_group = ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "물리 버튼 · 1회 누르기", "Button · Single Tap"),
+                        i18n::tr(
+                            lang,
+                            "Omi 버튼을 한 번 눌렀을 때 실행할 동작입니다.",
+                            "Action triggered when pressing the Omi button once.",
+                        ),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for action in prefs::ALL_BUTTON_ACTIONS {
+                                track = track.child(ui::components::segmented_item(
+                                    button_action_label(action, lang),
+                                    None,
+                                    self.button_single_tap == action,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.save_button_action(false, action, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "물리 버튼 · 2회 누르기", "Button · Double Tap"),
+                        i18n::tr(
+                            lang,
+                            "Omi 버튼을 빠르게 두 번 눌렀을 때 실행할 동작입니다.",
+                            "Action triggered when double-tapping the Omi button.",
+                        ),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for action in prefs::ALL_BUTTON_ACTIONS {
+                                track = track.child(ui::components::segmented_item(
+                                    button_action_label(action, lang),
+                                    None,
+                                    self.button_double_tap == action,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.save_button_action(true, action, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "버튼 기본값 복원", "Reset Button Actions"),
+                        if prefs::has_default_button_actions(
+                            self.button_single_tap,
+                            self.button_double_tap,
+                        ) {
+                            i18n::tr(lang, "현재 기본값(1회: 질문하기 · 2회: 대화 저장)이 적용돼 있습니다.", "Currently using defaults (Single: Ask · Double: Save).")
+                        } else {
+                            i18n::tr(lang, "1회 누르기=질문하기, 2회 누르기=대화 저장으로 되돌립니다.", "Restore Single=Ask and Double=Save Conversation.")
+                        },
+                        ui::components::soft_button(
+                            i18n::tr(lang, "기본값 복원", "Reset"),
+                            Some("icons/refresh-cw.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.save_button_action(
+                                    false,
+                                    prefs::DEFAULT_SINGLE_TAP_ACTION,
+                                    cx,
+                                );
+                                this.save_button_action(
+                                    true,
+                                    prefs::DEFAULT_DOUBLE_TAP_ACTION,
+                                    cx,
+                                );
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "Omi 마이크 게인 (0–8)", "Omi Mic Gain (0–8)"),
+                        if !omi_connected {
+                            i18n::tr(
+                                lang,
+                                "Omi 기기를 연결하면 게인을 읽고 조정할 수 있습니다.",
+                                "Connect an Omi device to read and adjust mic gain.",
+                            )
+                            .into()
+                        } else if let Some(raw) = cur_mic_gain {
+                            if raw > 8 {
+                                match lang {
+                                    Lang::Ko => {
+                                        format!("현재 기기 응답값: {raw} (조정 범위 0–8)")
+                                    }
+                                    Lang::En => {
+                                        format!("Current device value: {raw} (write range 0–8)")
+                                    }
+                                }
+                            } else {
+                                match lang {
+                                    Lang::Ko => format!("현재 값: {raw} / 8 (조용함 2 · 보통 4 · 높음 6)"),
+                                    Lang::En => format!("Current: {raw} / 8 (Quiet 2 · Normal 4 · High 6)"),
+                                }
+                            }
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "기기에서 아직 읽지 못했습니다. 새로고침을 눌러 보세요.",
+                                "Not read from device yet. Try Refresh.",
+                            )
+                            .into()
+                        },
+                        if omi_connected {
+                            let val = cur_mic_gain.unwrap_or(4);
+                            let mut ctrl = div().flex().flex_wrap().items_center().gap(px(4.));
+                            ctrl = ctrl
+                                .child(ui::components::soft_button(
+                                    "-",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let next = clamp_omi_mic_gain(val.saturating_sub(1));
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_mic_gain(next)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi 마이크 게인: {next}"),
+                                                Lang::En => format!("Omi mic gain: {next}"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "+",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let next = clamp_omi_mic_gain(val.saturating_add(1));
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_mic_gain(next)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi 마이크 게인: {next}"),
+                                                Lang::En => format!("Omi mic gain: {next}"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            for (level, label) in [
+                                (2u8, i18n::tr(lang, "조용함(2)", "Quiet(2)")),
+                                (4u8, i18n::tr(lang, "보통(4)", "Normal(4)")),
+                                (6u8, i18n::tr(lang, "높음(6)", "High(6)")),
+                            ] {
+                                ctrl = ctrl.child(ui::components::segmented_item(
+                                    label,
+                                    None,
+                                    cur_mic_gain == Some(level),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_mic_gain(level)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi 마이크 게인: {level}"),
+                                                Lang::En => format!("Omi mic gain: {level}"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            }
+                            ctrl.into_any_element()
+                        } else {
+                            div()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.subtle)
+                                .child(i18n::tr(lang, "미연결", "Disconnected"))
+                                .into_any_element()
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "Omi LED 밝기 (0–100%)", "Omi LED Brightness (0–100%)"),
+                        if !omi_connected {
+                            i18n::tr(
+                                lang,
+                                "Omi 기기를 연결하면 LED 밝기를 조정할 수 있습니다.",
+                                "Connect an Omi device to adjust LED brightness.",
+                            )
+                            .into()
+                        } else if let Some(val) = cur_led_dim {
+                            match lang {
+                                Lang::Ko => format!("현재 밝기: {val}%"),
+                                Lang::En => format!("Current brightness: {val}%"),
+                            }
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "기기에서 아직 읽지 못했습니다. 새로고침을 눌러 보세요.",
+                                "Not read from device yet. Try Refresh.",
+                            )
+                            .into()
+                        },
+                        if omi_connected {
+                            let val = cur_led_dim.unwrap_or(50);
+                            let mut ctrl = div().flex().flex_wrap().items_center().gap(px(4.));
+                            ctrl = ctrl
+                                .child(ui::components::soft_button(
+                                    "-10%",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let next = clamp_omi_led_dim(val.saturating_sub(10));
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_led_dim(next)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi LED 밝기: {next}%"),
+                                                Lang::En => format!("Omi LED brightness: {next}%"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(ui::components::soft_button(
+                                    "+10%",
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let next = clamp_omi_led_dim(val.saturating_add(10));
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_led_dim(next)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi LED 밝기: {next}%"),
+                                                Lang::En => format!("Omi LED brightness: {next}%"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            for pct in [0u8, 25, 50, 100] {
+                                ctrl = ctrl.child(ui::components::segmented_item(
+                                    format!("{pct}%"),
+                                    None,
+                                    cur_led_dim == Some(pct),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(c) = &this.ble_central
+                                            && c.write_led_dim(pct)
+                                        {
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("Omi LED 밝기: {pct}%"),
+                                                Lang::En => format!("Omi LED brightness: {pct}%"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                            }
+                            ctrl.into_any_element()
+                        } else {
+                            div()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.subtle)
+                                .child(i18n::tr(lang, "미연결", "Disconnected"))
+                                .into_any_element()
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "SD 카드 밀린 녹음 동기화", "SD Card Backlog Sync"),
+                        if !omi_connected {
+                            i18n::tr(
+                                lang,
+                                "Omi 기기를 연결하면 SD 카드 상태를 확인하고 가져올 수 있습니다. (macOS 실기기 BLE 검증 필요)",
+                                "Connect an Omi device to check and import SD card recordings. (Real-device verification pending on macOS)",
+                            )
+                            .into()
+                        } else if let SdSyncUiState::Syncing(pct) = self.sd_sync_state {
+                            let pct_u8 = (pct.clamp(0.0, 1.0) * 100.0).round() as u8;
+                            match lang {
+                                Lang::Ko => format!("동기화 진행 중… {pct_u8}%"),
+                                Lang::En => format!("Syncing… {pct_u8}%"),
+                            }
+                        } else if let SdSyncUiState::Failed(err) = &self.sd_sync_state {
+                            match lang {
+                                Lang::Ko => format!("동기화 오류: {err} (실기기 BLE 검증 필요)"),
+                                Lang::En => {
+                                    format!("Sync error: {err} (real-device verification pending)")
+                                }
+                            }
+                        } else if !cur_has_storage {
+                            i18n::tr(
+                                lang,
+                                "이 기기에서 SD 저장소 특성을 찾지 못했습니다.",
+                                "No SD storage characteristic detected on this device.",
+                            )
+                            .into()
+                        } else if let Some(info) = storage_info {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "밀린 녹음: {}초 · 사용: {} KB · 시계 유효: {} (macOS 실기기 검증 필요)",
+                                    info.pending_seconds,
+                                    info.used_bytes / 1024,
+                                    info.clock_valid
+                                        .map(|v| if v { "예" } else { "아니오" })
+                                        .unwrap_or("-"),
+                                ),
+                                Lang::En => format!(
+                                    "Pending: {}s · Used: {} KB · Clock valid: {} (real-device verification pending)",
+                                    info.pending_seconds,
+                                    info.used_bytes / 1024,
+                                    info.clock_valid
+                                        .map(|v| if v { "Yes" } else { "No" })
+                                        .unwrap_or("-"),
+                                ),
+                            }
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "상태 확인 버튼으로 SD 카드 잔여 녹음을 읽어 오세요. (macOS 실기기 검증 필요)",
+                                "Click Check to read pending SD card recordings. (Real-device verification pending on macOS)",
+                            )
+                            .into()
+                        },
+                        if omi_connected && cur_has_storage {
+                            let mut ctrl = div().flex().flex_wrap().items_center().gap(px(6.));
+                            ctrl = ctrl.child(ui::components::soft_button(
+                                i18n::tr(lang, "상태 확인", "Check"),
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(c) = &this.ble_central {
+                                        let _ = c.refresh_device_settings();
+                                        this.status_toast = Some(
+                                            i18n::tr(
+                                                this.lang,
+                                                "Omi 기기·SD 상태를 다시 읽는 중…",
+                                                "Refreshing Omi device & SD status…",
+                                            )
+                                            .into(),
+                                        );
+                                        cx.notify();
+                                    }
+                                }),
+                            ));
+                            if is_sd_syncing {
+                                ctrl = ctrl.child(ui::components::soft_button(
+                                    i18n::tr(lang, "동기화 취소", "Cancel Sync"),
+                                    Some("icons/square.svg"),
+                                    true,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.sd_syncing_flag.store(false, Ordering::SeqCst);
+                                        if let Some(engine) = &this.engine {
+                                            engine.sd_cancel();
+                                        }
+                                        if let Some(c) = &this.ble_central {
+                                            let _ = c.set_storage_notify(false);
+                                        }
+                                        this.sd_sync_state = SdSyncUiState::Idle;
+                                        cx.notify();
+                                    }),
+                                ));
+                            } else if let Some(pending) = self.sd_pending {
+                                ctrl = ctrl.child(ui::components::primary_button(
+                                    i18n::tr(lang, "동기화 시작", "Start Sync"),
+                                    Some("icons/download.svg"),
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let Some(engine) = this.engine.clone() else {
+                                            return;
+                                        };
+                                        let Some(c) = &this.ble_central else {
+                                            return;
+                                        };
+                                        if !c.set_storage_notify(true) {
+                                            this.sd_sync_state = SdSyncUiState::Failed(
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "저장소 알림 구독 실패",
+                                                    "Failed to subscribe to storage notifications",
+                                                )
+                                                .into(),
+                                            );
+                                            cx.notify();
+                                            return;
+                                        }
+                                        match engine.sd_start(pending) {
+                                            Ok(()) => {
+                                                this.sd_syncing_flag.store(true, Ordering::SeqCst);
+                                                this.sd_sync_state = SdSyncUiState::Syncing(0.0);
+                                            }
+                                            Err(err) => {
+                                                let _ = c.set_storage_notify(false);
+                                                this.sd_sync_state =
+                                                    SdSyncUiState::Failed(format!("{err:?}"));
+                                            }
+                                        }
+                                        cx.notify();
+                                    }),
+                                ));
+                            }
+                            if !is_sd_syncing {
+                                if self.sd_confirm_clear {
+                                    let is_ring = self.sd_pending.is_some_and(|p| p.ring);
+                                    ctrl = ctrl
+                                        .child(ui::components::soft_button(
+                                            i18n::tr(lang, "비우기 확인", "Confirm Clear"),
+                                            Some("icons/trash.svg"),
+                                            true,
+                                            p,
+                                            cx.listener(move |this, _, _, cx| {
+                                                let cmd =
+                                                    weft_core::sdcard::Pending::clear_command(
+                                                        is_ring,
+                                                    );
+                                                let ok = this
+                                                    .ble_central
+                                                    .as_ref()
+                                                    .is_some_and(|c| c.send_storage_command(&cmd));
+                                                if let Some(engine) = &this.engine {
+                                                    engine.sd_cancel();
+                                                    engine.sd_cleared(ok);
+                                                }
+                                                if let Some(c) = &this.ble_central {
+                                                    let _ = c.refresh_storage_control();
+                                                }
+                                                this.sd_confirm_clear = false;
+                                                this.status_toast = Some(if ok {
+                                                    i18n::tr(
+                                                        this.lang,
+                                                        "Omi SD 카드 비우기 명령을 보냈습니다",
+                                                        "Sent SD card clear command",
+                                                    )
+                                                    .into()
+                                                } else {
+                                                    i18n::tr(
+                                                        this.lang,
+                                                        "SD 카드 비우기 명령 전송 실패",
+                                                        "Failed to send SD card clear command",
+                                                    )
+                                                    .into()
+                                                });
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(ui::components::soft_button(
+                                            i18n::tr(lang, "취소", "Cancel"),
+                                            None,
+                                            false,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.sd_confirm_clear = false;
+                                                cx.notify();
+                                            }),
+                                        ));
+                                } else {
+                                    ctrl = ctrl.child(ui::components::soft_button(
+                                        i18n::tr(lang, "기기 비우기", "Clear Device"),
+                                        Some("icons/trash.svg"),
+                                        true,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.sd_confirm_clear = true;
+                                            cx.notify();
+                                        }),
+                                    ));
+                                }
+                            }
+                            ctrl.into_any_element()
+                        } else {
+                            div()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.subtle)
+                                .child(if omi_connected {
+                                    i18n::tr(lang, "미지원", "Unavailable")
+                                } else {
+                                    i18n::tr(lang, "미연결", "Disconnected")
+                                })
+                                .into_any_element()
+                        },
+                        p,
+                    ));
                 col.child(ble_group)
+                    .child(ui::components::section_label(
+                        i18n::tr(
+                            lang,
+                            "Omi 버튼 · 게인 · LED · SD 동기화",
+                            "Omi Buttons · Gain · LED · SD Sync",
+                        ),
+                        p,
+                    ))
+                    .child(omi_controls_group)
                     .child(
                         div()
                             .flex()
@@ -6740,25 +8459,56 @@ impl WeftView {
                         i18n::tr(lang, "전사 언어", "Transcription Language"),
                         p,
                     ))
-                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
-                        speech_language_label(&self.speech_language, lang),
-                        i18n::tr(
-                            lang,
-                            "전사 언어 고정 설정은 '처리 구성' 탭으로 이동했습니다.",
-                            "Transcription language pinning moved to the Processing tab.",
-                        ),
-                        ui::components::soft_button(
-                            i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
-                            Some("icons/sliders-horizontal.svg"),
-                            false,
+                    .child(ui::components::inset_group(p)
+                        .child(ui::components::setting_row(
+                            speech_language_label(&self.speech_language, lang),
+                            i18n::tr(
+                                lang,
+                                "전사 언어 고정 설정은 '처리 구성' 탭으로 이동했습니다.",
+                                "Transcription language pinning moved to the Processing tab.",
+                            ),
+                            ui::components::soft_button(
+                                i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
+                                Some("icons/sliders-horizontal.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.settings_tab = SettingsTab::Processing;
+                                    cx.notify();
+                                }),
+                            ),
                             p,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings_tab = SettingsTab::Processing;
-                                cx.notify();
-                            }),
-                        ),
-                        p,
-                    )))
+                        ))
+                        .child(ui::components::hairline(p))
+                        .child(ui::components::setting_row(
+                            i18n::tr(lang, "TinyASR 스레드 수", "TinyASR Thread Count"),
+                            i18n::tr(
+                                lang,
+                                "온디바이스 TinyASR 추론에 사용할 CPU 스레드 수입니다(0=자동).",
+                                "Number of CPU threads for on-device TinyASR inference (0 = Auto).",
+                            ),
+                            {
+                                let mut track = ui::components::segmented_track(p).flex_wrap();
+                                for n in prefs::TINYASR_THREAD_OPTIONS {
+                                    let label = if n == 0 {
+                                        i18n::tr(lang, "자동(0)", "Auto(0)").to_owned()
+                                    } else {
+                                        n.to_string()
+                                    };
+                                    track = track.child(ui::components::segmented_item(
+                                        label,
+                                        None,
+                                        self.tinyasr_threads == n,
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.save_tinyasr_threads(n, cx);
+                                        }),
+                                    ));
+                                }
+                                track
+                            },
+                            p,
+                        )))
                     .child(ui::components::section_label(
                         i18n::tr(
                             lang,
@@ -9043,7 +10793,40 @@ impl WeftView {
                 .child(gap_card);
         }
 
-        col.child(nav_card)
+        let fallback_card = self.render_fallbacks_card(p, cx);
+        let has_cloud_fallback =
+            prefs::fallbacks_include_cloud(&self.stt_fallbacks, &self.llm_fallbacks);
+
+        col.child(ui::components::section_label(
+            i18n::tr(lang, "단계별 Fallback 순서", "Fallback Order"),
+            p,
+        ))
+        .when(has_cloud_fallback, |d| {
+            d.child(
+                div()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(10.))
+                    .bg(p.accent_soft)
+                    .text_xs()
+                    .text_color(p.on_accent_soft)
+                    .child(if self.egress_policy == EgressPolicy::Standard {
+                        i18n::tr(
+                            lang,
+                            "주의: Fallback에 클라우드가 포함돼 있어 1순위 실패 시 음성·텍스트가 외부 API로 전송되고 비용이 발생할 수 있습니다.",
+                            "Warning: Cloud is in your fallback order. If the primary backend fails, audio/text may be sent externally and incur API charges.",
+                        )
+                    } else {
+                        i18n::tr(
+                            lang,
+                            "현재 보안 정책이 클라우드 외부 전송을 차단하므로, Fallback에 포함된 클라우드 단계는 건너뜁니다.",
+                            "Your current egress policy blocks cloud transfers, so cloud fallback steps will be skipped.",
+                        )
+                    }),
+            )
+        })
+        .child(fallback_card)
+        .child(nav_card)
             .child(ui::components::section_label(
                 i18n::tr(
                     lang,
@@ -9053,6 +10836,150 @@ impl WeftView {
                 p,
             ))
             .child(retention_card)
+    }
+
+    fn render_fallbacks_card(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let render_row = |is_llm: bool,
+                          primary: Backend,
+                          list: &[Backend],
+                          title: &'static str,
+                          desc: &'static str,
+                          cx: &mut Context<Self>| {
+            let candidates = prefs::fallback_candidates(primary, list);
+            let mut inner = div().flex().flex_col().w_full().min_w_0().gap(px(8.));
+            if list.is_empty() {
+                inner = inner.child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                    lang,
+                    "추가된 Fallback 단계가 없습니다.",
+                    "No fallback steps configured.",
+                )));
+            } else {
+                for (idx, &backend) in list.iter().enumerate() {
+                    let up_list = prefs::move_fallback(list, idx, -1);
+                    let down_list = prefs::move_fallback(list, idx, 1);
+                    let rem_list = prefs::remove_fallback(list, idx);
+                    let mut row =
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .child(
+                                div().flex_1().min_w_0().text_xs().text_color(p.text).child(
+                                    format!("{}. {}", idx + 1, backend_label(backend, lang)),
+                                ),
+                            );
+                    let mut btns = div().flex().flex_shrink_0().items_center().gap(px(4.));
+                    if let Some(moved) = up_list {
+                        btns = btns.child(ui::components::soft_button(
+                            "↑",
+                            None,
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.save_fallbacks(is_llm, moved.clone(), cx);
+                            }),
+                        ));
+                    }
+                    if let Some(moved) = down_list {
+                        btns = btns.child(ui::components::soft_button(
+                            "↓",
+                            None,
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.save_fallbacks(is_llm, moved.clone(), cx);
+                            }),
+                        ));
+                    }
+                    btns = btns.child(ui::components::soft_button(
+                        i18n::tr(lang, "삭제", "Remove"),
+                        Some("icons/trash.svg"),
+                        true,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.save_fallbacks(is_llm, rem_list.clone(), cx);
+                        }),
+                    ));
+                    row = row.child(btns);
+                    inner = inner.child(row);
+                }
+            }
+            if !candidates.is_empty() {
+                let mut add_bar = div().flex().flex_wrap().items_center().gap(px(6.)).child(
+                    div().text_xs().text_color(p.muted).child(i18n::tr(
+                        lang,
+                        "단계 추가:",
+                        "Add step:",
+                    )),
+                );
+                for cand in candidates {
+                    let next = prefs::add_fallback(primary, list, cand);
+                    add_bar = add_bar.child(ui::components::soft_button(
+                        format!("+ {}", backend_label(cand, lang)),
+                        None,
+                        false,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.save_fallbacks(is_llm, next.clone(), cx);
+                        }),
+                    ));
+                }
+                inner = inner.child(add_bar);
+            }
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(8.))
+                .px(px(18.))
+                .py(px(14.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_sm().text_color(p.text).child(title))
+                        .child(div().text_xs().text_color(p.muted).child(desc)),
+                )
+                .child(inner)
+        };
+        let stt_row = render_row(
+            false,
+            self.stt_backend,
+            &self.stt_fallbacks,
+            i18n::tr(lang, "STT Fallback 순서", "STT Fallback Order"),
+            i18n::tr(
+                lang,
+                "1순위 전사가 실패할 때 아래 순서대로 대체 엔진을 시도합니다.",
+                "Tried in order if the primary STT backend fails.",
+            ),
+            cx,
+        );
+        let llm_row = render_row(
+            true,
+            self.llm_backend,
+            &self.llm_fallbacks,
+            i18n::tr(lang, "LLM Fallback 순서", "LLM Fallback Order"),
+            i18n::tr(
+                lang,
+                "1순위 요약이 실패할 때 아래 순서대로 대체 엔진을 시도합니다.",
+                "Tried in order if the primary LLM backend fails.",
+            ),
+            cx,
+        );
+        ui::components::inset_group(p)
+            .child(stt_row)
+            .child(ui::components::hairline(p))
+            .child(llm_row)
     }
 
     fn render_api_key_controls(
@@ -11383,6 +13310,12 @@ impl Render for WeftView {
                 fh.focus(window, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &EditConversation, window, cx| {
+                if this.selected_conversation.is_some() {
+                    this.page = Page::History;
+                    this.open_conversation_editor(true, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ImportFile, _, cx| {
                 this.import_audio_via_dialog(cx);
             }))
@@ -12006,6 +13939,24 @@ fn token_status_chip(configured: bool, lang: Lang, p: Palette) -> gpui::Div {
             p.muted,
             p.elevated,
         )
+    }
+}
+
+fn backend_label(backend: Backend, lang: Lang) -> &'static str {
+    match backend {
+        Backend::OnDevice => i18n::tr(lang, "온디바이스", "On-Device"),
+        Backend::Server => i18n::tr(lang, "자체 서버", "Self-Hosted"),
+        Backend::Cloud => i18n::tr(lang, "클라우드", "Cloud"),
+        Backend::Disabled => i18n::tr(lang, "사용 안 함", "Disabled"),
+    }
+}
+
+fn button_action_label(action: ButtonAction, lang: Lang) -> &'static str {
+    match action {
+        ButtonAction::None => i18n::tr(lang, "없음", "None"),
+        ButtonAction::ToggleRecording => i18n::tr(lang, "녹음 토글", "Toggle Recording"),
+        ButtonAction::SaveConversation => i18n::tr(lang, "대화 저장", "Save Conversation"),
+        ButtonAction::Ask => i18n::tr(lang, "질문하기", "Ask"),
     }
 }
 
