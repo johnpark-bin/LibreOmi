@@ -259,6 +259,11 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
   - 코어와 FFI는 OpenAI(`GET /v1/models`), Gemini(`GET /v1beta/openai/models`), Anthropic(`GET /v1/models`), Custom(`GET {url}/models`) 전 제공자의 모델 목록 조회(`list_cloud_llm_models`) 및 연결 테스트(`test_llm`, 현재 `settings.llm` 1순위 백엔드 사용)를 지원하며, `/models` 미지원·오류 시 수동 모델명 입력으로 폴백한다.
   - `Custom` OpenAI 호환 엔드포인트는 `Settings.custom_llm_headers: Vec<CustomHeader>`(및 서버 `Config.custom_llm_headers`, FFI `CustomHeader`·`validate_custom_header`)를 지원한다. 예약 헤더(`RESERVED_CUSTOM_HEADERS`: `Authorization`, `Host`, `Content-Length`, `Transfer-Encoding`)와 CR/LF·비-ASCII·제어 문자는 저장·전송 시 거부하며, 헤더 값 원문은 로그·오류 메시지에 노출하지 않는다.
   - `LlmRequest.session_id: Option<String>`이 주어지면 커스텀 헤더 값 안의 `SESSION_ID_PLACEHOLDER`(`{{session_id}}`)를 요청별 안정 세션 ID로 치환한다(요약·청크 합치기: `conv-<conversation_id>`, 채팅 질문: 안정 `chat-<id>`, 연결 테스트: `test-<id>`, 자체 서버 `RealCloud::llm`은 요청 JSON의 `session_id` 직접 전달). **OpenCode Go** 프리셋 상수는 `OPENCODE_GO_BASE_URL`(`https://opencode.ai/inference/go/openai/v1`), `OPENCODE_GO_SESSION_HEADER`(`x-opencode-session`), `OPENCODE_GO_SESSION_VALUE`(`weft-{{session_id}}`)다.
+- **macOS 로컬 ACP 직접 연동 (`Backend::Acp`, `WF-01`·`WF-07`)**:
+  - `crates/core/src/backend/acp.rs`(`acp` feature)에서 공용 Agent Client Protocol v1 클라이언트를 제공해 `crates/server`와 `apps/macos`가 중복 없이 공유한다.
+  - 지원 에이전트: `claude-haiku`, `claude-sonnet`(`claude-agent-acp`), `codex`(`codex-acp`), `antigravity`(`agy`), `opencode`(`opencode acp`), 사용자 지정 ACP 커맨드(`acp_custom_command`, `acp_custom_args` — 셸 미사용 `Command::new` 직접 실행).
+  - 도구·파일·터미널을 끄고 허락 요청을 모두 거절하며 전사문은 사용자 메시지에만 넣는다.
+  - 외부 AI 제공자로 전송하므로 `EgressPolicy::Standard`에서만 허용하고 `PrivateOnly`·`DeviceOnly`에서는 코어 경계에서 `BlockedByPolicy`로 Fail-Closed 차단한다. `Backend::Acp`는 LLM 전용이며 Android UI에는 노출하지 않는다.
 - **요약 끄기(`Backend::Disabled`, 전사 전용).**
   - `Settings.llm`에 `Backend::Disabled`를 허용한다(기본값은 기존 유지).
   - `Disabled`이면 대화 마무리·늦은 전사 합치기 시 `summarize` 작업을 대기열에 넣지 않는다(보류 경고 0건).

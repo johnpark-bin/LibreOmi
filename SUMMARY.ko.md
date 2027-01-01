@@ -6,7 +6,8 @@
 [Weft 리브랜딩·macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 계획](docs/17-macos-desktop-plan.md),
 [전 플랫폼 완성도 보완·재귀 검수 계획](docs/19-polish-and-audit-loop-plan.md),
 [타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 계획](docs/20-ux-parity-models-timestamp-plan.md),
-[설정 계층·클라우드·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 계획](docs/21-parity-settings-audio-fold-plan.md)이고, 다르면 그쪽이 맞습니다.
+[설정 계층·클라우드·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 계획](docs/21-parity-settings-audio-fold-plan.md),
+[3종 위젯·Omi 버튼·Fold/Live 재설계·macOS ACP·권한/캘린더/검색 계획](docs/22-widgets-omi-fold-acp-search-plan.md)이고, 다르면 그쪽이 맞습니다.
 
 ## 1. 지금의 결정
 
@@ -49,7 +50,8 @@
 | 오디오 보관·Pin 예외 | **기본값 `7일 보관(Keep7Days)` + 5단계 선택(`즉시 삭제`/`1일`/`7일`/`30일`/`직접 삭제`) + 대화별 Pin 보호(자동 삭제 예외)** | [`17`](docs/17-macos-desktop-plan.md) DQ-3 |
 | 전 플랫폼 완성도 보완·재귀 검수 루프 | **전 플랫폼 보완 후 독립 검수 에이전트 기반 최소 3회 재귀 검수·개선(`PL-01`–`PL-10`, 완료)** | [`19`](docs/19-polish-and-audit-loop-plan.md) |
 | 타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 | **완료(`UX-01`–`UX-10`, `UXD-9`–`UXD-12`)**: 시작 날짜·시각/상대 시각 동시 표기, 장치/UI 영속화 및 소스 구분, macOS 고정확도 모델 설치 제안·Android Gemma 상단 노출, macOS→Android UX 이식 및 3회 재귀 검수·로컬 설치 완료 | [`20`](docs/20-ux-parity-models-timestamp-plan.md) |
-| 설정 계층 분리·클라우드(OpenCode Go)·Android 오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 | **`PF-01`–`PF-11` 완료, 재귀 검수(`PF-12`–`PF-14`)·최종 설치/배포(`PF-15`) 대기**: 무요약 제목 수동 편집, Android 오디오 무음 버그 수정(`SM-F966N` 실측 절차 이관), `처리 구성`↔`온디바이스`/`클라우드`/`자체 서버` 분리 및 서버 편집, Custom 조건부 노출+범용 헤더/`{{session_id}}`+OpenCode Go 프리셋+전 제공자 `/models`+연결 테스트, Galaxy Fold 연속성·2패인·가로/세로, OS 비제약 전 기능 동등화(Android SAF 파일 가져오기·macOS Omi 설정 포함), 데스크탑·Android 위젯 소스 선택 녹음 | [`21`](docs/21-parity-settings-audio-fold-plan.md) |
+| 설정 계층 분리·클라우드(OpenCode Go)·Android 오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 | **완료(`PF-01`–`PF-15`, `PFD-1`–`PFD-10`)**: 무요약 제목 수동 편집, Android 오디오 무음 버그 해결, `처리 구성`↔`온디바이스`/`클라우드`/`자체 서버` 분리 및 서버 편집, Custom 조건부 노출+범용 헤더/`{{session_id}}`+OpenCode Go 프리셋+전 제공자 `/models`+연결 테스트, Galaxy Fold 연속성·2패인·가로/세로, OS 비제약 전 기능 동등화, 위젯 소스 전환 및 3회 재귀 검수·설치 완료 | [`21`](docs/21-parity-settings-audio-fold-plan.md) |
+| 3종 위젯·Omi 버튼 소스 분리·Fold 연속성/Live 재설계·macOS ACP/메모리·권한/캘린더/검색 | **결정 확정(`WFD-1`–`WFD-13`, 구현 대기 `WF-01`–`WF-15`)**: Android·macOS 3종 위젯(대기열 요약 복구), Omi 버튼 입력 소스 분리·백그라운드 OS 제약 최선 대응·설정 문법 통일, Fold 펼침→접힘 재동기화 및 `LiveScreen` 단일 시선 캔버스 재설계, macOS 메모리·태스크·질문 UX 보완, macOS 로컬 ACP 직접 연동(Claude/Codex/Antigravity/OpenCode/커스텀), `build.sh install --platform macos`, 통합 권한 관리, 캘린더 계정 그룹핑·인라인 대화 보기, 대화 내 검색 하이라이트·점프 및 3회 재귀 검수 | [`22`](docs/22-widgets-omi-fold-acp-search-plan.md) |
 | `DQ-1`/`DQ-2`/`DQ-4`/`DQ-5`/`DQ-7`/`DQ-8`/`OQ-1`–`OQ-6`/`FQ-5`–`FQ-7` | **수용 확정** (`DQ-4` 글로벌 단축키·`DQ-8` 화상회의 배너는 기본 꺼짐·설정 토글 유지) | 각 계획 문서 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관
