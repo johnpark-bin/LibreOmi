@@ -201,12 +201,12 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
         SettingsTab::Processing => i18n::tr(
             lang,
             "외부 전송 정책, STT/LLM 1순위 경로, 대화 자동 요약, 전사 언어, 원본 오디오 보관 기간을 설정합니다.",
-            "Configure egress policy, primary STT/LLM routes, automatic summaries, speech language, and raw audio retention.",
+            "Configure egress policy, primary STT/LLM routes, automatic summaries, transcription language, and raw audio retention.",
         ),
         SettingsTab::Audio => i18n::tr(
             lang,
-            "마이크·시스템 소리 캡처(Process Tap)·Omi BLE 웨어러블 장치 연결과 진단 상태를 확인합니다.",
-            "Check microphone, system audio capture (Process Tap), and Omi BLE wearable connections and diagnostics.",
+            "마이크·시스템 소리 캡처·Omi BLE 웨어러블 장치 연결과 진단 상태를 확인합니다.",
+            "Check microphone, system audio capture, and Omi BLE wearable connections and diagnostics.",
         ),
         SettingsTab::Models => i18n::tr(
             lang,
@@ -2075,9 +2075,10 @@ impl WeftView {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let configured = cloud_llm_configured(
+        let configured = cloud_llm_test_ready(
             self.cloud_llm,
             &self.custom_llm_url,
+            &self.custom_llm_model,
             &self.cloud_secret_status,
         );
         if !can_test_cloud_llm(self.egress_policy, self.cloud_test_running, configured) {
@@ -7819,7 +7820,7 @@ impl WeftView {
                         p,
                     ))
                     .child(ui::components::inset_group(p).child(ui::components::setting_row(
-                        i18n::tr(lang, "시스템 소리 캡처 시험 (Core Audio Process Tap)", "System Audio Capture Test (Core Audio Process Tap)"),
+                        i18n::tr(lang, "시스템 소리 캡처 시험", "System Audio Capture Test"),
                         if let Some((tid, aid, frames)) = tap_active {
                             match lang { Lang::Ko => format!("실행 중 · tap={tid}, agg={aid}, 수집 {frames} 샘플 (화면 녹화 권한 불필요)"), Lang::En => format!("Running · tap={tid}, agg={aid}, {frames} samples captured (no Screen Recording permission needed)") }
                         } else if let Some(err) = &self.tap_error {
@@ -8531,8 +8532,8 @@ impl WeftView {
                             .child(div().text_xs().text_color(p.subtle).flex_1().min_w_0().child(
                                 i18n::tr(
                                     lang,
-                                    "원본 오디오 보관 기간은 '일반 · 오디오 보관'에서 전 수집원 공통으로 설정합니다.",
-                                    "Raw audio retention is configured globally under General · Audio Retention.",
+                                    "원본 오디오 보관 기간은 '처리 구성'에서 전 수집원 공통으로 설정합니다.",
+                                    "Raw audio retention is configured globally under Processing.",
                                 ),
                             ))
                             .child(
@@ -11354,9 +11355,10 @@ impl WeftView {
         let lang = self.lang;
         let (route_label, model_label) = self.cloud_test_route_and_model();
         let active_is_cloud = self.llm_backend == Backend::Cloud;
-        let llm_configured = cloud_llm_configured(
+        let llm_configured = cloud_llm_test_ready(
             self.cloud_llm,
             &self.custom_llm_url,
+            &self.custom_llm_model,
             &self.cloud_secret_status,
         );
         let test_enabled =
@@ -14026,6 +14028,19 @@ fn cloud_llm_configured(
     }
 }
 
+fn cloud_llm_test_ready(
+    provider: CloudLlm,
+    custom_llm_url: &str,
+    custom_llm_model: &str,
+    secrets: &BTreeMap<&'static str, bool>,
+) -> bool {
+    if provider == CloudLlm::Custom {
+        !custom_llm_url.trim().is_empty() && !custom_llm_model.trim().is_empty()
+    } else {
+        cloud_llm_configured(provider, custom_llm_url, secrets)
+    }
+}
+
 fn can_test_cloud_llm(policy: EgressPolicy, running: bool, configured: bool) -> bool {
     policy == EgressPolicy::Standard && !running && configured
 }
@@ -14051,8 +14066,8 @@ fn cloud_test_disabled_reason(
             if provider == CloudLlm::Custom {
                 Some(i18n::tr(
                     lang,
-                    "Custom 엔드포인트 URL이 비어 있어 연결 테스트가 비활성화되었습니다. 아래에서 URL을 입력해 저장하세요.",
-                    "Custom endpoint URL is empty, so connection testing is disabled. Enter and save a URL below.",
+                    "Custom 엔드포인트 URL 또는 모델 이름이 비어 있어 연결 테스트가 비활성화되었습니다. 아래에서 URL과 모델 이름을 입력해 저장하세요.",
+                    "Custom endpoint URL or model name is empty, so connection testing is disabled. Enter and save both URL and model name below.",
                 ))
             } else {
                 Some(i18n::tr(
@@ -14529,6 +14544,18 @@ mod tests {
         assert!(cloud_llm_configured(
             CloudLlm::Custom,
             "http://localhost:11434/v1",
+            &secrets
+        ));
+        assert!(!cloud_llm_test_ready(
+            CloudLlm::Custom,
+            "http://localhost:11434/v1",
+            "   ",
+            &secrets
+        ));
+        assert!(cloud_llm_test_ready(
+            CloudLlm::Custom,
+            "http://localhost:11434/v1",
+            "qwen3:8b",
             &secrets
         ));
         secrets.insert(SecretKey::OpenAi.as_str(), true);
