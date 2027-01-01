@@ -143,6 +143,34 @@ pub fn transport_error(error: ureq::Error) -> BackendError {
     }
 }
 
+/// HTTP 206 `Content-Range` 헤더가 요청한 `bytes {have}-{end}/{total}` 형식과 정확히 일치하는지 검증한다.
+pub fn is_valid_content_range_206(header: Option<&str>, have: u64, total: u64) -> bool {
+    let Some(raw) = header else {
+        return false;
+    };
+    let Some(rest) = raw
+        .trim()
+        .strip_prefix("bytes ")
+        .or_else(|| raw.trim().strip_prefix("BYTES "))
+    else {
+        return false;
+    };
+    let Some((range_part, size_part)) = rest.split_once('/') else {
+        return false;
+    };
+    let Some((start_s, end_s)) = range_part.split_once('-') else {
+        return false;
+    };
+    let (Ok(start), Ok(end), Ok(reported_total)) = (
+        start_s.parse::<u64>(),
+        end_s.parse::<u64>(),
+        size_part.parse::<u64>(),
+    ) else {
+        return false;
+    };
+    start == have && reported_total == total && start <= end && end < total
+}
+
 /// 2xx가 아닌 응답을 분류한다. 본문에서는 오류 설명만 짧게 꺼낸다.
 pub fn status_error(status: u16, body: &str) -> BackendError {
     let json: Option<Value> = serde_json::from_str(body).ok();
@@ -632,5 +660,41 @@ mod tests {
             msg.contains("WEFT_CA_BUNDLE"),
             "expected TLS hint, got: {msg}"
         );
+    }
+
+    #[test]
+    fn content_range_206_validation_rejects_garbage_and_offsets() {
+        assert!(is_valid_content_range_206(
+            Some("bytes 100-999/1000"),
+            100,
+            1000
+        ));
+        assert!(is_valid_content_range_206(Some("bytes 0-0/1"), 0, 1));
+        assert!(!is_valid_content_range_206(None, 0, 10));
+        assert!(!is_valid_content_range_206(
+            Some("bytes 100-garbage/1000"),
+            100,
+            1000
+        ));
+        assert!(!is_valid_content_range_206(
+            Some("bytes 0-999/1000"),
+            100,
+            1000
+        ));
+        assert!(!is_valid_content_range_206(
+            Some("bytes 100-1000/1000"),
+            100,
+            1000
+        ));
+        assert!(!is_valid_content_range_206(
+            Some("bytes 100-999/*"),
+            100,
+            1000
+        ));
+        assert!(!is_valid_content_range_206(
+            Some("bytes 500-400/1000"),
+            500,
+            1000
+        ));
     }
 }

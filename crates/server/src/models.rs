@@ -1429,7 +1429,23 @@ fn receive_with_agent(
         }
     };
     match response.status().as_u16() {
-        206 => {}
+        206 => {
+            let content_range = response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok());
+            if !weft_core::backend::http::is_valid_content_range_206(
+                content_range,
+                *have,
+                file.size,
+            ) {
+                let _ = out.set_len(0);
+                *have = 0;
+                return Err(io::Error::other(
+                    "서버가 잘못된 Content-Range를 반환했습니다. 다시 받으세요",
+                ));
+            }
+        }
         // 범위를 무시한 서버는 처음부터 보낸다.
         200 => {
             out.set_len(0)?;
@@ -1643,14 +1659,22 @@ mod tests {
                     })
                     .unwrap();
                 log.lock().unwrap().push(from);
-                let (status, body) = if ranges {
-                    ("206 Partial Content", &data[from..])
+                let (status, extra_hdr, body) = if ranges {
+                    (
+                        "206 Partial Content",
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}\r\n",
+                            data.len().saturating_sub(1),
+                            data.len()
+                        ),
+                        &data[from..],
+                    )
                 } else {
-                    ("200 OK", &data[..])
+                    ("200 OK", String::new(), &data[..])
                 };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra_hdr}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(&body[..body.len().min(limit)]);

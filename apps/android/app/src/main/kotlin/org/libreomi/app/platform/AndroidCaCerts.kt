@@ -17,8 +17,11 @@ internal fun loadAndroidCaDers(): List<ByteArray> {
     var skipped = 0
     val certs = buildList {
         val aliases = runCatching { store.aliases() }.getOrNull() ?: return@buildList
-        while (aliases.hasMoreElements()) {
-            val alias = aliases.nextElement()
+        while (runCatching { aliases.hasMoreElements() }.getOrDefault(false)) {
+            val alias = runCatching { aliases.nextElement() }.getOrNull() ?: run {
+                skipped++
+                continue
+            }
             if (!alias.startsWith("user:") && !alias.startsWith("system:")) continue
             val encoded = runCatching {
                 (store.getCertificate(alias) as? X509Certificate)?.encoded

@@ -605,11 +605,13 @@ fn parse_http_proxy(raw: &str) -> BackendResult<HttpProxy> {
         let (h, tail) = bracketed
             .split_once(']')
             .ok_or_else(|| BackendError::Permanent("invalid proxy address".into()))?;
-        let p = match tail.strip_prefix(':') {
-            Some(p) => p
-                .parse::<u16>()
-                .map_err(|_| BackendError::Permanent("invalid proxy port".into()))?,
-            None => 80,
+        let p = if tail.is_empty() {
+            80
+        } else if let Some(p) = tail.strip_prefix(':') {
+            p.parse::<u16>()
+                .map_err(|_| BackendError::Permanent("invalid proxy port".into()))?
+        } else {
+            return Err(BackendError::Permanent("invalid proxy address".into()));
         };
         (h.to_owned(), p)
     } else {
@@ -672,7 +674,7 @@ fn is_loopback_host(host: &str) -> bool {
     }
     normalized
         .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback())
+        .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 fn ip_in_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
@@ -717,16 +719,28 @@ fn matches_no_proxy(host: &str, port: u16, no_proxy: &str) -> bool {
             return true;
         }
         let (pattern, pat_port) = if let Some(b) = entry.strip_prefix('[') {
-            match b.split_once(']') {
-                Some((h, tail)) => (
-                    h,
-                    tail.strip_prefix(':').and_then(|p| p.parse::<u16>().ok()),
-                ),
-                None => (entry, None),
-            }
+            let Some((h, tail)) = b.split_once(']') else {
+                continue;
+            };
+            let port = if tail.is_empty() {
+                None
+            } else if let Some(p) = tail.strip_prefix(':') {
+                let Ok(parsed) = p.parse::<u16>() else {
+                    continue;
+                };
+                Some(parsed)
+            } else {
+                continue;
+            };
+            (h, port)
         } else {
             match entry.rsplit_once(':') {
-                Some((h, p)) if !h.contains(':') => (h, p.parse::<u16>().ok()),
+                Some((h, p)) if !h.contains(':') => {
+                    let Ok(parsed) = p.parse::<u16>() else {
+                        continue;
+                    };
+                    (h, Some(parsed))
+                }
                 _ => (entry, None),
             }
         };
@@ -762,12 +776,12 @@ fn proxy_from_env(
     {
         return Ok(None);
     }
-    // ureq(src/proxy.rs:233)과 동일한 우선순위(ALL_PROXY → HTTPS_PROXY → HTTP_PROXY)를 유지한다.
+    // HTTP CONNECT 터널은 TLS(wss://)에만 적용한다. 평문 ws://는 다수 프록시가 CONNECT :80을 차단한다.
     let raw = match mode {
         Mode::Tls => get("ALL_PROXY", "all_proxy")
             .or_else(|| get("HTTPS_PROXY", "https_proxy"))
             .or_else(|| get("HTTP_PROXY", "http_proxy")),
-        Mode::Plain => get("ALL_PROXY", "all_proxy").or_else(|| get("HTTP_PROXY", "http_proxy")),
+        Mode::Plain => return Ok(None),
     };
     match raw {
         Some(v) => Ok(Some(parse_http_proxy(&v)?)),
@@ -818,6 +832,9 @@ fn tunnel_via_connect(
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             return Err(BackendError::Retryable("proxy CONNECT timed out".into()));
         };
+        if remaining.is_zero() {
+            return Err(BackendError::Retryable("proxy CONNECT timed out".into()));
+        }
         tcp.set_read_timeout(Some(remaining)).map_err(io)?;
         if buf.len() >= 16 * 1024 {
             return Err(BackendError::Retryable("proxy response too large".into()));
@@ -900,6 +917,10 @@ fn connect_with_options(
         .map_err(io)?;
     if let Some(p) = proxy {
         tunnel_via_connect(&mut tcp, host, port, p.basic_auth.as_deref())?;
+        // CONNECT 단계의 남은 데드라인으로 덮어쓴 SO_RCVTIMEO를 후속 TLS/Upgrade 핸드셰이크용으로 복원한다.
+        control
+            .set_read_timeout(Some(CONNECT_TIMEOUT))
+            .map_err(io)?;
     }
     let connector = match mode {
         Mode::Plain => tungstenite::Connector::Plain,
@@ -1357,6 +1378,23 @@ mod tests {
         assert_eq!(parsed.port, 8443);
         assert!(parsed.basic_auth.as_deref().unwrap().starts_with("Basic "));
         assert!(parse_http_proxy("http://bad\r\nhost:8080").is_err());
+        assert!(parse_http_proxy("http://[::1]garbage").is_err());
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "::ffff:127.0.0.1", 443, |_, _| Some(
+                "http://p:8080".into()
+            ))
+            .unwrap(),
+            None
+        );
+        assert!(
+            proxy_from_env(Mode::Tls, "api.corp", 443, |k, _| match k {
+                "NO_PROXY" => Some("api.corp:invalid".into()),
+                "HTTPS_PROXY" => Some("http://p:8080".into()),
+                _ => None,
+            })
+            .unwrap()
+            .is_some()
+        );
         assert_eq!(
             proxy_from_env(Mode::Tls, "127.0.0.2", 443, |_, _| Some(
                 "http://p:8080".into()

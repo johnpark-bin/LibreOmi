@@ -57,7 +57,7 @@ class AppGraph(val context: Application) {
     private val inference: OnDevice = localInference
 
     // 워커 스레드를 여는 Core.open()보다 먼저 AndroidCAStore(user:*/system:*)를 등록해 콜드 스타트 레이스를 막는다.
-    private val initialCaSync: Unit = run {
+    init {
         setExtraCaDers(loadAndroidCaDers())
     }
 

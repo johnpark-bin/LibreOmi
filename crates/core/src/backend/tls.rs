@@ -75,16 +75,19 @@ struct CacheKey {
 }
 
 static RUSTLS_CACHE: Mutex<Option<(CacheKey, Arc<ClientConfig>)>> = Mutex::new(None);
+static LAST_SOCKS_WARNED: Mutex<Option<String>> = Mutex::new(None);
 
 /// 플랫폼 계층(예: Android `AndroidCAStore`)에서 읽은 추가 루트 CA DER 목록을 등록한다.
-/// 빈 목록을 넘기면 기존 추가 목록을 비운다.
+/// 내용이 동일하면 캐시 세대를 올리지 않고, 빈 목록을 넘기면 기존 추가 목록을 비운다.
 pub fn set_platform_extra_ca_ders(certs: Vec<Vec<u8>>) {
     let parsed: Vec<CertificateDer<'static>> = certs
         .into_iter()
         .filter(|b| !b.is_empty())
         .map(CertificateDer::from)
         .collect();
-    if let Ok(mut guard) = PLATFORM_EXTRA_CAS.write() {
+    if let Ok(mut guard) = PLATFORM_EXTRA_CAS.write()
+        && *guard != parsed
+    {
         *guard = parsed;
         PLATFORM_EXTRA_GEN.fetch_add(1, Ordering::Relaxed);
     }
@@ -148,7 +151,7 @@ fn cache_key(bundles: &[(&str, PathBuf)]) -> CacheKey {
 /// 비-`CERTIFICATE` 블록은 건너뛰며, 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건은 실패한다.
 /// 오류 메시지에는 파일 경로 원문을 넣지 않는다.
 pub fn load_pem_certs(label: &str, path: &Path) -> BackendResult<Vec<CertificateDer<'static>>> {
-    let file = File::open(path).map_err(|e| {
+    let file = open_nonblocking_regular(path).map_err(|e| {
         BackendError::Permanent(format!(
             "invalid CA bundle {label}: cannot open ({})",
             short_reason(&e.to_string())
@@ -220,6 +223,22 @@ fn dedup_certs(certs: Vec<CertificateDer<'static>>) -> Vec<CertificateDer<'stati
         }
     }
     out
+}
+
+/// Unix에서 FIFO 경로가 `open()`에서 무한 블로킹되지 않도록 `O_NONBLOCK`으로 연다.
+fn open_nonblocking_regular(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(path)
+    }
 }
 
 fn short_reason(text: &str) -> String {
@@ -436,7 +455,9 @@ impl Transport for SharedRustlsTransport {
 
 /// 지정한 `ureq::config::Config`와 공용 `rustls::ClientConfig`로 `ureq::Agent`를 조립한다.
 pub fn build_ureq_agent(config: Config, client_config: Arc<ClientConfig>) -> Agent {
-    warn_if_socks_proxy_configured();
+    if config.proxy().is_some() {
+        warn_if_socks_proxy_configured();
+    }
     let connector = ConnectProxyConnector::default()
         .chain(TcpConnector::default())
         .chain(SharedRustlsConnector(client_config));
@@ -444,21 +465,29 @@ pub fn build_ureq_agent(config: Config, client_config: Arc<ClientConfig>) -> Age
 }
 
 fn warn_if_socks_proxy_configured() {
-    for key in [
+    let found = [
         "ALL_PROXY",
         "all_proxy",
         "HTTPS_PROXY",
         "https_proxy",
         "HTTP_PROXY",
         "http_proxy",
-    ] {
-        if let Ok(val) = env::var(key) {
-            let lower = val.trim().to_ascii_lowercase();
-            if lower.starts_with("socks") {
-                log::warn!("proxy=unsupported_scheme var={key} hint=socks-proxy_disabled");
-                break;
-            }
+    ]
+    .into_iter()
+    .find_map(|key| {
+        let val = env::var(key).ok()?;
+        let lower = val.trim().to_ascii_lowercase();
+        lower.starts_with("socks").then_some((key, lower))
+    });
+    let signature = found.as_ref().map(|(k, v)| format!("{k}={v}"));
+    if let Ok(mut guard) = LAST_SOCKS_WARNED.lock() {
+        if *guard == signature {
+            return;
         }
+        *guard = signature;
+    }
+    if let Some((key, _)) = found {
+        log::warn!("proxy=unsupported_scheme var={key} hint=socks-proxy_disabled");
     }
 }
 
@@ -539,6 +568,12 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+/// `BackendError::Permanent` 중 TLS 인증서 검증 실패·잘못된 CA 번들 오류인지 판별한다.
+/// 일반 401/403·오디오 거부(`rejected_by_model`)와 분리해 Fallback과 오류 분류를 정확히 유지한다.
+pub fn is_tls_permanent_error(error: &BackendError) -> bool {
+    matches!(error, BackendError::Permanent(msg) if is_tls_certificate_error(msg))
+}
+
 /// 원본 오류 문자열(`raw`)로 TLS 인증서 오류 여부를 판별하고, 표시용 문자열(`display`)에 진단 힌트를 덧붙인다.
 /// 앞쪽 URL·래퍼가 길어 200자 절단 뒤에 `UnknownIssuer`가 밀려나는 경우에도 힌트가 누락되지 않게 한다.
 pub fn annotate_transport_error_raw(raw: &str, display: &str) -> String {
@@ -595,6 +630,8 @@ pub fn sanitize_error_reason(text: &str) -> String {
                 | "proxy-authorization:"
                 | "x-api-key:"
                 | "x-goog-api-key:"
+                | "x-auth-token:"
+                | "x-access-token:"
                 | "api-key:"
                 | "cookie:"
                 | "set-cookie:"
@@ -622,14 +659,19 @@ fn redact_inline_token(token: &str) -> (Option<String>, bool) {
         "proxy-authorization:",
         "x-api-key:",
         "x-goog-api-key:",
+        "x-auth-token:",
+        "x-access-token:",
         "api-key:",
         "cookie:",
         "set-cookie:",
+        "bearer:",
+        "basic:",
     ] {
         if let Some(after) = core_lower.strip_prefix(header)
             && !after.is_empty()
         {
-            let mask_next = matches!(after, "bearer" | "basic");
+            let scheme = after.trim_matches(|c: char| matches!(c, '(' | ')' | '"' | '\''));
+            let mask_next = matches!(scheme, "bearer" | "basic");
             return (Some(format!("{header}[redacted]")), mask_next);
         }
     }
@@ -671,6 +713,7 @@ fn looks_like_userinfo_host(s: &str) -> bool {
 fn looks_like_secret_assignment(s: &str) -> bool {
     const SECRET_KEYS: &[&str] = &[
         "token",
+        "token_id",
         "access_token",
         "id_token",
         "refresh_token",
@@ -682,6 +725,8 @@ fn looks_like_secret_assignment(s: &str) -> bool {
         "client_secret",
         "key",
         "auth",
+        "authorization",
+        "bearer",
         "signature",
         "sig",
         "session",
@@ -693,8 +738,9 @@ fn looks_like_secret_assignment(s: &str) -> bool {
     let lhs_key = lhs
         .rsplit(['/', '.', ':', '(', '\'', '"'])
         .next()
-        .unwrap_or(lhs);
-    SECRET_KEYS.contains(&lhs_key)
+        .unwrap_or(lhs)
+        .replace('-', "_");
+    SECRET_KEYS.contains(&lhs_key.as_str())
 }
 
 fn looks_like_path_wrapped(s: &str) -> bool {
@@ -1069,8 +1115,8 @@ mod tests {
         let already = "invalid CA bundle SSL_CERT_FILE: no CERTIFICATE entries found";
         assert_eq!(annotate_transport_error(already), already);
 
-        // 민감 값 정제 검증 (스킴 무공백·추가 헤더·file:/data:·괄호 Bearer·제어 문자 포함).
-        let raw = "failed\x1b[31m\nhttps://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 Authorization:Bearer supersecret Proxy-Authorization:Basic psecret X-Api-Key: sk-1 X-Goog-Api-Key: gkey Cookie: sid=999 (Bearer wrappedtok) signature=sig1 file:/tmp/f.pem data:text/plain,hi err='/var/x.pem' alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
+        // 민감 값 정제 검증 (스킴 무공백·추가 헤더·file:/data:·괄호 Bearer·제어 문자·Cycle 3 우회 포함).
+        let raw = "failed\x1b[31m\nhttps://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 Authorization:Bearer supersecret Authorization:\"Bearer qsecret\" Bearer:btok Basic:batok Proxy-Authorization:Basic psecret X-Api-Key: sk-1 X-Goog-Api-Key: gkey X-Auth-Token: authtok X-Access-Token: acctok authorization=eqauth bearer=eqbearer x-api-key=eqxkey api-key=eqakey token_id=tid1 Cookie: sid=999 (Bearer wrappedtok) signature=sig1 file:/tmp/f.pem data:text/plain,hi err='/var/x.pem' alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
         let scrubbed = sanitize_error_reason(raw);
         assert!(!scrubbed.contains('\x1b') && !scrubbed.contains('\n'));
         for leak in [
@@ -1080,9 +1126,19 @@ mod tests {
             "cs",
             "Basic123",
             "supersecret",
+            "qsecret",
+            "btok",
+            "batok",
             "psecret",
             "sk-1",
             "gkey",
+            "authtok",
+            "acctok",
+            "eqauth",
+            "eqbearer",
+            "eqxkey",
+            "eqakey",
+            "tid1",
             "sid=999",
             "wrappedtok",
             "sig1",
