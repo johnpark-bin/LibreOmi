@@ -181,10 +181,10 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-04 — `crates/server` 모델·런타임 다운로더 시스템 인증서 배선
 - **선행**: `TLS-01` (`TLS-02`·`TLS-03`·`TLS-05`와 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `crates/server/Cargo.toml`과 `crates/server/src/models.rs`의 `ureq::Agent` 생성부를 공용 TLS 빌더로 교체한다(`unsafe_code = "forbid"` 유지). TUI/Web 다운로드 실패 상세에 인증서 오류 원인을 명확히 표시한다.
 - **완료 조건**: `TLSAC-3` 충족, 사설 CA HTTPS 다운로드 테스트 및 `./build.sh test --target server` 통과.
-- **검증 근거**: (미실행)
+- **검증 근거**: `models.rs`(`try_agent` 전환, CA 번들/TLS 인증서 오류 재시도 없이 즉시 한국어 안내 + `sanitize_tls_reason` 경고 로그), `infer.rs` loopback 2곳 `agent_no_proxy` 전환, 자체 서명 CA HTTPS 서버 즉시 실패/번들 다운로드·SHA-256·정제 단위 테스트 추가. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -p weft-server`(104 passed) 및 rebase 후 `models::tests`(14 passed) 통과.
 - **남은 쟁점**: 없음.
 
 #### TLS-05 — Android `network_security_config.xml` 및 `ModelStore.kt` TLS 오류 안내
@@ -260,3 +260,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-01` | `crates/core/src/backend/tls.rs` 공용 TLS 빌더 구현(`rustls-platform-verifier 0.7`, `rustls-native-certs 0.8`, `rustls-pki-types 1`, macOS `security-framework 3.7`, `tungstenite` `rustls-tls-native-roots` 전환). Android `arm64-v8a`는 `rustls-platform-verifier` JNI 의존성을 피해 시스템 CA 디렉터리 + `set_platform_extra_ca_ders` 경로로 실측·확정. 사설 CA 단위 테스트 5건, Android NDK·iOS `check` 통과 | `feat/2027-01-02-core-tls-builder` |
 | 2027-01-02 | `TLS-02` | `http.rs`(`try_agent`/`try_agent_recv_timeout`/`try_agent_no_proxy`, `agent` 폴백 안전성, `transport_error` TLS 힌트)·`live.rs`(`Connector::Rustls` 전환)·5대 백엔드 배선 및 `wss://`/HTTPS 회귀 테스트. `./build.sh test --target core` 통과 | `feat/2027-01-02-core-http-wss-tls` |
 | 2027-01-02 | `TLS-03` | `apps/macos` `model_download.rs`·`offline_models.rs` 공용 TLS 빌더 전환, `local_runtime.rs` `agent_no_proxy` 일원화, TLS 오류 힌트·회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-macos`(116 passed) 통과 | `feat/2027-01-02-macos-tls` |
+| 2027-01-02 | `TLS-04` | `crates/server` `models.rs` TLS 오류 무음 삼킴 제거·즉시 실패·로그 정제, `infer.rs` loopback `agent_no_proxy` 전환, 사설 CA 회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-server`(104 passed) 통과 | `feat/2027-01-02-server-tls` |
