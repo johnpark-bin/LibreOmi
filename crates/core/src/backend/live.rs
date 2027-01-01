@@ -687,7 +687,7 @@ fn ip_in_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
     ) else {
         return false;
     };
-    match (ip, net) {
+    match (ip.to_canonical(), net.to_canonical()) {
         (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(net)) if prefix <= 32 => {
             if prefix == 0 {
                 return true;

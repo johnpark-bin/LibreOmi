@@ -153,10 +153,17 @@ pub(crate) fn download_pack_with_agent(
             return Err("download exceeded size limit".into());
         }
         hasher.update(&buf[..n]);
-        out.write_all(&buf[..n])
-            .map_err(|e| format!("write: {e}"))?;
+        if let Err(e) = out.write_all(&buf[..n]) {
+            drop(out);
+            let _ = fs::remove_file(&gz_tmp);
+            return Err(format!("write: {e}"));
+        }
     }
-    out.flush().map_err(|e| format!("flush: {e}"))?;
+    if let Err(e) = out.flush() {
+        drop(out);
+        let _ = fs::remove_file(&gz_tmp);
+        return Err(format!("flush: {e}"));
+    }
     drop(out);
 
     let digest: String = hasher
@@ -173,7 +180,10 @@ pub(crate) fn download_pack_with_agent(
         .args(["-c"])
         .arg(&gz_tmp)
         .output()
-        .map_err(|e| format!("gunzip spawn: {e}"))?;
+        .map_err(|e| {
+            let _ = fs::remove_file(&gz_tmp);
+            format!("gunzip spawn: {e}")
+        })?;
     let _ = fs::remove_file(&gz_tmp);
     if !extracted.status.success() {
         return Err("gunzip failed".into());
