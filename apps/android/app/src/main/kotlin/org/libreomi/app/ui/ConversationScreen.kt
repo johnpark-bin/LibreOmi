@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +64,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
@@ -118,6 +121,12 @@ internal fun computeConversationSplitAtMs(
         ?: (conversation.createdAt + (seg.start * 1_000.0).toLong())
 }
 
+/** 검색 매칭 점프 시 항목이 상단 검색 바에 딱 붙지 않도록 안전한 음수 `scrollOffset`을 계산한다. */
+internal fun computeSearchScrollOffsetPx(viewportHeightPx: Int, topMarginPx: Int): Int {
+    if (viewportHeightPx <= 0 || topMarginPx <= 0) return 0
+    return -minOf(topMarginPx, viewportHeightPx / 4)
+}
+
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
 @Composable
 fun ConversationScreen(
@@ -169,7 +178,11 @@ fun ConversationScreen(
         showTitle = !embedded,
         actions = {
             if (conversation != null) {
-                IconAction(R.drawable.ic_search, R.string.conversation_search) {
+                IconAction(
+                    R.drawable.ic_search,
+                    R.string.conversation_search,
+                    tint = if (searchOpen) MaterialTheme.colorScheme.primary else null,
+                ) {
                     if (searchOpen) {
                         closeSearch()
                     } else {
@@ -237,7 +250,14 @@ fun ConversationScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
+        // enableEdgeToEdge() 환경에서 Screen의 padding(하단 시스템 바)을 먼저 소비해 이중 하단 패딩을 막고 IME 높이만 더한다.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding(),
+        ) {
             LoadContent(model) { loaded ->
                 if (loaded.conversation == null) {
                     Placeholder(
@@ -536,11 +556,18 @@ private fun Details(
         -1
     }
     val activeHit = if (indexReady) searchIndex.hits.getOrNull(safeActiveHit) else null
+    val density = LocalDensity.current
+    val searchScrollMarginPx = remember(density) { with(density) { Space.xl.roundToPx() } }
+    suspend fun scrollToSearchHit(targetItem: Int) {
+        val viewport = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
+        val offset = computeSearchScrollOffsetPx(viewport, searchScrollMarginPx)
+        listState.animateScrollToItem(targetItem, offset)
+    }
     LaunchedEffect(searchIndex, trimmedQuery, autoScrolledQuery) {
         if (trimmedQuery.isNotEmpty() && searchIndex.query == trimmedQuery && searchIndex.hits.isNotEmpty() && autoScrolledQuery != trimmedQuery) {
             onActiveHitIndexChange(0)
             onAutoScrolledQueryChange(trimmedQuery)
-            listState.animateScrollToItem(searchIndex.hits.first().listItemIndex)
+            scrollToSearchHit(searchIndex.hits.first().listItemIndex)
         }
     }
     fun jumpMatch(step: Int) {
@@ -549,7 +576,7 @@ private fun Details(
         if (next >= 0) {
             onActiveHitIndexChange(next)
             val targetItem = searchIndex.hits[next].listItemIndex
-            scope.launch { listState.animateScrollToItem(targetItem) }
+            scope.launch { scrollToSearchHit(targetItem) }
         }
     }
 
@@ -1044,13 +1071,13 @@ private fun ConversationSearchBar(
                 IconAction(
                     R.drawable.ic_chevron_up,
                     R.string.conversation_search_prev,
-                    enabled = totalCount > 0,
+                    enabled = totalCount > 1,
                     onClick = onPrev,
                 )
                 IconAction(
                     R.drawable.ic_chevron_down,
                     R.string.conversation_search_next,
-                    enabled = totalCount > 0,
+                    enabled = totalCount > 1,
                     onClick = onNext,
                 )
             }

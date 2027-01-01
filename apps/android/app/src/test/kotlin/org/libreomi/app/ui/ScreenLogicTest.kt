@@ -1813,4 +1813,12 @@ class ScreenLogicTest {
         val titleOnly = sumHit.copy(summary = "unrelated", preview = "")
         assertNull(buildConversationListSearchSnippet(titleOnly, "missing") { conv })
     }
+
+    @Test
+    fun searchScrollOffsetLeavesTopMarginClampedToQuarterViewport() {
+        assertEquals(0, computeSearchScrollOffsetPx(viewportHeightPx = 0, topMarginPx = 96))
+        assertEquals(0, computeSearchScrollOffsetPx(viewportHeightPx = 400, topMarginPx = 0))
+        assertEquals(-96, computeSearchScrollOffsetPx(viewportHeightPx = 600, topMarginPx = 96))
+        assertEquals(-50, computeSearchScrollOffsetPx(viewportHeightPx = 200, topMarginPx = 96))
+    }
 }

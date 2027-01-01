@@ -1161,7 +1161,9 @@
     <string name="calendar_day_full_cd">%1$s%2$s%3$s, recordings: %4$d, events: %5$d</string>
     <string name="calendar_day_today_tag">, today</string>
     <string name="calendar_day_adjacent_tag">, other month</string>
-    <string name="calendar_legend">Purple: recordings · Green: events · Amber ring: today (Calendars shown: %1$d)</string>
+    <string name="calendar_legend_recordings">Recordings</string>
+    <string name="calendar_legend_events">Events</string>
+    <string name="calendar_legend_calendars_shown">Calendars shown: %1$d</string>
     <string name="calendar_untitled_event">Untitled event</string>
 
     <!-- 외부 오디오 가져오기 · 대화 분할 · 화자 사전 · 로컬 캘린더 설정 (PF-09) -->

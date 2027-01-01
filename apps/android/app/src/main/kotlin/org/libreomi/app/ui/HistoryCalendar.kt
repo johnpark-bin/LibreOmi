@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -426,11 +427,11 @@ fun HistoryCalendarView(
                             )
                         }
                     }
-                    CappedText {
-                        TextAction(R.string.calendar_today) { onSelectDate(today) }
-                    }
                     IconAction(R.drawable.ic_chevron_right, R.string.calendar_next) {
                         onSelectDate(if (span == CalendarSpan.MONTH) selectedDate.plusMonths(1) else selectedDate.plusWeeks(1))
+                    }
+                    CappedText {
+                        TextAction(R.string.calendar_today) { onSelectDate(today) }
                     }
                 }
                 val segColors = SegmentedButtonDefaults.colors(
@@ -490,11 +491,7 @@ fun HistoryCalendarView(
                             }
                         }
                     }
-                    Box(Modifier.padding(top = Space.xs)) {
-                        CappedText {
-                            Hint(stringResource(R.string.calendar_legend, visibleIds.size))
-                        }
-                    }
+                    CalendarLegend(visibleIds.size)
                 }
             }
         }
@@ -591,6 +588,50 @@ fun HistoryCalendarView(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarLegend(shownCalendarsCount: Int) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(top = Space.xs, start = Space.hair, end = Space.hair),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            CalendarLegendItem(label = stringResource(R.string.calendar_legend_recordings)) {
+                Box(Modifier.size(10.dp).background(scheme.primary, CircleShape))
+            }
+            CalendarLegendItem(label = stringResource(R.string.calendar_legend_events)) {
+                Box(Modifier.size(10.dp).background(scheme.ok, CircleShape))
+            }
+            CalendarLegendItem(label = stringResource(R.string.calendar_today)) {
+                Box(Modifier.size(10.dp).border(BorderStroke(2.dp, scheme.todayRing), CircleShape))
+            }
+        }
+        CappedText {
+            Hint(stringResource(R.string.calendar_legend_calendars_shown, shownCalendarsCount))
+        }
+    }
+}
+
+@Composable
+private fun CalendarLegendItem(
+    label: String,
+    swatch: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        swatch()
+        CappedText {
+            Hint(label)
         }
     }
 }

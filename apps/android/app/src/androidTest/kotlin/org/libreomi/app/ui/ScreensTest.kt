@@ -165,18 +165,30 @@ class ScreensTest {
         waitFor(hasText("Ready when you are"))
     }
 
+    private fun scrollToAndTap(text: String) {
+        val target = hasText(text)
+        if (compose.onAllNodes(target).fetchSemanticsNodes().isEmpty() &&
+            compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty()
+        ) {
+            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(target)
+        }
+        waitFor(target)
+        compose.onAllNodesWithText(text).onFirst().performScrollTo().performClick()
+    }
+
     @Test
     fun recordingWithADeviceShowsSegmentsAndStops() {
         open()
-        tap("Find device")
-        tap("Connect")
+        scrollToAndTap("Find device")
+        compose.waitUntil(10_000) { DemoDevice.scan.value.found.isNotEmpty() }
+        scrollToAndTap("Connect")
         waitFor(hasText("Connected"))
-        tap("Start listening")
+        scrollToAndTap("Start listening")
         waitFor(hasText("Sounds good. Let's meet at ten in the morning."))
         tap("Stop listening")
         // 사용자가 끄면 일시 중지라 시작 버튼이 다시 켜는 버튼이 된다(FD-2).
         waitFor(hasText("Turn on recording"))
-        compose.onNodeWithText("Disconnect").performClick()
+        scrollToAndTap("Disconnect")
         waitFor(hasText("Saved, not connected"))
     }
 
