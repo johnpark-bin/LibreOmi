@@ -79,6 +79,7 @@ mise trust && mise install
   위치 권한이 필요합니다.
 - **화면을 끄면 멈춤**: 배터리 최적화 예외와 제조사의 절전 설정을 확인합니다. 앱의 배터리 안내에 단계가 있습니다.
 - **요약이 없음**: `설정` → `처리 대기열`에서 멈춘 이유를 보고, 키나 모델을 고친 뒤 다시 시도합니다.
+- **폐쇄망·보안 프록시(`invalid peer certificate`)**: Weft는 OS 시스템 인증서를 자동 신뢰합니다. 추가 사내 CA(PEM)는 `WEFT_CA_BUNDLE`/`SSL_CERT_FILE` 환경변수로 주입하며, 빌드 타임 Gradle 안내는 [`docs/manual/build.md`](docs/manual/build.md)에 있습니다.
 - **이전 `org.libreomi.app` 기록 이행**: `org.weft.app`은 Android에서 별도 앱으로 설치됩니다. 기존 앱에서 JSON v1 백업을 내보낸 뒤 새 Weft 앱에서 가져오세요.
 - 노트, MCP, 서버, 빌드의 문제는 각 매뉴얼 끝에 있습니다. 실기기 점검 절차는
   [`docs/09-device-verification.md`](docs/09-device-verification.md)입니다.
