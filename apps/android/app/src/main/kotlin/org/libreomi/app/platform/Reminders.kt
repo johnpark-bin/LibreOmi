@@ -113,6 +113,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     if (replaced) graph.resumeDevice()
                     graph.silence.sync()
                     graph.reminders.sync()
+                    graph.widgets.refresh()
                     // 방송을 끝내면 시스템이 프로세스를 얼릴 수 있다. 녹음 서비스가 뜰 때까지 붙든다.
                     if (replaced) graph.session.snapshot.first { it != null && it.state != State.IDLE }
                 }

@@ -1189,4 +1189,14 @@
     <string name="widget_source_phone_ready">Phone microphone ready</string>
     <string name="widget_source_phone_permission">Open app to allow microphone</string>
     <string name="settings_widget_source">Widget default input source</string>
+
+    <!-- 3종 위젯 확장 및 대기열 상태 (WF-03) -->
+    <string name="widget_status_name">Record &amp; status</string>
+    <string name="widget_queue_name">Processing queue</string>
+    <string name="widget_queue_description">Track active, queued, and stopped items with progress and ETA</string>
+    <string name="widget_queue_summary">Active %1$d · Queued %2$d · Held %3$d</string>
+    <string name="widget_queue_percent">%1$d%%</string>
+    <string name="widget_queue_held_hint">Tap to review stopped items</string>
+    <string name="widget_quick_name">Quick record</string>
+    <string name="widget_quick_description">Start or stop recording with one tap</string>
 </resources>

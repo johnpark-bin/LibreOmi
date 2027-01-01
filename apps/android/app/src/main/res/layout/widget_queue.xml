@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_queue_root"
+    style="@style/Widget.LibreOmi.Root"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/widget_queue_icon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginEnd="6dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_hourglass"
+            android:tint="@color/widget_accent" />
+
+        <TextView
+            android:id="@+id/widget_queue_title"
+            style="@style/Widget.LibreOmi.Title"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/queue_title"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/widget_queue_percent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="@color/widget_accent"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/widget_queue_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="4dp"
+        android:indeterminateTint="@color/widget_accent"
+        android:indeterminateTintMode="src_in"
+        android:max="100"
+        android:progressDrawable="@drawable/widget_progress"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_queue_counts"
+        style="@style/Widget.LibreOmi.Line"
+        android:layout_marginTop="2dp"
+        android:text="@string/queue_empty"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/widget_queue_detail"
+        style="@style/Widget.LibreOmi.Line"
+        android:layout_marginTop="2dp"
+        android:textSize="12sp"
+        android:visibility="gone" />
+</LinearLayout>
