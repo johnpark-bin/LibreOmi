@@ -1189,4 +1189,14 @@
     <string name="widget_source_phone_ready">휴대폰 마이크 준비됨</string>
     <string name="widget_source_phone_permission">앱을 열어 마이크 권한을 허용하세요</string>
     <string name="settings_widget_source">위젯 기본 입력 소스</string>
+
+    <!-- 3종 위젯 확장 및 대기열 상태 (WF-03) -->
+    <string name="widget_status_name">녹음 · 상태</string>
+    <string name="widget_queue_name">처리 대기열</string>
+    <string name="widget_queue_description">진행·대기·보류 건수와 진행률·남은 시간을 봅니다</string>
+    <string name="widget_queue_summary">진행 %1$d · 대기 %2$d · 보류 %3$d</string>
+    <string name="widget_queue_percent">%1$d%%</string>
+    <string name="widget_queue_held_hint">눌러서 멈춘 작업 확인</string>
+    <string name="widget_quick_name">빠른 녹음</string>
+    <string name="widget_quick_description">한 번 눌러 녹음을 시작하거나 중지합니다</string>
 </resources>

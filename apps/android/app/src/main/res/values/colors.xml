@@ -7,6 +7,9 @@
     <color name="widget_text">#4C4F69</color>
     <color name="widget_text_quiet">#5C5F77</color>
     <color name="widget_accent">#7227D6</color>
+    <color name="widget_warn">#805000</color>
+    <color name="widget_ok">#266B1A</color>
+    <color name="widget_progress_track">#CCD0DA</color>
     <color name="widget_on">#7227D6</color>
     <color name="widget_on_content">#FFFFFF</color>
     <color name="widget_off">#D20F39</color>

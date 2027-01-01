@@ -5,6 +5,9 @@
     <color name="widget_text">#CDD6F4</color>
     <color name="widget_text_quiet">#BAC2DE</color>
     <color name="widget_accent">#CBA6F7</color>
+    <color name="widget_warn">#F9E2AF</color>
+    <color name="widget_ok">#A6E3A1</color>
+    <color name="widget_progress_track">#45475A</color>
     <color name="widget_on">#CBA6F7</color>
     <color name="widget_on_content">#11111B</color>
 </resources>

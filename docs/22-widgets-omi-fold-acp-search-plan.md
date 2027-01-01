@@ -243,7 +243,8 @@ flowchart TD
 
 #### WF-03 — Android·macOS 3종 위젯 확장 및 대기열 상태 복구
 - **선행**: 없음 (`WF-02`와 파일 겹침 최소화)
-- **상태**: `진행` (macOS 구현 완료, Android 병합 후 `완료` 전환)
+- **상태**: `완료` (macOS 구현 완료, Android 병합 후 `완료` 전환)
+- **상태**: `진행` (Android 완료, macOS 대기)
 - **범위**:
   - **Android (`apps/android/.../widget/`, `res/layout/`, `res/xml/`, `AndroidManifest.xml`)**:
     1. **`StatusWidget` (녹음·상태 위젯, 기존 개선)**: `StatusWidgets`가 `jobs()`에서 `active`/`queued`/`held` 전체 대기열 상태를 수집해 표시(소스 배지 유지 + 대기열 요약 1줄 `진행 N · 대기 M · 보류 K`가 4×1에서도 밀려 사라지지 않도록 우선순위/레이아웃 정비, 탭 시 대기열 이동).
@@ -255,6 +256,8 @@ flowchart TD
 - **완료 조건**: `WFAC-1` 충족, `WidgetStateTest`·`StatusWidgetTest`·`QueueWidgetTest`·`widget_bridge` 테스트 및 `WeftWidget.appex` 빌드·서명 통과.
 - **검증 근거**: macOS 완료(`menubar.rs` `QueueCounts::progress_pct`/`eta_seconds`·`from_progress`·`normalized` 및 `Cow<'static, str>` 역직렬화 호환, `main.rs` `widget_snapshot()` `queue_progress()` 연동 및 `refresh_data()` 갱신, `WeftWidgetBundle` 3종 위젯·`README.md`·`docs/specs/widget.md` 갱신). `cargo fmt --check -p weft-macos` 통과, `cargo test -p weft-macos` 61/61 통과(`queue_counts_clamps_progress_and_preserves_legacy_json_compatibility`, `widget_snapshot_contains_no_sensitive_text_fields`, `writes_widget_snapshot_atomically_without_sensitive_fields`, `no_untranslated_korean_literals_in_macos_ui_sources`, `latte_and_mocha_semantic_pairs_meet_wcag_aa` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고, `WeftWidget.appex`(`arm64-apple-macosx14.4`) 빌드·`WeftWidget.local.entitlements` 서명·`codesign --verify --deep --strict` 통과.
 - **남은 쟁점**: Android `WF-03` 병합 대기. macOS WidgetKit `.appex` 알림 센터 노출은 로컬 Ad-hoc `chronod` 제약(`DQ-6`) 유지.
+- **검증 근거**: Android: `cargo build --locked -p weft-ffi --lib` 통과(21.98s), `:app:testDebugUnitTest`(162건, 실패 0·오류 0·기존 스킵 2; `WidgetStateTest` 15/15·`ThemeTest` 2/2·`ScreenLogicTest` 49/49)·`:app:compileDebugAndroidTestKotlin`·`:app:lintDebug`·`:app:assembleDebug` 통과(1m 42s). macOS 미실행.
+- **남은 쟁점**: macOS `WeftWidgetBundle` 3종(`WeftStatusWidget`/`WeftQueueWidget`/`WeftQuickRecordWidget`)·`widget_bridge`·`WeftWidget.appex` 빌드·서명 및 에뮬레이터/실기기 `StatusWidgetTest` 실행은 후속 작업으로 남음. macOS WidgetKit `.appex` 알림 센터 노출은 로컬 Ad-hoc `chronod` 제약(`DQ-6`) 유지.
 
 #### WF-04 — Android Galaxy Fold 펼침→접힘 연속성 수정 & `LiveScreen` 단일 시선 캔버스 재설계
 - **선행**: 없음
@@ -436,3 +439,4 @@ flowchart TD
 | 2027-01-01 | `WF-06` 완료 | macOS `Page::Memories`/`Tasks`/`Chat` 빈 입력 포커스·인라인 오류·토스트, IME 조합 가드 `Enter` 제출, `let _ =` 오류 삼킴 제거, `state.rs` `Event::Thinking`/`Answer`/`AnswerFailed` 브리지 및 로딩/중복 전송 방지/LLM 미설정·정책 차단(`Disabled`/`DeviceOnly`/`PrivateOnly`) 배너·바로가기(`처리 구성`/`클라우드 모델`/`자체 서버`), 메모리 인라인 수정(`update_memory`), 태스크 제목·기한(`YYYY-MM-DD[ HH:MM]`, `내일 09:00`, `기한 해제`) 편집·정렬·기한 지남 표시, `source_conversation_id` 원본 대화 이동 보강 (`cargo fmt --check`, `cargo test` 60/60, `cargo clippy --all-targets -- -D warnings` 통과) | `feat/2027-01-01-wf06-macos-memories-tasks-chat` |
 | 2027-01-01 | `WF-01` | 코어·FFI·서버 기반 완료: `Backend::Acp`(LLM 전용)·`button_toggle_source` 정규화(`"omi"`/`"phone_mic"`)·`acp_*` 설정 확장, `crates/core/src/search.rs` 유니코드·UTF-16 안전 매칭·스니펫 헬퍼, `crates/core/src/backend/acp.rs`(`acp` feature, `OpenCode`/`Custom` 셸 미사용·`PrivateOnly`/`DeviceOnly` Fail-Closed) 승격 및 `crates/server/src/acp.rs` 재사용 리팩터링, FFI 노출 및 최소 플랫폼 호환 반영(`weft-core` 392/2 ignored, `weft-ffi` 5, `weft-server` 89, `weft-macos` 51 통과) | `feat/2027-01-01-wf01-core-button-search-acp` |
 | 2027-01-01 | `WF-03` macOS 완료 (`진행`) | macOS `WidgetSnapshot`/`QueueCounts`에 비민감 선택 필드 `progress_pct`(0–100 클램프)·`eta_seconds`(양수 초)·`from_progress`/`normalized` 추가 및 `Cow<'static, str>` 하위 호환 역직렬화, `main.rs` `widget_snapshot()`에 `queue_progress()` 연동·`refresh_data()` 원자적 갱신(최소 변경), `WeftWidgetBundle` 3종(`WeftStatusWidget` 대기열 요약 1줄+Medium 4칩 유지, `WeftQueueWidget` `.systemSmall`/`.systemMedium` 진행률 막대·ETA·보류 안내·`weft://open/queue`, `WeftQuickRecordWidget` `.systemSmall` 원탭 녹음+소스+정책 배지), `README.md`·`docs/specs/widget.md` 갱신 (`cargo fmt --check`, `cargo test` 61/61, `clippy -D warnings` 0경고, `WeftWidget.appex` 빌드·서명·검증 통과; Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf03-macos-widgets` |
+| 2027-01-01 | `WF-03` Android 완료 | `WidgetQueueState`/`widgetQueueState`로 코어 `queueProgress()` 비민감 지표(`active`/`queued`/`held`/`progressPct`/`etaSeconds`) 수집 + `StatusWidget` 4×1 우선순위 정비(소스 배지 유지 + 대기열 요약 1줄 최우선, 탭 시 `Routes.QUEUE`) + `MainActivity.resolveExternalRoute`에 `Routes.QUEUE` 허용 + `QueueWidget`(진행률 바·ETA·건수·보류 안내) 및 `QuickRecordWidget`(1×1/2×1 컴팩트, `PHONE_MIC` 포그라운드 시작 규칙 공유) 신설 + `AndroidManifest.xml` 등록·`ReminderReceiver` 부팅 갱신·한/영 문자열·단위/계측 테스트 갱신(macOS `WeftWidgetBundle` 3종 대기) | `feat/2027-01-01-wf03-android-widgets` |

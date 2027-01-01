@@ -34,7 +34,7 @@ import org.libreomi.app.ui.withLanguage
 import uniffi.weft.Source
 import uniffi.weft.Topic
 
-/** 홈 화면 위젯. 상태가 바뀌면 앱이 밀어 넣는다. */
+/** 홈 화면 위젯 3종(`StatusWidget`, `QueueWidget`, `QuickRecordWidget`). 상태가 바뀌면 앱이 함께 밀어 넣는다. */
 class StatusWidgets(
     private val context: Context,
     private val data: AppData,
@@ -47,20 +47,21 @@ class StatusWidgets(
             a.first?.state == b.first?.state && a.first?.source == b.first?.source && a.second == b.second && a.third == b.third
         },
         device.overview,
-        data.watch(Topic.JOBS) { jobs().count { it.held } },
+        data.watch(Topic.JOBS) { widgetQueueState(queueProgress()) },
         data.settings,
-    ) { (snapshot, problem, paused), overview, held, settings ->
+    ) { (snapshot, problem, paused), overview, queue, settings ->
         widgetState(
             snapshot?.state,
             snapshot?.source,
             problem,
             paused,
             overview,
-            held,
+            held = queue.held,
             hasDevice = settings.savedDeviceId.isNotEmpty(),
             allowed = context.canConnect(),
             inputSource = parseWidgetInputSource(settings.widgetInputSource),
             micAllowed = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+            queue = queue,
         )
     }
 
@@ -68,21 +69,30 @@ class StatusWidgets(
         .distinctUntilChanged()
         .collect { (state, _) -> show(state) }
 
-    /** 위젯을 새로 놓았거나 크기나 언어가 바뀌었다. */
+    /** 위젯을 새로 놓았거나 크기나 언어, 부팅 상태가 바뀌었다. */
     suspend fun refresh() = show(state.first())
 
     private fun show(state: WidgetState) {
         // 위젯이 없는 기기(일부 태블릿, TV)에서는 관리자가 없다.
         val manager = AppWidgetManager.getInstance(context) ?: return
+        val language = data.settings.value.appLanguage
         for (id in manager.getAppWidgetIds(ComponentName(context, StatusWidget::class.java))) {
             val options = manager.getAppWidgetOptions(id)
-            manager.updateAppWidget(id, statusViews(context, state, data.settings.value.appLanguage, options))
+            manager.updateAppWidget(id, statusViews(context, state, language, options))
+        }
+        for (id in manager.getAppWidgetIds(ComponentName(context, QueueWidget::class.java))) {
+            val options = manager.getAppWidgetOptions(id)
+            manager.updateAppWidget(id, queueViews(context, state, language, options))
+        }
+        for (id in manager.getAppWidgetIds(ComponentName(context, QuickRecordWidget::class.java))) {
+            val options = manager.getAppWidgetOptions(id)
+            manager.updateAppWidget(id, quickRecordViews(context, state, language, options))
         }
     }
 }
 
-/** 시스템이 위젯을 놓거나 크기를 바꾸거나 재부팅한 뒤에 부른다. */
-class StatusWidget : AppWidgetProvider() {
+/** 시스템이 위젯을 놓거나 크기를 바꾸거나 언어·부팅 방송을 보낼 때 모든 Weft 위젯을 다시 그린다. */
+abstract class WeftWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_LOCALE_CHANGED) refresh(context) else super.onReceive(context, intent)
     }
@@ -104,8 +114,16 @@ class StatusWidget : AppWidgetProvider() {
     }
 }
 
+/** 녹음·상태 위젯. */
+class StatusWidget : WeftWidgetProvider()
+
 /** 가로 세 칸이 안 되면 글이 들어갈 자리가 없어 버튼만 남긴다. */
 private const val WIDE_DP = 180
+
+private const val REQ_OPEN_LIVE = 0
+private const val REQ_OPEN_SD_CARD = 1
+private const val REQ_START_PHONE_MIC = 2
+private const val REQ_OPEN_QUEUE = 3
 
 /** 상태 아래에 들어가는 줄 수. 글자를 키우면 줄어든다. */
 internal fun lines(heightDp: Int, fontScale: Float): Int = when {
@@ -123,29 +141,7 @@ internal fun statusViews(context: Context, state: WidgetState, language: String,
     val sourceLabel = texts.getString(state.displayedSource.label())
     val views = RemoteViews(context.packageName, if (wide) R.layout.widget_status else R.layout.widget_button)
 
-    val button = if (state.button == WidgetState.Button.TURN_OFF) R.id.widget_off else R.id.widget_on
-    views.setViewVisibility(R.id.widget_on, if (button == R.id.widget_on) View.VISIBLE else View.GONE)
-    views.setViewVisibility(R.id.widget_off, if (button == R.id.widget_off) View.VISIBLE else View.GONE)
-    val action = texts.getString(
-        when (state.button) {
-            WidgetState.Button.TURN_ON -> R.string.paused_turn_on
-            WidgetState.Button.TURN_OFF -> R.string.widget_turn_off
-            WidgetState.Button.OPEN_APP -> R.string.widget_open
-        },
-    )
-    // 버튼만 남으면 상태와 입력 소스를 소리로 알 길이 없다.
-    views.setContentDescription(button, if (wide) action else "$title. $sourceLabel. $action")
-    views.setOnClickPendingIntent(
-        button,
-        when (state.button) {
-            WidgetState.Button.TURN_ON -> when (widgetTurnOnAction(state.inputSource)) {
-                WidgetTurnOnAction.OPEN_APP_AND_START -> startPhoneMic(context)
-                WidgetTurnOnAction.START_IN_BACKGROUND -> RecordingSwitch.intent(context, on = true, source = state.inputSource)
-            }
-            WidgetState.Button.TURN_OFF -> RecordingSwitch.intent(context, on = false)
-            WidgetState.Button.OPEN_APP -> openApp(context)
-        },
-    )
+    bindRecordButton(context, views, state, texts, includeStateInDescription = !wide)
     views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
     if (!wide) return views
 
@@ -163,24 +159,76 @@ internal fun statusViews(context: Context, state: WidgetState, language: String,
         if (state.canToggleSource) RecordingSwitch.sourceToggleIntent(context) else openApp(context),
     )
 
-    val device = state.deviceLine(texts)
+    val queueText = state.takeIf { it.hasQueueActivity }?.let {
+        texts.getString(R.string.widget_queue_summary, it.active, it.queued, it.held)
+    }
     val backlog = state.backlogSeconds?.let { texts.getString(R.string.storage_pending, texts.resources.duration(it * 1000L)) }
-    val held = state.held.takeIf { it > 0 }?.let { texts.getString(R.string.queue_held_count, it) }
-    // 자리가 모자라면 할 일이 있는 것부터 보인다.
-    val shown = listOfNotNull(backlog, held, device).take(lines(height, context.resources.configuration.fontScale))
-    views.line(R.id.widget_device, device.takeIf { it in shown })
-    views.line(R.id.widget_backlog, backlog.takeIf { it in shown })
-    views.line(R.id.widget_held, held.takeIf { it in shown })
+    val device = state.deviceLine(texts)
+    // 자리가 모자라도 진행·대기·보류가 있으면 대기열 요약 1줄을 최우선으로 남긴다.
+    val shown = statusWidgetLines(state, lines(height, context.resources.configuration.fontScale))
+    views.line(R.id.widget_queue, queueText.takeIf { StatusLine.QUEUE in shown })
+    views.setTextColor(
+        R.id.widget_queue,
+        texts.getColor(
+            when {
+                state.held > 0 -> R.color.widget_warn
+                state.hasActiveQueue -> R.color.widget_accent
+                else -> R.color.widget_text_quiet
+            },
+        ),
+    )
+    views.line(R.id.widget_backlog, backlog.takeIf { StatusLine.BACKLOG in shown })
+    views.line(R.id.widget_device, device.takeIf { StatusLine.DEVICE in shown })
+    views.setOnClickPendingIntent(R.id.widget_queue, openApp(context, Routes.QUEUE))
     views.setOnClickPendingIntent(R.id.widget_backlog, openApp(context, Routes.SD_CARD))
     return views
 }
 
-private fun RemoteViews.line(id: Int, text: String?) {
+/** `StatusWidget`과 `QuickRecordWidget`이 동일한 녹음 시작·중지 규칙(특히 `PHONE_MIC` 포그라운드 시작)을 공유한다. */
+internal fun bindRecordButton(
+    context: Context,
+    views: RemoteViews,
+    state: WidgetState,
+    texts: Context,
+    includeStateInDescription: Boolean,
+) {
+    val button = if (state.button == WidgetState.Button.TURN_OFF) R.id.widget_off else R.id.widget_on
+    views.setViewVisibility(R.id.widget_on, if (button == R.id.widget_on) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.widget_off, if (button == R.id.widget_off) View.VISIBLE else View.GONE)
+    val action = texts.getString(
+        when (state.button) {
+            WidgetState.Button.TURN_ON -> R.string.paused_turn_on
+            WidgetState.Button.TURN_OFF -> R.string.widget_turn_off
+            WidgetState.Button.OPEN_APP -> R.string.widget_open
+        },
+    )
+    val description = if (includeStateInDescription) {
+        val title = texts.getString(state.title())
+        val sourceLabel = texts.getString(state.displayedSource.label())
+        "$title. $sourceLabel. $action"
+    } else {
+        action
+    }
+    views.setContentDescription(button, description)
+    views.setOnClickPendingIntent(
+        button,
+        when (state.button) {
+            WidgetState.Button.TURN_ON -> when (widgetTurnOnAction(state.inputSource)) {
+                WidgetTurnOnAction.OPEN_APP_AND_START -> startPhoneMic(context)
+                WidgetTurnOnAction.START_IN_BACKGROUND -> RecordingSwitch.intent(context, on = true, source = state.inputSource)
+            }
+            WidgetState.Button.TURN_OFF -> RecordingSwitch.intent(context, on = false)
+            WidgetState.Button.OPEN_APP -> openApp(context)
+        },
+    )
+}
+
+internal fun RemoteViews.line(id: Int, text: String?) {
     setViewVisibility(id, if (text == null) View.GONE else View.VISIBLE)
     setTextViewText(id, text.orEmpty())
 }
 
-private fun WidgetState.title() = when (phase) {
+internal fun WidgetState.title() = when (phase) {
     WidgetState.Phase.LISTENING -> R.string.live_listening
     WidgetState.Phase.STARTING -> R.string.live_starting
     WidgetState.Phase.STOPPING -> R.string.live_stopping
@@ -207,17 +255,22 @@ private fun WidgetState.deviceLine(texts: Context): String {
     return listOfNotNull(microphone, omi).joinToString(" · ")
 }
 
-private fun openApp(context: Context, route: String = Routes.LIVE): PendingIntent = PendingIntent.getActivity(
+internal fun openApp(context: Context, route: String = Routes.LIVE): PendingIntent = PendingIntent.getActivity(
     context,
     // 화면이 다른 것은 요청 번호로 가른다. 덧붙인 값은 같은지 볼 때 치지 않는다.
-    if (route == Routes.LIVE) 0 else 1,
+    when (route) {
+        Routes.LIVE -> REQ_OPEN_LIVE
+        Routes.SD_CARD -> REQ_OPEN_SD_CARD
+        Routes.QUEUE -> REQ_OPEN_QUEUE
+        else -> REQ_OPEN_LIVE
+    },
     MainActivity.intent(context, route),
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )
 
 private fun startPhoneMic(context: Context): PendingIntent = PendingIntent.getActivity(
     context,
-    2,
+    REQ_START_PHONE_MIC,
     MainActivity.startSourceIntent(context, WIDGET_SOURCE_PHONE_MIC),
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )

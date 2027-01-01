@@ -4,17 +4,22 @@ import android.content.Intent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.libreomi.app.resolveExternalRoute
 import org.libreomi.app.resolveLaunchStartSource
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.session.SessionProblem
 import org.libreomi.app.session.shouldNotifyPhoneMicBlocked
+import org.libreomi.app.ui.Routes
 import org.libreomi.app.widget.WidgetState.Button
 import org.libreomi.app.widget.WidgetState.Phase
+import uniffi.weft.ActiveJob
 import uniffi.weft.DeviceStorage
 import uniffi.weft.Failure
 import uniffi.weft.FailureKind
+import uniffi.weft.QueueProgress
 import uniffi.weft.Source
+import uniffi.weft.StageProgress
 import uniffi.weft.State
 
 class WidgetStateTest {
@@ -134,11 +139,143 @@ class WidgetStateTest {
 
     @Test
     fun widgetStateExcludesSensitiveFields() {
-        val fieldNames = WidgetState::class.java.declaredFields.map { it.name.lowercase() }.toSet()
-        val forbidden = listOf("transcript", "segment", "title", "summary", "calendar", "devicename", "deviceid", "address")
-        for (name in forbidden) {
-            assertEquals("forbidden field $name found", false, fieldNames.any { it.contains(name) })
+        val forbidden = listOf(
+            "transcript",
+            "segment",
+            "title",
+            "summary",
+            "calendar",
+            "devicename",
+            "deviceid",
+            "address",
+            "target",
+            "apikey",
+            "token",
+            "secret",
+            "password",
+        )
+        for (cls in listOf(WidgetState::class.java, WidgetQueueState::class.java)) {
+            val fieldNames = cls.declaredFields.map { it.name.lowercase() }.toSet()
+            for (name in forbidden) {
+                assertEquals("${cls.simpleName} forbidden field $name found", false, fieldNames.any { it.contains(name) })
+            }
         }
+    }
+
+    private fun stage(completed: UInt = 0u, active: UInt = 0u, queued: UInt = 0u, held: UInt = 0u) =
+        StageProgress(completed, active, queued, held)
+
+    @Test
+    fun widgetQueueStateMapsActiveQueuedHeldProgressAndEta() {
+        val active = QueueProgress(
+            completed = 2u,
+            active = 1u,
+            queued = 3u,
+            held = 2u,
+            progress = 0.429f,
+            etaMs = 250L,
+            transcribe = stage(completed = 2u, active = 1u, queued = 3u, held = 2u),
+            summarize = stage(),
+            note = stage(),
+            activeJobs = listOf(ActiveJob("j1", "transcribe", "secret-recording-id", 1_000L, 0.5f, 60_000L)),
+        )
+        val mapped = widgetQueueState(active)
+        assertEquals(
+            WidgetQueueState(completed = 2, active = 1, queued = 3, held = 2, progressPct = 42, etaSeconds = 1L),
+            mapped,
+        )
+        val st = widgetState(
+            session = null,
+            source = null,
+            problem = null,
+            paused = false,
+            overview = DeviceOverview(DeviceLink.CONNECTED, battery = 75),
+            held = 0,
+            hasDevice = true,
+            allowed = true,
+            queue = mapped,
+        )
+        assertEquals(1, st.active)
+        assertEquals(3, st.queued)
+        assertEquals(2, st.held)
+        assertEquals(2, st.completed)
+        assertEquals(42, st.progressPct)
+        assertEquals(1L, st.etaSeconds)
+        assertEquals(true, st.hasActiveQueue)
+        assertEquals(true, st.hasQueueActivity)
+
+        val noSignal = active.copy(
+            completed = 0u,
+            progress = 0.0f,
+            etaMs = null,
+            activeJobs = listOf(ActiveJob("j1", "transcribe", "r1", 1_000L, null, 60_000L)),
+        )
+        assertNull(widgetQueueState(noSignal).progressPct)
+        assertNull(widgetQueueState(noSignal).etaSeconds)
+
+        val heldOnly = QueueProgress(
+            completed = 4u,
+            active = 0u,
+            queued = 0u,
+            held = 3u,
+            progress = 0.8f,
+            etaMs = 5_000L,
+            transcribe = stage(held = 3u),
+            summarize = stage(),
+            note = stage(),
+            activeJobs = emptyList(),
+        )
+        assertEquals(WidgetQueueState(held = 3), widgetQueueState(heldOnly))
+    }
+
+    @Test
+    fun statusWidgetPrioritizesQueueSummaryOnSingleLine() {
+        val withQueueAndBacklog = WidgetState(
+            phase = Phase.IDLE,
+            hasDevice = true,
+            connected = true,
+            battery = 80,
+            backlogSeconds = 120,
+            active = 1,
+            queued = 2,
+            held = 0,
+            button = Button.TURN_ON,
+        )
+        assertEquals(listOf(StatusLine.QUEUE), statusWidgetLines(withQueueAndBacklog, maxLines = 1))
+        assertEquals(listOf(StatusLine.QUEUE, StatusLine.BACKLOG), statusWidgetLines(withQueueAndBacklog, maxLines = 2))
+        assertEquals(listOf(StatusLine.QUEUE, StatusLine.BACKLOG, StatusLine.DEVICE), statusWidgetLines(withQueueAndBacklog, maxLines = 3))
+
+        val heldOnly = withQueueAndBacklog.copy(active = 0, queued = 0, held = 1)
+        assertEquals(listOf(StatusLine.QUEUE), statusWidgetLines(heldOnly, maxLines = 1))
+
+        val idleWithBacklog = withQueueAndBacklog.copy(active = 0, queued = 0, held = 0)
+        assertEquals(listOf(StatusLine.BACKLOG), statusWidgetLines(idleWithBacklog, maxLines = 1))
+
+        val idleEmpty = idleWithBacklog.copy(backlogSeconds = null)
+        assertEquals(listOf(StatusLine.DEVICE), statusWidgetLines(idleEmpty, maxLines = 1))
+    }
+
+    @Test
+    fun externalRouteAllowlistIncludesQueueOnlyWithLiveAndSdCard() {
+        assertEquals(Routes.LIVE, resolveExternalRoute(Routes.LIVE))
+        assertEquals(Routes.SD_CARD, resolveExternalRoute(Routes.SD_CARD))
+        assertEquals(Routes.QUEUE, resolveExternalRoute(Routes.QUEUE))
+        assertNull(resolveExternalRoute(Routes.SETTINGS))
+        assertNull(resolveExternalRoute(Routes.CHAT))
+        assertNull(resolveExternalRoute("conversation/123"))
+        assertNull(resolveExternalRoute(""))
+        assertNull(resolveExternalRoute(null))
+    }
+
+    @Test
+    fun quickRecordLayoutChoosesCompactOrWideByWidth() {
+        assertEquals(QuickRecordLayout.COMPACT, quickRecordLayout(60))
+        assertEquals(QuickRecordLayout.COMPACT, quickRecordLayout(QUICK_WIDE_DP - 1))
+        assertEquals(QuickRecordLayout.WIDE, quickRecordLayout(QUICK_WIDE_DP))
+        assertEquals(QuickRecordLayout.WIDE, quickRecordLayout(160))
+        assertEquals(false, quickRecordShowCompactSource(60, 1f))
+        assertEquals(true, quickRecordShowCompactSource(84, 1f))
+        assertEquals(false, quickRecordShowCompactSource(84, 1.5f))
     }
 
     @Test
