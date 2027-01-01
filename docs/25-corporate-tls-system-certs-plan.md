@@ -173,10 +173,10 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-03 — `apps/macos` 모델·런타임·TinyASR 다운로더 시스템 인증서 배선
 - **선행**: `TLS-01` (`TLS-02`·`TLS-04`·`TLS-05`와 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `apps/macos/Cargo.toml`과 `apps/macos/src/platform/{offline_models.rs,model_download.rs}`의 `ureq::Agent` 생성부를 `crates/core` 공용 TLS 빌더로 교체한다(`local_runtime.rs`의 `loopback_agent` `proxy(None)` 유지). 인증서 검증 실패 시 UI 오류 메시지에 시스템 인증서/보안 프록시 확인 안내를 노출한다.
 - **완료 조건**: `TLSAC-2` 충족, 사설 CA HTTPS 다운로드 테스트 및 `./build.sh test --target app --platform macos` 통과.
-- **검증 근거**: (미실행)
+- **검증 근거**: `model_download.rs`(`http::try_agent(300s)` + `(200..300)` 명시 검사 + `annotate_transport_error`), `offline_models.rs`(`http::try_agent_recv_timeout(60s)` + `annotate_transport_error`), `local_runtime.rs`(`http::agent_no_proxy(timeout)`로 `proxy(None)` 유지), 자체 서명 CA 거부/번들 허용/Range(206)/404 회귀 테스트 추가. `cargo fmt --check -p weft-macos`, `cargo clippy -p weft-macos --all-targets -- -D warnings`, `cargo test -p weft-macos --quiet`(116 passed, 0 failed) 통과.
 - **남은 쟁점**: 없음.
 
 #### TLS-04 — `crates/server` 모델·런타임 다운로더 시스템 인증서 배선
@@ -259,3 +259,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | 계획 수립 | `f01897e` 기준 `ureq 3.6`(`webpki-roots`), `tungstenite 0.30`(`rustls-tls-webpki-roots`), Android `network_security_config` 부재 실측을 바탕으로 폐쇄망·Zscaler 시스템 인증서 TLS 대응 및 3회 재귀 검수 계획(`TLS-01`–`TLS-10`) 작성 및 지침·목차 연결 | `docs/2027-01-02-corporate-tls-system-certs-plan` |
 | 2027-01-02 | `TLS-01` | `crates/core/src/backend/tls.rs` 공용 TLS 빌더 구현(`rustls-platform-verifier 0.7`, `rustls-native-certs 0.8`, `rustls-pki-types 1`, macOS `security-framework 3.7`, `tungstenite` `rustls-tls-native-roots` 전환). Android `arm64-v8a`는 `rustls-platform-verifier` JNI 의존성을 피해 시스템 CA 디렉터리 + `set_platform_extra_ca_ders` 경로로 실측·확정. 사설 CA 단위 테스트 5건, Android NDK·iOS `check` 통과 | `feat/2027-01-02-core-tls-builder` |
 | 2027-01-02 | `TLS-02` | `http.rs`(`try_agent`/`try_agent_recv_timeout`/`try_agent_no_proxy`, `agent` 폴백 안전성, `transport_error` TLS 힌트)·`live.rs`(`Connector::Rustls` 전환)·5대 백엔드 배선 및 `wss://`/HTTPS 회귀 테스트. `./build.sh test --target core` 통과 | `feat/2027-01-02-core-http-wss-tls` |
+| 2027-01-02 | `TLS-03` | `apps/macos` `model_download.rs`·`offline_models.rs` 공용 TLS 빌더 전환, `local_runtime.rs` `agent_no_proxy` 일원화, TLS 오류 힌트·회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-macos`(116 passed) 통과 | `feat/2027-01-02-macos-tls` |
