@@ -16,8 +16,8 @@ use super::{
     AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttBackend, SttEvent,
     SttOptions, SttSink,
     http::{
-        WavBody, Word, agent, cancellable, file_error, group_words, read_json, samples_to_duration,
-        segment, split, status_error, transport_error, wait,
+        WavBody, Word, cancellable, file_error, group_words, read_json, samples_to_duration,
+        segment, split, status_error, transport_error, try_agent, wait,
     },
     live::{self, Frame, Incoming, Protocol, Timing},
 };
@@ -115,7 +115,7 @@ impl Gemini {
             });
             // 두면 48시간 뒤에 지워진다. 실패해도 전사 결과는 그대로 쓴다.
             let name = file["name"].as_str().unwrap_or_default();
-            let deleted = agent(self.request_timeout)
+            let deleted = try_agent(self.request_timeout)?
                 .delete(format!("{}/v1beta/{name}", self.url))
                 .header("x-goog-api-key", &self.key)
                 .call();
@@ -131,7 +131,7 @@ impl Gemini {
     /// 올린 파일의 `File` 리소스를 돌려준다.
     fn upload(&self, mut body: WavBody, timeout: Duration) -> BackendResult<Value> {
         let len = body.len.to_string();
-        let mut response = agent(self.request_timeout)
+        let mut response = try_agent(self.request_timeout)?
             .post(format!("{}/upload/v1beta/files", self.url))
             .header("x-goog-api-key", &self.key)
             .header("X-Goog-Upload-Protocol", "resumable")
@@ -151,7 +151,7 @@ impl Gemini {
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| BackendError::Permanent("no upload address in reply".into()))?;
         let reply = read_json(
-            agent(timeout)
+            try_agent(timeout)?
                 .post(url)
                 .header("Content-Length", &len)
                 .header("X-Goog-Upload-Offset", "0")
@@ -180,7 +180,7 @@ impl Gemini {
             }
             wait(cancel, self.file_poll)?;
             let reply = read_json(
-                agent(self.request_timeout)
+                try_agent(self.request_timeout)?
                     .get(format!("{}/v1beta/{name}", self.url))
                     .header("x-goog-api-key", &self.key)
                     .call(),
@@ -213,7 +213,7 @@ impl Gemini {
             "generation_config": {"transcription_config": config},
         });
         read_json(
-            agent(self.request_timeout + length)
+            try_agent(self.request_timeout + length)?
                 .post(format!("{}/v1beta/interactions", self.url))
                 .header("x-goog-api-key", &self.key)
                 .send_json(body),

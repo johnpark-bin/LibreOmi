@@ -16,8 +16,8 @@ use super::{
     AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, SttBackend, SttEvent,
     SttOptions, SttSink,
     http::{
-        WavBody, Word, agent, cancellable, file_error, group_words, read_json, samples_to_duration,
-        split,
+        WavBody, Word, cancellable, file_error, group_words, read_json, samples_to_duration, split,
+        try_agent,
     },
     live::{self, Frame, Incoming, Protocol, Timing},
 };
@@ -141,7 +141,7 @@ impl SttBackend for Deepgram {
             let mut pcm = recording.pcm().map_err(|e| file_error(&e))?;
             let mut body = WavBody::new(&mut pcm, samples, &inner)?;
             let reply = read_json(
-                agent(timeout + samples_to_duration(samples))
+                try_agent(timeout + samples_to_duration(samples))?
                     .post(url)
                     .header("Authorization", authorization)
                     .header("Content-Type", "audio/wav")
