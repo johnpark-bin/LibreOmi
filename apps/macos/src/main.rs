@@ -3466,7 +3466,11 @@ impl WeftView {
                         &self.on_device_stt_model,
                     )
                 });
-            let can_diarize_live = diar_settings.is_some();
+            let diar_skipped_busy = diar_settings.is_some() && self.diarizing_run.is_some();
+            if diar_skipped_busy {
+                log::warn!("event=macos_live_diarization_skipped_busy");
+            }
+            let can_diarize_live = diar_settings.is_some() && !diar_skipped_busy;
             if raw_tmp.is_file() && keep_audio {
                 if let Some(cid) = &known_conv_id {
                     let wav_path = rec_dir.join(format!("{cid}.wav"));
@@ -3509,6 +3513,7 @@ impl WeftView {
             remove_recovery_files(&rec_dir);
             if let (Some((audio_path, is_wav, delete_after)), Some(engine), Some(settings)) =
                 (diarize_audio, self.engine.clone(), diar_settings)
+                && self.diarizing_run.is_none()
             {
                 let model_id = self.on_device_stt_model.clone();
                 let target_cid = known_conv_id.clone();
@@ -3573,7 +3578,7 @@ impl WeftView {
                                             c.created_at >= origin_ms.saturating_sub(5_000)
                                                 && c.created_at <= stop_ms.saturating_add(5_000)
                                         })
-                                        .min_by_key(|c| (c.created_at - origin_ms).abs())
+                                        .min_by_key(|c| c.created_at.abs_diff(origin_ms))
                                         .map(|c| c.id)
                                 })
                         });
@@ -3617,7 +3622,19 @@ impl WeftView {
             self.refresh_data(cx);
             self.recording = false;
             self.paused = false;
-            let msg = if saved_audio {
+            let msg = if diar_skipped_busy && saved_audio {
+                i18n::tr(
+                    lang,
+                    "녹음을 저장했습니다 (이전 화자 구분 진행 중 — 완료 후 화자 다시 구분 가능)",
+                    "Recording saved (previous diarization busy — use Re-diarize afterward)",
+                )
+            } else if diar_skipped_busy {
+                i18n::tr(
+                    lang,
+                    "녹음을 저장했습니다 (이전 화자 구분 진행 중으로 자동 구분 생략)",
+                    "Recording saved (auto diarization skipped while another run is active)",
+                )
+            } else if saved_audio {
                 i18n::tr(
                     lang,
                     "녹음을 종료하고 저장했습니다 (원본 오디오 보관됨)",
@@ -5998,26 +6015,18 @@ impl WeftView {
                     Lang::En => format!("Audio decoded ({}s, 16 kHz mono)", secs),
                 });
                 if let Some(engine) = &self.engine {
-                    let origin_ms = now_ms();
                     let _ = engine.start(Source::PhoneMic, None);
                     let imported_conv_id = engine.snapshot().conversation_id;
                     for chunk in pcm.chunks(3_200) {
                         engine.mic_pcm(&weft_core::audio::pcm_to_bytes(chunk));
                     }
                     engine.stop();
-                    let rec_dir = state::app_data_dir().join("recordings");
-                    let _ = std::fs::create_dir_all(&rec_dir);
-                    let mut diarize_target: Option<(std::path::PathBuf, bool, bool)> = None;
-                    let diar_settings = engine.settings().ok().filter(|s| {
-                        weft_core::diarization::should_run_on_device_diarization(
-                            s,
-                            &self.on_device_stt_model,
-                        )
-                    });
                     if self.audio_retention
                         != weft_core::settings::AudioRetention::DeleteAfterTranscribe
                         && !imported_conv_id.is_empty()
                     {
+                        let rec_dir = state::app_data_dir().join("recordings");
+                        let _ = std::fs::create_dir_all(&rec_dir);
                         let wav_path = rec_dir.join(format!("{imported_conv_id}.wav"));
                         let pcm_bytes = weft_core::audio::pcm_to_bytes(&pcm);
                         if let Ok(data_len) = u32::try_from(pcm_bytes.len()) {
@@ -6025,92 +6034,11 @@ impl WeftView {
                             wav.extend_from_slice(&pcm_bytes);
                             if std::fs::write(&wav_path, wav).is_ok() {
                                 self.bind_retained_audio(&imported_conv_id, &wav_path, None);
-                                if diar_settings.is_some() {
-                                    diarize_target = Some((wav_path, true, false));
-                                }
                             }
                         }
-                    } else if diar_settings.is_some()
-                        && !imported_conv_id.is_empty()
-                        && self.diarizing_run.is_none()
-                    {
-                        let tmp_pcm = rec_dir.join(format!(".diarize-import-{origin_ms}.pcm"));
-                        if std::fs::write(&tmp_pcm, weft_core::audio::pcm_to_bytes(&pcm)).is_ok() {
-                            diarize_target = Some((tmp_pcm, false, true));
-                        }
                     }
-                    if let (Some((audio_path, is_wav, delete_after)), Some(settings)) =
-                        (diarize_target, diar_settings)
-                        && self.diarizing_run.is_none()
-                    {
-                        let cid = imported_conv_id.clone();
-                        let model_id = self.on_device_stt_model.clone();
-                        let tx = self.diarization_tx.clone();
-                        let eng = engine.clone();
-                        let run_id = self.diarization_next_id;
-                        self.diarization_next_id = self.diarization_next_id.wrapping_add(1).max(1);
-                        self.diarizing_run = Some((run_id, cid.clone()));
-                        std::thread::spawn(move || {
-                            let mut guard = DiarizationRunGuard {
-                                run_id,
-                                tx,
-                                cid: cid.clone(),
-                                is_manual: false,
-                                delete_path: delete_after.then(|| audio_path.clone()),
-                                sent: false,
-                            };
-                            let cancel = weft_core::backend::Cancel::default();
-                            let models_root = state::shared_models_dir();
-                            let outcome = platform::diarizer::diarize_live_session_checked(
-                                &models_root,
-                                None,
-                                &settings,
-                                &model_id,
-                                &audio_path,
-                                is_wav,
-                                None,
-                                origin_ms,
-                                &cancel,
-                            );
-                            let turns = match outcome_error_kind(outcome) {
-                                Ok(t) => t,
-                                Err(kind) => {
-                                    guard.send(cid, kind);
-                                    return;
-                                }
-                            };
-                            let speaker_count = turns
-                                .iter()
-                                .map(|t| t.speaker_id)
-                                .collect::<BTreeSet<_>>()
-                                .len();
-                            for _ in 0..20 {
-                                if matches!(eng.with_store(|s| s.conversation(&cid)), Ok(Some(_))) {
-                                    match eng.apply_speaker_turns(&cid, &turns) {
-                                        Ok(changed) => guard.send(
-                                            cid,
-                                            DiarizationMsgKind::Done {
-                                                speaker_count,
-                                                changed_segs: changed,
-                                            },
-                                        ),
-                                        Err(e) => {
-                                            guard.send(
-                                                cid,
-                                                DiarizationMsgKind::Failed(e.to_string()),
-                                            );
-                                        }
-                                    }
-                                    return;
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(150));
-                            }
-                            guard.send(
-                                cid,
-                                DiarizationMsgKind::Failed("conversation save timeout".into()),
-                            );
-                        });
-                    }
+                    // 파일 가져오기는 `jobs::transcribe`가 전담한다(온디바이스 STT는 `DiarizingStt`/`apply_post_diarizer` 자동 배선).
+                    // 중복 백그라운드 실행·타임아웃·시각 오차를 피하고, 비-온디바이스 STT는 보관된 WAV의 `화자 다시 구분`을 사용한다.
                     self.refresh_data(cx);
                 }
             }

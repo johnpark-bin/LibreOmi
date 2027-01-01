@@ -287,23 +287,17 @@ pub fn diarize_live_session_checked(
         return LiveDiarizeOutcome::UnsupportedAudio("only 16kHz mono PCM16 WAV is supported");
     }
     let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), Some(rt_root));
-    // 검증된 16kHz 모노 PCM16 WAV는 전체 재복사/임시 WAV 생성 없이 원본 경로를 CLI에 직접 넘긴다.
+    // 검증된 16kHz 모노 PCM16 WAV는 스트리밍 헤더 검증(O(1) 메모리) 후 원본 경로를 CLI에 직접 넘긴다.
     let result = if is_wav {
-        let bytes = match std::fs::read(audio_path) {
-            Ok(b) => b,
-            Err(_) => return LiveDiarizeOutcome::ProcessFailed("audio read failed".into()),
-        };
-        let wav = match weft_core::audio::parse_wav(&bytes) {
-            Ok(w) => w,
-            Err(_) => return LiveDiarizeOutcome::UnsupportedAudio("invalid WAV format"),
+        let Some(wav) = weft_core::audio::read_wav_info(audio_path) else {
+            return LiveDiarizeOutcome::UnsupportedAudio("invalid WAV format");
         };
         if wav.sample_rate != 16_000 || wav.channels != 1 || wav.bits_per_sample != 16 {
             return LiveDiarizeOutcome::UnsupportedAudio("expected 16kHz mono PCM16 WAV");
         }
-        if wav.pcm.len() < 2 {
+        if wav.data_len < 2 {
             return LiveDiarizeOutcome::EmptyAudio;
         }
-        drop(bytes);
         diarizer.diarize_wav_path(
             audio_path,
             &settings.diarization_embedding_model,
@@ -345,40 +339,6 @@ pub fn diarize_live_session_checked(
             }
         }
         Err(e) => LiveDiarizeOutcome::ProcessFailed(e.to_string()),
-    }
-}
-
-/// 파일로 저장된 실시간 녹음(`.pcm` 원본 i16 LE 또는 `.wav`)에 공용 화자 구분을 실행하고
-/// `wall_ms` 기준으로 정렬·압축(`0, 1, 2, …`)된 화자 구간을 돌려준다.
-#[allow(clippy::too_many_arguments)]
-pub fn diarize_live_session_file(
-    models_root: &Path,
-    runtime_override: Option<PathBuf>,
-    settings: &Settings,
-    model_id: &str,
-    audio_path: &Path,
-    is_wav: bool,
-    sync: Option<&crate::platform::retention::AudioTimelineSync>,
-    origin_ms: i64,
-    cancel: &Cancel,
-) -> BackendResult<Vec<SpeakerTurn>> {
-    match diarize_live_session_checked(
-        models_root,
-        runtime_override,
-        settings,
-        model_id,
-        audio_path,
-        is_wav,
-        sync,
-        origin_ms,
-        cancel,
-    ) {
-        LiveDiarizeOutcome::Turns(turns) => Ok(turns),
-        LiveDiarizeOutcome::ProcessFailed(msg) => Err(BackendError::Retryable(msg)),
-        LiveDiarizeOutcome::Disabled
-        | LiveDiarizeOutcome::NotInstalled
-        | LiveDiarizeOutcome::UnsupportedAudio(_)
-        | LiveDiarizeOutcome::EmptyAudio => Ok(Vec::new()),
     }
 }
 
