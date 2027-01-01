@@ -8,7 +8,7 @@ use weft_core::{
 };
 
 use crate::{
-    on_device::{OnDevice, OnDeviceAdapter},
+    on_device::{OnDevice, OnDeviceAdapter, PostDiarizerSlot},
     types::*,
 };
 
@@ -239,11 +239,12 @@ pub(crate) fn adapt(
     vault: Arc<dyn VaultFolder>,
     on_device: Arc<dyn OnDevice>,
     listener: Arc<dyn EventListener>,
+    post_diarizer: PostDiarizerSlot,
 ) -> Platform {
     Platform {
         secrets: Box::new(Secrets(secrets)),
         vault: Box::new(Vault(vault)),
-        on_device: Box::new(OnDeviceAdapter(on_device)),
+        on_device: Box::new(OnDeviceAdapter(on_device, post_diarizer)),
         listener: Box::new(move |event| listener.on_event(event.into())),
     }
 }

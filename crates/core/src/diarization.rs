@@ -579,6 +579,116 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
+/// 타임라인 앵커 `(stream_ms, wall_ms)` 목록을 기준으로 상대 시각 구간 `turns`를
+/// 일시중지 공백에서 분할해 `wall_ms`로 변환하고 시간순 `0, 1, 2, …`로 압축한다.
+pub fn map_turns_to_wall_ms(
+    turns: &[SpeakerTurn],
+    anchors: &[(i64, i64)],
+    origin_ms: i64,
+) -> Vec<SpeakerTurn> {
+    let mut out = Vec::new();
+    for t in turns {
+        let raw_s = t.start_ms.max(0);
+        let raw_e = t.end_ms.max(0);
+        if raw_e <= raw_s {
+            continue;
+        }
+        if anchors.is_empty() {
+            out.push(SpeakerTurn {
+                start_ms: origin_ms.saturating_add(raw_s),
+                end_ms: origin_ms.saturating_add(raw_e),
+                speaker_id: t.speaker_id,
+            });
+            continue;
+        }
+        let mut cursor = raw_s;
+        while cursor < raw_e {
+            let idx = anchors.partition_point(|&(s, _)| s <= cursor);
+            let (anchor_s, anchor_w) = if idx == 0 {
+                anchors[0]
+            } else {
+                anchors[idx - 1]
+            };
+            let next_boundary = anchors
+                .get(idx)
+                .map(|&(s, _)| s)
+                .unwrap_or(raw_e)
+                .min(raw_e);
+            if next_boundary <= cursor {
+                break;
+            }
+            let ws = anchor_w.saturating_add(cursor.saturating_sub(anchor_s));
+            let we = anchor_w.saturating_add(next_boundary.saturating_sub(anchor_s));
+            if we > ws {
+                out.push(SpeakerTurn {
+                    start_ms: ws,
+                    end_ms: we,
+                    speaker_id: t.speaker_id,
+                });
+            }
+            cursor = next_boundary;
+        }
+    }
+    compact_speaker_turns(&mut out);
+    out
+}
+
+/// 상대 ms(`0..duration_ms`) 기준 화자 구간 `turns`를 압축해 `is_user == true` 조각을 보존하며 배정한다.
+/// 혼합 시각에서는 절대 시각 보유 조각에만 `recording_started_at` 보정 + ID 오프셋 후 배정·압축한다.
+pub fn apply_relative_turns_preserving_user(
+    segments: &mut [Segment],
+    turns: &[SpeakerTurn],
+    recording_started_at: i64,
+) {
+    if segments.is_empty() || turns.is_empty() {
+        return;
+    }
+    let mut compacted = turns.to_vec();
+    compact_speaker_turns(&mut compacted);
+    let abs_indices: Vec<usize> = segments
+        .iter()
+        .enumerate()
+        .filter_map(|(i, seg)| {
+            (!seg.is_user && seg.start_at.is_some() && seg.end_at.is_some()).then_some(i)
+        })
+        .collect();
+    let non_user_count = segments.iter().filter(|seg| !seg.is_user).count();
+    if non_user_count == 0 {
+        return;
+    }
+    let all_non_user_abs = abs_indices.len() == non_user_count;
+    if all_non_user_abs {
+        for turn in &mut compacted {
+            turn.start_ms = recording_started_at.saturating_add(turn.start_ms);
+            turn.end_ms = recording_started_at.saturating_add(turn.end_ms);
+        }
+        apply_turns_preserving_user(segments, &compacted, true);
+    } else if !abs_indices.is_empty() {
+        for turn in &mut compacted {
+            turn.start_ms = recording_started_at.saturating_add(turn.start_ms);
+            turn.end_ms = recording_started_at.saturating_add(turn.end_ms);
+        }
+        let max_existing = segments
+            .iter()
+            .map(|s| s.speaker_id)
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        let offset = max_existing.saturating_add(1);
+        for turn in &mut compacted {
+            turn.speaker_id = turn.speaker_id.max(0).saturating_add(offset);
+        }
+        let mut target: Vec<Segment> = abs_indices.iter().map(|&i| segments[i].clone()).collect();
+        assign_speakers_by_overlap(&mut target, &compacted);
+        for (&i, seg) in abs_indices.iter().zip(target) {
+            segments[i].speaker_id = seg.speaker_id;
+        }
+        compact_segment_speakers(segments);
+    } else {
+        apply_turns_preserving_user(segments, &compacted, false);
+    }
+}
+
 /// 최고 후보가 `threshold` 이상이고 2위 후보와 `margin` 이상 차이날 때만 자동 확정한다.
 pub fn match_speaker_profile<'a>(
     embedding: &[f32],
@@ -608,4 +718,97 @@ pub fn match_speaker_profile<'a>(
         return None;
     }
     Some(profile)
+}
+
+#[cfg(test)]
+mod wall_ms_tests {
+    use super::*;
+
+    #[test]
+    fn map_turns_to_wall_ms_splits_across_pause_anchors_and_compacts_ids() {
+        let turns = vec![
+            SpeakerTurn {
+                start_ms: 0,
+                end_ms: 4_000,
+                speaker_id: 9,
+            },
+            SpeakerTurn {
+                start_ms: 4_000,
+                end_ms: 5_000,
+                speaker_id: 2,
+            },
+        ];
+        // 2_000ms 스트림 지점에서 10_000ms 일시중지가 있었다고 가정한다.
+        let anchors = vec![(0, 1_000), (2_000, 13_000)];
+        let mapped = map_turns_to_wall_ms(&turns, &anchors, 1_000);
+        assert_eq!(
+            mapped,
+            vec![
+                SpeakerTurn {
+                    start_ms: 1_000,
+                    end_ms: 3_000,
+                    speaker_id: 0,
+                },
+                SpeakerTurn {
+                    start_ms: 13_000,
+                    end_ms: 15_000,
+                    speaker_id: 0,
+                },
+                SpeakerTurn {
+                    start_ms: 15_000,
+                    end_ms: 16_000,
+                    speaker_id: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_relative_turns_preserving_user_handles_mixed_and_compacts() {
+        let mut segs = vec![
+            Segment {
+                text: "user".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 1.0,
+                is_user: true,
+                start_at: Some(10_000),
+                end_at: Some(11_000),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "rel".into(),
+                speaker_id: 1,
+                start: 1.0,
+                end: 2.0,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "abs".into(),
+                speaker_id: 1,
+                start: 2.0,
+                end: 4.0,
+                is_user: false,
+                start_at: Some(12_000),
+                end_at: Some(14_000),
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        let turns = vec![SpeakerTurn {
+            start_ms: 2_000,
+            end_ms: 4_000,
+            speaker_id: 7,
+        }];
+        apply_relative_turns_preserving_user(&mut segs, &turns, 10_000);
+        assert!(segs[0].is_user);
+        assert_eq!(segs[0].speaker_id, 0);
+        assert_eq!(segs[1].speaker_id, 1);
+        assert_eq!(segs[2].speaker_id, 2);
+    }
 }

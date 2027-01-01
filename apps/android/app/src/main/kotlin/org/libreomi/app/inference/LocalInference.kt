@@ -2,6 +2,8 @@ package org.libreomi.app.inference
 
 import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
+import org.libreomi.app.platform.AndroidLog
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.LiteRtLmJniException
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -204,6 +206,7 @@ class LocalInference internal constructor(
                 runCatching {
                     diarizer.diarize(contextAudio, listOf(seg), chosen.id, settings).firstOrNull()?.speakerId ?: 0L
                 }.onFailure { err ->
+                    Log.w(AndroidLog.TAG, "task=diarize.live result=failed err=${err.javaClass.simpleName}")
                     if (err is OutOfMemoryError || "out of memory" in err.message.orEmpty()) {
                         releaseAllPools()
                     }
@@ -237,6 +240,13 @@ class LocalInference internal constructor(
         settings = settings,
         startedAtMs = startedAtMs,
     )
+
+    /** 16 kHz 모노 PCM16 WAV 파일 전체에 공용 화자 구분을 실행하고 압축된 상대 ms `SpeakerTurn`을 돌려준다. */
+    internal fun diarizeWavTurns(
+        wavFile: File,
+        modelId: String,
+        settings: Settings? = runtimeSettings(),
+    ): DiarizeWavResult = diarizer.diarizeWavTurns(wavFile, modelId, settings)
 
     override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =
         LocalLlmReply(complete(model, request, cancel::isCancelled))

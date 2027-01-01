@@ -182,6 +182,7 @@ pub fn conversation_search_snippet(text: &str, query: &str, max_chars: u32) -> S
 pub struct Core {
     engine: Engine,
     mcp: Mcp,
+    post_diarizer: on_device::PostDiarizerSlot,
 }
 
 #[uniffi::export]
@@ -202,10 +203,12 @@ impl Core {
             dir.join(store::FILE_NAME),
             platform::mcp_secrets(secrets.clone()),
         );
-        let platform = platform::adapt(secrets, vault, on_device, listener);
+        let post_diarizer: on_device::PostDiarizerSlot = Arc::new(std::sync::Mutex::new(None));
+        let platform = platform::adapt(secrets, vault, on_device, listener, post_diarizer.clone());
         Ok(Self {
             engine: Engine::open(dir, platform)?,
             mcp,
+            post_diarizer,
         })
     }
 
@@ -577,6 +580,13 @@ impl Core {
         self.engine.set_tinyasr_dir(path);
     }
 
+    /// 배치 파일 전사(`TinyASR`, `SD 카드`, 스풀 폴백) 종료 후 실행할 공용 화자 구분 콜백을 등록한다.
+    pub fn set_post_diarizer(&self, callback: Option<Arc<dyn PostDiarizer>>) {
+        let wrapped = callback.map(on_device::wrap_post_diarizer);
+        *self.post_diarizer.lock().unwrap_or_else(|e| e.into_inner()) = wrapped.clone();
+        self.engine.set_post_diarizer(wrapped);
+    }
+
     pub fn network_available(&self) -> Result<(), CoreError> {
         Ok(self.engine.network_available()?)
     }
@@ -800,6 +810,15 @@ impl Core {
             .merge_speakers(conversation_id, from_id, into_id)? as u32)
     }
 
+    /// 전체 오디오 화자 구분 결과(`wall_ms` 기준)를 대화 조각에 겹침 매핑·압축하고 수동 화자 이름을 재매핑한다.
+    pub fn apply_speaker_turns(
+        &self,
+        conversation_id: &str,
+        turns: Vec<SpeakerTurn>,
+    ) -> Result<u32, CoreError> {
+        Ok(self.engine.apply_speaker_turns(conversation_id, &turns)? as u32)
+    }
+
     pub fn format_transcript_for_copy(
         &self,
         conversation_id: &str,
@@ -886,6 +905,34 @@ pub fn map_speakers_by_relative_overlap(
 ) -> Vec<Segment> {
     weft_core::diarization::assign_speakers_by_relative_overlap(&mut segments, &turns);
     segments
+}
+
+/// 화자 구간(`SpeakerTurn`) 목록을 시간순 첫 등장 순서(`0, 1, 2, …`)로 압축 재정렬한다.
+#[uniffi::export]
+pub fn compact_speaker_turns(mut turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
+    weft_core::diarization::compact_speaker_turns(&mut turns);
+    turns
+}
+
+/// 전사 조각의 `speaker_id`를 첫 등장 순서(`0, 1, 2, …`, `is_user`는 `0` 보존)로 압축 재정렬한다.
+#[uniffi::export]
+pub fn compact_segment_speakers(mut segments: Vec<Segment>) -> Vec<Segment> {
+    weft_core::diarization::compact_segment_speakers(&mut segments);
+    segments
+}
+
+/// 타임라인 앵커로 상대 시각 `SpeakerTurn` 목록을 일시중지 공백에서 분할해 `wall_ms`로 변환하고 압축한다.
+#[uniffi::export]
+pub fn map_turns_to_wall_ms(
+    turns: Vec<SpeakerTurn>,
+    anchors: Vec<RetainedAudioAnchor>,
+    origin_ms: i64,
+) -> Vec<SpeakerTurn> {
+    let pairs: Vec<(i64, i64)> = anchors
+        .into_iter()
+        .map(|a| (a.stream_ms, a.wall_ms))
+        .collect();
+    weft_core::diarization::map_turns_to_wall_ms(&turns, &pairs, origin_ms)
 }
 
 /// 현재 설정과 모델에서 공용 화자 구분을 자동 실행해야 하는지 반환한다.

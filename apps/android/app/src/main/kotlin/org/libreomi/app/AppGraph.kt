@@ -17,6 +17,7 @@ import org.libreomi.app.device.DeviceAlerts
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.device.SilenceAlert
 import org.libreomi.app.inference.CATALOG
+import org.libreomi.app.inference.DiarizationCoordinator
 import org.libreomi.app.inference.LocalInference
 import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
@@ -64,6 +65,9 @@ class AppGraph(val context: Application) {
     val data = AppData(core, events, scope).also { appData ->
         localInference.runtimeSettings = { appData.settings.value }
     }
+    internal val diarization = DiarizationCoordinator(core, localInference, { data.settings.value }).also {
+        core.setPostDiarizer(it)
+    }
 
     val language = AppLanguage(context, data)
     val foreground = AppForeground(context).visible
@@ -74,7 +78,16 @@ class AppGraph(val context: Application) {
 
     private val ble = BleController(context, core, data, scope, silence::heard)
     val device: DeviceController = ble
-    val session: SessionController = Recorder(context, core, data, ble, notifications, foreground, scope)
+    val session: SessionController = Recorder(
+        context = context,
+        core = core,
+        data = data,
+        device = ble,
+        notifications = notifications,
+        foreground = foreground,
+        scope = scope,
+        onSessionEnded = { cid -> scope.launch { diarization.rediarizeAfterSession(cid) } },
+    )
     val mcp = McpServer(context, data)
     val widgets = StatusWidgets(context, data, session, device)
 

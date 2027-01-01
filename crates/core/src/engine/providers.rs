@@ -333,54 +333,16 @@ fn run_post_diarizer_fn(
         return Ok(segments);
     }
     cancel.check()?;
-    let mut turns = diarizer(recording, model_id, &segments, cancel);
+    let turns = diarizer(recording, model_id, &segments, cancel);
     cancel.check()?;
     if turns.is_empty() {
         return Ok(segments);
     }
-    crate::diarization::compact_speaker_turns(&mut turns);
-    let abs_indices: Vec<usize> = segments
-        .iter()
-        .enumerate()
-        .filter_map(|(i, seg)| {
-            (!seg.is_user && seg.start_at.is_some() && seg.end_at.is_some()).then_some(i)
-        })
-        .collect();
-    let all_non_user_abs = !abs_indices.is_empty()
-        && abs_indices.len() == segments.iter().filter(|seg| !seg.is_user).count();
-    if all_non_user_abs {
-        // `PostDiarizer` 계약은 오디오 파일 기준 상대 ms(`0..duration_ms`)다.
-        for turn in &mut turns {
-            turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
-            turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
-        }
-        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, true);
-    } else if !abs_indices.is_empty() {
-        // 혼합 시각에서는 상대 ms 턴으로 절대 시각 조각을 오비교하지 않고, 절대 시각 보유 조각만 변환해 배정한다.
-        for turn in &mut turns {
-            turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
-            turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
-        }
-        let max_existing = segments
-            .iter()
-            .map(|s| s.speaker_id)
-            .max()
-            .unwrap_or(0)
-            .max(0);
-        let offset = max_existing.saturating_add(1);
-        for turn in &mut turns {
-            turn.speaker_id = turn.speaker_id.max(0).saturating_add(offset);
-        }
-        let mut target: Vec<crate::model::Segment> =
-            abs_indices.iter().map(|&i| segments[i].clone()).collect();
-        crate::diarization::assign_speakers_by_overlap(&mut target, &turns);
-        for (&i, seg) in abs_indices.iter().zip(target) {
-            segments[i].speaker_id = seg.speaker_id;
-        }
-        crate::diarization::compact_segment_speakers(&mut segments);
-    } else {
-        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, false);
-    }
+    crate::diarization::apply_relative_turns_preserving_user(
+        &mut segments,
+        &turns,
+        recording.started_at,
+    );
     Ok(segments)
 }
 

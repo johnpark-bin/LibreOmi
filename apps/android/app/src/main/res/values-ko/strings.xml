@@ -1230,6 +1230,15 @@
     <string name="speakers_merge">병합</string>
     <string name="speakers_merge_into">%1$s 발화를 합칠 대상…</string>
     <string name="speakers_merged">병합된 발화: %1$d</string>
+    <string name="speakers_rediarize">화자 다시 구분</string>
+    <string name="speakers_rediarize_done">화자를 다시 구분했습니다 (%1$d명, %2$d개 변경)</string>
+    <string name="speakers_rediarize_disabled">모델 설정에서 화자 구분이 꺼져 있습니다.</string>
+    <string name="speakers_rediarize_missing">화자 구분 모델이 설치되어 있지 않습니다.</string>
+    <string name="speakers_rediarize_unsupported">16 kHz 모노 PCM16 WAV 녹음만 지원합니다.</string>
+    <string name="speakers_rediarize_empty">화자 발화 구간을 찾지 못했습니다.</string>
+    <string name="speakers_rediarize_busy_self">현재 대화의 화자 구분이 진행 중입니다.</string>
+    <string name="speakers_rediarize_busy_other">진행 중인 화자 구분 작업이 끝난 뒤 다시 시도하세요.</string>
+    <string name="speakers_rediarize_failed">화자 구분에 실패했습니다 (%1$s)</string>
     <string name="segment_edit">편집</string>
     <string name="segment_edit_title">전사 조각 편집</string>
     <string name="segment_text_label">전사 문장</string>

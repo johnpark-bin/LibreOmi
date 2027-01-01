@@ -417,4 +417,138 @@ class SherpaDiarizerTest {
         diarizer.clear()
         assertEquals("diarization: out of memory", InferenceFailure.Retryable("diarization: out of memory").reason)
     }
+
+    @Test
+    fun `readWav16kMonoPcm16는 유효 WAV와 홀수 청크를 파싱하고 비지원 포맷과 무음을 구분한다`() {
+        fun makeWav(sampleRate: Int, channels: Int, bits: Int, pcmBytes: ByteArray, extraChunk: Boolean = false): File {
+            val out = java.io.ByteArrayOutputStream()
+            fun u16(v: Int) {
+                out.write(v and 0xFF)
+                out.write((v ushr 8) and 0xFF)
+            }
+            fun u32(v: Int) {
+                u16(v and 0xFFFF)
+                u16((v ushr 16) and 0xFFFF)
+            }
+            out.write("RIFF".toByteArray())
+            u32(0)
+            out.write("WAVE".toByteArray())
+            if (extraChunk) {
+                out.write("JUNK".toByteArray())
+                u32(3)
+                out.write(byteArrayOf(1, 2, 3, 0))
+            }
+            out.write("fmt ".toByteArray())
+            u32(16)
+            u16(1)
+            u16(channels)
+            u32(sampleRate)
+            u32(sampleRate * channels * bits / 8)
+            u16(channels * bits / 8)
+            u16(bits)
+            out.write("data".toByteArray())
+            u32(pcmBytes.size)
+            out.write(pcmBytes)
+            val bytes = out.toByteArray()
+            val total = bytes.size - 8
+            bytes[4] = (total and 0xFF).toByte()
+            bytes[5] = ((total ushr 8) and 0xFF).toByte()
+            bytes[6] = ((total ushr 16) and 0xFF).toByte()
+            bytes[7] = ((total ushr 24) and 0xFF).toByte()
+            val f = File(root, "test-${sampleRate}-${channels}-${bits}-${pcmBytes.size}-${extraChunk}.wav")
+            f.writeBytes(bytes)
+            return f
+        }
+
+        val valid = makeWav(16_000, 1, 16, byteArrayOf(0x00, 0x40, 0x00, 0xC0.toByte()), extraChunk = true)
+        val parsed = readWav16kMonoPcm16(valid)
+        assertTrue(parsed is WavFloatReadResult.Audio)
+        val samples = (parsed as WavFloatReadResult.Audio).samples
+        assertEquals(2, samples.size)
+        assertEquals(0.5f, samples[0], 1e-4f)
+        assertEquals(-0.5f, samples[1], 1e-4f)
+
+        assertEquals(WavFloatReadResult.Empty, readWav16kMonoPcm16(makeWav(16_000, 1, 16, ByteArray(0))))
+        assertTrue(readWav16kMonoPcm16(makeWav(48_000, 1, 16, byteArrayOf(0, 0))) is WavFloatReadResult.Unsupported)
+        assertTrue(readWav16kMonoPcm16(makeWav(16_000, 2, 16, byteArrayOf(0, 0, 0, 0))) is WavFloatReadResult.Unsupported)
+        val nonRiff = File(root, "bad.wav").apply { writeText("not a wav") }
+        assertTrue(readWav16kMonoPcm16(nonRiff) is WavFloatReadResult.Unsupported)
+    }
+
+    @Test
+    fun `mapSpeakersWithCoreFfi는 비연속 화자 ID를 압축하되 단일 발화 조각의 타 화자 ID는 보존한다`() {
+        val turns = listOf(
+            SpeakerTurn(startMs = 0, endMs = 2_000, speakerId = 9),
+            SpeakerTurn(startMs = 2_000, endMs = 4_000, speakerId = 2),
+        )
+        // 단일 조각이 두 번째 화자(원본 2 → 압축 1)에 겹쳐도 0으로 뭉개지지 않고 1로 유지돼야 한다.
+        val singleSecond = listOf(segment("B", start = 2.0, end = 4.0, speakerId = 0))
+        assertEquals(listOf(1L), mapSpeakersWithCoreFfi(singleSecond, turns).map { it.speakerId })
+
+        // 단일 화자만 존재하는데 원본 ID가 1인 경우(Fold7 15494399 실측 재현) → 0(화자 1)으로 압축된다.
+        val singleOnlyOne = listOf(SpeakerTurn(startMs = 0, endMs = 2_000, speakerId = 1))
+        val twoSegs = listOf(
+            segment("첫째", start = 0.0, end = 1.0, speakerId = 0),
+            segment("둘째", start = 1.0, end = 2.0, speakerId = 0),
+        )
+        assertEquals(listOf(0L, 0L), mapSpeakersWithCoreFfi(twoSegs, singleOnlyOne).map { it.speakerId })
+    }
+
+    @Test
+    fun `diarizeWavTurns는 비활성·미설치·미지원·무음·압축 결과를 구분한다`() = runBlocking {
+        val wav = File(root, "sample.wav").apply {
+            val pcm = ByteArray(640)
+            val bytes = ByteArray(44 + pcm.size)
+            "RIFF".toByteArray().copyInto(bytes, 0)
+            val riffSize = 36 + pcm.size
+            bytes[4] = (riffSize and 0xFF).toByte()
+            bytes[5] = ((riffSize ushr 8) and 0xFF).toByte()
+            "WAVEfmt ".toByteArray().copyInto(bytes, 8)
+            bytes[16] = 16
+            bytes[20] = 1
+            bytes[22] = 1
+            bytes[24] = (16_000 and 0xFF).toByte()
+            bytes[25] = ((16_000 ushr 8) and 0xFF).toByte()
+            bytes[28] = (32_000 and 0xFF).toByte()
+            bytes[29] = ((32_000 ushr 8) and 0xFF).toByte()
+            bytes[32] = 2
+            bytes[34] = 16
+            "data".toByteArray().copyInto(bytes, 36)
+            bytes[40] = (pcm.size and 0xFF).toByte()
+            bytes[41] = ((pcm.size ushr 8) and 0xFF).toByte()
+            writeBytes(bytes)
+        }
+        val fakePaths = DiarizationModelPaths(
+            segmentationFile = File(root, "seg.onnx"),
+            embeddingFile = File(root, "emb.onnx"),
+            embeddingKey = "campplus",
+            memoryBytes = 1024L,
+        )
+        val diarizer = SherpaDiarizer(
+            root = root,
+            freeMemory = { Long.MAX_VALUE },
+            scope = this,
+            factory = DiarizationEngineFactory {
+                object : DiarizationSession {
+                    override fun process(samples: FloatArray) = listOf(
+                        SpeakerTurn(startMs = 0, endMs = 10, speakerId = 9),
+                        SpeakerTurn(startMs = 10, endMs = 20, speakerId = 2),
+                    )
+                    override fun close() = Unit
+                }
+            },
+            pathsResolver = { _, _ -> fakePaths },
+        )
+
+        assertEquals(DiarizeWavResult.Disabled, diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings(enabled = false)))
+        val missingDiarizer = SherpaDiarizer(root, { Long.MAX_VALUE }, this, pathsResolver = { _, _ -> null })
+        assertEquals(DiarizeWavResult.NotInstalled, missingDiarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings(enabled = true)))
+
+        val badPath = File(root, "bad.m4a").apply { writeBytes(ByteArray(10)) }
+        assertTrue(diarizer.diarizeWavTurns(badPath, SENSE_VOICE_MODEL_ID, testSettings()) is DiarizeWavResult.UnsupportedAudio)
+
+        val ok = diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings())
+        assertTrue(ok is DiarizeWavResult.Turns)
+        assertEquals(listOf(0L, 1L), (ok as DiarizeWavResult.Turns).turns.map { it.speakerId })
+    }
 }

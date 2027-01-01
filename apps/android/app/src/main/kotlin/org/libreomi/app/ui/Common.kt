@@ -142,6 +142,7 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.platform.McpServer
+import org.libreomi.app.inference.RediarizeOutcome
 import org.libreomi.app.platform.SafVault
 import org.libreomi.app.session.SessionController
 import uniffi.weft.CoreException
@@ -154,6 +155,8 @@ class Services(
     val models: ModelManager,
     val vault: SafVault,
     val mcp: McpServer,
+    val diarizingConversationId: StateFlow<String?> = MutableStateFlow(null),
+    val rediarizeConversation: (suspend (String) -> RediarizeOutcome)? = null,
 )
 
 /** 어느 화면에서나 쓰는 것. */

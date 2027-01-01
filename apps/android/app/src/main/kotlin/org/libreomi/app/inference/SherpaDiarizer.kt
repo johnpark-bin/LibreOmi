@@ -8,12 +8,14 @@ import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationPyannoteModelConfig
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import uniffi.weft.InferenceFailure
 import uniffi.weft.Segment
 import uniffi.weft.Settings
 import uniffi.weft.SpeakerTurn
+import uniffi.weft.compactSpeakerTurns
 import uniffi.weft.mapSpeakersByOverlap
 import uniffi.weft.mapSpeakersByRelativeOverlap
 import uniffi.weft.normalizeDiarizationEmbedding
@@ -138,9 +140,126 @@ internal fun toSpeakerTurns(
     )
 }
 
+/** WAV 파일 화자 구분 실행 결과(원인을 구분해 사용자 안내와 폴백에 사용). */
+sealed interface DiarizeWavResult {
+    data class Turns(val turns: List<SpeakerTurn>) : DiarizeWavResult
+    data object Disabled : DiarizeWavResult
+    data object NotInstalled : DiarizeWavResult
+    data class UnsupportedAudio(val reason: String) : DiarizeWavResult
+    data object EmptyAudio : DiarizeWavResult
+    data class Failed(val reason: String) : DiarizeWavResult
+}
+
+internal sealed interface WavFloatReadResult {
+    data class Audio(val samples: FloatArray) : WavFloatReadResult
+    data object Empty : WavFloatReadResult
+    data class Unsupported(val reason: String) : WavFloatReadResult
+}
+
 /**
- * 겹침 매핑 수학을 Kotlin에 중복 구현하지 않고 코어 FFI(`mapSpeakersByOverlap` /
- * `mapSpeakersByRelativeOverlap`)에 위임해 `speakerId`를 부여한다.
+ * 16 kHz 모노 PCM16 WAV 파일을 스트리밍 청크 검증 후 `FloatArray`로 직접 디코딩한다.
+ * 비-PCM·다른 샘플레이트·다채널·손상 청크는 `Unsupported`로 돌려준다.
+ */
+internal fun readWav16kMonoPcm16(file: File): WavFloatReadResult {
+    if (!file.isFile) return WavFloatReadResult.Unsupported("missing audio file")
+    if (!file.extension.equals("wav", ignoreCase = true)) {
+        return WavFloatReadResult.Unsupported("only 16kHz mono PCM16 WAV is supported")
+    }
+    return try {
+        RandomAccessFile(file, "r").use { raf ->
+            val fileLen = raf.length()
+            if (fileLen < 12L) return WavFloatReadResult.Unsupported("invalid WAV header")
+            val riff = ByteArray(12)
+            raf.readFully(riff)
+            if (riff.copyOfRange(0, 4).decodeToString() != "RIFF" ||
+                riff.copyOfRange(8, 12).decodeToString() != "WAVE"
+            ) {
+                return WavFloatReadResult.Unsupported("not a RIFF/WAVE file")
+            }
+            var formatOk = false
+            var pos = 12L
+            val hdr = ByteArray(8)
+            while (pos + 8L <= fileLen) {
+                raf.seek(pos)
+                raf.readFully(hdr)
+                val id = hdr.copyOfRange(0, 4).decodeToString()
+                val size = (hdr[4].toLong() and 0xFF) or
+                    ((hdr[5].toLong() and 0xFF) shl 8) or
+                    ((hdr[6].toLong() and 0xFF) shl 16) or
+                    ((hdr[7].toLong() and 0xFF) shl 24)
+                val body = pos + 8L
+                when (id) {
+                    "fmt " -> {
+                        if (size < 16L || body + 16L > fileLen) {
+                            return WavFloatReadResult.Unsupported("truncated fmt chunk")
+                        }
+                        val fmt = ByteArray(16)
+                        raf.readFully(fmt)
+                        val audioFormat = (fmt[0].toInt() and 0xFF) or ((fmt[1].toInt() and 0xFF) shl 8)
+                        val channels = (fmt[2].toInt() and 0xFF) or ((fmt[3].toInt() and 0xFF) shl 8)
+                        val sampleRate = (fmt[4].toLong() and 0xFF) or
+                            ((fmt[5].toLong() and 0xFF) shl 8) or
+                            ((fmt[6].toLong() and 0xFF) shl 16) or
+                            ((fmt[7].toLong() and 0xFF) shl 24)
+                        val bitsPerSample = (fmt[14].toInt() and 0xFF) or ((fmt[15].toInt() and 0xFF) shl 8)
+                        if (audioFormat != 1 || sampleRate != 16_000L || channels != 1 || bitsPerSample != 16) {
+                            return WavFloatReadResult.Unsupported("expected 16kHz mono PCM16 WAV")
+                        }
+                        formatOk = true
+                    }
+                    "data" -> {
+                        if (!formatOk) return WavFloatReadResult.Unsupported("data before fmt chunk")
+                        val avail = (fileLen - body).coerceAtLeast(0L)
+                        val dataLen = if (size > 0L && size <= avail) size else avail
+                        if (dataLen < 2L) return WavFloatReadResult.Empty
+                        val sampleCount = (dataLen / 2L)
+                        if (sampleCount > Int.MAX_VALUE / 4L) {
+                            return WavFloatReadResult.Unsupported("audio file too large")
+                        }
+                        val out = FloatArray(sampleCount.toInt())
+                        val buf = ByteArray(16_384)
+                        var remaining = sampleCount * 2L
+                        var outIdx = 0
+                        while (remaining > 0L) {
+                            val toRead = minOf(buf.size.toLong(), remaining).toInt() and 1.inv()
+                            if (toRead <= 0) break
+                            val read = raf.read(buf, 0, toRead)
+                            if (read < 2) break
+                            val even = read and 1.inv()
+                            var i = 0
+                            while (i < even) {
+                                val sample = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF))
+                                out[outIdx++] = sample / 32_768f
+                                i += 2
+                            }
+                            remaining -= even
+                        }
+                        return if (outIdx == 0) {
+                            WavFloatReadResult.Empty
+                        } else if (outIdx == out.size) {
+                            WavFloatReadResult.Audio(out)
+                        } else {
+                            WavFloatReadResult.Audio(out.copyOf(outIdx))
+                        }
+                    }
+                }
+                val padded = size + (size and 1L)
+                if (padded < 0L || body + padded <= pos) break
+                pos = body + padded
+            }
+            WavFloatReadResult.Unsupported("missing data chunk")
+        }
+    } catch (e: OutOfMemoryError) {
+        WavFloatReadResult.Unsupported("out of memory reading WAV")
+    } catch (e: Exception) {
+        WavFloatReadResult.Unsupported(e.javaClass.simpleName)
+    }
+}
+
+/**
+ * 겹침 매핑 수학을 Kotlin에 중복 구현하지 않고 코어 FFI(`compactSpeakerTurns` /
+ * `mapSpeakersByOverlap` / `mapSpeakersByRelativeOverlap`)에 위임해 `speakerId`를 부여한다.
+ * 단일 조각 실시간 호출에서도 타 화자 ID가 0으로 뭉개지지 않도록 `turns`만 압축하고 조각 목록 자체는 재압축하지 않는다.
  */
 internal fun mapSpeakersWithCoreFfi(
     segments: List<Segment>,
@@ -148,27 +267,28 @@ internal fun mapSpeakersWithCoreFfi(
     startedAtMs: Long? = null,
 ): List<Segment> {
     if (segments.isEmpty() || turns.isEmpty()) return segments
+    val compacted = compactSpeakerTurns(turns)
     val shiftedTurns = if (startedAtMs != null) {
-        turns.map { turn ->
+        compacted.map { turn ->
             turn.copy(
                 startMs = turn.startMs + startedAtMs,
                 endMs = turn.endMs + startedAtMs,
             )
         }
     } else {
-        turns
+        compacted
     }
     val hasAbs = segments.all { it.startAt != null && it.endAt != null }
     if (hasAbs) return mapSpeakersByOverlap(segments, shiftedTurns)
     val hasNoneAbs = segments.none { it.startAt != null && it.endAt != null }
-    if (hasNoneAbs) return mapSpeakersByRelativeOverlap(segments, turns)
+    if (hasNoneAbs) return mapSpeakersByRelativeOverlap(segments, compacted)
     // 절대 시각이 섞여 있으면 원래 순서를 보존하면서 각 경로에 맞는 코어 FFI를 호출한다.
     val absIndexed = segments.withIndex().filter { it.value.startAt != null && it.value.endAt != null }
     val relIndexed = segments.withIndex().filter { it.value.startAt == null || it.value.endAt == null }
     val out = ArrayList<Segment>(segments)
     val mappedAbs = mapSpeakersByOverlap(absIndexed.map { it.value }, shiftedTurns)
     absIndexed.zip(mappedAbs).forEach { (orig, mapped) -> out[orig.index] = mapped }
-    val mappedRel = mapSpeakersByRelativeOverlap(relIndexed.map { it.value }, turns)
+    val mappedRel = mapSpeakersByRelativeOverlap(relIndexed.map { it.value }, compacted)
     relIndexed.zip(mappedRel).forEach { (orig, mapped) -> out[orig.index] = mapped }
     return out
 }
@@ -241,6 +361,54 @@ internal class SherpaDiarizer(
         } catch (e: LinkageError) {
             pool.clear()
             throw InferenceFailure.Permanent("diarization: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 16 kHz 모노 PCM16 WAV 파일 전체에 공용 화자 구분을 실행하고 시간순(`0, 1, 2, …`)으로 압축된
+     * 상대 ms `SpeakerTurn` 목록을 원인과 함께 돌려준다.
+     */
+    fun diarizeWavTurns(
+        wavFile: File,
+        modelId: String,
+        settings: Settings?,
+    ): DiarizeWavResult {
+        if (!shouldDiarizeOnDevice(settings, modelId)) return DiarizeWavResult.Disabled
+        val activeSettings = settings ?: return DiarizeWavResult.Disabled
+        val paths = pathsResolver(root, activeSettings.diarizationEmbeddingModel)
+            ?: return DiarizeWavResult.NotInstalled
+        val samples = when (val read = readWav16kMonoPcm16(wavFile)) {
+            is WavFloatReadResult.Audio -> read.samples
+            WavFloatReadResult.Empty -> return DiarizeWavResult.EmptyAudio
+            is WavFloatReadResult.Unsupported -> return DiarizeWavResult.UnsupportedAudio(read.reason)
+        }
+        val config = buildDiarizationConfig(paths, activeSettings)
+        val key = diarizationPoolKey(paths, config)
+        return try {
+            val lease = pool.acquire(key) {
+                if (freeMemory() < paths.memoryBytes) {
+                    throw InferenceFailure.Retryable("diarization: not enough memory")
+                }
+                factory.open(config)
+            }
+            val rawTurns = lease.use { it.value.process(samples) }
+            val compacted = compactSpeakerTurns(rawTurns)
+            if (compacted.isEmpty()) DiarizeWavResult.EmptyAudio else DiarizeWavResult.Turns(compacted)
+        } catch (e: InferenceFailure) {
+            DiarizeWavResult.Failed(e.message ?: e.javaClass.simpleName)
+        } catch (_: OutOfMemoryError) {
+            pool.clear()
+            DiarizeWavResult.Failed("out of memory")
+        } catch (e: Exception) {
+            if ("alloc" in e.message.orEmpty()) {
+                pool.clear()
+                DiarizeWavResult.Failed("out of memory")
+            } else {
+                DiarizeWavResult.Failed(e.javaClass.simpleName)
+            }
+        } catch (e: LinkageError) {
+            pool.clear()
+            DiarizeWavResult.Failed(e.javaClass.simpleName)
         }
     }
 
