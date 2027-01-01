@@ -38,6 +38,7 @@ objc2-core-audio-types = { version = "0.3.2", default-features = false, features
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
+    "NSBundle",
     "NSData",
     "NSDate",
     "NSDictionary",
@@ -83,6 +84,17 @@ objc2-event-kit = { version = "0.3.2", default-features = false, features = [
     "EKObject",
     "EKSource",
     "EKTypes",
+] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "AVAudioApplication",
+] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "UNNotificationSettings",
+    "UNUserNotificationCenter",
 ] }
 objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = [
     "std",

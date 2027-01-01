@@ -305,7 +305,7 @@ flowchart TD
 
 #### WF-07 — macOS 로컬 코딩 하네스 ACP 직접 연동
 - **선행**: `WF-01`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/macos/src/main.rs`:
     - `설정 > 처리 구성`의 `요약 생성 (LLM)`에 macOS 전용 **`로컬 ACP`**(`Backend::Acp`) 선택지 추가(`PrivateOnly`/`DeviceOnly`에서는 정책 잠금 안내 및 차단).
@@ -315,12 +315,12 @@ flowchart TD
       - 외부 전송 고지(*"로컬 ACP 에이전트가 요약·질문 텍스트를 해당 업체로 전송합니다"*) 명시.
   - `apps/macos/src/i18n.rs` 한/영 문자열 및 단위 테스트 통과.
 - **완료 조건**: `WFAC-7` 충족, `weft-macos` clippy 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 실제 로그인된 로컬 CLI 호출은 소유자 실사용 확인 대상으로 안내.
+- **검증 근거**: 커밋 `22f2a72` (`SettingsTab::Acp`, `Backend::Acp` 정책 잠금·Fallback 일관성, 6종 프리셋, 셸 미사용 인자 파서·`validate_custom_command`, 비블로킹 `test_acp_llm`, `chat_llm_blocker` 실진단 연동). `cargo fmt --check -p weft-macos` 통과, `cargo test -p weft-macos` 63/63 통과(`no_untranslated_korean_literals_in_macos_ui_sources`, `latte_and_mocha_semantic_pairs_meet_wcag_aa` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고.
+- **남은 쟁점**: 실제 로그인된 로컬 CLI(`claude`/`codex`/`agy`/`opencode`) 실호출은 소유자 실사용 확인 대상으로 안내.
 
 #### WF-08 — 플랫폼 공통 통합 권한 관리 페이지 (Permissions Hub)
 - **선행**: `WF-04` (Android Fold 안내 연결)
-- **상태**: `대기`
+- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **Android (`PermissionsScreen.kt` 신설, `Routes.PERMISSIONS`, `SettingsScreen` `데이터 · 앱`에 등록)**:
     - 알림, 블루투스(API≤30 위치 포함), 마이크, 로컬 캘린더(선택), 배터리 최적화 제외(권장), 정확한 알람(선택) + Fold 기기 감지 시 삼성 One UI `커버 화면에서 앱 계속 사용` 안내.
@@ -330,8 +330,8 @@ flowchart TD
     - 각 행: 상태 배지 + 용도 설명 + `권한 요청` / `시스템 설정 열기`(`x-apple.systempreferences:com.apple.preference.security?Privacy_*`) 버튼.
   - 기능 진입 시 권한 미허용이면 즉시 요청하는 기존 흐름은 유지.
 - **완료 조건**: `WFAC-9` 충족, 양 플랫폼 단위/린트·i18n 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: macOS 완료(`apps/macos/src/platform/permissions.rs`, `SettingsTab::Permissions` `데이터 · 앱` 등록, 탭 진입 자동 갱신·`새로고침`·`권한 요청`·`시스템 설정 열기`, `i18n.rs` 검사 대상 추가). Android 병합 대기.
+- **남은 쟁점**: Android `WF-08` 병합 후 `완료` 전환 필요. 실번들 `Weft.app`에서 알림 센터 권한 요청·시스템 설정 딥링크 수동 확인은 `WF-12`–`WF-15`에서 병행.
 
 #### WF-09 — 플랫폼 공통 로컬 캘린더 계정별 그룹핑 & 캘린더 뷰 인라인 대화 보기
 - **선행**: 없음
@@ -440,3 +440,5 @@ flowchart TD
 | 2027-01-01 | `WF-01` | 코어·FFI·서버 기반 완료: `Backend::Acp`(LLM 전용)·`button_toggle_source` 정규화(`"omi"`/`"phone_mic"`)·`acp_*` 설정 확장, `crates/core/src/search.rs` 유니코드·UTF-16 안전 매칭·스니펫 헬퍼, `crates/core/src/backend/acp.rs`(`acp` feature, `OpenCode`/`Custom` 셸 미사용·`PrivateOnly`/`DeviceOnly` Fail-Closed) 승격 및 `crates/server/src/acp.rs` 재사용 리팩터링, FFI 노출 및 최소 플랫폼 호환 반영(`weft-core` 392/2 ignored, `weft-ffi` 5, `weft-server` 89, `weft-macos` 51 통과) | `feat/2027-01-01-wf01-core-button-search-acp` |
 | 2027-01-01 | `WF-03` macOS 완료 (`진행`) | macOS `WidgetSnapshot`/`QueueCounts`에 비민감 선택 필드 `progress_pct`(0–100 클램프)·`eta_seconds`(양수 초)·`from_progress`/`normalized` 추가 및 `Cow<'static, str>` 하위 호환 역직렬화, `main.rs` `widget_snapshot()`에 `queue_progress()` 연동·`refresh_data()` 원자적 갱신(최소 변경), `WeftWidgetBundle` 3종(`WeftStatusWidget` 대기열 요약 1줄+Medium 4칩 유지, `WeftQueueWidget` `.systemSmall`/`.systemMedium` 진행률 막대·ETA·보류 안내·`weft://open/queue`, `WeftQuickRecordWidget` `.systemSmall` 원탭 녹음+소스+정책 배지), `README.md`·`docs/specs/widget.md` 갱신 (`cargo fmt --check`, `cargo test` 61/61, `clippy -D warnings` 0경고, `WeftWidget.appex` 빌드·서명·검증 통과; Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf03-macos-widgets` |
 | 2027-01-01 | `WF-03` Android 완료 | `WidgetQueueState`/`widgetQueueState`로 코어 `queueProgress()` 비민감 지표(`active`/`queued`/`held`/`progressPct`/`etaSeconds`) 수집 + `StatusWidget` 4×1 우선순위 정비(소스 배지 유지 + 대기열 요약 1줄 최우선, 탭 시 `Routes.QUEUE`) + `MainActivity.resolveExternalRoute`에 `Routes.QUEUE` 허용 + `QueueWidget`(진행률 바·ETA·건수·보류 안내) 및 `QuickRecordWidget`(1×1/2×1 컴팩트, `PHONE_MIC` 포그라운드 시작 규칙 공유) 신설 + `AndroidManifest.xml` 등록·`ReminderReceiver` 부팅 갱신·한/영 문자열·단위/계측 테스트 갱신(macOS `WeftWidgetBundle` 3종 대기) | `feat/2027-01-01-wf03-android-widgets` |
+| 2027-01-01 | `WF-07` 완료 | `SettingsTab::Acp` 신설 및 `처리 구성` `요약 생성(LLM)`·Fallback에 macOS 전용 `Backend::Acp` 추가(`PrivateOnly`/`DeviceOnly` 정책 잠금 안내·차단), 6종 프리셋(`Claude Code Haiku/Sonnet`, `Codex`, `Antigravity`, `OpenCode (ACP)`, `사용자 지정 ACP 커맨드`), 셸 미사용 `parse_acp_args`/`format_acp_args`·`validate_custom_command` 검증, `weft_core::backend::acp` 자동 진단+복사 가능 설치 명령, 비블로킹 `test_acp_llm`(비밀·인자 비노출), `chat_llm_blocker`/`processing_backend_gaps` 실진단 연동(`cargo fmt --check`, `cargo test` 63/63, `clippy -D warnings` 0경고) | `feat/2027-01-01-wf07-08-macos` |
+| 2027-01-01 | `WF-08` macOS 완료 (`진행`) | `apps/macos/src/platform/permissions.rs` 신설(`AVAudioApplication` 마이크, `ble.rs`/`calendar.rs`/`system_audio.rs` 기존 헬퍼 재사용, `UNUserNotificationCenter` 번들 가드 비동기 조회·요청, 고정 `x-apple.systempreferences:` 딥링크), `SettingsTab::Permissions` `데이터 · 앱` 등록·탭 진입 자동 갱신·`새로고침`·`권한 요청`·`시스템 설정 열기`, `i18n.rs` 검사 대상 추가(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf07-08-macos` |

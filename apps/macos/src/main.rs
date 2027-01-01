@@ -140,6 +140,7 @@ enum SettingsTab {
     Mcp,
     Backup,
     Stats,
+    Permissions,
     Speakers,
 }
 
@@ -263,6 +264,11 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
             lang,
             "현재 로컬 데이터베이스에 저장된 기록 건수를 한눈에 확인합니다.",
             "View record counts stored in your local database at a glance.",
+        ),
+        SettingsTab::Permissions => i18n::tr(
+            lang,
+            "마이크·블루투스·로컬 캘린더·시스템 오디오·알림 권한 상태를 확인하고 요청하거나 시스템 설정을 엽니다.",
+            "Check microphone, Bluetooth, local calendar, system audio, and notification permissions, request access, or open System Settings.",
         ),
         SettingsTab::Speakers => i18n::tr(
             lang,
@@ -549,6 +555,17 @@ struct WeftView {
     acp_test_rx: mpsc::Receiver<CloudTestResult>,
     acp_test_running: bool,
     acp_test_result: Option<CloudTestResult>,
+    permission_entries: Vec<platform::permissions::PermissionEntry>,
+    notification_permission: platform::permissions::PermissionStatus,
+    permissions_tx: mpsc::Sender<(
+        platform::permissions::PermissionKind,
+        platform::permissions::PermissionStatus,
+    )>,
+    permissions_rx: mpsc::Receiver<(
+        platform::permissions::PermissionKind,
+        platform::permissions::PermissionStatus,
+    )>,
+    permissions_pending_async: bool,
     server_token_status: BTreeMap<String, bool>,
     server_editing_id: Option<String>,
     server_edit_error: Option<String>,
@@ -864,7 +881,15 @@ impl WeftView {
         let (cloud_models_tx, cloud_models_rx) = mpsc::channel();
         let (cloud_test_tx, cloud_test_rx) = mpsc::channel();
         let (acp_test_tx, acp_test_rx) = mpsc::channel();
+        let (permissions_tx, permissions_rx) = mpsc::channel();
         let (server_test_tx, server_test_rx) = mpsc::channel();
+        let notification_permission = if platform::permissions::has_app_bundle() {
+            platform::permissions::PermissionStatus::NotDetermined
+        } else {
+            platform::permissions::PermissionStatus::Supported
+        };
+        let permission_entries =
+            platform::permissions::query_sync_permissions(notification_permission);
         let local_runtimes = detect_local_runtimes();
 
         let search_input = cx.new(|cx| {
@@ -1436,6 +1461,11 @@ impl WeftView {
             acp_test_rx,
             acp_test_running: false,
             acp_test_result: None,
+            permission_entries,
+            notification_permission,
+            permissions_tx,
+            permissions_rx,
+            permissions_pending_async: false,
             server_token_status: BTreeMap::new(),
             server_editing_id: None,
             server_edit_error: None,
@@ -1717,10 +1747,38 @@ impl WeftView {
             self.server_test_results.insert(sid, res);
             changed = true;
         }
+        while let Ok((kind, status)) = self.permissions_rx.try_recv() {
+            self.permissions_pending_async = false;
+            match kind {
+                platform::permissions::PermissionKind::Notifications => {
+                    self.notification_permission = status;
+                }
+                platform::permissions::PermissionKind::Calendar => {
+                    self.calendar_auth = query_calendar_auth_state();
+                }
+                _ => {}
+            }
+            self.permission_entries =
+                platform::permissions::query_sync_permissions(self.notification_permission);
+            self.status_toast = Some(match lang {
+                Lang::Ko => format!(
+                    "{}: {}",
+                    platform::permissions::permission_title(kind, lang),
+                    platform::permissions::permission_status_label(status, lang)
+                ),
+                Lang::En => format!(
+                    "{}: {}",
+                    platform::permissions::permission_title(kind, lang),
+                    platform::permissions::permission_status_label(status, lang)
+                ),
+            });
+            changed = true;
+        }
         if self.downloading_pack.is_some()
             || self.cloud_models_loading.is_some()
             || self.cloud_test_running
             || self.acp_test_running
+            || self.permissions_pending_async
             || !self.server_testing_ids.is_empty()
         {
             changed = true;
@@ -2355,6 +2413,253 @@ impl WeftView {
             &self.acp_custom_args,
             &self.acp_dir(),
         );
+    }
+
+    fn refresh_permissions(&mut self, cx: &mut Context<Self>) {
+        self.calendar_auth = query_calendar_auth_state();
+        self.permission_entries =
+            platform::permissions::query_sync_permissions(self.notification_permission);
+        if platform::permissions::has_app_bundle() {
+            self.permissions_pending_async = true;
+            let tx = self.permissions_tx.clone();
+            platform::permissions::query_notification_permission_async(move |status| {
+                let _ = tx.send((platform::permissions::PermissionKind::Notifications, status));
+            });
+        }
+        cx.notify();
+    }
+
+    fn request_permission(
+        &mut self,
+        kind: platform::permissions::PermissionKind,
+        cx: &mut Context<Self>,
+    ) {
+        use platform::permissions::PermissionKind;
+        match kind {
+            PermissionKind::Microphone => {
+                self.permissions_pending_async = true;
+                let tx = self.permissions_tx.clone();
+                platform::permissions::request_microphone_permission(move |status| {
+                    let _ = tx.send((PermissionKind::Microphone, status));
+                });
+                cx.notify();
+            }
+            PermissionKind::Bluetooth => {
+                let _ = self.ensure_ble_central();
+                self.refresh_permissions(cx);
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "블루투스 권한 프롬프트를 확인한 뒤 '새로고침'을 눌러 주세요.",
+                        "Accept the Bluetooth prompt, then click Refresh to update status.",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            PermissionKind::Calendar => {
+                platform::permissions::request_calendar_permission();
+                self.refresh_permissions(cx);
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "캘린더 권한 프롬프트를 확인한 뒤 '새로고침'을 눌러 주세요.",
+                        "Accept the Calendar prompt, then click Refresh to update status.",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            PermissionKind::Notifications => {
+                self.permissions_pending_async = true;
+                let tx = self.permissions_tx.clone();
+                platform::permissions::request_notification_permission(move |status| {
+                    let _ = tx.send((PermissionKind::Notifications, status));
+                });
+                cx.notify();
+            }
+            PermissionKind::SystemAudio => {
+                self.open_permission_settings(kind, cx);
+            }
+        }
+    }
+
+    fn open_permission_settings(
+        &mut self,
+        kind: platform::permissions::PermissionKind,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = platform::permissions::open_system_settings(kind) {
+            self.status_toast = Some(match self.lang {
+                Lang::Ko => format!("시스템 설정을 열지 못했습니다: {err}"),
+                Lang::En => format!("Could not open System Settings: {err}"),
+            });
+        } else {
+            self.status_toast = Some(
+                i18n::tr(
+                    self.lang,
+                    "시스템 설정의 해당 권한 항목을 열었습니다.",
+                    "Opened the matching permission pane in System Settings.",
+                )
+                .into(),
+            );
+        }
+        cx.notify();
+    }
+
+    fn render_permissions_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        use platform::permissions::{
+            PermissionKind, PermissionStatus, has_app_bundle, permission_can_request_directly,
+            permission_purpose, permission_requirement_label, permission_status_label,
+            permission_title,
+        };
+        let lang = self.lang;
+        let bundled = has_app_bundle();
+        let header_card = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "권한 상태 요약", "Permission Status Overview"),
+            i18n::tr(
+                lang,
+                "이 탭을 열 때마다 상태를 자동 갱신합니다. 시스템 설정에서 바꾼 뒤에는 '새로고침'을 눌러 주세요.",
+                "Statuses refresh automatically when opening this tab. Click Refresh after changing permissions in System Settings.",
+            ),
+            ui::components::soft_button(
+                i18n::tr(lang, "새로고침", "Refresh"),
+                Some("icons/refresh-cw.svg"),
+                false,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.refresh_permissions(cx);
+                    this.status_toast = Some(
+                        i18n::tr(
+                            this.lang,
+                            "권한 상태를 다시 확인했습니다.",
+                            "Refreshed permission statuses.",
+                        )
+                        .into(),
+                    );
+                    cx.notify();
+                }),
+            ),
+            p,
+        ));
+
+        let mut list_card = ui::components::inset_group(p);
+        for (idx, entry) in self.permission_entries.iter().enumerate() {
+            if idx > 0 {
+                list_card = list_card.child(ui::components::hairline(p));
+            }
+            let kind = entry.kind;
+            let (st_fg, st_bg) = match entry.status {
+                PermissionStatus::Authorized => (p.on_ok, p.ok),
+                PermissionStatus::Supported => (p.on_accent_soft, p.accent_soft),
+                PermissionStatus::Denied => (p.danger, p.elevated),
+                PermissionStatus::NotDetermined => (p.text, p.elevated),
+                PermissionStatus::Unsupported => (p.muted, p.elevated),
+            };
+            let (req_fg, req_bg) = if entry.required {
+                (p.on_accent_soft, p.accent_soft)
+            } else {
+                (p.muted, p.elevated)
+            };
+            let can_request = permission_can_request_directly(kind, entry.status)
+                && (kind != PermissionKind::Notifications || bundled);
+
+            let mut actions = div()
+                .flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.));
+            if can_request {
+                actions = actions.child(ui::components::primary_button(
+                    i18n::tr(lang, "권한 요청", "Request Access"),
+                    Some("icons/shield-check.svg"),
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.request_permission(kind, cx);
+                    }),
+                ));
+            }
+            actions = actions.child(ui::components::soft_button(
+                i18n::tr(lang, "시스템 설정 열기", "Open System Settings"),
+                Some("icons/settings.svg"),
+                false,
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_permission_settings(kind, cx);
+                }),
+            ));
+
+            let row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .min_w_0()
+                .gap(px(16.))
+                .px(px(18.))
+                .py(px(14.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(permission_title(kind, lang)),
+                                )
+                                .child(status_chip(
+                                    permission_status_label(entry.status, lang),
+                                    st_fg,
+                                    st_bg,
+                                ))
+                                .child(status_chip(
+                                    permission_requirement_label(entry.required, lang),
+                                    req_fg,
+                                    req_bg,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(permission_purpose(kind, lang)),
+                        ),
+                )
+                .child(actions);
+            list_card = list_card.child(row);
+        }
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .child(header_card)
+            .child(ui::components::section_label(
+                i18n::tr(lang, "시스템 권한 목록", "System Permissions"),
+                p,
+            ))
+            .child(list_card);
+        if !bundled {
+            col = col.child(div().px(px(4.)).text_xs().text_color(p.subtle).child(i18n::tr(
+                lang,
+                "참고: 개발 바이너리(비번들)로 실행 중이므로 알림은 시스템 알림 명령 폴백으로 동작합니다. Weft.app에서 실행하면 알림 센터 권한을 직접 조회·요청할 수 있습니다.",
+                "Note: Running as an unbundled dev binary, so notifications use the system notification command fallback. Launch Weft.app to query and request Notification Center permission directly.",
+            )));
+        }
+        col
     }
 
     fn select_acp_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
@@ -9238,6 +9543,11 @@ impl WeftView {
                 "icons/settings.svg",
             ),
             (
+                SettingsTab::Permissions,
+                i18n::tr(lang, "권한 관리", "Permissions"),
+                "icons/shield-check.svg",
+            ),
+            (
                 SettingsTab::Backup,
                 i18n::tr(lang, "백업", "Backup"),
                 "icons/download.svg",
@@ -9293,6 +9603,9 @@ impl WeftView {
                             cx.listener(move |this, _, _, cx| {
                                 this.settings_tab = tab;
                                 this.refresh_data(cx);
+                                if tab == SettingsTab::Permissions {
+                                    this.refresh_permissions(cx);
+                                }
                                 cx.notify();
                             }),
                         )
@@ -9592,6 +9905,7 @@ impl WeftView {
             SettingsTab::CloudModels => self.render_cloud_models_tab(p, cx),
             SettingsTab::Acp => self.render_acp_tab(p, cx),
             SettingsTab::Servers => self.render_servers_tab(p, cx),
+            SettingsTab::Permissions => self.render_permissions_tab(p, cx),
             SettingsTab::Audio => {
                 let ids = omi_gatt_ids();
                 let ble_auth = bluetooth_auth_state();
@@ -12387,6 +12701,7 @@ impl WeftView {
                                 | SettingsTab::Queue
                                 | SettingsTab::Backup
                                 | SettingsTab::Stats
+                                | SettingsTab::Permissions
                                 | SettingsTab::Mcp
                         ) {
                             div()
