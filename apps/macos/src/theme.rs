@@ -147,6 +147,7 @@ mod tests {
                 ("on_ok/ok", p.on_ok, p.ok),
                 ("danger/surface", p.danger, p.surface),
                 ("warn/surface", p.warn, p.surface),
+                ("warn/elevated", p.warn, p.elevated),
                 ("ok/surface", p.ok, p.surface),
                 ("warn/accent_soft", p.warn, p.accent_soft),
                 ("subtle/surface", p.subtle, p.surface),

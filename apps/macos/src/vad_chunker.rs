@@ -2,7 +2,7 @@
 //! 고정확도 오프라인 STT용 VAD 발화 경계 청커(DT-24, §5.4).
 //! 침묵 0.5–0.8s, 상한 25s, 경계 겹침 0.5s 규칙으로 단어가 잘리지 않게 발화를 분할한다.
 
-use weft_core::audio::SAMPLE_RATE;
+use weft_core::{audio::SAMPLE_RATE, model::Segment};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VadChunkConfig {
@@ -103,6 +103,39 @@ fn make_chunk(samples: &[i16], start: usize, end: usize, started_at_ms: i64) -> 
     }
 }
 
+/// 이전 출력 세그먼트와 텍스트가 같고 시작 시각이 이전 종료 시각보다 앞이면
+/// 청크 겹침(`overlap_ms`) 구간에서 재인식된 중복 발화로 간주해 건너뛴다.
+pub fn map_deduped_segment(
+    text: String,
+    start_at: i64,
+    end_at: i64,
+    base_at_ms: i64,
+    last_emitted: &mut Option<Segment>,
+) -> Option<Segment> {
+    let end_at = end_at.max(start_at);
+    if let Some(prev) = last_emitted.as_ref()
+        && prev.text == text
+        && start_at < prev.end_at.unwrap_or(i64::MIN)
+    {
+        return None;
+    }
+    let start_off = start_at.saturating_sub(base_at_ms).max(0);
+    let end_off = end_at.saturating_sub(base_at_ms).max(start_off);
+    let seg = Segment {
+        text,
+        speaker_id: 0,
+        start: start_off as f64 / 1_000.0,
+        end: end_off as f64 / 1_000.0,
+        is_user: false,
+        start_at: Some(start_at),
+        end_at: Some(end_at),
+        raw_text: None,
+        user_edited: false,
+    };
+    *last_emitted = Some(seg.clone());
+    Some(seg)
+}
+
 fn frame_rms(frame: &[i16]) -> f32 {
     if frame.is_empty() {
         return 0.0;
@@ -138,5 +171,32 @@ mod tests {
         assert_eq!(long_chunks.len(), 2);
         assert!(long_chunks[1].start_ms < long_chunks[0].end_ms);
         assert_eq!(long_chunks[0].end_ms - long_chunks[1].start_ms, 500);
+    }
+
+    #[test]
+    fn map_deduped_segment_skips_only_overlapping_identical_text() {
+        let mut last = None;
+        let first =
+            map_deduped_segment("안녕하세요".into(), 10_000, 15_000, 10_000, &mut last).unwrap();
+        assert_eq!(first.start, 0.0);
+        assert_eq!(first.end, 5.0);
+
+        // 500ms 겹침 구간에서 같은 텍스트 재인식 -> 제거
+        assert!(
+            map_deduped_segment("안녕하세요".into(), 14_500, 19_000, 10_000, &mut last).is_none()
+        );
+
+        // 겹치지 않는 동일 텍스트 -> 유지
+        let non_overlap =
+            map_deduped_segment("안녕하세요".into(), 15_000, 17_000, 10_000, &mut last).unwrap();
+        assert_eq!(non_overlap.start, 5.0);
+        assert_eq!(non_overlap.end, 7.0);
+
+        // 겹치더라도 다른 텍스트 -> 유지
+        let diff_text =
+            map_deduped_segment("반갑습니다".into(), 16_500, 18_000, 10_000, &mut last).unwrap();
+        assert_eq!(diff_text.text, "반갑습니다");
+        assert_eq!(diff_text.start, 6.5);
+        assert_eq!(diff_text.end, 8.0);
     }
 }
