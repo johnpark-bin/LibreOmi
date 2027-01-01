@@ -3,7 +3,10 @@
 2027-01-01 기준입니다. 지금의 결정, 남은 일, 소유자만 할 수 있는 일을 모았습니다. 근거와 작업별 상태의 원본은
 [재작성 계획](docs/12-native-rewrite-plan.md), [기능 확장 계획](docs/15-feature-expansion-plan.md),
 [기록·대기열·처리 탄력성·버튼 설정 계획](docs/16-operations-ux-plan.md),
-[Weft 리브랜딩·macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 계획](docs/17-macos-desktop-plan.md)이고, 다르면 그쪽이 맞습니다.
+[Weft 리브랜딩·macOS 데스크톱·회의 전사·보안 모드·캘린더·다화자 계획](docs/17-macos-desktop-plan.md),
+[전 플랫폼 완성도 보완·재귀 검수 계획](docs/19-polish-and-audit-loop-plan.md),
+[타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 계획](docs/20-ux-parity-models-timestamp-plan.md),
+[설정 계층·클라우드·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 계획](docs/21-parity-settings-audio-fold-plan.md)이고, 다르면 그쪽이 맞습니다.
 
 ## 1. 지금의 결정
 
@@ -45,7 +48,8 @@
 | Android `Nemotron 3.5` 유지 여부 | **유지하되 앱에서 권장 모델(`TinyASR`) 명확히 제안** | [`16`](docs/16-operations-ux-plan.md) OQ-8 (`OP-53`) |
 | 오디오 보관·Pin 예외 | **기본값 `7일 보관(Keep7Days)` + 5단계 선택(`즉시 삭제`/`1일`/`7일`/`30일`/`직접 삭제`) + 대화별 Pin 보호(자동 삭제 예외)** | [`17`](docs/17-macos-desktop-plan.md) DQ-3 |
 | 전 플랫폼 완성도 보완·재귀 검수 루프 | **전 플랫폼 보완 후 독립 검수 에이전트 기반 최소 3회 재귀 검수·개선(`PL-01`–`PL-10`, 완료)** | [`19`](docs/19-polish-and-audit-loop-plan.md) |
-| 타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 | **결정 확정(`UXD-9`–`UXD-12`, 구현 대기 `UX-01`–`UX-10`)**: 시작 날짜·시각/상대 시각 동시 표기, 장치/UI 영속화 및 소스 구분, macOS 고정확도 모델 설치 제안·Android Gemma 상단 노출, macOS→Android UX 이식 및 3회 재귀 검수(서버 코드 변경 시 서버까지 재배포) | [`20`](docs/20-ux-parity-models-timestamp-plan.md) |
+| 타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 | **완료(`UX-01`–`UX-10`, `UXD-9`–`UXD-12`)**: 시작 날짜·시각/상대 시각 동시 표기, 장치/UI 영속화 및 소스 구분, macOS 고정확도 모델 설치 제안·Android Gemma 상단 노출, macOS→Android UX 이식 및 3회 재귀 검수·로컬 설치 완료 | [`20`](docs/20-ux-parity-models-timestamp-plan.md) |
+| 설정 계층 분리·클라우드(OpenCode Go)·Android 오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 | **결정 확정(`PFD-1`–`PFD-10`, 구현 대기 `PF-01`–`PF-15`)**: 무요약 제목 수동 편집, Android 오디오 무음 버그 진단·해결, `처리 구성`↔`온디바이스`/`클라우드`/`자체 서버` 분리 및 서버 편집, Custom 조건부 노출+범용 헤더/`{{session_id}}`+OpenCode Go 프리셋+전 제공자 `/models`+연결 테스트, Galaxy Fold 연속성·2패인·가로/세로, OS 비제약 전 기능 동등화(Android SAF 파일 가져오기·macOS Omi 설정 포함), 데스크탑·Android 위젯 소스 선택 녹음 및 3회 재귀 검수 | [`21`](docs/21-parity-settings-audio-fold-plan.md) |
 | `DQ-1`/`DQ-2`/`DQ-4`/`DQ-5`/`DQ-7`/`DQ-8`/`OQ-1`–`OQ-6`/`FQ-5`–`FQ-7` | **수용 확정** (`DQ-4` 글로벌 단축키·`DQ-8` 화상회의 배너는 기본 꺼짐·설정 토글 유지) | 각 계획 문서 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관

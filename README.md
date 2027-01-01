@@ -62,10 +62,10 @@ mise trust && mise install
 ## 앱 사용법
 
 1. **첫 실행**: 개인정보와 권한 안내를 확인하고 요청하는 권한을 허용합니다.
-2. **처리하는 곳**: `설정` → `처리 구성`에서 고릅니다. 폰에서 전사하려면 `온디바이스 모델`에서 모델을 받고,
-   클라우드는 그 업체의 키를, [자체 서버](docs/manual/server.md)는 우선순위대로 서버 여러 대의 주소와 토큰을
-   넣을 수 있습니다. 대기열·질문 Fallback과 서버의 클라우드 경로·과부하 상한은 사용자가 켠 때에만 동작합니다.
-   요약 키가 없어도 녹음과 전사는 됩니다.
+2. **처리하는 곳**: `설정` → `처리 구성`에서 전송 정책·경로·Fallback을 고릅니다. 각 백엔드의 세부 설정은
+   `온디바이스 모델`, `클라우드 모델`(업체별 API 키·모델 조회·Custom 헤더·연결 테스트),
+   [자체 서버](docs/manual/server.md)(다중 서버 편집·우선순위·토큰)에서 관리합니다. 대기열·질문 Fallback과
+   서버의 클라우드 경로·과부하 상한은 사용자가 켠 때에만 동작합니다. 요약 키가 없어도 녹음과 전사, 수동 제목 입력은 됩니다.
 3. **연결**: `실시간` 탭의 `기기 찾기`로 Omi에 연결하면 녹음이 저절로 시작됩니다. Omi가 없으면 휴대폰
    마이크로 녹음합니다.
 4. **대화**: 2분 동안 말이 없거나 Omi를 두 번 누르면 저장됩니다. 한 번 누르면 질문이 시작되고, 다시 누르면
@@ -97,6 +97,7 @@ mise trust && mise install
 | [`docs/17-macos-desktop-plan.md`](docs/17-macos-desktop-plan.md) | Weft 리브랜딩·확장 이벤트 아키텍처·macOS(GPUI) 앱·보안 모드·회의 전사·캘린더·다화자 계획(DT-nn) |
 | [`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md) | 전 플랫폼 완성도 보완 및 최소 3회 재귀적 검수·개선 루프 계획(PL-nn) |
 | [`docs/20-ux-parity-models-timestamp-plan.md`](docs/20-ux-parity-models-timestamp-plan.md) | 타임스탬프·장치 영속화·권장 모델(Gemma/Cohere)·모바일 UX 정합 및 3회 재귀 검수(UX-nn) |
+| [`docs/21-parity-settings-audio-fold-plan.md`](docs/21-parity-settings-audio-fold-plan.md) | 설정 계층 분리·클라우드(OpenCode Go)·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 및 3회 재귀 검수(PF-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|
