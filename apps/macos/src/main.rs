@@ -12,13 +12,13 @@ mod ui;
 mod vad_chunker;
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -37,7 +37,9 @@ use weft_core::{
     },
     platform::SecretStore,
     replacements::ReplacementRule,
-    settings::{CloudLlm, CloudStt, EgressPolicy, SecretKey, ServerProfile},
+    settings::{
+        CloudLlm, CloudStt, CustomHeader, EgressPolicy, SecretKey, ServerProfile, server_token_key,
+    },
     store::Job,
     transcript_format::{
         CopyOptions, CopyPreset, format_datetime, format_duration_ms, format_list_datetime,
@@ -120,6 +122,8 @@ enum SettingsTab {
     Processing,
     Audio,
     Models,
+    CloudModels,
+    Servers,
     Calendar,
     Replacements,
     Queue,
@@ -183,13 +187,13 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
     match tab {
         SettingsTab::General => i18n::tr(
             lang,
-            "앱 표시 언어(기본: OS 설정, 비한국어는 English)와 모든 녹음 수집원에 공통 적용되는 원본 오디오 보관 기간을 설정합니다.",
-            "Set the display language (defaults to OS locale, English for non-Korean) and raw audio retention shared across all recording sources.",
+            "앱 표시 언어(기본: OS 설정, 비한국어는 English)와 데스크톱 동작·위젯 안내를 관리합니다.",
+            "Manage the display language (defaults to OS locale, English for non-Korean) and desktop behavior/widget info.",
         ),
         SettingsTab::Processing => i18n::tr(
             lang,
-            "음성을 글자로 바꾸고(STT) 요약(LLM)할 엔진과 외부 전송 차단 정책, 자체 서버·API 키를 고릅니다.",
-            "Choose speech-to-text (STT) and summary (LLM) engines, egress policy, self-hosted servers, and API keys.",
+            "외부 전송 정책, STT/LLM 1순위 경로, 대화 자동 요약, 전사 언어, 원본 오디오 보관 기간을 설정합니다.",
+            "Configure egress policy, primary STT/LLM routes, automatic summaries, speech language, and raw audio retention.",
         ),
         SettingsTab::Audio => i18n::tr(
             lang,
@@ -200,6 +204,16 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
             lang,
             "TinyASR 언어팩(38개)·기능성 모델과 고정확도 오프라인 STT/LLM(Cohere 2B, Whisper turbo, Gemma 4)을 공용 저장소에 설치합니다.",
             "Install TinyASR language packs (38), helper models, and high-accuracy offline STT/LLM (Cohere 2B, Whisper turbo, Gemma 4) into the shared store.",
+        ),
+        SettingsTab::CloudModels => i18n::tr(
+            lang,
+            "클라우드 전사·요약 제공자별 API 키(Keychain), 선택 모델, 모델 목록 조회, Custom 헤더와 연결 테스트를 관리합니다.",
+            "Manage per-provider API keys (Keychain), saved models, model discovery, Custom headers, and connection tests.",
+        ),
+        SettingsTab::Servers => i18n::tr(
+            lang,
+            "자체 서버 프로파일을 추가하고 이름·주소·활성 여부·Keychain 토큰·우선순위를 편집하거나 연결을 시험합니다.",
+            "Add self-hosted server profiles and edit names, URLs, enabled state, Keychain tokens, priority, and connection tests.",
         ),
         SettingsTab::Calendar => i18n::tr(
             lang,
@@ -260,6 +274,21 @@ struct SelectedAudioCache {
     path: std::path::PathBuf,
     duration_s: Option<f64>,
     sync: Option<AudioTimelineSync>,
+}
+
+struct CloudTestResult {
+    ok: bool,
+    route_label: String,
+    model_label: String,
+    elapsed_ms: u64,
+    error: Option<String>,
+}
+
+struct ServerTestResult {
+    server_id: String,
+    ok: bool,
+    summary: String,
+    elapsed_ms: u64,
 }
 
 fn append_pcm_and_sync(slot: &Arc<Mutex<Option<SessionPcmRecorder>>>, pcm: &[i16], wall_ms: i64) {
@@ -454,8 +483,32 @@ struct WeftView {
     llm_disabled: bool,
     cloud_stt: CloudStt,
     cloud_llm: CloudLlm,
+    cloud_stt_models: BTreeMap<String, String>,
+    cloud_llm_models: BTreeMap<String, String>,
     custom_llm_url: String,
     custom_llm_model: String,
+    custom_llm_headers: Vec<CustomHeader>,
+    cloud_secret_status: BTreeMap<&'static str, bool>,
+    cloud_key_confirm_delete: Option<SecretKey>,
+    custom_header_error: Option<String>,
+    cloud_models_tx: mpsc::Sender<(CloudLlm, Result<Vec<String>, String>)>,
+    cloud_models_rx: mpsc::Receiver<(CloudLlm, Result<Vec<String>, String>)>,
+    cloud_models_loading: Option<CloudLlm>,
+    cloud_fetched_models: BTreeMap<String, Vec<String>>,
+    cloud_models_errors: BTreeMap<String, String>,
+    cloud_test_tx: mpsc::Sender<CloudTestResult>,
+    cloud_test_rx: mpsc::Receiver<CloudTestResult>,
+    cloud_test_running: bool,
+    cloud_test_result: Option<CloudTestResult>,
+    server_token_status: BTreeMap<String, bool>,
+    server_editing_id: Option<String>,
+    server_edit_error: Option<String>,
+    server_confirm_delete: Option<String>,
+    server_token_confirm_delete: Option<String>,
+    server_test_tx: mpsc::Sender<ServerTestResult>,
+    server_test_rx: mpsc::Receiver<ServerTestResult>,
+    server_testing_ids: BTreeSet<String>,
+    server_test_results: BTreeMap<String, ServerTestResult>,
     gain_db: f32,
     input_devices: Vec<AudioInputDevice>,
     selected_device_uid: Option<String>,
@@ -492,11 +545,26 @@ struct WeftView {
     memory_input: Entity<TextInput>,
     task_input: Entity<TextInput>,
     chat_input: Entity<TextInput>,
+    server_name_input: Entity<TextInput>,
     server_url_input: Entity<TextInput>,
     server_token_input: Entity<TextInput>,
-    cloud_api_key_input: Entity<TextInput>,
+    server_edit_name_input: Entity<TextInput>,
+    server_edit_url_input: Entity<TextInput>,
+    server_edit_token_input: Entity<TextInput>,
+    key_gemini_input: Entity<TextInput>,
+    key_deepgram_input: Entity<TextInput>,
+    key_openai_input: Entity<TextInput>,
+    key_anthropic_input: Entity<TextInput>,
+    key_custom_llm_input: Entity<TextInput>,
+    cloud_stt_gemini_model_input: Entity<TextInput>,
+    cloud_stt_deepgram_model_input: Entity<TextInput>,
+    cloud_llm_gemini_model_input: Entity<TextInput>,
+    cloud_llm_openai_model_input: Entity<TextInput>,
+    cloud_llm_anthropic_model_input: Entity<TextInput>,
     custom_llm_url_input: Entity<TextInput>,
     custom_llm_model_input: Entity<TextInput>,
+    custom_header_name_input: Entity<TextInput>,
+    custom_header_value_input: Entity<TextInput>,
     term_input: Entity<TextInput>,
     repl_from_input: Entity<TextInput>,
     repl_to_input: Entity<TextInput>,
@@ -526,8 +594,16 @@ impl WeftView {
             llm_backend,
             cloud_stt,
             cloud_llm,
+            cloud_stt_models,
+            cloud_llm_models,
+            cloud_stt_gemini_init,
+            cloud_stt_deepgram_init,
+            cloud_llm_gemini_init,
+            cloud_llm_openai_init,
+            cloud_llm_anthropic_init,
             custom_llm_url,
             custom_llm_model,
+            custom_llm_headers,
             audio_retention,
             speech_language,
             visible_calendar_ids,
@@ -544,6 +620,12 @@ impl WeftView {
             .and_then(|e| e.settings().ok())
             .map(|s| {
                 let lang = Lang::from_setting(&s.app_language);
+                let stt_gemini = s.cloud_stt_model_for(CloudStt::Gemini).to_owned();
+                let stt_deepgram = s.cloud_stt_model_for(CloudStt::Deepgram).to_owned();
+                let llm_gemini = s.cloud_llm_model_for(CloudLlm::Gemini).to_owned();
+                let llm_openai = s.cloud_llm_model_for(CloudLlm::OpenAi).to_owned();
+                let llm_anthropic = s.cloud_llm_model_for(CloudLlm::Anthropic).to_owned();
+                let llm_custom = s.cloud_llm_model_for(CloudLlm::Custom).to_owned();
                 (
                     s.egress_policy,
                     s.app_language,
@@ -552,8 +634,16 @@ impl WeftView {
                     s.llm,
                     s.cloud_stt,
                     s.cloud_llm,
+                    s.cloud_stt_models,
+                    s.cloud_llm_models,
+                    stt_gemini,
+                    stt_deepgram,
+                    llm_gemini,
+                    llm_openai,
+                    llm_anthropic,
                     s.custom_llm_url,
-                    s.custom_llm_model,
+                    llm_custom,
+                    s.custom_llm_headers,
                     s.audio_retention,
                     s.speech_language,
                     s.visible_calendar_ids,
@@ -575,8 +665,16 @@ impl WeftView {
                 Backend::Cloud,
                 CloudStt::Gemini,
                 CloudLlm::Gemini,
+                BTreeMap::new(),
+                BTreeMap::new(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                Vec::new(),
                 weft_core::settings::AudioRetention::Keep7Days,
                 String::new(),
                 Vec::new(),
@@ -672,6 +770,9 @@ impl WeftView {
         menus::install_menus(cx, lang);
         let status_item = StatusBarItem::install(lang);
         let (download_tx, download_rx) = mpsc::channel();
+        let (cloud_models_tx, cloud_models_rx) = mpsc::channel();
+        let (cloud_test_tx, cloud_test_rx) = mpsc::channel();
+        let (server_test_tx, server_test_rx) = mpsc::channel();
         let local_runtimes = detect_local_runtimes();
 
         let search_input = cx.new(|cx| {
@@ -727,6 +828,17 @@ impl WeftView {
                 cx,
             )
         });
+        let server_name_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "표시 이름 (선택, 예: 집 서버)",
+                    "Display name (optional, e.g., Home Server)",
+                ),
+                false,
+                cx,
+            )
+        });
         let server_url_input = cx.new(|cx| TextInput::new("https://host:8443", false, cx));
         let server_token_input = cx.new(|cx| {
             TextInput::new(
@@ -739,17 +851,138 @@ impl WeftView {
                 cx,
             )
         });
-        let cloud_api_key_input = cx.new(|cx| {
+        let server_edit_name_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(
                     lang,
-                    "클라우드 API 키 (Keychain 저장)",
-                    "Cloud API key (stored in Keychain)",
+                    "표시 이름 (비어 있으면 호스트/ID 표시)",
+                    "Display name (defaults to host/ID)",
+                ),
+                false,
+                cx,
+            )
+        });
+        let server_edit_url_input = cx.new(|cx| TextInput::new("https://host:8443", false, cx));
+        let server_edit_token_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "새 서버 토큰 (교체 시 입력, Keychain 저장)",
+                    "New server token (to replace, stored in Keychain)",
                 ),
                 true,
                 cx,
             )
         });
+        let key_gemini_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "Gemini API 키 (Keychain 저장)",
+                    "Gemini API key (stored in Keychain)",
+                ),
+                true,
+                cx,
+            )
+        });
+        let key_deepgram_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "Deepgram API 키 (Keychain 저장)",
+                    "Deepgram API key (stored in Keychain)",
+                ),
+                true,
+                cx,
+            )
+        });
+        let key_openai_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "OpenAI API 키 (Keychain 저장)",
+                    "OpenAI API key (stored in Keychain)",
+                ),
+                true,
+                cx,
+            )
+        });
+        let key_anthropic_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "Anthropic API 키 (Keychain 저장)",
+                    "Anthropic API key (stored in Keychain)",
+                ),
+                true,
+                cx,
+            )
+        });
+        let key_custom_llm_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "Custom API 키 (선택, Keychain 저장)",
+                    "Custom API key (optional, stored in Keychain)",
+                ),
+                true,
+                cx,
+            )
+        });
+        let make_model_input = |init: String, ph: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut input = TextInput::new(ph, false, cx);
+                if !init.is_empty() {
+                    input.set_value(init, cx);
+                }
+                input
+            })
+        };
+        let cloud_stt_gemini_model_input = make_model_input(
+            cloud_stt_gemini_init,
+            i18n::tr(
+                lang,
+                "모델명 (비어 있으면 기본값)",
+                "Model name (blank for default)",
+            ),
+            cx,
+        );
+        let cloud_stt_deepgram_model_input = make_model_input(
+            cloud_stt_deepgram_init,
+            i18n::tr(
+                lang,
+                "모델명 (비어 있으면 기본값)",
+                "Model name (blank for default)",
+            ),
+            cx,
+        );
+        let cloud_llm_gemini_model_input = make_model_input(
+            cloud_llm_gemini_init,
+            i18n::tr(
+                lang,
+                "모델명 (비어 있으면 기본값)",
+                "Model name (blank for default)",
+            ),
+            cx,
+        );
+        let cloud_llm_openai_model_input = make_model_input(
+            cloud_llm_openai_init,
+            i18n::tr(
+                lang,
+                "모델명 (비어 있으면 기본값)",
+                "Model name (blank for default)",
+            ),
+            cx,
+        );
+        let cloud_llm_anthropic_model_input = make_model_input(
+            cloud_llm_anthropic_init,
+            i18n::tr(
+                lang,
+                "모델명 (비어 있으면 기본값)",
+                "Model name (blank for default)",
+            ),
+            cx,
+        );
         let custom_llm_url_input = cx.new(|cx| {
             let mut input = TextInput::new(
                 i18n::tr(
@@ -775,6 +1008,28 @@ impl WeftView {
                 input.set_value(custom_llm_model.clone(), cx);
             }
             input
+        });
+        let custom_header_name_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "헤더 이름 (예: x-opencode-session)",
+                    "Header name (e.g., x-opencode-session)",
+                ),
+                false,
+                cx,
+            )
+        });
+        let custom_header_value_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "헤더 값 (예: weft-{{session_id}})",
+                    "Header value (e.g., weft-{{session_id}})",
+                ),
+                false,
+                cx,
+            )
         });
         let term_input = cx.new(|cx| {
             TextInput::new(
@@ -968,8 +1223,32 @@ impl WeftView {
             llm_disabled,
             cloud_stt,
             cloud_llm,
+            cloud_stt_models,
+            cloud_llm_models,
             custom_llm_url,
             custom_llm_model,
+            custom_llm_headers,
+            cloud_secret_status: BTreeMap::new(),
+            cloud_key_confirm_delete: None,
+            custom_header_error: None,
+            cloud_models_tx,
+            cloud_models_rx,
+            cloud_models_loading: None,
+            cloud_fetched_models: BTreeMap::new(),
+            cloud_models_errors: BTreeMap::new(),
+            cloud_test_tx,
+            cloud_test_rx,
+            cloud_test_running: false,
+            cloud_test_result: None,
+            server_token_status: BTreeMap::new(),
+            server_editing_id: None,
+            server_edit_error: None,
+            server_confirm_delete: None,
+            server_token_confirm_delete: None,
+            server_test_tx,
+            server_test_rx,
+            server_testing_ids: BTreeSet::new(),
+            server_test_results: BTreeMap::new(),
             gain_db,
             input_devices,
             selected_device_uid,
@@ -1012,11 +1291,26 @@ impl WeftView {
             memory_input,
             task_input,
             chat_input,
+            server_name_input,
             server_url_input,
             server_token_input,
-            cloud_api_key_input,
+            server_edit_name_input,
+            server_edit_url_input,
+            server_edit_token_input,
+            key_gemini_input,
+            key_deepgram_input,
+            key_openai_input,
+            key_anthropic_input,
+            key_custom_llm_input,
+            cloud_stt_gemini_model_input,
+            cloud_stt_deepgram_model_input,
+            cloud_llm_gemini_model_input,
+            cloud_llm_openai_model_input,
+            cloud_llm_anthropic_model_input,
             custom_llm_url_input,
             custom_llm_model_input,
+            custom_header_name_input,
+            custom_header_value_input,
             term_input,
             repl_from_input,
             repl_to_input,
@@ -1105,7 +1399,70 @@ impl WeftView {
                 self.toast_set_at = None;
             }
         }
-        if self.downloading_pack.is_some() {
+        while let Ok((provider, res)) = self.cloud_models_rx.try_recv() {
+            if self.cloud_models_loading == Some(provider) {
+                self.cloud_models_loading = None;
+            }
+            let key = provider.as_str().to_owned();
+            match res {
+                Ok(models) => {
+                    let count = models.len();
+                    self.cloud_models_errors.remove(&key);
+                    self.cloud_fetched_models.insert(key, models);
+                    self.status_toast = Some(match lang {
+                        Lang::Ko => format!("모델 {count}개를 불러왔습니다"),
+                        Lang::En => format!("Loaded {count} model(s)"),
+                    });
+                }
+                Err(err) => {
+                    self.cloud_models_errors.insert(key, err.clone());
+                    self.status_toast = Some(match lang {
+                        Lang::Ko => format!("모델 목록 조회 실패: {err}"),
+                        Lang::En => format!("Failed to load models: {err}"),
+                    });
+                }
+            }
+            changed = true;
+        }
+        while let Ok(res) = self.cloud_test_rx.try_recv() {
+            self.cloud_test_running = false;
+            self.status_toast = Some(if res.ok {
+                match lang {
+                    Lang::Ko => format!("연결 테스트 성공 ({} ms)", res.elapsed_ms),
+                    Lang::En => format!("Connection test succeeded ({} ms)", res.elapsed_ms),
+                }
+            } else {
+                let reason = res.error.as_deref().unwrap_or("");
+                match lang {
+                    Lang::Ko => format!("연결 테스트 실패: {reason}"),
+                    Lang::En => format!("Connection test failed: {reason}"),
+                }
+            });
+            self.cloud_test_result = Some(res);
+            changed = true;
+        }
+        while let Ok(res) = self.server_test_rx.try_recv() {
+            self.server_testing_ids.remove(&res.server_id);
+            let sid = res.server_id.clone();
+            self.status_toast = Some(if res.ok {
+                match lang {
+                    Lang::Ko => format!("{sid} 연결 OK ({} ms)", res.elapsed_ms),
+                    Lang::En => format!("{sid} connection OK ({} ms)", res.elapsed_ms),
+                }
+            } else {
+                match lang {
+                    Lang::Ko => format!("{sid} 시험 실패: {}", res.summary),
+                    Lang::En => format!("{sid} test failed: {}", res.summary),
+                }
+            });
+            self.server_test_results.insert(sid, res);
+            changed = true;
+        }
+        if self.downloading_pack.is_some()
+            || self.cloud_models_loading.is_some()
+            || self.cloud_test_running
+            || !self.server_testing_ids.is_empty()
+        {
             changed = true;
         }
         if self.playing_conversation_id.is_some() && !self.audio_player.is_playing() {
@@ -1289,8 +1646,11 @@ impl WeftView {
             self.llm_disabled = s.llm == Backend::Disabled;
             self.cloud_stt = s.cloud_stt;
             self.cloud_llm = s.cloud_llm;
+            self.cloud_stt_models = s.cloud_stt_models;
+            self.cloud_llm_models = s.cloud_llm_models;
             self.custom_llm_url = s.custom_llm_url;
             self.custom_llm_model = s.custom_llm_model;
+            self.custom_llm_headers = s.custom_llm_headers;
             self.audio_retention = s.audio_retention;
             self.app_language = s.app_language;
             self.note_path_rule = s.note_path_rule;
@@ -1311,6 +1671,384 @@ impl WeftView {
         self.resolve_pending_audio_saves();
         self.refresh_selected_audio();
         self.sync_calendar_context_to_store();
+        self.refresh_secret_statuses();
+    }
+
+    fn secret_store_get(&self, key: &str) -> Result<Option<String>, String> {
+        if let Some(engine) = &self.engine {
+            engine.secrets().get(key).map_err(|e| e.to_string())
+        } else {
+            KeychainSecrets::default()
+                .get(key)
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    fn secret_store_set(&self, key: &str, value: &str) -> Result<(), String> {
+        if let Some(engine) = &self.engine {
+            engine.secrets().set(key, value).map_err(|e| e.to_string())
+        } else {
+            KeychainSecrets::default()
+                .set(key, value)
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    fn refresh_secret_statuses(&mut self) {
+        self.cloud_secret_status.clear();
+        for key in [
+            SecretKey::Gemini,
+            SecretKey::Deepgram,
+            SecretKey::OpenAi,
+            SecretKey::Anthropic,
+            SecretKey::CustomLlm,
+        ] {
+            let configured = self
+                .secret_store_get(key.as_str())
+                .ok()
+                .flatten()
+                .is_some_and(|v| prefs::secret_is_configured(Some(&v)));
+            self.cloud_secret_status.insert(key.as_str(), configured);
+        }
+        self.server_token_status.clear();
+        for srv in &self.servers {
+            let configured = self
+                .secret_store_get(&server_token_key(&srv.id))
+                .ok()
+                .flatten()
+                .is_some_and(|v| prefs::secret_is_configured(Some(&v)));
+            self.server_token_status.insert(srv.id.clone(), configured);
+        }
+    }
+
+    fn save_cloud_secret(
+        &mut self,
+        key: SecretKey,
+        input: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) {
+        let secret = input.read(cx).value().trim().to_owned();
+        if secret.is_empty() {
+            self.status_toast = Some(
+                i18n::tr(
+                    self.lang,
+                    "빈 키는 저장하지 않습니다. 삭제하려면 삭제 버튼을 쓰세요.",
+                    "Empty keys are not saved. Use Delete to remove a stored key.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        match self.secret_store_set(key.as_str(), &secret) {
+            Ok(()) => {
+                input.update(cx, |i, cx| i.clear(cx));
+                self.cloud_key_confirm_delete = None;
+                self.cloud_secret_status.insert(key.as_str(), true);
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("{} API 키 저장됨 (Keychain)", secret_key_label(key)),
+                    Lang::En => format!("{} API key saved (Keychain)", secret_key_label(key)),
+                });
+            }
+            Err(err) => {
+                let scrubbed = prefs::sanitize_secret_error(&err, &[&secret]);
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("Keychain 저장 실패: {scrubbed}"),
+                    Lang::En => format!("Keychain save failed: {scrubbed}"),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn delete_cloud_secret(&mut self, key: SecretKey, cx: &mut Context<Self>) {
+        match self.secret_store_set(key.as_str(), "") {
+            Ok(()) => {
+                self.cloud_key_confirm_delete = None;
+                self.cloud_secret_status.insert(key.as_str(), false);
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("{} API 키 삭제됨", secret_key_label(key)),
+                    Lang::En => format!("{} API key deleted", secret_key_label(key)),
+                });
+            }
+            Err(err) => {
+                let scrubbed = prefs::sanitize_secret_error(&err, &[]);
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("Keychain 삭제 실패: {scrubbed}"),
+                    Lang::En => format!("Keychain delete failed: {scrubbed}"),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_cloud_stt_model(&mut self, provider: CloudStt, model: &str, cx: &mut Context<Self>) {
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.set_cloud_stt_model(provider, model);
+            let _ = engine.save_settings(&s);
+            self.cloud_stt_models = s.cloud_stt_models;
+            self.status_toast = Some(match self.lang {
+                Lang::Ko => format!("{} STT 모델을 저장했습니다", cloud_stt_label(provider)),
+                Lang::En => format!("Saved {} STT model", cloud_stt_label(provider)),
+            });
+            cx.notify();
+        }
+    }
+
+    fn save_cloud_llm_model(&mut self, provider: CloudLlm, model: &str, cx: &mut Context<Self>) {
+        let trimmed = model.trim().to_owned();
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.set_cloud_llm_model(provider, &trimmed);
+            let _ = engine.save_settings(&s);
+            self.cloud_llm_models = s.cloud_llm_models;
+            if provider == CloudLlm::Custom {
+                self.custom_llm_model = trimmed.clone();
+            }
+            self.status_toast = Some(match self.lang {
+                Lang::Ko => format!("{} 모델을 저장했습니다", cloud_llm_label(provider)),
+                Lang::En => format!("Saved {} model", cloud_llm_label(provider)),
+            });
+            cx.notify();
+        }
+    }
+
+    fn start_fetch_cloud_llm_models(&mut self, provider: CloudLlm, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.cloud_models_loading.is_some() {
+            return;
+        }
+        self.cloud_models_loading = Some(provider);
+        self.cloud_models_errors.remove(provider.as_str());
+        let tx = self.cloud_models_tx.clone();
+        std::thread::spawn(move || {
+            let res = engine.list_cloud_llm_models(Some(provider)).map_err(|err| {
+                let mut redacts = Vec::new();
+                let sk = match provider {
+                    CloudLlm::Gemini => SecretKey::Gemini,
+                    CloudLlm::OpenAi => SecretKey::OpenAi,
+                    CloudLlm::Anthropic => SecretKey::Anthropic,
+                    CloudLlm::Custom => SecretKey::CustomLlm,
+                };
+                if let Ok(Some(v)) = engine.secrets().get(sk.as_str()) {
+                    redacts.push(v);
+                }
+                if provider == CloudLlm::Custom
+                    && let Ok(s) = engine.settings()
+                {
+                    for h in s.custom_llm_headers {
+                        if !h.value.trim().is_empty() {
+                            redacts.push(h.value);
+                        }
+                    }
+                }
+                let refs: Vec<&str> = redacts.iter().map(String::as_str).collect();
+                prefs::sanitize_secret_error(&err.to_string(), &refs)
+            });
+            let _ = tx.send((provider, res));
+        });
+        cx.notify();
+    }
+
+    fn cloud_test_route_and_model(&self) -> (String, String) {
+        let lang = self.lang;
+        match self.llm_backend {
+            Backend::Cloud => {
+                let provider = cloud_llm_label(self.cloud_llm).to_owned();
+                let model = match self.cloud_llm {
+                    CloudLlm::Custom => self.custom_llm_model.trim().to_owned(),
+                    other => self
+                        .cloud_llm_models
+                        .get(other.as_str())
+                        .cloned()
+                        .unwrap_or_default(),
+                };
+                let model_label = if model.is_empty() {
+                    i18n::tr(lang, "기본 모델", "default model").to_owned()
+                } else {
+                    model
+                };
+                (provider, model_label)
+            }
+            Backend::OnDevice => (
+                i18n::tr(lang, "온디바이스", "On-Device").to_owned(),
+                i18n::tr(lang, "로컬 LLM", "local LLM").to_owned(),
+            ),
+            Backend::Server => (
+                i18n::tr(lang, "자체 서버", "Self-Hosted").to_owned(),
+                self.servers
+                    .iter()
+                    .find(|s| s.is_active())
+                    .map(|s| {
+                        if s.name.is_empty() {
+                            s.id.clone()
+                        } else {
+                            s.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| i18n::tr(lang, "활성 서버 없음", "no active server").into()),
+            ),
+            Backend::Disabled => (
+                i18n::tr(lang, "사용 안 함", "Disabled").to_owned(),
+                "—".to_owned(),
+            ),
+        }
+    }
+
+    fn start_test_llm(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.cloud_test_running {
+            return;
+        }
+        let (route_label, model_label) = self.cloud_test_route_and_model();
+        self.cloud_test_running = true;
+        self.cloud_test_result = None;
+        let tx = self.cloud_test_tx.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let result = engine.test_llm();
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let payload = match result {
+                Ok(()) => CloudTestResult {
+                    ok: true,
+                    route_label,
+                    model_label,
+                    elapsed_ms,
+                    error: None,
+                },
+                Err(err) => {
+                    let mut redacts = Vec::new();
+                    for sk in [
+                        SecretKey::Gemini,
+                        SecretKey::Deepgram,
+                        SecretKey::OpenAi,
+                        SecretKey::Anthropic,
+                        SecretKey::CustomLlm,
+                    ] {
+                        if let Ok(Some(v)) = engine.secrets().get(sk.as_str()) {
+                            redacts.push(v);
+                        }
+                    }
+                    if let Ok(s) = engine.settings() {
+                        for h in s.custom_llm_headers {
+                            if !h.value.trim().is_empty() {
+                                redacts.push(h.value);
+                            }
+                        }
+                        for srv in s.servers {
+                            if let Ok(Some(tok)) = engine.secrets().get(&server_token_key(&srv.id))
+                            {
+                                redacts.push(tok);
+                            }
+                        }
+                    }
+                    let refs: Vec<&str> = redacts.iter().map(String::as_str).collect();
+                    CloudTestResult {
+                        ok: false,
+                        route_label,
+                        model_label,
+                        elapsed_ms,
+                        error: Some(prefs::sanitize_secret_error(&err.to_string(), &refs)),
+                    }
+                }
+            };
+            let _ = tx.send(payload);
+        });
+        cx.notify();
+    }
+
+    fn start_test_server_profile(&mut self, server_id: String, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.server_testing_ids.contains(&server_id) {
+            return;
+        }
+        self.server_testing_ids.insert(server_id.clone());
+        let tx = self.server_test_tx.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let res = engine.test_server_profile(&server_id);
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let payload = match res {
+                Ok(info) => ServerTestResult {
+                    server_id,
+                    ok: true,
+                    summary: format!("{} ({})", info.name, info.version),
+                    elapsed_ms,
+                },
+                Err(err) => {
+                    let mut redacts = Vec::new();
+                    if let Ok(Some(tok)) = engine.secrets().get(&server_token_key(&server_id)) {
+                        redacts.push(tok);
+                    }
+                    let refs: Vec<&str> = redacts.iter().map(String::as_str).collect();
+                    ServerTestResult {
+                        server_id,
+                        ok: false,
+                        summary: prefs::sanitize_secret_error(&err.to_string(), &refs),
+                        elapsed_ms,
+                    }
+                }
+            };
+            let _ = tx.send(payload);
+        });
+        cx.notify();
+    }
+
+    fn custom_header_error_text(&self, err: &'static str) -> &'static str {
+        let lang = self.lang;
+        match err {
+            "header name is empty" => i18n::tr(
+                lang,
+                "헤더 이름을 입력하세요.",
+                "Header name cannot be empty.",
+            ),
+            "header name is reserved" => i18n::tr(
+                lang,
+                "예약 헤더(Authorization, Host, Content-Length, Transfer-Encoding)는 덮어쓸 수 없습니다.",
+                "Reserved headers (Authorization, Host, Content-Length, Transfer-Encoding) cannot be overridden.",
+            ),
+            "header name contains invalid characters" => i18n::tr(
+                lang,
+                "헤더 이름에 허용되지 않은 문자가 있습니다(영문·숫자·일부 기호만 허용).",
+                "Header name contains invalid characters (ASCII token characters only).",
+            ),
+            "header value contains invalid characters" => i18n::tr(
+                lang,
+                "헤더 값에 제어 문자·개행·비-ASCII 문자를 넣을 수 없습니다.",
+                "Header value cannot contain control, newline, or non-ASCII characters.",
+            ),
+            _ => i18n::tr(lang, "유효하지 않은 헤더입니다.", "Invalid header."),
+        }
+    }
+
+    fn server_edit_error_text(&self, err: prefs::ServerEditError) -> &'static str {
+        let lang = self.lang;
+        match err {
+            prefs::ServerEditError::EmptyUrl => i18n::tr(
+                lang,
+                "서버 주소를 입력하세요.",
+                "Server URL cannot be empty.",
+            ),
+            prefs::ServerEditError::InvalidScheme => i18n::tr(
+                lang,
+                "서버 주소는 http:// 또는 https://로 시작해야 합니다.",
+                "Server URL must start with http:// or https://.",
+            ),
+            prefs::ServerEditError::NotFound => i18n::tr(
+                lang,
+                "대상 서버 프로파일을 찾을 수 없습니다.",
+                "Server profile not found.",
+            ),
+        }
     }
 
     fn bind_retained_audio(
@@ -2144,7 +2882,7 @@ impl WeftView {
         let lang = self.lang;
         menus::install_menus(cx, lang);
         self.sync_widget_snapshot();
-        let updates: [(&Entity<TextInput>, &str); 16] = [
+        let updates: &[(&Entity<TextInput>, &str)] = &[
             (
                 &self.search_input,
                 i18n::tr(lang, "대화 검색… (⌘F)", "Search conversations… (⌘F)"),
@@ -2174,6 +2912,14 @@ impl WeftView {
                 i18n::tr(lang, "기록에 관해 질문하기…", "Ask about your recordings…"),
             ),
             (
+                &self.server_name_input,
+                i18n::tr(
+                    lang,
+                    "표시 이름 (선택, 예: 집 서버)",
+                    "Display name (optional, e.g., Home Server)",
+                ),
+            ),
+            (
                 &self.server_token_input,
                 i18n::tr(
                     lang,
@@ -2182,11 +2928,99 @@ impl WeftView {
                 ),
             ),
             (
-                &self.cloud_api_key_input,
+                &self.server_edit_name_input,
                 i18n::tr(
                     lang,
-                    "클라우드 API 키 (Keychain 저장)",
-                    "Cloud API key (stored in Keychain)",
+                    "표시 이름 (비어 있으면 호스트/ID 표시)",
+                    "Display name (defaults to host/ID)",
+                ),
+            ),
+            (
+                &self.server_edit_token_input,
+                i18n::tr(
+                    lang,
+                    "새 서버 토큰 (교체 시 입력, Keychain 저장)",
+                    "New server token (to replace, stored in Keychain)",
+                ),
+            ),
+            (
+                &self.key_gemini_input,
+                i18n::tr(
+                    lang,
+                    "Gemini API 키 (Keychain 저장)",
+                    "Gemini API key (stored in Keychain)",
+                ),
+            ),
+            (
+                &self.key_deepgram_input,
+                i18n::tr(
+                    lang,
+                    "Deepgram API 키 (Keychain 저장)",
+                    "Deepgram API key (stored in Keychain)",
+                ),
+            ),
+            (
+                &self.key_openai_input,
+                i18n::tr(
+                    lang,
+                    "OpenAI API 키 (Keychain 저장)",
+                    "OpenAI API key (stored in Keychain)",
+                ),
+            ),
+            (
+                &self.key_anthropic_input,
+                i18n::tr(
+                    lang,
+                    "Anthropic API 키 (Keychain 저장)",
+                    "Anthropic API key (stored in Keychain)",
+                ),
+            ),
+            (
+                &self.key_custom_llm_input,
+                i18n::tr(
+                    lang,
+                    "Custom API 키 (선택, Keychain 저장)",
+                    "Custom API key (optional, stored in Keychain)",
+                ),
+            ),
+            (
+                &self.cloud_stt_gemini_model_input,
+                i18n::tr(
+                    lang,
+                    "모델명 (비어 있으면 기본값)",
+                    "Model name (blank for default)",
+                ),
+            ),
+            (
+                &self.cloud_stt_deepgram_model_input,
+                i18n::tr(
+                    lang,
+                    "모델명 (비어 있으면 기본값)",
+                    "Model name (blank for default)",
+                ),
+            ),
+            (
+                &self.cloud_llm_gemini_model_input,
+                i18n::tr(
+                    lang,
+                    "모델명 (비어 있으면 기본값)",
+                    "Model name (blank for default)",
+                ),
+            ),
+            (
+                &self.cloud_llm_openai_model_input,
+                i18n::tr(
+                    lang,
+                    "모델명 (비어 있으면 기본값)",
+                    "Model name (blank for default)",
+                ),
+            ),
+            (
+                &self.cloud_llm_anthropic_model_input,
+                i18n::tr(
+                    lang,
+                    "모델명 (비어 있으면 기본값)",
+                    "Model name (blank for default)",
                 ),
             ),
             (
@@ -2200,6 +3034,22 @@ impl WeftView {
             (
                 &self.custom_llm_model_input,
                 i18n::tr(lang, "Custom 모델명", "Custom model name"),
+            ),
+            (
+                &self.custom_header_name_input,
+                i18n::tr(
+                    lang,
+                    "헤더 이름 (예: x-opencode-session)",
+                    "Header name (e.g., x-opencode-session)",
+                ),
+            ),
+            (
+                &self.custom_header_value_input,
+                i18n::tr(
+                    lang,
+                    "헤더 값 (예: weft-{{session_id}})",
+                    "Header value (e.g., weft-{{session_id}})",
+                ),
             ),
             (
                 &self.term_input,
@@ -4086,7 +4936,7 @@ impl WeftView {
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _, _, cx| {
                                             this.page = Page::Settings;
-                                            this.settings_tab = SettingsTab::General;
+                                            this.settings_tab = SettingsTab::Processing;
                                             cx.notify();
                                         }),
                                     )
@@ -5211,7 +6061,6 @@ impl WeftView {
 
     fn render_settings(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let lang = self.lang;
-        let tr = |k: Key| t(self.lang, k);
         type SettingsGroup<'a> = (
             &'static str,
             &'a [(SettingsTab, &'static str, &'static str)],
@@ -5226,6 +6075,21 @@ impl WeftView {
                 SettingsTab::Models,
                 i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
                 "icons/box.svg",
+            ),
+            (
+                SettingsTab::CloudModels,
+                i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+                "icons/cloud.svg",
+            ),
+            (
+                SettingsTab::Servers,
+                i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
+                "icons/server.svg",
+            ),
+            (
+                SettingsTab::Queue,
+                i18n::tr(lang, "대기열", "Queue"),
+                "icons/hourglass.svg",
             ),
             (
                 SettingsTab::Speakers,
@@ -5252,11 +6116,6 @@ impl WeftView {
                 "icons/pencil.svg",
             ),
             (
-                SettingsTab::Queue,
-                i18n::tr(lang, "대기열", "Queue"),
-                "icons/hourglass.svg",
-            ),
-            (
                 SettingsTab::Vault,
                 i18n::tr(lang, "Markdown 노트", "Markdown Notes"),
                 "icons/file-text.svg",
@@ -5270,7 +6129,7 @@ impl WeftView {
         let data_items = [
             (
                 SettingsTab::General,
-                i18n::tr(lang, "일반 · 오디오 보관", "General · Audio Retention"),
+                i18n::tr(lang, "일반", "General"),
                 "icons/settings.svg",
             ),
             (
@@ -5414,61 +6273,28 @@ impl WeftView {
                         ),
                     )
                     .child(ui::components::section_label(
-                        i18n::tr(lang, "원본 오디오 보관 기간 (모든 수집원 공통)", "Raw Audio Retention (All Sources)"),
+                        i18n::tr(lang, "원본 오디오 보관", "Raw Audio Retention"),
                         p,
                     ))
-                    .child(
-                        ui::components::inset_group(p).child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(10.))
-                                .p(px(16.))
-                                .child({
-                                    let mut track = ui::components::segmented_track(p).self_start().flex_wrap();
-                                    for (ret, label) in [
-                                        (
-                                            weft_core::settings::AudioRetention::DeleteAfterTranscribe,
-                                            i18n::tr(lang, "즉시 삭제", "Delete Immediately"),
-                                        ),
-                                        (weft_core::settings::AudioRetention::Keep1Day, i18n::tr(lang, "1일", "1 day")),
-                                        (
-                                            weft_core::settings::AudioRetention::Keep7Days,
-                                            i18n::tr(lang, "7일 (기본·권장)", "7 days (default)"),
-                                        ),
-                                        (weft_core::settings::AudioRetention::Keep30Days, i18n::tr(lang, "30일", "30 days")),
-                                        (
-                                            weft_core::settings::AudioRetention::KeepUntilDeleted,
-                                            i18n::tr(lang, "직접 삭제", "Keep Until Deleted"),
-                                        ),
-                                    ] {
-                                        let active = self.audio_retention == ret;
-                                        track = track.child(ui::components::segmented_item(
-                                            label,
-                                            None,
-                                            active,
-                                            p,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.audio_retention = ret;
-                                                    let _ = engine.save_settings(&s);
-                                                    this.audio_retention = ret;
-                                                    this.status_toast =
-                                                        Some(match this.lang { Lang::Ko => format!("오디오 보관 정책: {label}"), Lang::En => format!("Audio retention policy: {label}") });
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        ));
-                                    }
-                                    track
-                                })
-                                .child(div().text_xs().text_color(p.subtle).child(
-                                    i18n::tr(lang, "모든 수집원에 적용됩니다. 고정(Pin)한 대화는 만료 삭제에서 제외됩니다.", "Applies to all recording sources. Pinned conversations never expire."),
-                                )),
+                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
+                        retention_label(self.audio_retention, lang),
+                        i18n::tr(
+                            lang,
+                            "원본 오디오 보관 정책은 '처리 구성' 탭에서 전사·요약 정책과 함께 관리합니다.",
+                            "Raw audio retention is managed alongside STT/LLM policies under Processing.",
                         ),
-                    )
+                        ui::components::soft_button(
+                            i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
+                            Some("icons/sliders-horizontal.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings_tab = SettingsTab::Processing;
+                                cx.notify();
+                            }),
+                        ),
+                        p,
+                    )))
                     .child(ui::components::hairline(p))
                     .child(ui::components::section_label(
                         i18n::tr(lang, "데스크톱 동작 · 위젯", "Desktop Behavior · Widgets"),
@@ -5583,452 +6409,9 @@ impl WeftView {
                             )),
                     )
             }
-            SettingsTab::Processing => {
-                // 1) 보안 · 전송 정책
-                let policy_desc = match self.egress_policy {
-                    EgressPolicy::Standard => {
-                        i18n::tr(lang, "온디바이스·자체 서버·클라우드를 모두 허용합니다.", "Allows on-device, self-hosted server, and cloud processing.")
-                    }
-                    EgressPolicy::PrivateOnly => {
-                        i18n::tr(lang, "클라우드를 차단하고 로컬 확인된 자체 서버만 허용합니다.", "Blocks cloud services and allows only verified local/private servers.")
-                    }
-                    EgressPolicy::DeviceOnly => {
-                        i18n::tr(lang, "모든 원격 서버·클라우드 전송을 차단하고 기기 안에서만 처리합니다.", "Blocks all remote servers and cloud uploads; processes strictly on-device.")
-                    }
-                };
-                let policy_card = ui::components::inset_group(p).child(
-                    ui::components::setting_row(
-                        i18n::tr(lang, "외부 전송 정책", "Egress Policy"),
-                        policy_desc,
-                        {
-                            let mut track = ui::components::segmented_track(p);
-                            for (pol, label) in [
-                                (EgressPolicy::Standard, tr(Key::PolicyStandard)),
-                                (EgressPolicy::PrivateOnly, tr(Key::PolicyPrivateOnly)),
-                                (EgressPolicy::DeviceOnly, tr(Key::PolicyDeviceOnly)),
-                            ] {
-                                track = track.child(ui::components::segmented_item(
-                                    label,
-                                    None,
-                                    self.egress_policy == pol,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.set_policy(pol, cx);
-                                    }),
-                                ));
-                            }
-                            track
-                        },
-                        p,
-                    ),
-                );
-
-                // 2) 전사 · 요약 경로 (엄격한 좌측 정렬 setting_row 그리드)
-                let pipeline_card = ui::components::inset_group(p)
-                    .child(ui::components::setting_row(
-                        i18n::tr(lang, "음성 전사 (STT)", "Speech-to-Text (STT)"),
-                        i18n::tr(lang, "말소리를 텍스트로 변환할 기본 경로를 선택합니다.", "Choose the default path for converting speech to text."),
-                        {
-                            let mut track = ui::components::segmented_track(p);
-                            for (b, label) in [
-                                (Backend::OnDevice, i18n::tr(lang, "온디바이스", "On-Device")),
-                                (Backend::Server, i18n::tr(lang, "자체 서버", "Self-Hosted")),
-                                (Backend::Cloud, i18n::tr(lang, "클라우드", "Cloud")),
-                            ] {
-                                track = track.child(ui::components::segmented_item(
-                                    label,
-                                    None,
-                                    self.stt_backend == b,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.stt = b;
-                                            let _ = engine.save_settings(&s);
-                                            this.stt_backend = b;
-                                            this.status_toast =
-                                                Some(match this.lang { Lang::Ko => format!("STT 엔진: {label}"), Lang::En => format!("STT engine: {label}") });
-                                            cx.notify();
-                                        }
-                                    }),
-                                ));
-                            }
-                            track
-                        },
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        i18n::tr(lang, "대화 자동 요약", "Automatic Summaries"),
-                        if self.llm_disabled {
-                            i18n::tr(lang, "꺼짐 — 전사문만 저장하고 요약/LLM 호출을 하지 않습니다.", "Off — saves transcripts only without calling an LLM.")
-                        } else {
-                            i18n::tr(lang, "켜짐 — 녹음이 끝나면 아래 LLM 엔진으로 제목·요약을 만듭니다.", "On — generates titles and summaries using the LLM below after recording.")
-                        },
-                        ui::components::toggle_switch(
-                            !self.llm_disabled,
-                            p,
-                            cx.listener(|this, _, _, cx| {
-                                this.set_llm_disabled(!this.llm_disabled, cx);
-                            }),
-                        ),
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        i18n::tr(lang, "요약 생성 (LLM)", "Summarization (LLM)"),
-                        i18n::tr(lang, "제목·요약·메모리·태스크 추출에 사용할 기본 엔진입니다.", "Default engine used for titles, summaries, memories, and tasks."),
-                        {
-                            let mut track = ui::components::segmented_track(p);
-                            for (b, label) in [
-                                (Backend::OnDevice, i18n::tr(lang, "온디바이스", "On-Device")),
-                                (Backend::Server, i18n::tr(lang, "자체 서버", "Self-Hosted")),
-                                (Backend::Cloud, i18n::tr(lang, "클라우드", "Cloud")),
-                                (Backend::Disabled, i18n::tr(lang, "사용 안 함", "Disabled")),
-                            ] {
-                                track = track.child(ui::components::segmented_item(
-                                    label,
-                                    None,
-                                    self.llm_backend == b,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.llm = b;
-                                            let _ = engine.save_settings(&s);
-                                            this.llm_backend = b;
-                                            this.llm_disabled = b == Backend::Disabled;
-                                            this.status_toast =
-                                                Some(match this.lang { Lang::Ko => format!("LLM 엔진: {label}"), Lang::En => format!("LLM engine: {label}") });
-                                            cx.notify();
-                                        }
-                                    }),
-                                ));
-                            }
-                            track
-                        },
-                        p,
-                    ));
-
-                // 3) 자체 서버
-                let mut server_card = ui::components::inset_group(p);
-                for (i, srv) in self.servers.iter().enumerate() {
-                    let sid = srv.id.clone();
-                    let sid_del = srv.id.clone();
-                    if i > 0 {
-                        server_card = server_card.child(ui::components::hairline(p));
-                    }
-                    server_card = server_card.child(ui::components::setting_row(
-                        if srv.name.is_empty() {
-                            srv.id.clone()
-                        } else {
-                            srv.name.clone()
-                        },
-                        srv.url.clone(),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "연결 시험", "Test Connection"),
-                                None,
-                                false,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(engine) = &this.engine {
-                                        match engine.test_server_profile(&sid) {
-                                            Ok(info) => {
-                                                this.status_toast = Some(match this.lang { Lang::Ko => format!("{sid} 연결 OK ({})",
-                                                    info.version
-                                                ), Lang::En => format!("{sid} connection OK ({})",
-                                                    info.version
-                                                ) });
-                                            }
-                                            Err(err) => {
-                                                this.status_toast =
-                                                    Some(match this.lang { Lang::Ko => format!("{sid} 시험 실패: {err}"), Lang::En => format!("{sid} test failed: {err}") });
-                                            }
-                                        }
-                                        cx.notify();
-                                    }
-                                }),
-                            ))
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "삭제", "Delete"),
-                                Some("icons/trash.svg"),
-                                true,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    let _ = KeychainSecrets::default()
-                                        .set(&format!("server_token:{sid_del}"), "");
-                                    if let Some(engine) = &this.engine
-                                        && let Ok(mut s) = engine.settings()
-                                    {
-                                        s.servers.retain(|x| x.id != sid_del);
-                                        let _ = engine.save_settings(&s);
-                                    }
-                                    this.refresh_data(cx);
-                                    cx.notify();
-                                }),
-                            )),
-                        p,
-                    ));
-                }
-                if !self.servers.is_empty() {
-                    server_card = server_card.child(ui::components::hairline(p));
-                }
-                server_card = server_card.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(8.))
-                        .p(px(18.))
-                        .child(self.server_url_input.clone())
-                        .child(self.server_token_input.clone())
-                        .child(
-                            div().flex().justify_end().child(ui::components::primary_button(
-                                i18n::tr(lang, "서버 추가", "Add Server"),
-                                Some("icons/plus.svg"),
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    let url = this
-                                        .server_url_input
-                                        .read(cx)
-                                        .value()
-                                        .trim()
-                                        .to_owned();
-                                    let tok = this
-                                        .server_token_input
-                                        .read(cx)
-                                        .value()
-                                        .trim()
-                                        .to_owned();
-                                    if url.is_empty() {
-                                        return;
-                                    }
-                                    let id = format!("srv-{}", &new_id()[..8]);
-                                    if !tok.is_empty() {
-                                        let _ = KeychainSecrets::default()
-                                            .set(&format!("server_token:{id}"), &tok);
-                                    }
-                                    if let Some(engine) = &this.engine
-                                        && let Ok(mut s) = engine.settings()
-                                    {
-                                        s.servers.push(ServerProfile {
-                                            id,
-                                            name: String::new(),
-                                            url,
-                                            enabled: true,
-                                        });
-                                        let _ = engine.save_settings(&s);
-                                    }
-                                    this.server_url_input.update(cx, |i, cx| i.clear(cx));
-                                    this.server_token_input.update(cx, |i, cx| i.clear(cx));
-                                    this.refresh_data(cx);
-                                    this.status_toast =
-                                        Some(i18n::tr(this.lang, "서버를 추가했습니다 (토큰 Keychain 저장)", "Added server (token saved to Keychain)").into());
-                                    cx.notify();
-                                }),
-                            )),
-                        ),
-                );
-
-                // 4) 클라우드 업체 · API 키
-                let cloud_card = ui::components::inset_group(p)
-                    .child(ui::components::setting_row(
-                        i18n::tr(lang, "클라우드 전사 제공자", "Cloud STT Provider"),
-                        i18n::tr(lang, "클라우드 STT 경로에서 호출할 외부 업체입니다.", "External provider used when STT is set to Cloud."),
-                        {
-                            let mut track = ui::components::segmented_track(p);
-                            for (cs, label) in [
-                                (CloudStt::Gemini, "Gemini"),
-                                (CloudStt::Deepgram, "Deepgram"),
-                            ] {
-                                track = track.child(ui::components::segmented_item(
-                                    label,
-                                    None,
-                                    self.cloud_stt == cs,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.cloud_stt = cs;
-                                            let _ = engine.save_settings(&s);
-                                            this.cloud_stt = cs;
-                                            cx.notify();
-                                        }
-                                    }),
-                                ));
-                            }
-                            track
-                        },
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        i18n::tr(lang, "클라우드 요약 제공자", "Cloud LLM Provider"),
-                        i18n::tr(lang, "클라우드 LLM 경로에서 호출할 외부 업체입니다.", "External provider used when LLM is set to Cloud."),
-                        {
-                            let mut track = ui::components::segmented_track(p);
-                            for (cl, label) in [
-                                (CloudLlm::Gemini, "Gemini"),
-                                (CloudLlm::OpenAi, "OpenAI"),
-                                (CloudLlm::Anthropic, "Anthropic"),
-                                (CloudLlm::Custom, "Custom"),
-                            ] {
-                                track = track.child(ui::components::segmented_item(
-                                    label,
-                                    None,
-                                    self.cloud_llm == cl,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.cloud_llm = cl;
-                                            let _ = engine.save_settings(&s);
-                                            this.cloud_llm = cl;
-                                            cx.notify();
-                                        }
-                                    }),
-                                ));
-                            }
-                            track
-                        },
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(8.))
-                            .p(px(18.))
-                            .child(div().text_xs().text_color(p.muted).child(
-                                i18n::tr(lang, "API 키 입력 (macOS Keychain에 암호화 저장되며 다시 표시하지 않습니다)", "Enter API key (encrypted in macOS Keychain and never shown again)"),
-                            ))
-                            .child(self.cloud_api_key_input.clone())
-                            .child(div().flex().flex_wrap().gap(px(6.)).children(
-                                [
-                                    (SecretKey::Gemini, i18n::tr(lang, "Gemini 저장", "Save Gemini")),
-                                    (SecretKey::Deepgram, i18n::tr(lang, "Deepgram 저장", "Save Deepgram")),
-                                    (SecretKey::OpenAi, i18n::tr(lang, "OpenAI 저장", "Save OpenAI")),
-                                    (SecretKey::Anthropic, i18n::tr(lang, "Anthropic 저장", "Save Anthropic")),
-                                    (SecretKey::CustomLlm, i18n::tr(lang, "Custom 저장", "Save Custom")),
-                                ]
-                                .into_iter()
-                                .map(|(key, label)| {
-                                    ui::components::soft_button(
-                                        label,
-                                        None,
-                                        false,
-                                        p,
-                                        cx.listener(move |this, _, _, cx| {
-                                            let secret = this
-                                                .cloud_api_key_input
-                                                .read(cx)
-                                                .value()
-                                                .trim()
-                                                .to_owned();
-                                            match KeychainSecrets::default()
-                                                .set(key.as_str(), &secret)
-                                            {
-                                                Ok(()) => {
-                                                    this.cloud_api_key_input
-                                                        .update(cx, |i, cx| i.clear(cx));
-                                                    this.status_toast = Some(match this.lang { Lang::Ko => format!("{} 저장됨 (Keychain)",
-                                                        key.as_str()
-                                                    ), Lang::En => format!("{} saved (Keychain)",
-                                                        key.as_str()
-                                                    ) });
-                                                }
-                                                Err(err) => {
-                                                    this.status_toast = Some(match this.lang { Lang::Ko => format!("Keychain 저장 실패: {err}"
-                                                    ), Lang::En => format!("Keychain save failed: {err}"
-                                                    ) });
-                                                }
-                                            }
-                                            cx.notify();
-                                        }),
-                                    )
-                                }),
-                            )),
-                    )
-                    .child(ui::components::hairline(p))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(8.))
-                            .p(px(18.))
-                            .child(div().text_xs().text_color(p.muted).child(
-                                i18n::tr(lang, "Custom OpenAI 호환 엔드포인트 (로컬 llama-server / 사내 LLM 등)", "Custom OpenAI-compatible endpoint (local llama-server / internal LLM, etc.)"),
-                            ))
-                            .child(self.custom_llm_url_input.clone())
-                            .child(self.custom_llm_model_input.clone())
-                            .child(
-                                div().flex().justify_end().child(ui::components::soft_button(
-                                    i18n::tr(lang, "URL · 모델 저장", "Save URL · Model"),
-                                    None,
-                                    false,
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        let url = this
-                                            .custom_llm_url_input
-                                            .read(cx)
-                                            .value()
-                                            .trim()
-                                            .to_owned();
-                                        let model = this
-                                            .custom_llm_model_input
-                                            .read(cx)
-                                            .value()
-                                            .trim()
-                                            .to_owned();
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.custom_llm_url = url.clone();
-                                            s.custom_llm_model = model.clone();
-                                            let _ = engine.save_settings(&s);
-                                            this.custom_llm_url = url;
-                                            this.custom_llm_model = model;
-                                            this.status_toast =
-                                                Some(i18n::tr(this.lang, "Custom LLM 설정을 저장했습니다", "Saved Custom LLM settings").into());
-                                            cx.notify();
-                                        }
-                                    }),
-                                )),
-                            ),
-                    );
-
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(14.))
-                    .child(ui::components::section_label(i18n::tr(lang, "보안 · 전송 정책", "Security · Egress Policy"), p))
-                    .child(policy_card)
-                    .child(ui::components::section_label(i18n::tr(lang, "전사 · 요약 경로", "STT · LLM Routing"), p))
-                    .child(pipeline_card)
-                    .child(ui::components::section_label(
-                        match lang { Lang::Ko => format!("자체 서버 ({}대 등록됨)", self.servers.len()), Lang::En => format!("Self-Hosted Servers ({} registered)", self.servers.len()) },
-                        p,
-                    ))
-                    .child(server_card)
-                    .child(ui::components::section_label(i18n::tr(lang, "클라우드 업체 · API 키", "Cloud Providers · API Keys"), p))
-                    .child(cloud_card)
-            }
+            SettingsTab::Processing => self.render_processing_tab(p, cx),
+            SettingsTab::CloudModels => self.render_cloud_models_tab(p, cx),
+            SettingsTab::Servers => self.render_servers_tab(p, cx),
             SettingsTab::Audio => {
                 let ids = omi_gatt_ids();
                 let ble_auth = bluetooth_auth_state();
@@ -6354,64 +6737,28 @@ impl WeftView {
                         Lang::En => format!("Shared store: {}", models_root.display()),
                     }))
                     .child(ui::components::section_label(
-                        i18n::tr(lang, "전사 언어 고정 (TinyASR)", "Pin Transcription Language (TinyASR)"),
+                        i18n::tr(lang, "전사 언어", "Transcription Language"),
                         p,
                     ))
-                    .child(
-                        ui::components::inset_group(p).child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(10.))
-                                .p(px(16.))
-                                .child({
-                                    let mut track = ui::components::segmented_track(p).self_start().flex_wrap();
-                                    for (code, label) in [
-                                        ("", i18n::tr(lang, "자동 감지", "Auto Detect")),
-                                        ("ko", i18n::tr(lang, "한국어", "Korean")),
-                                        ("en", "English"),
-                                        ("ja", "日本語"),
-                                        ("zh", "中文"),
-                                    ] {
-                                        let active = self.speech_language == code;
-                                        let code_owned = code.to_owned();
-                                        track = track.child(ui::components::segmented_item(
-                                            label,
-                                            None,
-                                            active,
-                                            p,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine
-                                                    && let Ok(mut s) = engine.settings()
-                                                {
-                                                    s.speech_language = code_owned.clone();
-                                                    let _ = engine.save_settings(&s);
-                                                    this.speech_language = code_owned.clone();
-                                                    this.status_toast = Some(if code_owned.is_empty() {
-                                                        i18n::tr(
-                                                            this.lang,
-                                                            "전사 언어: 자동 감지 (TinyLID 사용)",
-                                                            "Speech language: Auto Detect (TinyLID)",
-                                                        )
-                                                        .into()
-                                                    } else {
-                                                        match this.lang {
-                                                            Lang::Ko => format!("전사 언어 고정: {label}"),
-                                                            Lang::En => format!("Speech language pinned: {label}"),
-                                                        }
-                                                    });
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        ));
-                                    }
-                                    track
-                                })
-                                .child(div().text_xs().text_color(p.subtle).child(
-                                    i18n::tr(lang, "자동 감지가 부정확할 때 특정 언어를 고정하면 TinyLID 오판 없이 더 정확하게 전사합니다.", "Pin a language when auto-detection misidentifies speech to avoid TinyLID errors."),
-                                )),
+                    .child(ui::components::inset_group(p).child(ui::components::setting_row(
+                        speech_language_label(&self.speech_language, lang),
+                        i18n::tr(
+                            lang,
+                            "전사 언어 고정 설정은 '처리 구성' 탭으로 이동했습니다.",
+                            "Transcription language pinning moved to the Processing tab.",
                         ),
-                    )
+                        ui::components::soft_button(
+                            i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
+                            Some("icons/sliders-horizontal.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings_tab = SettingsTab::Processing;
+                                cx.notify();
+                            }),
+                        ),
+                        p,
+                    )))
                     .child(ui::components::section_label(
                         i18n::tr(
                             lang,
@@ -8291,6 +8638,8 @@ impl WeftView {
                                 | SettingsTab::Processing
                                 | SettingsTab::Audio
                                 | SettingsTab::Models
+                                | SettingsTab::CloudModels
+                                | SettingsTab::Servers
                                 | SettingsTab::Speakers
                                 | SettingsTab::Calendar
                                 | SettingsTab::Queue
@@ -8316,6 +8665,2040 @@ impl WeftView {
                     ),
             )
             .into_any_element()
+    }
+
+    fn render_processing_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let tr = |k: Key| t(self.lang, k);
+        let policy_desc = match self.egress_policy {
+            EgressPolicy::Standard => i18n::tr(
+                lang,
+                "온디바이스·자체 서버·클라우드를 모두 허용합니다.",
+                "Allows on-device, self-hosted server, and cloud processing.",
+            ),
+            EgressPolicy::PrivateOnly => i18n::tr(
+                lang,
+                "클라우드를 차단하고 로컬 확인된 자체 서버만 허용합니다.",
+                "Blocks cloud services and allows only verified local/private servers.",
+            ),
+            EgressPolicy::DeviceOnly => i18n::tr(
+                lang,
+                "모든 원격 서버·클라우드 전송을 차단하고 기기 안에서만 처리합니다.",
+                "Blocks all remote servers and cloud uploads; processes strictly on-device.",
+            ),
+        };
+        let policy_card = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "외부 전송 정책", "Egress Policy"),
+            policy_desc,
+            {
+                let mut track = ui::components::segmented_track(p);
+                for (pol, label) in [
+                    (EgressPolicy::Standard, tr(Key::PolicyStandard)),
+                    (EgressPolicy::PrivateOnly, tr(Key::PolicyPrivateOnly)),
+                    (EgressPolicy::DeviceOnly, tr(Key::PolicyDeviceOnly)),
+                ] {
+                    track = track.child(ui::components::segmented_item(
+                        label,
+                        None,
+                        self.egress_policy == pol,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_policy(pol, cx);
+                        }),
+                    ));
+                }
+                track
+            },
+            p,
+        ));
+
+        let pipeline_card = ui::components::inset_group(p)
+            .child(ui::components::setting_row(
+                i18n::tr(lang, "음성 전사 (STT)", "Speech-to-Text (STT)"),
+                i18n::tr(
+                    lang,
+                    "말소리를 텍스트로 변환할 기본 1순위 경로를 선택합니다.",
+                    "Choose the primary path for converting speech to text.",
+                ),
+                {
+                    let mut track = ui::components::segmented_track(p);
+                    for (b, label) in [
+                        (Backend::OnDevice, i18n::tr(lang, "온디바이스", "On-Device")),
+                        (Backend::Server, i18n::tr(lang, "자체 서버", "Self-Hosted")),
+                        (Backend::Cloud, i18n::tr(lang, "클라우드", "Cloud")),
+                    ] {
+                        track = track.child(ui::components::segmented_item(
+                            label,
+                            None,
+                            self.stt_backend == b,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.stt = b;
+                                    let _ = engine.save_settings(&s);
+                                    this.stt_backend = b;
+                                    this.status_toast = Some(match this.lang {
+                                        Lang::Ko => format!("STT 1순위: {label}"),
+                                        Lang::En => format!("Primary STT: {label}"),
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ));
+                    }
+                    track
+                },
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                i18n::tr(lang, "대화 자동 요약", "Automatic Summaries"),
+                if self.llm_disabled {
+                    i18n::tr(
+                        lang,
+                        "꺼짐 — 전사문만 저장하고 요약/LLM 호출을 하지 않습니다.",
+                        "Off — saves transcripts only without calling an LLM.",
+                    )
+                } else {
+                    i18n::tr(
+                        lang,
+                        "켜짐 — 녹음이 끝나면 아래 LLM 엔진으로 제목·요약을 만듭니다.",
+                        "On — generates titles and summaries using the LLM below after recording.",
+                    )
+                },
+                ui::components::toggle_switch(
+                    !self.llm_disabled,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_llm_disabled(!this.llm_disabled, cx);
+                    }),
+                ),
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                i18n::tr(lang, "요약 생성 (LLM)", "Summarization (LLM)"),
+                i18n::tr(
+                    lang,
+                    "제목·요약·메모리·태스크 추출에 사용할 기본 1순위 엔진입니다.",
+                    "Primary engine used for titles, summaries, memories, and tasks.",
+                ),
+                {
+                    let mut track = ui::components::segmented_track(p);
+                    for (b, label) in [
+                        (Backend::OnDevice, i18n::tr(lang, "온디바이스", "On-Device")),
+                        (Backend::Server, i18n::tr(lang, "자체 서버", "Self-Hosted")),
+                        (Backend::Cloud, i18n::tr(lang, "클라우드", "Cloud")),
+                        (Backend::Disabled, i18n::tr(lang, "사용 안 함", "Disabled")),
+                    ] {
+                        track = track.child(ui::components::segmented_item(
+                            label,
+                            None,
+                            self.llm_backend == b,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.llm = b;
+                                    let _ = engine.save_settings(&s);
+                                    this.llm_backend = b;
+                                    this.llm_disabled = b == Backend::Disabled;
+                                    this.status_toast = Some(match this.lang {
+                                        Lang::Ko => format!("LLM 1순위: {label}"),
+                                        Lang::En => format!("Primary LLM: {label}"),
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ));
+                    }
+                    track
+                },
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                i18n::tr(lang, "전사 언어", "Transcription Language"),
+                i18n::tr(
+                    lang,
+                    "자동 감지가 부정확할 때 특정 언어를 고정해 오판을 줄입니다.",
+                    "Pin a language when auto-detection misidentifies speech.",
+                ),
+                {
+                    let mut track = ui::components::segmented_track(p).flex_wrap();
+                    for (code, label) in [
+                        ("", i18n::tr(lang, "자동 감지", "Auto Detect")),
+                        ("ko", i18n::tr(lang, "한국어", "Korean")),
+                        ("en", "English"),
+                        ("ja", "日本語"),
+                        ("zh", "中文"),
+                    ] {
+                        let active = self.speech_language == code;
+                        let code_owned = code.to_owned();
+                        track = track.child(ui::components::segmented_item(
+                            label,
+                            None,
+                            active,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.speech_language = code_owned.clone();
+                                    let _ = engine.save_settings(&s);
+                                    this.speech_language = code_owned.clone();
+                                    this.status_toast = Some(if code_owned.is_empty() {
+                                        i18n::tr(
+                                            this.lang,
+                                            "전사 언어: 자동 감지",
+                                            "Speech language: Auto Detect",
+                                        )
+                                        .into()
+                                    } else {
+                                        match this.lang {
+                                            Lang::Ko => format!("전사 언어 고정: {label}"),
+                                            Lang::En => format!("Speech language pinned: {label}"),
+                                        }
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ));
+                    }
+                    track
+                },
+                p,
+            ));
+
+        let gaps = processing_backend_gaps(
+            self.stt_backend,
+            self.llm_backend,
+            self.egress_policy,
+            self.servers.iter().any(|s| s.is_active()),
+            self.cloud_stt,
+            self.cloud_llm,
+            &self.custom_llm_url,
+            &self.cloud_secret_status,
+            self.has_any_on_device_stt_model(),
+        );
+
+        let nav_card = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "백엔드 세부 설정", "Backend Details"),
+            i18n::tr(
+                lang,
+                "개별 모델 다운로드·API 키·자체 서버 주소는 각 전용 탭에서 관리합니다.",
+                "Manage model downloads, API keys, and self-hosted servers in their dedicated tabs.",
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+                    Some("icons/box.svg"),
+                    false,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings_tab = SettingsTab::Models;
+                        this.refresh_data(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+                    Some("icons/cloud.svg"),
+                    false,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings_tab = SettingsTab::CloudModels;
+                        this.refresh_data(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
+                    Some("icons/server.svg"),
+                    false,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings_tab = SettingsTab::Servers;
+                        this.refresh_data(cx);
+                        cx.notify();
+                    }),
+                )),
+            p,
+        ));
+
+        let retention_card = ui::components::inset_group(p).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(16.))
+                .child({
+                    let mut track = ui::components::segmented_track(p).self_start().flex_wrap();
+                    for (ret, label) in [
+                        (
+                            weft_core::settings::AudioRetention::DeleteAfterTranscribe,
+                            i18n::tr(lang, "즉시 삭제", "Delete Immediately"),
+                        ),
+                        (
+                            weft_core::settings::AudioRetention::Keep1Day,
+                            i18n::tr(lang, "1일", "1 day"),
+                        ),
+                        (
+                            weft_core::settings::AudioRetention::Keep7Days,
+                            i18n::tr(lang, "7일 (기본·권장)", "7 days (default)"),
+                        ),
+                        (
+                            weft_core::settings::AudioRetention::Keep30Days,
+                            i18n::tr(lang, "30일", "30 days"),
+                        ),
+                        (
+                            weft_core::settings::AudioRetention::KeepUntilDeleted,
+                            i18n::tr(lang, "직접 삭제", "Keep Until Deleted"),
+                        ),
+                    ] {
+                        let active = self.audio_retention == ret;
+                        track = track.child(ui::components::segmented_item(
+                            label,
+                            None,
+                            active,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.audio_retention = ret;
+                                    let _ = engine.save_settings(&s);
+                                    this.audio_retention = ret;
+                                    this.status_toast = Some(match this.lang {
+                                        Lang::Ko => format!("오디오 보관 정책: {label}"),
+                                        Lang::En => format!("Audio retention policy: {label}"),
+                                    });
+                                    cx.notify();
+                                }
+                            }),
+                        ));
+                    }
+                    track
+                })
+                .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                    lang,
+                    "모든 수집원에 공통 적용됩니다. 고정(Pin)한 대화는 만료 삭제에서 제외됩니다.",
+                    "Applies to all recording sources. Pinned conversations never expire.",
+                ))),
+        );
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .child(ui::components::section_label(
+                i18n::tr(lang, "보안 · 전송 정책", "Security · Egress Policy"),
+                p,
+            ))
+            .child(policy_card)
+            .child(ui::components::section_label(
+                i18n::tr(lang, "전사 · 요약 경로", "STT · LLM Routing"),
+                p,
+            ))
+            .child(pipeline_card);
+
+        if !gaps.is_empty() {
+            let mut gap_card = ui::components::inset_group(p);
+            for (idx, gap) in gaps.iter().enumerate() {
+                if idx > 0 {
+                    gap_card = gap_card.child(ui::components::hairline(p));
+                }
+                let target_tab = gap.target_tab;
+                let (title, desc, btn_label) = gap.labels(lang);
+                gap_card = gap_card.child(ui::components::setting_row(
+                    title,
+                    desc,
+                    ui::components::soft_button(
+                        btn_label,
+                        None,
+                        false,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.settings_tab = target_tab;
+                            this.refresh_data(cx);
+                            cx.notify();
+                        }),
+                    ),
+                    p,
+                ));
+            }
+            col = col
+                .child(ui::components::section_label(
+                    i18n::tr(lang, "설정이 필요한 경로", "Setup Required"),
+                    p,
+                ))
+                .child(gap_card);
+        }
+
+        col.child(nav_card)
+            .child(ui::components::section_label(
+                i18n::tr(
+                    lang,
+                    "원본 오디오 보관 기간 (모든 수집원 공통)",
+                    "Raw Audio Retention (All Sources)",
+                ),
+                p,
+            ))
+            .child(retention_card)
+    }
+
+    fn render_api_key_controls(
+        &self,
+        key: SecretKey,
+        input: &Entity<TextInput>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let lang = self.lang;
+        let configured = self
+            .cloud_secret_status
+            .get(key.as_str())
+            .copied()
+            .unwrap_or(false);
+        let confirming = self.cloud_key_confirm_delete == Some(key);
+        let input_for_save = input.clone();
+        let mut row = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(input.clone()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(ui::components::soft_button(
+                        i18n::tr(lang, "키 저장", "Save Key"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.save_cloud_secret(key, &input_for_save, cx);
+                        }),
+                    )),
+            );
+        if configured {
+            if confirming {
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(ui::components::soft_button(
+                            i18n::tr(lang, "삭제 확인", "Confirm Delete"),
+                            Some("icons/trash.svg"),
+                            true,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.delete_cloud_secret(key, cx);
+                            }),
+                        ))
+                        .child(ui::components::soft_button(
+                            i18n::tr(lang, "취소", "Cancel"),
+                            None,
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.cloud_key_confirm_delete = None;
+                                cx.notify();
+                            }),
+                        )),
+                );
+            } else {
+                row = row.child(div().flex_shrink_0().child(ui::components::soft_button(
+                    i18n::tr(lang, "키 삭제", "Delete Key"),
+                    Some("icons/trash.svg"),
+                    true,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.cloud_key_confirm_delete = Some(key);
+                        cx.notify();
+                    }),
+                )));
+            }
+        }
+        row.into_any_element()
+    }
+
+    fn render_cloud_llm_model_controls(
+        &self,
+        provider: CloudLlm,
+        model_input: &Entity<TextInput>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let lang = self.lang;
+        let loading = self.cloud_models_loading == Some(provider);
+        let busy_any = self.cloud_models_loading.is_some();
+        let fetched = self.cloud_fetched_models.get(provider.as_str());
+        let fetch_err = self.cloud_models_errors.get(provider.as_str());
+        let current_saved = self
+            .cloud_llm_models
+            .get(provider.as_str())
+            .cloned()
+            .or_else(|| (provider == CloudLlm::Custom).then(|| self.custom_llm_model.clone()))
+            .unwrap_or_default();
+        let input_for_save = model_input.clone();
+
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(model_input.clone()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "모델 저장", "Save Model"),
+                                None,
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let val = input_for_save.read(cx).value().to_owned();
+                                    this.save_cloud_llm_model(provider, &val, cx);
+                                }),
+                            ))
+                            .child(ui::components::soft_button(
+                                if loading {
+                                    i18n::tr(lang, "불러오는 중…", "Loading…")
+                                } else {
+                                    i18n::tr(lang, "모델 불러오기", "Load Models")
+                                },
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if !busy_any {
+                                        this.start_fetch_cloud_llm_models(provider, cx);
+                                    }
+                                }),
+                            )),
+                    ),
+            );
+
+        if let Some(err) = fetch_err {
+            block = block.child(div().text_xs().text_color(p.danger).child(match lang {
+                Lang::Ko => format!("모델 조회 실패(직접 입력 가능): {err}"),
+                Lang::En => format!("Model list failed (manual entry available): {err}"),
+            }));
+        }
+
+        if let Some(models) = fetched {
+            if models.is_empty() {
+                block = block.child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                    lang,
+                    "반환된 모델이 없습니다. 모델명을 직접 입력해 저장하세요.",
+                    "No models returned. Enter a model name manually and save.",
+                )));
+            } else {
+                let mut chips = div().flex().flex_wrap().gap(px(6.)).w_full().min_w_0();
+                for model_id in models.iter().take(24) {
+                    let selected = current_saved == *model_id;
+                    let m_owned = model_id.clone();
+                    let input_pick = model_input.clone();
+                    chips = chips.child(
+                        div()
+                            .px(px(9.))
+                            .py(px(4.))
+                            .rounded(px(999.))
+                            .bg(if selected { p.accent_soft } else { p.elevated })
+                            .text_xs()
+                            .text_color(if selected { p.on_accent_soft } else { p.text })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    let chosen = m_owned.clone();
+                                    input_pick.update(cx, |i, cx| {
+                                        i.set_value(chosen.clone(), cx);
+                                    });
+                                    this.save_cloud_llm_model(provider, &chosen, cx);
+                                }),
+                            )
+                            .child(model_id.clone()),
+                    );
+                }
+                block = block.child(chips);
+                if models.len() > 24 {
+                    let extra = models.len() - 24;
+                    block = block.child(div().text_xs().text_color(p.subtle).child(match lang {
+                        Lang::Ko => format!(
+                            "외 {extra}개 모델은 위 입력란에 직접 입력해 선택할 수 있습니다."
+                        ),
+                        Lang::En => {
+                            format!("{extra} more model(s) can be entered manually above.")
+                        }
+                    }));
+                }
+            }
+        }
+        block.into_any_element()
+    }
+
+    fn render_cloud_models_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let (route_label, model_label) = self.cloud_test_route_and_model();
+        let active_is_cloud = self.llm_backend == Backend::Cloud;
+
+        // 1) 연결 테스트 카드
+        let mut test_card = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "클라우드 연결 테스트", "Cloud Connection Test"),
+            match lang {
+                Lang::Ko => format!("현재 활성 LLM 경로: {route_label} · {model_label}"),
+                Lang::En => format!("Active LLM route: {route_label} · {model_label}"),
+            },
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(!active_is_cloud, |d| {
+                    d.child(ui::components::soft_button(
+                        i18n::tr(lang, "처리 구성", "Processing"),
+                        Some("icons/sliders-horizontal.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_tab = SettingsTab::Processing;
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .child(ui::components::primary_button(
+                    if self.cloud_test_running {
+                        i18n::tr(lang, "테스트 중…", "Testing…")
+                    } else {
+                        i18n::tr(lang, "연결 테스트", "Test Connection")
+                    },
+                    Some("icons/plug.svg"),
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.start_test_llm(cx);
+                    }),
+                )),
+            p,
+        ));
+        if self.egress_policy == EgressPolicy::DeviceOnly {
+            test_card = test_card.child(ui::components::hairline(p)).child(
+                div()
+                    .px(px(18.))
+                    .py(px(10.))
+                    .text_xs()
+                    .text_color(p.warn)
+                    .child(i18n::tr(
+                        lang,
+                        "현재 '기기 내 완결' 정책이 켜져 있어 외부 클라우드 요청이 차단됩니다.",
+                        "Device-Only policy is active; outbound cloud requests are blocked.",
+                    )),
+            );
+        } else if !active_is_cloud {
+            test_card = test_card
+                .child(ui::components::hairline(p))
+                .child(div().px(px(18.)).py(px(10.)).text_xs().text_color(p.muted).child(
+                    i18n::tr(
+                        lang,
+                        "연결 테스트는 '처리 구성'에서 선택된 현재 LLM 경로를 검사합니다. 클라우드 모델을 시험하려면 LLM 1순위를 클라우드로 바꾸세요.",
+                        "Connection test checks the active LLM route selected under Processing. Switch primary LLM to Cloud to test a cloud provider.",
+                    ),
+                ));
+        }
+        if let Some(res) = &self.cloud_test_result {
+            let fg = if res.ok { p.ok } else { p.danger };
+            let text = if res.ok {
+                match lang {
+                    Lang::Ko => format!(
+                        "연결 성공 · {} ({}) · {} ms",
+                        res.route_label, res.model_label, res.elapsed_ms
+                    ),
+                    Lang::En => format!(
+                        "Connected · {} ({}) · {} ms",
+                        res.route_label, res.model_label, res.elapsed_ms
+                    ),
+                }
+            } else {
+                let err = res.error.as_deref().unwrap_or("");
+                match lang {
+                    Lang::Ko => format!(
+                        "연결 실패 · {} ({} ms): {err}",
+                        res.route_label, res.elapsed_ms
+                    ),
+                    Lang::En => format!(
+                        "Failed · {} ({} ms): {err}",
+                        res.route_label, res.elapsed_ms
+                    ),
+                }
+            };
+            test_card = test_card.child(ui::components::hairline(p)).child(
+                div()
+                    .px(px(18.))
+                    .py(px(12.))
+                    .text_xs()
+                    .text_color(fg)
+                    .child(text),
+            );
+        }
+
+        // 2) 클라우드 전사 (STT)
+        let stt_selector = ui::components::setting_row(
+            i18n::tr(lang, "활성 전사 제공자", "Active STT Provider"),
+            i18n::tr(
+                lang,
+                "클라우드 STT 경로에서 사용할 제공자를 고릅니다.",
+                "Select which provider is used when STT is set to Cloud.",
+            ),
+            {
+                let mut track = ui::components::segmented_track(p);
+                for (cs, label) in [
+                    (CloudStt::Gemini, "Gemini"),
+                    (CloudStt::Deepgram, "Deepgram"),
+                ] {
+                    track = track.child(ui::components::segmented_item(
+                        label,
+                        None,
+                        self.cloud_stt == cs,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(engine) = &this.engine
+                                && let Ok(mut s) = engine.settings()
+                            {
+                                s.cloud_stt = cs;
+                                let _ = engine.save_settings(&s);
+                                this.cloud_stt = cs;
+                                this.status_toast = Some(match this.lang {
+                                    Lang::Ko => format!("클라우드 STT: {label}"),
+                                    Lang::En => format!("Cloud STT: {label}"),
+                                });
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                }
+                track
+            },
+            p,
+        );
+
+        let stt_card = ui::components::inset_group(p)
+            .child(stt_selector)
+            .child(ui::components::hairline(p))
+            .child(self.render_stt_provider_section(
+                CloudStt::Gemini,
+                SecretKey::Gemini,
+                &self.cloud_stt_gemini_model_input,
+                &self.key_gemini_input,
+                Some(i18n::tr(
+                    lang,
+                    "Gemini API 키는 아래 클라우드 요약(Gemini)과 공용으로 사용됩니다.",
+                    "The Gemini API key is shared with Cloud LLM (Gemini) below.",
+                )),
+                p,
+                cx,
+            ))
+            .child(ui::components::hairline(p))
+            .child(self.render_stt_provider_section(
+                CloudStt::Deepgram,
+                SecretKey::Deepgram,
+                &self.cloud_stt_deepgram_model_input,
+                &self.key_deepgram_input,
+                None,
+                p,
+                cx,
+            ));
+
+        // 3) 클라우드 요약 (LLM)
+        let llm_selector = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "활성 요약 제공자", "Active LLM Provider"),
+            i18n::tr(
+                lang,
+                "제공자를 전환해도 각 제공자별 선택 모델은 그대로 보존됩니다.",
+                "Each provider keeps its own saved model when you switch.",
+            ),
+            {
+                let mut track = ui::components::segmented_track(p);
+                for (cl, label) in [
+                    (CloudLlm::Gemini, "Gemini"),
+                    (CloudLlm::OpenAi, "OpenAI"),
+                    (CloudLlm::Anthropic, "Anthropic"),
+                    (CloudLlm::Custom, "Custom"),
+                ] {
+                    track = track.child(ui::components::segmented_item(
+                        label,
+                        None,
+                        self.cloud_llm == cl,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(engine) = &this.engine
+                                && let Ok(mut s) = engine.settings()
+                            {
+                                s.cloud_llm = cl;
+                                let _ = engine.save_settings(&s);
+                                this.cloud_llm = cl;
+                                this.status_toast = Some(match this.lang {
+                                    Lang::Ko => format!("클라우드 LLM: {label}"),
+                                    Lang::En => format!("Cloud LLM: {label}"),
+                                });
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                }
+                track
+            },
+            p,
+        ));
+
+        let openai_card = self.render_llm_provider_card(
+            CloudLlm::OpenAi,
+            SecretKey::OpenAi,
+            Some(&self.key_openai_input),
+            &self.cloud_llm_openai_model_input,
+            None,
+            p,
+            cx,
+        );
+        let gemini_llm_card = self.render_llm_provider_card(
+            CloudLlm::Gemini,
+            SecretKey::Gemini,
+            None,
+            &self.cloud_llm_gemini_model_input,
+            Some(i18n::tr(
+                lang,
+                "Gemini API 키는 위의 클라우드 전사(Gemini) 항목에서 관리하며 함께 공유됩니다.",
+                "Managed in the Cloud STT (Gemini) section above and shared here.",
+            )),
+            p,
+            cx,
+        );
+        let anthropic_card = self.render_llm_provider_card(
+            CloudLlm::Anthropic,
+            SecretKey::Anthropic,
+            Some(&self.key_anthropic_input),
+            &self.cloud_llm_anthropic_model_input,
+            None,
+            p,
+            cx,
+        );
+        let custom_card = self.render_custom_llm_card(p, cx);
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .child(test_card)
+            .child(ui::components::section_label(
+                i18n::tr(lang, "클라우드 전사 (STT)", "Cloud Speech-to-Text (STT)"),
+                p,
+            ))
+            .child(stt_card)
+            .child(ui::components::section_label(
+                i18n::tr(lang, "클라우드 요약 (LLM)", "Cloud Summarization (LLM)"),
+                p,
+            ))
+            .child(llm_selector)
+            .child(openai_card)
+            .child(gemini_llm_card)
+            .child(anthropic_card)
+            .child(custom_card)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_stt_provider_section(
+        &self,
+        provider: CloudStt,
+        key: SecretKey,
+        model_input: &Entity<TextInput>,
+        key_input: &Entity<TextInput>,
+        note: Option<&'static str>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let lang = self.lang;
+        let active = self.cloud_stt == provider;
+        let configured = self
+            .cloud_secret_status
+            .get(key.as_str())
+            .copied()
+            .unwrap_or(false);
+        let model_for_save = model_input.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.))
+            .p(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(cloud_stt_label(provider)),
+                            )
+                            .when(active, |d| {
+                                d.child(status_chip(
+                                    i18n::tr(lang, "활성", "Active"),
+                                    p.on_accent_soft,
+                                    p.accent_soft,
+                                ))
+                            }),
+                    )
+                    .child(secret_status_chip(configured, lang, p)),
+            )
+            .when_some(note, |d, text| {
+                d.child(div().text_xs().text_color(p.subtle).child(text))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(model_input.clone()))
+                    .child(div().flex_shrink_0().child(ui::components::soft_button(
+                        i18n::tr(lang, "모델 저장", "Save Model"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            let val = model_for_save.read(cx).value().to_owned();
+                            this.save_cloud_stt_model(provider, &val, cx);
+                        }),
+                    ))),
+            )
+            .child(self.render_api_key_controls(key, key_input, p, cx))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_llm_provider_card(
+        &self,
+        provider: CloudLlm,
+        key: SecretKey,
+        key_input: Option<&Entity<TextInput>>,
+        model_input: &Entity<TextInput>,
+        note: Option<&'static str>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let lang = self.lang;
+        let active = self.cloud_llm == provider;
+        let configured = self
+            .cloud_secret_status
+            .get(key.as_str())
+            .copied()
+            .unwrap_or(false);
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.))
+            .p(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(cloud_llm_label(provider)),
+                            )
+                            .when(active, |d| {
+                                d.child(status_chip(
+                                    i18n::tr(lang, "활성", "Active"),
+                                    p.on_accent_soft,
+                                    p.accent_soft,
+                                ))
+                            }),
+                    )
+                    .child(secret_status_chip(configured, lang, p)),
+            );
+
+        if let Some(text) = note {
+            body = body.child(div().text_xs().text_color(p.subtle).child(text));
+        }
+        if let Some(input) = key_input {
+            body = body.child(self.render_api_key_controls(key, input, p, cx));
+        }
+        body = body.child(self.render_cloud_llm_model_controls(provider, model_input, p, cx));
+        ui::components::inset_group(p)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_custom_llm_card(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let lang = self.lang;
+        let is_custom = prefs::should_show_custom_llm_fields(self.cloud_llm);
+        let configured = self
+            .cloud_secret_status
+            .get(SecretKey::CustomLlm.as_str())
+            .copied()
+            .unwrap_or(false);
+
+        if !is_custom {
+            return ui::components::inset_group(p)
+                .child(ui::components::setting_row(
+                    i18n::tr(
+                        lang,
+                        "Custom (OpenAI 호환)",
+                        "Custom (OpenAI-Compatible)",
+                    ),
+                    i18n::tr(
+                        lang,
+                        "Custom 제공자를 선택하면 엔드포인트 URL·프리셋·커스텀 HTTP 헤더 설정이 표시됩니다.",
+                        "Select Custom to configure an endpoint URL, presets, and custom HTTP headers.",
+                    ),
+                    ui::components::soft_button(
+                        i18n::tr(lang, "Custom 선택", "Select Custom"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(engine) = &this.engine
+                                && let Ok(mut s) = engine.settings()
+                            {
+                                s.cloud_llm = CloudLlm::Custom;
+                                let _ = engine.save_settings(&s);
+                                this.cloud_llm = CloudLlm::Custom;
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                    p,
+                ))
+                .into_any_element();
+        }
+
+        let mut header_list = div().flex().flex_col().w_full().min_w_0().gap(px(6.));
+        if self.custom_llm_headers.is_empty() {
+            header_list = header_list.child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                lang,
+                "등록된 커스텀 헤더가 없습니다.",
+                "No custom headers configured.",
+            )));
+        } else {
+            for (idx, hdr) in self.custom_llm_headers.iter().enumerate() {
+                let preview = prefs::display_custom_header_value(&hdr.value);
+                header_list = header_list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .bg(p.elevated)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text)
+                                .child(format!("{}: {preview}", hdr.name)),
+                        )
+                        .child(div().flex_shrink_0().child(ui::components::soft_button(
+                            i18n::tr(lang, "삭제", "Delete"),
+                            Some("icons/trash.svg"),
+                            true,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next =
+                                    prefs::remove_custom_header(&this.custom_llm_headers, idx);
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.custom_llm_headers = next.clone();
+                                    let _ = engine.save_settings(&s);
+                                    this.custom_llm_headers = next;
+                                    this.custom_header_error = None;
+                                    this.status_toast = Some(
+                                        i18n::tr(
+                                            this.lang,
+                                            "커스텀 헤더를 삭제했습니다",
+                                            "Removed custom header",
+                                        )
+                                        .into(),
+                                    );
+                                    cx.notify();
+                                }
+                            }),
+                        ))),
+                );
+            }
+        }
+
+        let mut card = ui::components::inset_group(p).child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(10.))
+                .p(px(18.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_sm().text_color(p.text).child(i18n::tr(
+                                    lang,
+                                    "Custom (OpenAI 호환)",
+                                    "Custom (OpenAI-Compatible)",
+                                )))
+                                .child(status_chip(
+                                    i18n::tr(lang, "활성", "Active"),
+                                    p.on_accent_soft,
+                                    p.accent_soft,
+                                )),
+                        )
+                        .child(secret_status_chip(configured, lang, p)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                            lang,
+                            "프리셋:",
+                            "Presets:",
+                        )))
+                        .children(
+                            [
+                                (prefs::CustomLlmPreset::OpenCodeGo, "OpenCode Go"),
+                                (prefs::CustomLlmPreset::OpenRouter, "OpenRouter"),
+                                (prefs::CustomLlmPreset::Ollama, "Ollama"),
+                            ]
+                            .into_iter()
+                            .map(|(preset, label)| {
+                                ui::components::soft_button(
+                                    label,
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            prefs::apply_custom_llm_preset(&mut s, preset);
+                                            let url = s.custom_llm_url.clone();
+                                            let headers = s.custom_llm_headers.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.custom_llm_url = url.clone();
+                                            this.custom_llm_headers = headers;
+                                            this.custom_header_error = None;
+                                            this.custom_llm_url_input
+                                                .update(cx, |i, cx| i.set_value(url, cx));
+                                            this.status_toast = Some(match this.lang {
+                                                Lang::Ko => format!("{label} 프리셋을 적용했습니다"),
+                                                Lang::En => format!("Applied {label} preset"),
+                                            });
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                            }),
+                        ),
+                )
+                .child(self.custom_llm_url_input.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                            lang,
+                            "모델 목록을 조회하기 전에 엔드포인트 URL을 먼저 저장하세요.",
+                            "Save the endpoint URL before loading available models.",
+                        )))
+                        .child(div().flex_shrink_0().child(ui::components::soft_button(
+                            i18n::tr(lang, "URL 저장", "Save URL"),
+                            None,
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                let url = this
+                                    .custom_llm_url_input
+                                    .read(cx)
+                                    .value()
+                                    .trim()
+                                    .to_owned();
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.custom_llm_url = url.clone();
+                                    let _ = engine.save_settings(&s);
+                                    this.custom_llm_url = url;
+                                    this.status_toast = Some(
+                                        i18n::tr(
+                                            this.lang,
+                                            "Custom 엔드포인트 URL을 저장했습니다",
+                                            "Saved Custom endpoint URL",
+                                        )
+                                        .into(),
+                                    );
+                                    cx.notify();
+                                }
+                            }),
+                        ))),
+                )
+                .child(self.render_cloud_llm_model_controls(
+                    CloudLlm::Custom,
+                    &self.custom_llm_model_input,
+                    p,
+                    cx,
+                ))
+                .child(ui::components::hairline(p))
+                .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                    lang,
+                    "선택 API 키 (로컬 Ollama 등은 비워 둘 수 있습니다)",
+                    "Optional API key (leave empty for local servers like Ollama)",
+                )))
+                .child(self.render_api_key_controls(
+                    SecretKey::CustomLlm,
+                    &self.key_custom_llm_input,
+                    p,
+                    cx,
+                ))
+                .child(ui::components::hairline(p))
+                .child(div().text_sm().text_color(p.text).child(i18n::tr(
+                    lang,
+                    "커스텀 HTTP 헤더",
+                    "Custom HTTP Headers",
+                )))
+                .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                    lang,
+                    "값에 {{session_id}}를 넣으면 요약(conv-*)·질문(chat-*)·테스트(test-*)별로 안정적인 고유 ID로 자동 치환됩니다. 저장된 임의 값은 화면에 마스킹됩니다. Authorization·Host·Content-Length·Transfer-Encoding 및 개행은 허용되지 않습니다.",
+                    "Use {{session_id}} in a header value to substitute stable per-conversation (conv-*), chat (chat-*), or test (test-*) IDs. Arbitrary saved values are masked. Authorization, Host, Content-Length, Transfer-Encoding, and newlines are rejected.",
+                )))
+                .child(header_list)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.custom_header_name_input.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.custom_header_value_input.clone()),
+                        )
+                        .child(div().flex_shrink_0().child(ui::components::soft_button(
+                            i18n::tr(lang, "헤더 추가", "Add Header"),
+                            Some("icons/plus.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                let name = this.custom_header_name_input.read(cx).value().to_owned();
+                                let value =
+                                    this.custom_header_value_input.read(cx).value().to_owned();
+                                match prefs::upsert_custom_header(
+                                    &this.custom_llm_headers,
+                                    &name,
+                                    &value,
+                                ) {
+                                    Ok(next) => {
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.custom_llm_headers = next.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.custom_llm_headers = next;
+                                            this.custom_header_error = None;
+                                            this.custom_header_name_input
+                                                .update(cx, |i, cx| i.clear(cx));
+                                            this.custom_header_value_input
+                                                .update(cx, |i, cx| i.clear(cx));
+                                            this.status_toast = Some(
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "커스텀 헤더를 저장했습니다",
+                                                    "Saved custom header",
+                                                )
+                                                .into(),
+                                            );
+                                        }
+                                    }
+                                    Err(err) => {
+                                        this.custom_header_error =
+                                            Some(this.custom_header_error_text(err).to_owned());
+                                    }
+                                }
+                                cx.notify();
+                            }),
+                        ))),
+                ),
+        );
+
+        if let Some(err) = &self.custom_header_error {
+            card = card.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(14.))
+                    .text_xs()
+                    .text_color(p.danger)
+                    .child(err.clone()),
+            );
+        }
+        card.into_any_element()
+    }
+
+    fn render_servers_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let add_card = ui::components::inset_group(p).child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(8.))
+                .p(px(18.))
+                .child(self.server_name_input.clone())
+                .child(self.server_url_input.clone())
+                .child(self.server_token_input.clone())
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(ui::components::primary_button(
+                            i18n::tr(lang, "서버 추가", "Add Server"),
+                            Some("icons/plus.svg"),
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                let name =
+                                    this.server_name_input.read(cx).value().trim().to_owned();
+                                let raw_url = this.server_url_input.read(cx).value().to_owned();
+                                let tok =
+                                    this.server_token_input.read(cx).value().trim().to_owned();
+                                let url = match prefs::validate_server_url(&raw_url) {
+                                    Ok(u) => u,
+                                    Err(err) => {
+                                        this.status_toast =
+                                            Some(this.server_edit_error_text(err).to_owned());
+                                        cx.notify();
+                                        return;
+                                    }
+                                };
+                                let id = format!("srv-{}", &new_id()[..8]);
+                                if !tok.is_empty()
+                                    && let Err(err) =
+                                        this.secret_store_set(&server_token_key(&id), &tok)
+                                {
+                                    let scrubbed = prefs::sanitize_secret_error(&err, &[&tok]);
+                                    this.status_toast = Some(match this.lang {
+                                        Lang::Ko => format!("토큰 Keychain 저장 실패: {scrubbed}"),
+                                        Lang::En => {
+                                            format!("Token Keychain save failed: {scrubbed}")
+                                        }
+                                    });
+                                    cx.notify();
+                                    return;
+                                }
+                                if let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.servers.push(ServerProfile {
+                                        id,
+                                        name,
+                                        url,
+                                        enabled: true,
+                                    });
+                                    let _ = engine.save_settings(&s);
+                                }
+                                this.server_name_input.update(cx, |i, cx| i.clear(cx));
+                                this.server_url_input.update(cx, |i, cx| i.clear(cx));
+                                this.server_token_input.update(cx, |i, cx| i.clear(cx));
+                                this.refresh_data(cx);
+                                this.status_toast = Some(
+                                    i18n::tr(
+                                        this.lang,
+                                        "서버를 추가했습니다 (토큰 Keychain 저장)",
+                                        "Added server (token saved to Keychain)",
+                                    )
+                                    .into(),
+                                );
+                                cx.notify();
+                            }),
+                        )),
+                ),
+        );
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .child(ui::components::section_label(
+                i18n::tr(lang, "자체 서버 추가", "Add Self-Hosted Server"),
+                p,
+            ))
+            .child(add_card)
+            .child(ui::components::section_label(
+                match lang {
+                    Lang::Ko => format!("등록된 서버 ({}대)", self.servers.len()),
+                    Lang::En => format!("Registered Servers ({})", self.servers.len()),
+                },
+                p,
+            ));
+
+        if self.servers.is_empty() {
+            col = col.child(
+                ui::components::inset_group(p).child(ui::components::empty_state(
+                    "icons/server.svg",
+                    i18n::tr(
+                        lang,
+                        "등록된 자체 서버가 없습니다",
+                        "No self-hosted servers yet",
+                    ),
+                    i18n::tr(
+                        lang,
+                        "위 양식에서 weft-server 주소와 토큰을 추가하면 우선순위대로 연결합니다.",
+                        "Add a weft-server URL and token above to connect in priority order.",
+                    ),
+                    p,
+                )),
+            );
+            return col;
+        }
+
+        let primary_active_id = self
+            .servers
+            .iter()
+            .find(|s| s.is_active())
+            .map(|s| s.id.clone());
+        let total = self.servers.len();
+
+        for (idx, srv) in self.servers.iter().enumerate() {
+            let sid = srv.id.clone();
+            let display = if srv.name.is_empty() {
+                srv.id.clone()
+            } else {
+                srv.name.clone()
+            };
+            let has_token = self
+                .server_token_status
+                .get(&srv.id)
+                .copied()
+                .unwrap_or(false);
+            let is_primary = primary_active_id.as_deref() == Some(srv.id.as_str());
+            let is_editing = self.server_editing_id.as_deref() == Some(srv.id.as_str());
+            let is_testing = self.server_testing_ids.contains(&srv.id);
+            let confirming_delete = self.server_confirm_delete.as_deref() == Some(srv.id.as_str());
+            let confirming_tok_delete =
+                self.server_token_confirm_delete.as_deref() == Some(srv.id.as_str());
+
+            let (state_label, state_fg, state_bg) = if !srv.enabled {
+                (i18n::tr(lang, "비활성", "Disabled"), p.muted, p.elevated)
+            } else if is_primary {
+                (
+                    i18n::tr(lang, "1순위 활성", "Primary Active"),
+                    p.on_ok,
+                    p.ok,
+                )
+            } else {
+                (
+                    i18n::tr(lang, "활성", "Active"),
+                    p.on_accent_soft,
+                    p.accent_soft,
+                )
+            };
+
+            let sid_up = sid.clone();
+            let sid_down = sid.clone();
+            let sid_edit = sid.clone();
+            let edit_name_init = srv.name.clone();
+            let edit_url_init = srv.url.clone();
+            let sid_test = sid.clone();
+            let sid_del = sid.clone();
+            let sid_del_confirm = sid.clone();
+            let sid_toggle = sid.clone();
+            let sid_save = sid.clone();
+            let sid_tok_save = sid.clone();
+            let sid_tok_del = sid.clone();
+            let sid_tok_del_confirm = sid.clone();
+            let current_enabled = srv.enabled;
+
+            let mut actions = div()
+                .flex_shrink_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.));
+            if total > 1 {
+                actions = actions
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(28.))
+                            .h(px(28.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .when(idx > 0, |d| {
+                                d.cursor_pointer().on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(pos) =
+                                            this.servers.iter().position(|s| s.id == sid_up)
+                                            && let Some(next) =
+                                                prefs::move_server_profile(&this.servers, pos, -1)
+                                            && let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.servers = next.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.servers = next;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                            })
+                            .child(assets::icon(
+                                "icons/arrow-up.svg",
+                                13.,
+                                if idx > 0 { p.text } else { p.subtle },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(28.))
+                            .h(px(28.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .when(idx + 1 < total, |d| {
+                                d.cursor_pointer().on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(pos) =
+                                            this.servers.iter().position(|s| s.id == sid_down)
+                                            && let Some(next) =
+                                                prefs::move_server_profile(&this.servers, pos, 1)
+                                            && let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.servers = next.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.servers = next;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                            })
+                            .child(assets::icon(
+                                "icons/arrow-down.svg",
+                                13.,
+                                if idx + 1 < total { p.text } else { p.subtle },
+                            )),
+                    );
+            }
+            actions = actions
+                .child(ui::components::soft_button(
+                    if is_editing {
+                        i18n::tr(lang, "닫기", "Close")
+                    } else {
+                        i18n::tr(lang, "편집", "Edit")
+                    },
+                    Some("icons/pencil.svg"),
+                    false,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        if this.server_editing_id.as_deref() == Some(sid_edit.as_str()) {
+                            this.server_editing_id = None;
+                            this.server_edit_error = None;
+                            this.server_token_confirm_delete = None;
+                        } else {
+                            this.server_editing_id = Some(sid_edit.clone());
+                            this.server_edit_error = None;
+                            this.server_token_confirm_delete = None;
+                            this.server_edit_name_input
+                                .update(cx, |i, cx| i.set_value(edit_name_init.clone(), cx));
+                            this.server_edit_url_input
+                                .update(cx, |i, cx| i.set_value(edit_url_init.clone(), cx));
+                            this.server_edit_token_input.update(cx, |i, cx| i.clear(cx));
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(ui::components::soft_button(
+                    if is_testing {
+                        i18n::tr(lang, "시험 중…", "Testing…")
+                    } else {
+                        i18n::tr(lang, "연결 시험", "Test")
+                    },
+                    None,
+                    false,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.start_test_server_profile(sid_test.clone(), cx);
+                    }),
+                ));
+            if confirming_delete {
+                actions = actions
+                    .child(ui::components::soft_button(
+                        i18n::tr(lang, "삭제 확인", "Confirm"),
+                        Some("icons/trash.svg"),
+                        true,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            let _ = this.secret_store_set(&server_token_key(&sid_del_confirm), "");
+                            if let Some(engine) = &this.engine
+                                && let Ok(mut s) = engine.settings()
+                            {
+                                s.servers =
+                                    prefs::remove_server_profile(&s.servers, &sid_del_confirm);
+                                let _ = engine.save_settings(&s);
+                            }
+                            if this.server_editing_id.as_deref() == Some(sid_del_confirm.as_str()) {
+                                this.server_editing_id = None;
+                            }
+                            this.server_confirm_delete = None;
+                            this.server_test_results.remove(&sid_del_confirm);
+                            this.refresh_data(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(ui::components::soft_button(
+                        i18n::tr(lang, "취소", "Cancel"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.server_confirm_delete = None;
+                            cx.notify();
+                        }),
+                    ));
+            } else {
+                actions = actions.child(ui::components::soft_button(
+                    i18n::tr(lang, "삭제", "Delete"),
+                    Some("icons/trash.svg"),
+                    true,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.server_confirm_delete = Some(sid_del.clone());
+                        cx.notify();
+                    }),
+                ));
+            }
+
+            let mut card = ui::components::inset_group(p).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(p.text)
+                                            .child(format!("#{} {display}", idx + 1)),
+                                    )
+                                    .child(status_chip(state_label, state_fg, state_bg))
+                                    .child(token_status_chip(has_token, lang, p)),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(srv.url.clone())),
+                    )
+                    .child(actions),
+            );
+
+            if let Some(res) = self.server_test_results.get(&srv.id) {
+                let fg = if res.ok { p.ok } else { p.danger };
+                let text = if res.ok {
+                    match lang {
+                        Lang::Ko => format!("연결 OK · {} · {} ms", res.summary, res.elapsed_ms),
+                        Lang::En => {
+                            format!("Connection OK · {} · {} ms", res.summary, res.elapsed_ms)
+                        }
+                    }
+                } else {
+                    match lang {
+                        Lang::Ko => format!("시험 실패 ({} ms): {}", res.elapsed_ms, res.summary),
+                        Lang::En => {
+                            format!("Test failed ({} ms): {}", res.elapsed_ms, res.summary)
+                        }
+                    }
+                };
+                card = card.child(ui::components::hairline(p)).child(
+                    div()
+                        .px(px(18.))
+                        .py(px(10.))
+                        .text_xs()
+                        .text_color(fg)
+                        .child(text),
+                );
+            }
+
+            if is_editing {
+                card = card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "서버 활성화", "Server Enabled"),
+                        i18n::tr(
+                            lang,
+                            "끄면 우선순위 목록에 남지만 자동 연결에서 제외됩니다.",
+                            "When off, the server stays listed but is skipped during routing.",
+                        ),
+                        ui::components::toggle_switch(
+                            current_enabled,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(next) =
+                                    prefs::toggle_server_enabled(&this.servers, &sid_toggle)
+                                    && let Some(engine) = &this.engine
+                                    && let Ok(mut s) = engine.settings()
+                                {
+                                    s.servers = next.clone();
+                                    let _ = engine.save_settings(&s);
+                                    this.servers = next;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .p(px(18.))
+                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                lang,
+                                "표시 이름 및 서버 주소",
+                                "Display Name and Server URL",
+                            )))
+                            .child(self.server_edit_name_input.clone())
+                            .child(self.server_edit_url_input.clone())
+                            .when_some(self.server_edit_error.clone(), |d, err| {
+                                d.child(div().text_xs().text_color(p.danger).child(err))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap(px(6.))
+                                    .child(ui::components::soft_button(
+                                        i18n::tr(lang, "취소", "Cancel"),
+                                        None,
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.server_editing_id = None;
+                                            this.server_edit_error = None;
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(ui::components::primary_button(
+                                        i18n::tr(lang, "변경 저장", "Save Changes"),
+                                        Some("icons/check.svg"),
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            let next_name = this
+                                                .server_edit_name_input
+                                                .read(cx)
+                                                .value()
+                                                .to_owned();
+                                            let next_url = this
+                                                .server_edit_url_input
+                                                .read(cx)
+                                                .value()
+                                                .to_owned();
+                                            match prefs::update_server_profile(
+                                                &this.servers,
+                                                &sid_save,
+                                                &next_name,
+                                                &next_url,
+                                                current_enabled,
+                                            ) {
+                                                Ok(next) => {
+                                                    if let Some(engine) = &this.engine
+                                                        && let Ok(mut s) = engine.settings()
+                                                    {
+                                                        s.servers = next.clone();
+                                                        let _ = engine.save_settings(&s);
+                                                        this.servers = next;
+                                                        this.server_edit_error = None;
+                                                        this.server_editing_id = None;
+                                                        this.status_toast = Some(
+                                                            i18n::tr(
+                                                                this.lang,
+                                                                "서버 정보를 저장했습니다",
+                                                                "Saved server profile",
+                                                            )
+                                                            .into(),
+                                                        );
+                                                    }
+                                                }
+                                                Err(err) => {
+                                                    this.server_edit_error = Some(
+                                                        this.server_edit_error_text(err).to_owned(),
+                                                    );
+                                                }
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(ui::components::hairline(p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .p(px(18.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                        lang,
+                                        "Keychain 서버 토큰",
+                                        "Keychain Server Token",
+                                    )))
+                                    .child(token_status_chip(has_token, lang, p)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(self.server_edit_token_input.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(ui::components::soft_button(
+                                                i18n::tr(lang, "토큰 저장", "Save Token"),
+                                                None,
+                                                false,
+                                                p,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    let tok = this
+                                                        .server_edit_token_input
+                                                        .read(cx)
+                                                        .value()
+                                                        .trim()
+                                                        .to_owned();
+                                                    if tok.is_empty() {
+                                                        this.status_toast = Some(
+                                                            i18n::tr(
+                                                                this.lang,
+                                                                "빈 토큰은 저장하지 않습니다.",
+                                                                "Empty tokens are not saved.",
+                                                            )
+                                                            .into(),
+                                                        );
+                                                        cx.notify();
+                                                        return;
+                                                    }
+                                                    match this.secret_store_set(
+                                                        &server_token_key(&sid_tok_save),
+                                                        &tok,
+                                                    ) {
+                                                        Ok(()) => {
+                                                            this.server_edit_token_input
+                                                                .update(cx, |i, cx| i.clear(cx));
+                                                            this.server_token_status.insert(
+                                                                sid_tok_save.clone(),
+                                                                true,
+                                                            );
+                                                            this.server_token_confirm_delete = None;
+                                                            this.status_toast = Some(
+                                                                i18n::tr(
+                                                                    this.lang,
+                                                                    "서버 토큰을 저장했습니다 (Keychain)",
+                                                                    "Saved server token (Keychain)",
+                                                                )
+                                                                .into(),
+                                                            );
+                                                        }
+                                                        Err(err) => {
+                                                            let scrubbed =
+                                                                prefs::sanitize_secret_error(
+                                                                    &err,
+                                                                    &[&tok],
+                                                                );
+                                                            this.status_toast =
+                                                                Some(match this.lang {
+                                                                    Lang::Ko => format!(
+                                                                        "토큰 저장 실패: {scrubbed}"
+                                                                    ),
+                                                                    Lang::En => format!(
+                                                                        "Token save failed: {scrubbed}"
+                                                                    ),
+                                                                });
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            ))
+                                            .when(has_token && !confirming_tok_delete, |d| {
+                                                d.child(ui::components::soft_button(
+                                                    i18n::tr(lang, "토큰 삭제", "Delete Token"),
+                                                    Some("icons/trash.svg"),
+                                                    true,
+                                                    p,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.server_token_confirm_delete =
+                                                            Some(sid_tok_del.clone());
+                                                        cx.notify();
+                                                    }),
+                                                ))
+                                            })
+                                            .when(has_token && confirming_tok_delete, |d| {
+                                                d.child(ui::components::soft_button(
+                                                    i18n::tr(lang, "삭제 확인", "Confirm"),
+                                                    Some("icons/trash.svg"),
+                                                    true,
+                                                    p,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        let _ = this.secret_store_set(
+                                                            &server_token_key(&sid_tok_del_confirm),
+                                                            "",
+                                                        );
+                                                        this.server_token_status.insert(
+                                                            sid_tok_del_confirm.clone(),
+                                                            false,
+                                                        );
+                                                        this.server_token_confirm_delete = None;
+                                                        this.status_toast = Some(
+                                                            i18n::tr(
+                                                                this.lang,
+                                                                "서버 토큰을 삭제했습니다",
+                                                                "Deleted server token",
+                                                            )
+                                                            .into(),
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                ))
+                                                .child(ui::components::soft_button(
+                                                    i18n::tr(lang, "취소", "Cancel"),
+                                                    None,
+                                                    false,
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.server_token_confirm_delete = None;
+                                                        cx.notify();
+                                                    }),
+                                                ))
+                                            }),
+                                    ),
+                            ),
+                    );
+            }
+
+            col = col.child(card);
+        }
+
+        col
     }
 }
 
@@ -9427,6 +11810,242 @@ fn path_rule_error_message(err: &weft_core::path_rule::PathRuleError, lang: Lang
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProcessingGap {
+    kind: ProcessingGapKind,
+    target_tab: SettingsTab,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProcessingGapKind {
+    OnDeviceSttModelMissing,
+    ServerMissing,
+    CloudSttKeyMissing,
+    CloudLlmKeyMissing,
+    CustomLlmUrlMissing,
+    DeviceOnlyBlocksRemote,
+}
+
+impl ProcessingGap {
+    fn labels(self, lang: Lang) -> (&'static str, &'static str, &'static str) {
+        match self.kind {
+            ProcessingGapKind::OnDeviceSttModelMissing => (
+                i18n::tr(
+                    lang,
+                    "온디바이스 STT 모델 미설치",
+                    "On-device STT model missing",
+                ),
+                i18n::tr(
+                    lang,
+                    "온디바이스 전사를 쓰려면 언어팩이나 오프라인 모델을 내려받으세요.",
+                    "Download a language pack or offline model to transcribe on-device.",
+                ),
+                i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+            ),
+            ProcessingGapKind::ServerMissing => (
+                i18n::tr(lang, "활성 자체 서버 없음", "No active self-hosted server"),
+                i18n::tr(
+                    lang,
+                    "자체 서버 경로를 쓰려면 활성화된 서버 프로파일을 등록하세요.",
+                    "Add and enable a server profile to use self-hosted routing.",
+                ),
+                i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
+            ),
+            ProcessingGapKind::CloudSttKeyMissing => (
+                i18n::tr(
+                    lang,
+                    "클라우드 STT API 키 미설정",
+                    "Cloud STT API key missing",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택한 클라우드 전사 제공자의 API 키를 Keychain에 저장하세요.",
+                    "Save the selected cloud STT provider's API key in Keychain.",
+                ),
+                i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+            ),
+            ProcessingGapKind::CloudLlmKeyMissing => (
+                i18n::tr(
+                    lang,
+                    "클라우드 LLM API 키 미설정",
+                    "Cloud LLM API key missing",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택한 클라우드 요약 제공자의 API 키를 Keychain에 저장하세요.",
+                    "Save the selected cloud LLM provider's API key in Keychain.",
+                ),
+                i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+            ),
+            ProcessingGapKind::CustomLlmUrlMissing => (
+                i18n::tr(lang, "Custom LLM 주소 미설정", "Custom LLM URL missing"),
+                i18n::tr(
+                    lang,
+                    "Custom OpenAI 호환 엔드포인트 URL을 입력·저장하세요.",
+                    "Enter and save a Custom OpenAI-compatible endpoint URL.",
+                ),
+                i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+            ),
+            ProcessingGapKind::DeviceOnlyBlocksRemote => (
+                i18n::tr(
+                    lang,
+                    "기기 내 완결 정책이 원격 경로를 차단함",
+                    "Device-Only policy blocks remote route",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택된 자체 서버·클라우드 경로는 정책을 완화하거나 온디바이스로 바꿀 때까지 실행되지 않습니다.",
+                    "Selected remote routes will not run until you relax the policy or switch to on-device.",
+                ),
+                i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+            ),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn processing_backend_gaps(
+    stt: Backend,
+    llm: Backend,
+    policy: EgressPolicy,
+    has_active_server: bool,
+    cloud_stt: CloudStt,
+    cloud_llm: CloudLlm,
+    custom_llm_url: &str,
+    secrets: &BTreeMap<&'static str, bool>,
+    on_device_stt_installed: bool,
+) -> Vec<ProcessingGap> {
+    let mut out = Vec::new();
+    let uses_remote = matches!(stt, Backend::Cloud | Backend::Server)
+        || matches!(llm, Backend::Cloud | Backend::Server);
+    if policy == EgressPolicy::DeviceOnly && uses_remote {
+        out.push(ProcessingGap {
+            kind: ProcessingGapKind::DeviceOnlyBlocksRemote,
+            target_tab: SettingsTab::Models,
+        });
+    }
+    if stt == Backend::OnDevice && !on_device_stt_installed {
+        out.push(ProcessingGap {
+            kind: ProcessingGapKind::OnDeviceSttModelMissing,
+            target_tab: SettingsTab::Models,
+        });
+    }
+    if (stt == Backend::Server || llm == Backend::Server) && !has_active_server {
+        out.push(ProcessingGap {
+            kind: ProcessingGapKind::ServerMissing,
+            target_tab: SettingsTab::Servers,
+        });
+    }
+    if stt == Backend::Cloud {
+        let sk = match cloud_stt {
+            CloudStt::Gemini => SecretKey::Gemini,
+            CloudStt::Deepgram => SecretKey::Deepgram,
+        };
+        if !secrets.get(sk.as_str()).copied().unwrap_or(false) {
+            out.push(ProcessingGap {
+                kind: ProcessingGapKind::CloudSttKeyMissing,
+                target_tab: SettingsTab::CloudModels,
+            });
+        }
+    }
+    if llm == Backend::Cloud {
+        match cloud_llm {
+            CloudLlm::Custom => {
+                if custom_llm_url.trim().is_empty() {
+                    out.push(ProcessingGap {
+                        kind: ProcessingGapKind::CustomLlmUrlMissing,
+                        target_tab: SettingsTab::CloudModels,
+                    });
+                }
+            }
+            other => {
+                let sk = match other {
+                    CloudLlm::Gemini => SecretKey::Gemini,
+                    CloudLlm::OpenAi => SecretKey::OpenAi,
+                    CloudLlm::Anthropic => SecretKey::Anthropic,
+                    CloudLlm::Custom => unreachable!(),
+                };
+                if !secrets.get(sk.as_str()).copied().unwrap_or(false) {
+                    out.push(ProcessingGap {
+                        kind: ProcessingGapKind::CloudLlmKeyMissing,
+                        target_tab: SettingsTab::CloudModels,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn status_chip(label: impl Into<String>, fg: gpui::Rgba, bg: gpui::Rgba) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(999.))
+        .bg(bg)
+        .text_xs()
+        .text_color(fg)
+        .child(label.into())
+}
+
+fn secret_status_chip(configured: bool, lang: Lang, p: Palette) -> gpui::Div {
+    if configured {
+        status_chip(i18n::tr(lang, "설정됨", "Configured"), p.on_ok, p.ok)
+    } else {
+        status_chip(i18n::tr(lang, "미설정", "Not Set"), p.muted, p.elevated)
+    }
+}
+
+fn token_status_chip(configured: bool, lang: Lang, p: Palette) -> gpui::Div {
+    if configured {
+        status_chip(i18n::tr(lang, "토큰 설정됨", "Token Set"), p.on_ok, p.ok)
+    } else {
+        status_chip(
+            i18n::tr(lang, "토큰 미설정", "No Token"),
+            p.muted,
+            p.elevated,
+        )
+    }
+}
+
+fn secret_key_label(key: SecretKey) -> &'static str {
+    match key {
+        SecretKey::Gemini => "Gemini",
+        SecretKey::Deepgram => "Deepgram",
+        SecretKey::OpenAi => "OpenAI",
+        SecretKey::Anthropic => "Anthropic",
+        SecretKey::CustomLlm => "Custom",
+        SecretKey::ServerToken => "Server",
+    }
+}
+
+fn cloud_stt_label(provider: CloudStt) -> &'static str {
+    match provider {
+        CloudStt::Gemini => "Gemini",
+        CloudStt::Deepgram => "Deepgram",
+    }
+}
+
+fn cloud_llm_label(provider: CloudLlm) -> &'static str {
+    match provider {
+        CloudLlm::Gemini => "Gemini",
+        CloudLlm::OpenAi => "OpenAI",
+        CloudLlm::Anthropic => "Anthropic",
+        CloudLlm::Custom => "Custom",
+    }
+}
+
+fn speech_language_label(code: &str, lang: Lang) -> &'static str {
+    match code.trim() {
+        "ko" => i18n::tr(lang, "한국어", "Korean"),
+        "en" => "English",
+        "ja" => "日本語",
+        "zh" => "中文",
+        _ => i18n::tr(lang, "자동 감지", "Auto Detect"),
+    }
+}
+
 fn queue_eta_summary(qp: &weft_core::engine::QueueProgress, lang: Lang) -> String {
     if let Some(ms) = qp.eta_ms.filter(|&ms| ms > 0) {
         return match lang {
@@ -9468,5 +12087,55 @@ mod tests {
 
         qp.eta_ms = Some(65_000);
         assert_eq!(queue_eta_summary(&qp, Lang::Ko), "예상 남은 시간 01:05");
+    }
+
+    #[test]
+    fn processing_backend_gaps_links_to_dedicated_tabs() {
+        let mut secrets = BTreeMap::new();
+        let gaps = processing_backend_gaps(
+            Backend::Cloud,
+            Backend::Cloud,
+            EgressPolicy::DeviceOnly,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Custom,
+            "",
+            &secrets,
+            false,
+        );
+        assert_eq!(gaps.len(), 3);
+        assert_eq!(gaps[0].kind, ProcessingGapKind::DeviceOnlyBlocksRemote);
+        assert_eq!(gaps[1].kind, ProcessingGapKind::CloudSttKeyMissing);
+        assert_eq!(gaps[1].target_tab, SettingsTab::CloudModels);
+        assert_eq!(gaps[2].kind, ProcessingGapKind::CustomLlmUrlMissing);
+        assert_eq!(gaps[2].target_tab, SettingsTab::CloudModels);
+
+        secrets.insert(SecretKey::Deepgram.as_str(), true);
+        let server_gaps = processing_backend_gaps(
+            Backend::Server,
+            Backend::OnDevice,
+            EgressPolicy::Standard,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            true,
+        );
+        assert_eq!(server_gaps.len(), 1);
+        assert_eq!(server_gaps[0].target_tab, SettingsTab::Servers);
+
+        let none = processing_backend_gaps(
+            Backend::Cloud,
+            Backend::Cloud,
+            EgressPolicy::Standard,
+            true,
+            CloudStt::Deepgram,
+            CloudLlm::Custom,
+            "http://localhost:11434/v1",
+            &secrets,
+            true,
+        );
+        assert!(none.is_empty());
     }
 }
