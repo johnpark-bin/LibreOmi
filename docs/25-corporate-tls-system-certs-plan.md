@@ -216,10 +216,10 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 재구현·검증·병합
 - **선행**: `TLS-07`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 1 병합본 재투입 → 독립 검수 → §8.2 기록 → 수정 구현·검증 → `main` `--no-ff` 병합.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: 없음.
+- **검증 근거**: Cycle 2 독립 검수(높음 3·중간 3·사소 4) 전량 반영. `./build.sh test`(core 397·ffi 7·server 104·Android 201+`lintDebug`), `./build.sh test --target app --platform macos`(116 passed), `./build.sh build --platform ios`, `cargo ndk -t arm64-v8a check -p weft-core -p weft-ffi` 전부 무경고 통과.
+- **남은 쟁점**: Cycle 3 독립 검수(`TLS-09`) 최종 판정 대기.
 
 #### TLS-09 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 재구현·검증·병합
 - **선행**: `TLS-08`
@@ -250,7 +250,7 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
 | Cycle 1 (`TLS-07`) | `a46c366..HEAD` (`TLS-01`–`TLS-06` 병합본) | **Top 3(높음)**: (1) Android `ModelStore.isTlsCertificateFailure` 일반 `SSLException` 과분류 → `CertPath*`/`CertificateException`/`SSLPeerUnverifiedException` 및 인증서 검증 실패 `SSLHandshakeException`으로 축소 + 실제 `keytool` `SSLContext`·드롭 재시도 테스트 교체 (2) Android `crates/core` `user:*` CA 미주입 → `weft-ffi` `set_extra_ca_ders` 노출 + `AndroidCaCerts.kt`·`AppGraph.kt` `AndroidCAStore` 주입 (3) `live.rs` `wss://` 프록시 미지원·`RUSTLS_CACHE` 미사용·인증서 오류 무한 재시도 → `HTTPS_PROXY`/`ALL_PROXY`/`HTTP_PROXY`/`NO_PROXY` `CONNECT` 터널(loopback 제외·Basic 인증)·캐시 사용·`Permanent` 즉시 종료 + 회귀 테스트. **추가(중간 3)**: (1) `SharedRustlsConnector`로 HTTP/WSS 단일 `Arc<ClientConfig>` 공유(iOS/macOS `PlatformVerifier` 강등·`Unspecified` 해소, `weft-core` 미사용 `security-framework`/`rustls-native-certs` 제거) (2) `annotate_transport_error_raw`(원본 판별 후 절단)·`is_tls_certificate_error` 축소·`models.rs` `body.read` TLS 오류 감지 (3) `tls::sanitize_error_reason` 공용화·우회 차단 + 환경변수 서브프로세스 E2E 테스트 | `load_pem_certs` 정규 파일·16 MiB 상한·문서 표현 정정, `annotate_transport_error` 중복 힌트 방지, macOS 다운로더 오류 정제 통일, `docs/manual/build.md`·`processing-backends.md` Android 경로·FFI 기재 보강 | `fix/2027-01-02-tls-cycle1` / core·ffi·server·Android(201)·macOS(116)·iOS·NDK 전부 통과 |
-| Cycle 2 (`TLS-08`) | (대기) | — | — | — |
+| Cycle 2 (`TLS-08`) | `a46c366..f048e0b` (Cycle 1 병합본 중점) | **Top 3(높음)**: (1) Android `setExtraCaDers` 콜드 스타트 레이스·단일 엔트리 예외 전체 폐기 → `Core.open()` 이전 이동·복귀 시 재동기화(빈 목록 포함)·`AndroidCaCerts.kt` 별칭 단위 `runCatching` 격리 (2) `live.rs` HTTP `CONNECT` 경계 결함 → `tunnel_via_connect` 단일 데드라인(slowloris 방지), `NO_PROXY` `*.`/CIDR/trailing dot/`IpAddr::is_loopback()`, `parse_http_proxy` 대소문자 무시·`?`/`#`/제어문자 거부, `ureq` 우선순위(`ALL_PROXY→HTTPS_PROXY→HTTP_PROXY`) 정합, 롤오버 중 `Permanent` 경고 로그 (3) `tls::sanitize_error_reason` 우회(`Authorization:Bearer <tok>` 등) 및 `http::transport_error`/`live::classify` 정제·재시도 분류 불일치 → 스킴 무공백·`X-Goog-Api-Key:`/`Cookie:`/`file:`/`data:`/제어문자 차단 강화, 양쪽 정제 통일, `http::transport_error` TLS 인증서 오류 `Permanent` 통일. **추가(중간 3)**: (1) `SharedRustlsConnector` 남은 타임아웃 차감·SOCKS 미지원 경고 로그 (2) `try_agent_recv_timeout` `timeout_recv_body` 적용·macOS `206 Content-Range` 검증·`model_download.rs` 512 MiB 상한·Android 중첩 `SSLHandshakeException` 누적 판별 (3) `load_pem_certs` `File::open` 기반 TOCTOU 해소·`is_tls_certificate_error` `"invalid dns name"` 제거 및 camelCase alert 추가 | `tls.rs` 주석(`CustomRustlsConnector`→`SharedRustlsConnector`, `agent_no_proxy`), `docs/manual/macos.md` `rustls-platform-verifier`·6대/3대 문구 정합, `docs/specs/processing-backends.md` 단계 범위·계약 정합 | `fix/2027-01-02-tls-cycle2` / core·ffi·server·Android(201)·macOS(116)·iOS·NDK 전부 통과 |
 | Cycle 3 (`TLS-09`) | (대기) | — | — | — |
 
 ### 8.3 진행 기록
@@ -264,3 +264,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-05` | Android `network_security_config.xml`(`system`+`user` CA, 평문 차단)·`ModelFailure.TLS`·`isTlsCertificateFailure`·한/영 안내 및 회귀 테스트 추가. Android 테스트(201 passed, 2 skipped)·`lintDebug`·APK 빌드 통과 | `feat/2027-01-02-android-tls` |
 | 2027-01-02 | `TLS-06` | `README.md`(147줄)·`docs/manual/{build,macos,server}.md`·`docs/specs/processing-backends.md` 폐쇄망/Zscaler TLS 안내 반영. 전체 테스트·Android/iOS/macOS 빌드 전부 통과 | `docs/2027-01-02-tls-docs-and-integration` |
 | 2027-01-02 | `TLS-07` | Cycle 1 독립 검수(높음 3·중간 3·사소 5) 전량 수정: Android 인증서 오류 축소·`AndroidCAStore` FFI 주입, `live.rs` `CONNECT` 프록시·캐시·즉시 실패, `SharedRustlsConnector` 단일화, `sanitize_error_reason` 공용·강화, 환경변수 E2E 테스트. 전 플랫폼 검증 통과 | `fix/2027-01-02-tls-cycle1` |
+| 2027-01-02 | `TLS-08` | Cycle 2 독립 검수(높음 3·중간 3·사소 4) 전량 수정: Android `Core.open()` 이전 CA 주입·복귀 재동기화·별칭 격리, `live.rs` slowloris 데드라인·CIDR/`*.` `NO_PROXY`·롤오버 로그, `sanitize_error_reason` 스킴 무공백 우회 차단·`http::transport_error` `Permanent` 통일, TOCTOU·`timeout_recv_body`·`Content-Range` 검증. 전 플랫폼 검증 통과 | `fix/2027-01-02-tls-cycle2` |
