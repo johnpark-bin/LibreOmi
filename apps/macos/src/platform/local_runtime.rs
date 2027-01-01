@@ -167,6 +167,18 @@ fn signal_process_group(pgid: u32, signal: &str) {
         .status();
 }
 
+fn process_group_alive(pgid: u32) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    Command::new("/bin/kill")
+        .args(["-0", "--", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 struct RunningChild {
     model: LlamaModel,
     port: u16,
@@ -218,6 +230,10 @@ impl RunningChild {
                 match self.child.try_wait() {
                     Ok(Some(_)) => {
                         self.reaped = true;
+                        // 리더(WRAPPER)가 TERM에 먼저 종료되더라도 그룹에 남은 손자 프로세스를 KILL로 정리한다.
+                        if process_group_alive(pgid) {
+                            signal_process_group(pgid, "KILL");
+                        }
                         break;
                     }
                     Ok(None) if Instant::now() < deadline => {
@@ -1229,6 +1245,13 @@ if os.path.exists(os.path.join(here, "ignore_term")):
     with open(os.path.join(here, "grandchild.pid"), "w") as f:
         f.write(f"{grandchild.pid}\n")
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+elif os.path.exists(os.path.join(here, "leader_exits_on_term")):
+    grandchild = subprocess.Popen(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 60"])
+    with open(os.path.join(here, "grandchild.pid"), "w") as f:
+        f.write(f"{grandchild.pid}\n")
+    def handle_term(signum, frame):
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, handle_term)
 else:
     def handle_term(signum, frame):
         sys.exit(0)
@@ -1701,6 +1724,47 @@ http.server.HTTPServer((arg("--host"), int(arg("--port"))), Handler).serve_forev
         wait_until("wrapper exit", || !pid_alive(wrapper_pid));
         wait_until("inner server exit", || !pid_alive(inner_pid));
         wait_until("grandchild exit", || !pid_alive(grandchild_pid));
+    }
+
+    #[test]
+    fn stop_kills_surviving_grandchild_even_when_leader_exits_on_term() {
+        let (_dir, runtime_dir, _models_dir, sup) = setup_fixture(Duration::from_secs(30));
+        fs::write(runtime_dir.join("leader_exits_on_term"), b"1").unwrap();
+
+        let llm = GemmaLlamaLlm::new(sup.clone(), GEMMA_12B_MODEL_ID).unwrap();
+        let req = LlmRequest {
+            system: "sys".into(),
+            messages: vec![LlmMessage {
+                from_user: true,
+                text: "hi".into(),
+            }],
+            max_tokens: 16,
+            json_schema: None,
+            session_id: None,
+        };
+        assert_eq!(
+            llm.complete(&req, &Cancel::default()).unwrap().text,
+            format!("summary:{GEMMA_12B_MODEL_ID}")
+        );
+        let wrapper_pid = sup.active_pid().unwrap();
+        let runs = read_runs(&runtime_dir);
+        let inner_pid = runs[0]["pid"].as_u64().unwrap() as u32;
+        wait_until("grandchild pid recorded", || {
+            runtime_dir.join("grandchild.pid").is_file()
+        });
+        let grandchild_pid: u32 = fs::read_to_string(runtime_dir.join("grandchild.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(pid_alive(wrapper_pid));
+        assert!(pid_alive(inner_pid));
+        assert!(pid_alive(grandchild_pid));
+
+        sup.shutdown();
+        wait_until("wrapper exit", || !pid_alive(wrapper_pid));
+        wait_until("inner server exit", || !pid_alive(inner_pid));
+        wait_until("surviving grandchild exit", || !pid_alive(grandchild_pid));
     }
 
     #[test]
