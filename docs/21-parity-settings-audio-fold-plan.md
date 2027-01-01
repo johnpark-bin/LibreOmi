@@ -390,7 +390,7 @@ flowchart TD
 
 #### PF-10 — 데스크탑·Android 위젯 입력 소스 선택·녹음 시작 및 동등화
 - **선행**: `PF-08`, `PF-09`
-- **상태**: `대기`
+- **상태**: `진행` (macOS 완료, Android 병합 전)
 - **범위**:
   - **macOS 메뉴 막대 (`apps/macos/src/platform/menubar.rs`·`main.rs`)**:
     - 팝업 `NSMenu`에 **`입력 소스` 서브메뉴**(`마이크` / `시스템 소리` / `마이크+시스템` / `Omi BLE`, 현재 선택 체크 표시) 및 **`선택한 소스로 녹음 시작`** 흐름 추가.
@@ -403,8 +403,8 @@ flowchart TD
     - `RecordingSwitch`가 지정된 소스(`Omi` 또는 `휴대폰 마이크`)로 녹음을 시작/종료하고, `SOURCE_TOGGLE` 액션으로 넓은 위젯(4×1 이상)에서 **입력 소스 배지 탭으로 `Omi` ↔ `휴대폰 마이크` 즉시 전환**할 수 있게 한다(마이크 권한 미허용 시 앱 열어 권한 요청).
     - macOS·Android 설정(`일반` / `오디오 · 기기`)에도 **`위젯 기본 입력 소스`** 항목을 동일하게 제공.
 - **완료 조건**: `PFAC-10` 충족, 전사·제목·요약 비노출 불변식 테스트 및 `WidgetStateTest`/`menubar` 단위 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: macOS WidgetKit `.appex` 알림 센터 실확인(`DQ-6` Ad-hoc 제약)은 메뉴 막대 위젯 실확인 + `WeftWidget.swift` 빌드·서명 검증으로 보완.
+- **검증 근거**: macOS(`feat/2027-01-01-pf10-macos-widget-source`): `menubar.rs` `NSMenu` `입력 소스` 서브메뉴(체크 표시 + 소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url`(대소문자·끝 슬래시·빈 쿼리·잘못된 소스·중복/추가 파라미터·제어 문자·프래그먼트 방어), `prefs.rs` `parse_widget_input_source`/`normalize_widget_input_source`/`resolve_widget_snapshot_source`, `widget_bridge.rs` 유효 소스 정규화·금지 필드 비노출 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시 + `MediumWidgetView` 4개 소스 칩 링크, 한/영 라벨), `main.rs` `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·메뉴 막대/스냅샷 동기화·녹음 중 안전 안내 구현. `cargo fmt --check -p weft-macos`, `cargo test -p weft-macos`(45 passed, 0 failed — `no_untranslated_korean_literals_in_macos_ui_sources`·`latte_and_mocha_semantic_pairs_meet_wcag_aa` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고, `xcrun swiftc` 컴파일·`codesign --force --sign -`·`codesign --verify --deep --strict`(`WeftWidget.appex`) 통과. Android 병합 후 `완료`로 전환한다.
+- **남은 쟁점**: Android `PF-10` 병합 대기. worktree `mise.toml` 미신뢰로 `./build.sh build --platform macos --mode release` 전체 번들 검증은 메인 병합 시 수행한다(개별 `swiftc` + Ad-hoc `codesign --verify --deep --strict`는 통과). `DQ-6` 제약으로 로컬 Ad-hoc 빌드의 알림 센터·바탕화면 위젯 갤러리 노출에는 `Apple Development`/`Developer ID` 서명 팀이 필요하므로 메뉴 막대 위젯을 기본 경로로 병행한다.
 
 #### PF-11 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `PF-01`–`PF-10`
@@ -488,3 +488,4 @@ flowchart TD
 | 2027-01-01 | `PF-08` | macOS 기능 동등화: `History`(`reprocess` 확인·조각 원문/교정 토글·메모리 추가·교정 제안 수락/무시/직전 되돌리기·목록 다중 선택 일괄 삭제), `SettingsTab::Audio`(Omi 버튼 매핑+기본값 복원, `ble.rs` `weft_core::protocol::*` 기반 GATT 읽기/쓰기/알림·시간 동기화·마이크 게인 `0–8`·LED `0–100%`·SD 동기화 및 `state.rs` `SdBridgeEvent` 연동), `SettingsTab::Processing`(STT/LLM Fallback 순서 편집·클라우드 경고), `SettingsTab::Models`(`tinyasr_threads` 선택). `fmt --check`·`cargo test -p weft-macos`(43 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf03-08-macos` |
 | 2027-01-01 | `PF-03` (Android) | `ConversationScreen` 제목 공란·`Backend::DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 꺼짐 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 및 `ScreenLogicTest` 추가. `weft-ffi` 빌드 및 `:app:testDebugUnitTest`(133건 통과, 0 실패, 2 건너뜀) 통과 | `feat/2027-01-01-pf03-07-android` |
 | 2027-01-01 | `PF-07` | Android Galaxy Fold·태블릿·가로/세로 대응: `AndroidManifest.xml` 연속성(`configChanges`, `locale`/`layoutDirection`/`uiMode` 제외), `androidx.window:window:1.5.1`, `WindowAdaptiveInfo`·`FoldingFeature`·`AdaptiveTwoPane`(힌지 양측 정렬·단일 `SnackbarHost`), 3단계 내비게이션(`ShortNavigationBar`/축소·확장 `WideNavigationRail`), `History`·`Settings` 2패인·`Live` 적응형 2열·접힘/펼침 선택 연속성, `AdaptiveLayoutTest` 및 한/영 문자열 추가. `:app:generateBindings :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(138건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf03-07-android` |
+| 2027-01-01 | `PF-10` (macOS) | macOS 메뉴 막대 `입력 소스` 서브메뉴(체크 표시·소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url` 검증 강화(`set-source`/`start-recording?source=`, 기존 URL 호환), `widget_bridge` 정규화·개인정보 금지 필드 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시, `MediumWidgetView` 4개 소스 칩 링크), `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·스냅샷/메뉴 막대 동기화. `fmt --check`·`cargo test -p weft-macos`(45 passed)·`clippy -D warnings`·`swiftc`·`WeftWidget.appex` `codesign --verify --deep --strict` 통과(Android 병합 전 `진행` 유지) | `feat/2027-01-01-pf10-macos-widget-source` |
