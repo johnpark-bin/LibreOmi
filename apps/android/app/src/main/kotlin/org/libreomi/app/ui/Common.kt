@@ -75,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +95,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -115,7 +117,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowMetricsCalculator
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -132,6 +137,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.libreomi.app.AppData
+import org.libreomi.app.MainActivity
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.inference.ModelManager
@@ -326,8 +332,17 @@ data class WindowAdaptiveInfo(
     val isBookPosture: Boolean get() = hinge != null && hinge.isHalfOpened && hinge.isVertical
     val isTabletopPosture: Boolean get() = hinge != null && hinge.isHalfOpened && !hinge.isVertical
     val useTwoPane: Boolean get() = widthClass != WidthClass.COMPACT
-    val useLiveTwoColumn: Boolean get() =
-        widthClass != WidthClass.COMPACT || (isLandscape && widthDp >= LIVE_TWO_COLUMN_MIN_WIDTH_DP)
+
+    /**
+     * `LiveScreen` 2열(좌측 고정 제어 레일 + 우측 전사문 캔버스) 사용 여부(`docs/11-ui-guide.md` §6).
+     * 대기 중에는 전 폼팩터에서 중앙 단일 캔버스(최대 680dp)를 쓰고,
+     * 녹음 중이면서 `Expanded`(≥840dp) 또는 `HeightClass.COMPACT`(눕힌 가로)일 때만 2열을 쓴다.
+     */
+    fun useLiveTwoColumn(isListening: Boolean): Boolean =
+        isListening && (
+            widthClass == WidthClass.EXPANDED ||
+                (heightClass == HeightClass.COMPACT && widthDp >= LIVE_TWO_COLUMN_MIN_WIDTH_DP)
+            )
 }
 
 data class TwoPaneSplit(
@@ -450,14 +465,79 @@ val LocalWindowAdaptiveInfo = staticCompositionLocalOf { WindowAdaptiveInfo(412f
 val LocalEmbeddedPane = staticCompositionLocalOf { false }
 val LocalPaneSide = staticCompositionLocalOf { PaneSide.FULL }
 
-/** 창 크기(`LocalWindowInfo`)와 `FoldingFeature` 힌지/자세를 통합 관찰한다. */
+internal data class PaneOriginCacheKey(
+    val widthDp: Float,
+    val hingeBoundsDp: DpRect?,
+)
+
+/** 창 폭 또는 힌지 경계가 바뀌면 이전 `positionInWindow` 캐시를 0dp로 즉시 비운다. */
+internal fun resolvePaneStartInWindowDp(
+    previousKey: PaneOriginCacheKey?,
+    currentKey: PaneOriginCacheKey,
+    cachedStartDp: Float,
+    measuredStartDp: Float? = null,
+): Float {
+    val base = if (previousKey == currentKey) cachedStartDp else 0f
+    return measuredStartDp ?: base
+}
+
+/**
+ * 창 크기 결정 우선순위:
+ * 1. `WindowMetricsCalculator.computeCurrentWindowMetrics(activity)`(양수일 때)
+ * 2. Compose `LocalWindowInfo.containerDpSize`(양수일 때)
+ * 3. `LocalConfiguration`의 `screenWidthDp`/`screenHeightDp`
+ */
+internal fun resolveWindowSizeDp(
+    metricsWidthDp: Float?,
+    metricsHeightDp: Float?,
+    containerWidthDp: Float,
+    containerHeightDp: Float,
+    configWidthDp: Int,
+    configHeightDp: Int,
+): Pair<Float, Float> {
+    if (metricsWidthDp != null && metricsHeightDp != null && metricsWidthDp > 0f && metricsHeightDp > 0f) {
+        return metricsWidthDp to metricsHeightDp
+    }
+    if (containerWidthDp > 0f && containerHeightDp > 0f) {
+        return containerWidthDp to containerHeightDp
+    }
+    return configWidthDp.coerceAtLeast(1).toFloat() to configHeightDp.coerceAtLeast(1).toFloat()
+}
+
+/** 접힘 직후 이전 펼침 화면의 `FoldingFeature`가 잠시 남아 있으면 현재 창 경계 기준으로 무효화한다. */
+internal fun sanitizeHingeForWindow(hinge: HingeInfo?, widthDp: Float, heightDp: Float): HingeInfo? {
+    if (hinge == null || widthDp <= 0f || heightDp <= 0f) return null
+    val validBounds = hinge.rightDp > hinge.leftDp &&
+        hinge.bottomDp > hinge.topDp &&
+        hinge.leftDp >= 0f &&
+        hinge.topDp >= 0f &&
+        hinge.rightDp <= widthDp + 1f &&
+        hinge.bottomDp <= heightDp + 1f
+    if (!validBounds) return null
+    val splitsWindow = if (hinge.isVertical) {
+        hinge.leftDp > 0f && hinge.rightDp < widthDp
+    } else {
+        hinge.topDp > 0f && hinge.bottomDp < heightDp
+    }
+    return if (splitsWindow) hinge else null
+}
+
+/** 창 크기(`LocalWindowInfo`·`LocalConfiguration`·`WindowMetricsCalculator`), 구성 변경·복귀 틱, `FoldingFeature`를 통합 관찰한다. */
 @Composable
 fun rememberWindowAdaptiveInfo(): WindowAdaptiveInfo {
     val container = LocalWindowInfo.current.containerDpSize
+    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val activity = LocalContext.current.findActivity()
+    val configTick = if (activity is MainActivity) {
+        activity.configChanges.collectAsStateWithLifecycle().value
+    } else {
+        0L
+    }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
     val layoutInfo = if (activity != null) {
-        val flow = remember(activity) {
+        val flow = remember(activity, configTick, resumeTick) {
             WindowInfoTracker.getOrCreate(activity)
                 .windowLayoutInfo(activity)
                 .catch { /* Preview·비표준 컨텍스트는 힌지 없음으로 폴백한다. */ }
@@ -466,23 +546,56 @@ fun rememberWindowAdaptiveInfo(): WindowAdaptiveInfo {
     } else {
         null
     }
+    val metricsAndScale = remember(
+        activity,
+        container.width,
+        container.height,
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+        configuration.orientation,
+        density.density,
+        configTick,
+        resumeTick,
+    ) {
+        activity?.let { act ->
+            runCatching {
+                val metrics = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(act)
+                val bounds = metrics.bounds
+                val scale = metrics.density.takeIf { it > 0f }
+                    ?: act.resources.displayMetrics.density.takeIf { it > 0f }
+                    ?: density.density.takeIf { it > 0f }
+                    ?: 1f
+                Triple(bounds.width() / scale, bounds.height() / scale, scale)
+            }.getOrNull()
+        }
+    }
+    val (widthDp, heightDp) = resolveWindowSizeDp(
+        metricsWidthDp = metricsAndScale?.first,
+        metricsHeightDp = metricsAndScale?.second,
+        containerWidthDp = container.width.value,
+        containerHeightDp = container.height.value,
+        configWidthDp = configuration.screenWidthDp,
+        configHeightDp = configuration.screenHeightDp,
+    )
+    val featureScale = metricsAndScale?.third ?: density.density.takeIf { it > 0f } ?: 1f
     val folding = layoutInfo?.displayFeatures?.filterIsInstance<FoldingFeature>()?.firstOrNull()
-    val hinge = folding?.let { feature ->
+    val rawHinge = folding?.let { feature ->
         parseHingeInfo(
             leftPx = feature.bounds.left,
             topPx = feature.bounds.top,
             rightPx = feature.bounds.right,
             bottomPx = feature.bounds.bottom,
-            density = density.density,
+            density = featureScale,
             isVertical = feature.orientation == FoldingFeature.Orientation.VERTICAL,
             isSeparating = feature.isSeparating,
             isHalfOpened = feature.state == FoldingFeature.State.HALF_OPENED,
         )
     }
-    return remember(container.width, container.height, hinge) {
+    val hinge = sanitizeHingeForWindow(rawHinge, widthDp, heightDp)
+    return remember(widthDp, heightDp, hinge) {
         WindowAdaptiveInfo(
-            widthDp = container.width.value,
-            heightDp = container.height.value,
+            widthDp = widthDp,
+            heightDp = heightDp,
             hinge = hinge,
         )
     }
@@ -498,13 +611,21 @@ fun AdaptiveTwoPane(
     val ui = LocalUi.current
     val density = LocalDensity.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    var paneStartInWindowDp by remember { mutableFloatStateOf(0f) }
+    val originKey = remember(info.widthDp, info.hingeBoundsDp) {
+        PaneOriginCacheKey(info.widthDp, info.hingeBoundsDp)
+    }
+    var paneStartInWindowDp by remember(originKey) { mutableFloatStateOf(0f) }
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(
         Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                val next = with(density) { coords.positionInWindow().x.toDp().value }
+                val next = resolvePaneStartInWindowDp(
+                    previousKey = originKey,
+                    currentKey = originKey,
+                    cachedStartDp = paneStartInWindowDp,
+                    measuredStartDp = with(density) { coords.positionInWindow().x.toDp().value },
+                )
                 if (kotlin.math.abs(next - paneStartInWindowDp) > 0.5f) {
                     paneStartInWindowDp = next
                 }

@@ -266,7 +266,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
     var historySelectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var settingsDetailRoute by rememberSaveable { mutableStateOf(Routes.PROCESSING) }
     var settingsDetailChosen by rememberSaveable { mutableStateOf(false) }
-    var wasTwoPane by remember { mutableStateOf(twoPane) }
+    var wasTwoPane by rememberSaveable { mutableStateOf(twoPane) }
 
     LaunchedEffect(twoPane, route, entry) {
         if (wasTwoPane == twoPane) return@LaunchedEffect

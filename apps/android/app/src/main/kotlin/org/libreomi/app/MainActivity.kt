@@ -2,6 +2,7 @@ package org.libreomi.app
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,9 +11,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.libreomi.app.ui.LibreOmiApp
 import org.libreomi.app.ui.Routes
@@ -40,6 +45,10 @@ open class MainActivity : ComponentActivity() {
 
     /** 위젯에서 포그라운드 시작을 요청한 입력 소스. 한 번 처리하면 비운다. */
     private var requestedStartSource by mutableStateOf<Source?>(null)
+
+    /** `onConfigurationChanged`가 발생할 때마다 증가시켜 창 크기·힌지 정보를 즉시 재계산하게 한다. */
+    private val _configChanges = MutableStateFlow(0L)
+    val configChanges: StateFlow<Long> = _configChanges.asStateFlow()
 
     override fun attachBaseContext(base: Context) {
         val language = (base.applicationContext as App).graph.data.settings.value.appLanguage
@@ -75,6 +84,11 @@ open class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         requested = route(intent)
         requestedStartSource = startSource(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        _configChanges.update { it + 1L }
     }
 
     /** 밖에서 온 값이라 아는 화면만 연다. */

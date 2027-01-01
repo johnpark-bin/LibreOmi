@@ -258,7 +258,7 @@ flowchart TD
 
 #### WF-04 — Android Galaxy Fold 펼침→접힘 연속성 수정 & `LiveScreen` 단일 시선 캔버스 재설계
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - **Fold 펼침→접힘 재동기화**:
     - `MainActivity.kt`: `onConfigurationChanged`에서 창 크기/방향 변경 틱을 발행.
@@ -271,8 +271,8 @@ flowchart TD
     - **`Expanded`(≥840dp 대형 태블릿) 또는 `HeightClass.COMPACT`(눕힌 가로)**에서 녹음 중일 때만 좌측 고정 제어 레일(`300–320dp`) + 우측 전체 가변 실시간 전사문 캔버스(`1f`) 2열을 사용한다.
     - `AdaptiveLayoutTest`를 개정된 기준에 맞춰 갱신(근거 명시)하고 접힘→펼침·펼침→접힘 상태 전이 테스트 추가.
 - **완료 조건**: `WFAC-3`, `WFAC-5` 충족, `./build.sh test --target app --platform android` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 실기기 `SM-F966N` 펼침↔접힘 확인은 `WF-12`–`WF-15`에서 수행.
+- **검증 근거**: `cargo build --locked -p weft-ffi --lib` 통과(17.18s), `ANDROID_HOME=/Users/daphne/Library/Android/sdk apps/android/gradlew -p apps/android --console=plain :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 통과(1m 27s; 단위 테스트 158개 중 실패 0·오류 0·기존 스킵 2, `AdaptiveLayoutTest` 9/9·`ThemeTest` 2/2·`ScreenLogicTest` 49/49 통과). `docs/04-android-platform-notes.md`에 삼성 One UI 안내 기록 완료.
+- **남은 쟁점**: 실기기 `SM_F966N` 펼침↔접힘(잠금 해제·커버 화면 계속 사용 포함) 및 Phone/Fold/Tablet 스크린샷 비교는 `WF-12`–`WF-15`에서 수행. `PermissionsScreen`의 One UI 안내 연결은 `WF-08`에서 수행.
 
 #### WF-05 — `build.sh` `--platform macos` `install` 배선 및 계약 테스트
 - **선행**: 없음
@@ -432,3 +432,4 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `94b1cbe` 기준 코드 실측(`StatusWidget` 대기열 상태 상실, `Recorder.toggleRecording`→`widgetInputSource` 혼동 및 백그라운드 `PHONE_MIC` FGS 차단, Fold 펼침→접힘 `WindowAdaptiveInfo` 재동기화 부재·One UI 잠금 제약, `ButtonSettingsScreen` 레이아웃 문법 불일치, `LiveScreen` Fold 억지 2열, macOS `Memories`/`Tasks`/`Chat` 무피드백·에러 삼킴, `crates/server/src/acp.rs` macOS 미공유, `build.sh` macOS `install` 부재, 권한 통합 페이지·캘린더 계정 그룹핑·macOS 캘린더→목록 강제 전환·대화 내 검색 부재) 및 소유자 확정(`WFD-1`–`WFD-13`)을 반영해 `WF-01`–`WF-15` 계획 작성 및 가이드·스펙·목차 선교정 | `docs/2027-01-01-widgets-omi-fold-acp-search-plan` |
 | 2027-01-01 | `WF-05` | `build.sh` `install --platform macos [--mode dev\|release]` 배선(`ditto` 스테이징→`osascript`/`pkill` 안전 종료→원자적 교체·롤백→`codesign --verify --deep --strict`), macOS `--device` 및 `install --platform ios` 거부, `WEFT_MACOS_INSTALL_DIR` 오버라이드, `scripts/build_test.sh` 계약 테스트 56건 통과, 스펙·매뉴얼 갱신(실제 `/Applications/Weft.app` 설치는 `WF-15`에서 수행) | `build/2027-01-01-wf05-macos-install` |
+| 2027-01-01 | `WF-04` 완료 | `MainActivity.onConfigurationChanged` 틱 발행 + `rememberWindowAdaptiveInfo()`(`LocalWindowInfo`·`LocalConfiguration`·`WindowMetricsCalculator`·구성 변경/`ON_RESUME` 틱·힌지 경계 정제) + `wasTwoPane` `rememberSaveable` + `AdaptiveTwoPane` `paneStartInWindowDp` 캐시 리셋 + `useLiveTwoColumn(isListening)` 3단계 단일 시선 캔버스(`LiveScreen` 대기 `680dp` 단일 카드 / 녹음 중 Compact·Medium 상단 고정 제어 바 / Expanded·Compact Height 2열) + `docs/04` One UI 안내 + `AdaptiveLayoutTest` 갱신·전이 테스트 추가. `weft-ffi` 빌드 및 Android `:app:testDebugUnitTest`(158건 통과, 실패 0, 기존 스킵 2)·`:app:lintDebug`·`:app:assembleDebug` 통과 | `feat/2027-01-01-wf04-android-fold-live` |

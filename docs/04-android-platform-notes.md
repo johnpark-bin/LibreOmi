@@ -100,10 +100,18 @@ Markdown은 사용자가 고른 폴더에 쓴다.
 - `allowBackup="false"`다. Android 12부터는 이것만으로 기기 간 이전을 막지 못해
   `res/xml/data_extraction_rules.xml`에서도 모두 뺀다. 옮기려면 앱의 JSON 백업을 쓴다.
 
-## 10. 절전
+## 10. 절전과 폴더블 연속성
 
 Doze 중에는 네트워크가 미뤄질 수 있어 전사와 요약은 대기열에서 다시 시도한다. 삼성, 샤오미 같은 제조사는 따로
 앱을 멈추므로 배터리 최적화 예외와 제조사 설정을 안내한다(`ui/BatteryScreen.kt`).
+
+- **Galaxy Fold 펼침 → 접힘 연속성**: `MainActivity`는 `resizeableActivity="true"`와
+  `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"`
+  (`locale`·`layoutDirection`·`uiMode` 제외)을 유지하고, `onConfigurationChanged` 틱·`ON_RESUME` 틱·
+  `WindowMetricsCalculator.computeCurrentWindowMetrics`를 결합해 커버 화면 복귀 시 즉시 `Compact` 1패인으로 재정리한다.
+- **삼성 One UI OS 제약 안내**: Galaxy Fold 기본 설정에서는 기기를 접으면 화면이 잠기고 잠금 해제 시 앱이 백그라운드로
+  내려갈 수 있다. 이는 앱이 우회할 수 없는 OS 동작이므로 커버 화면에서도 Weft를 계속 보려면
+  **`설정 → 디스플레이 → 커버 화면에서 앱 계속 사용`**에서 Weft를 허용해야 한다(`PermissionsScreen` 안내는 `WF-08`에서 연결).
 
 ## 11. iOS 셸
 
