@@ -214,16 +214,9 @@ fn random_local_token() -> String {
     format!("{}{}", new_id(), new_id()).replace('-', "")
 }
 
-/// 환경변수 프록시를 타지 않는 loopback 전용 ureq 에이전트.
+/// 환경변수 프록시를 타지 않는 loopback 전용 ureq 에이전트(코어 공용 빌더로 `proxy(None)` 유지).
 fn loopback_agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(timeout))
-        .user_agent("Weft")
-        .build()
-        .into()
+    http::agent_no_proxy(timeout)
 }
 
 fn signal_process_group(pgid: u32, signal: &str) {

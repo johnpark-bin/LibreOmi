@@ -7309,6 +7309,8 @@ dependencies = [
  "objc2-event-kit",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
+ "rustls",
+ "rustls-pki-types",
  "security-framework",
  "serde",
  "serde_json",

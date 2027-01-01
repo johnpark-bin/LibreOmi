@@ -19,7 +19,10 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use weft_core::settings::EgressPolicy;
+use weft_core::{
+    backend::{http, tls},
+    settings::EgressPolicy,
+};
 
 use crate::{i18n::Lang, transcribe::can_download_tinyasr};
 
@@ -1171,6 +1174,18 @@ fn fetch_file_resumable(
     total: u64,
     progress: Option<&DownloadProgress>,
 ) -> Result<(), String> {
+    fetch_file_resumable_with_agent(file, dest_root, cancel, before, total, progress, None)
+}
+
+fn fetch_file_resumable_with_agent(
+    file: &OfflineFileSpec,
+    dest_root: &Path,
+    cancel: &AtomicBool,
+    before: u64,
+    total: u64,
+    progress: Option<&DownloadProgress>,
+    agent_override: Option<&ureq::Agent>,
+) -> Result<(), String> {
     if !is_safe_relative_name(file.name) {
         return Err("invalid file name".into());
     }
@@ -1199,18 +1214,26 @@ fn fetch_file_resumable(
         *g = (before.saturating_add(have), total);
     }
 
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(60)))
-        .build()
-        .new_agent();
-
     if have < file.size {
+        let owned_agent;
+        let agent = match agent_override {
+            Some(a) => a,
+            None => {
+                owned_agent = http::try_agent_recv_timeout(Duration::from_secs(60))
+                    .map_err(|e| tls::annotate_transport_error(&e.to_string()))?;
+                &owned_agent
+            }
+        };
         let mut req = agent.get(file.url).header("Accept-Encoding", "identity");
         if have > 0 {
             req = req.header("Range", format!("bytes={have}-"));
         }
-        let response = req.call().map_err(|e| format!("download failed: {e}"))?;
+        let response = req.call().map_err(|e| {
+            format!(
+                "download failed: {}",
+                tls::annotate_transport_error(&e.to_string())
+            )
+        })?;
         let status = response.status().as_u16();
         match status {
             206 => {}
@@ -1228,7 +1251,9 @@ fn fetch_file_resumable(
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }
-            let n = reader.read(&mut buf).map_err(|e| format!("stream: {e}"))?;
+            let n = reader.read(&mut buf).map_err(|e| {
+                format!("stream: {}", tls::annotate_transport_error(&e.to_string()))
+            })?;
             if n == 0 {
                 break;
             }
@@ -2325,6 +2350,72 @@ lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib ->
 
         let err = verify_extracted_dir_safe(&dir).unwrap_err();
         assert!(err.contains("hardlink"), "unexpected error: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resumable_https_download_rejects_untrusted_ca_and_accepts_bundle() {
+        use crate::platform::model_download::tls_test_support::{
+            agent_with_tls, make_test_ca, spawn_https_once, unique_temp_dir,
+        };
+
+        let dir = unique_temp_dir("weft-offline-tls");
+        let ca = make_test_ca();
+        let payload: Vec<u8> = (0..8_192u32).map(|i| (i * 17 % 251) as u8).collect();
+        let sha = hex_sha256(&payload);
+        let cancel = AtomicBool::new(false);
+
+        // 1) 미신뢰 자체 서명 CA는 거부되고 TLS 안내 문구를 포함한다.
+        let url_untrusted = spawn_https_once(&ca, None, payload.clone());
+        let file_untrusted = OfflineFileSpec {
+            name: "untrusted.gguf",
+            url: Box::leak(url_untrusted.into_boxed_str()),
+            size: payload.len() as u64,
+            sha256: Box::leak(sha.clone().into_boxed_str()),
+        };
+        let untrusted = agent_with_tls(tls::ureq_tls_config_with_bundles(&[]).unwrap());
+        let err = fetch_file_resumable_with_agent(
+            &file_untrusted,
+            &dir,
+            &cancel,
+            0,
+            file_untrusted.size,
+            None,
+            Some(&untrusted),
+        )
+        .unwrap_err();
+        assert!(
+            tls::is_tls_certificate_error(&err) && err.contains("WEFT_CA_BUNDLE"),
+            "expected annotated TLS certificate error, got: {err}"
+        );
+        assert!(!dir.join("untrusted.gguf").exists());
+
+        // 2) 사설 CA 번들 주입 시 Range 이어받기(206)와 SHA-256 검증까지 성공한다.
+        let url_trusted = spawn_https_once(&ca, None, payload.clone());
+        let file_trusted = OfflineFileSpec {
+            name: "trusted.gguf",
+            url: Box::leak(url_trusted.into_boxed_str()),
+            size: payload.len() as u64,
+            sha256: Box::leak(sha.into_boxed_str()),
+        };
+        fs::write(dir.join("trusted.gguf.part"), &payload[..3_000]).unwrap();
+        let trusted = agent_with_tls(
+            tls::ureq_tls_config_with_bundles(&[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
+                .unwrap(),
+        );
+        fetch_file_resumable_with_agent(
+            &file_trusted,
+            &dir,
+            &cancel,
+            0,
+            file_trusted.size,
+            None,
+            Some(&trusted),
+        )
+        .unwrap();
+        assert_eq!(fs::read(dir.join("trusted.gguf")).unwrap(), payload);
+        assert!(!dir.join("trusted.gguf.part").exists());
 
         let _ = fs::remove_dir_all(&dir);
     }
