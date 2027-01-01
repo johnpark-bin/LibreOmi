@@ -859,6 +859,8 @@ impl Engine {
             preview_path_rule(kind, rule, "")
                 .map_err(|e| BackendError::Permanent(e.to_string()))?;
         }
+        crate::settings::validate_custom_headers(&settings.custom_llm_headers)
+            .map_err(|e| BackendError::Permanent(format!("invalid custom header: {e}")))?;
         let mut store = self.shared.store();
         let old = Settings::load(&store)?;
         let saved = settings.normalized(Some(&old));
@@ -870,15 +872,21 @@ impl Engine {
                         s.stt,
                         s.cloud_stt,
                         s.cloud_stt_model.clone(),
+                        s.cloud_stt_models.clone(),
                         s.stt_fallbacks.clone(),
                     ),
                     (
                         s.llm,
                         s.cloud_llm,
                         s.cloud_llm_model.clone(),
+                        s.cloud_llm_models.clone(),
                         s.llm_fallbacks.clone(),
                     ),
-                    (s.custom_llm_url.clone(), s.custom_llm_model.clone()),
+                    (
+                        s.custom_llm_url.clone(),
+                        s.custom_llm_model.clone(),
+                        s.custom_llm_headers.clone(),
+                    ),
                     (s.server_url.clone(), s.servers.clone()),
                     (
                         s.on_device_stt_model.clone(),
@@ -931,6 +939,7 @@ impl Engine {
                 s.stt,
                 s.cloud_stt,
                 s.cloud_stt_model.clone(),
+                s.cloud_stt_models.clone(),
                 s.server_url.clone(),
                 s.servers.clone(),
                 s.stt_fallbacks.clone(),
@@ -948,8 +957,10 @@ impl Engine {
                 s.llm,
                 s.cloud_llm,
                 s.cloud_llm_model.clone(),
+                s.cloud_llm_models.clone(),
                 s.custom_llm_url.clone(),
                 s.custom_llm_model.clone(),
+                s.custom_llm_headers.clone(),
                 s.server_url.clone(),
                 s.servers.clone(),
                 s.llm_fallbacks.clone(),
@@ -1196,9 +1207,22 @@ impl Engine {
         Ok(jobs::test_llm(&self.shared, &self.settings()?)?)
     }
 
+    /// 클라우드 LLM 제공자가 내놓는 모델 목록. `provider`가 `None`이면 현재 선택된 제공자를 쓴다.
+    /// 화면 스레드에서 부르지 않는다.
+    pub fn list_cloud_llm_models(
+        &self,
+        provider: Option<crate::settings::CloudLlm>,
+    ) -> Result<Vec<String>, EngineError> {
+        Ok(providers::list_cloud_llm_models(
+            &self.shared,
+            &self.settings()?,
+            provider,
+        )?)
+    }
+
     /// 직접 입력한 LLM 주소가 내놓는 모델 목록. 화면 스레드에서 부르지 않는다.
     pub fn custom_llm_models(&self) -> Result<Vec<String>, EngineError> {
-        Ok(providers::custom_models(&self.shared, &self.settings()?)?)
+        self.list_cloud_llm_models(Some(crate::settings::CloudLlm::Custom))
     }
 
     /// 네트워크가 돌아왔다.

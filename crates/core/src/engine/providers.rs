@@ -297,7 +297,7 @@ pub(super) fn stt_for_candidate(
     candidate: &Candidate,
 ) -> BackendResult<Box<dyn SttBackend>> {
     check_candidate_policy(settings.egress_policy, candidate)?;
-    let model = &settings.cloud_stt_model;
+    let model = settings.cloud_stt_model_for(settings.cloud_stt);
     Ok(match (candidate, settings.cloud_stt) {
         (Candidate::OnDevice, _) if tinyasr::is_tinyasr_model(&settings.on_device_stt_model) => {
             if shared.tinyasr.dir().is_none() {
@@ -344,7 +344,7 @@ pub(super) fn llm_for_candidate(
     candidate: &Candidate,
 ) -> BackendResult<Box<dyn LlmBackend>> {
     check_candidate_policy(settings.egress_policy, candidate)?;
-    let model = &settings.cloud_llm_model;
+    let model = settings.cloud_llm_model_for(settings.cloud_llm);
     Ok(match (candidate, settings.cloud_llm) {
         (Candidate::OnDevice, _) => shared
             .platform
@@ -369,11 +369,14 @@ pub(super) fn llm_for_candidate(
             &secret(shared, SecretKey::Anthropic)?,
             model,
         )),
-        (Candidate::Cloud, CloudLlm::Custom) => Box::new(OpenAi::custom(
-            &settings.custom_llm_url,
-            &secret(shared, SecretKey::CustomLlm)?,
-            &settings.custom_llm_model,
-        )),
+        (Candidate::Cloud, CloudLlm::Custom) => Box::new(
+            OpenAi::custom(
+                &settings.custom_llm_url,
+                &secret(shared, SecretKey::CustomLlm)?,
+                settings.cloud_llm_model_for(CloudLlm::Custom),
+            )
+            .with_headers(settings.custom_llm_headers.clone()),
+        ),
     })
 }
 
@@ -394,40 +397,67 @@ pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
     llm_for_candidate(shared, settings, &candidate)
 }
 
-/// 직접 입력한 주소가 내놓는 모델 목록.
-pub(super) fn custom_models(shared: &Shared, settings: &Settings) -> BackendResult<Vec<String>> {
+/// 지정한(없으면 현재 선택된) 클라우드 LLM 제공자가 내놓는 모델 목록.
+pub(super) fn list_cloud_llm_models(
+    shared: &Shared,
+    settings: &Settings,
+    provider: Option<CloudLlm>,
+) -> BackendResult<Vec<String>> {
     check_candidate_policy(settings.egress_policy, &Candidate::Cloud)?;
-    let key = secret(shared, SecretKey::CustomLlm)?;
-    OpenAi::custom(&settings.custom_llm_url, &key, "").models(&shared.shutdown)
+    let provider = provider.unwrap_or(settings.cloud_llm);
+    match provider {
+        CloudLlm::OpenAi => {
+            let key = secret(shared, SecretKey::OpenAi)?;
+            OpenAi::official(&key, "").models(&shared.shutdown)
+        }
+        CloudLlm::Gemini => {
+            let key = secret(shared, SecretKey::Gemini)?;
+            OpenAi::gemini(&key, "").models(&shared.shutdown)
+        }
+        CloudLlm::Anthropic => {
+            let key = secret(shared, SecretKey::Anthropic)?;
+            Anthropic::new(&key, "").models(&shared.shutdown)
+        }
+        CloudLlm::Custom => {
+            let key = secret(shared, SecretKey::CustomLlm)?;
+            OpenAi::custom(&settings.custom_llm_url, &key, "")
+                .with_headers(settings.custom_llm_headers.clone())
+                .models(&shared.shutdown)
+        }
+    }
+}
+
+/// 직접 입력한 주소가 내놓는 모델 목록. 하위 호환 래퍼다.
+#[cfg(test)]
+pub(super) fn custom_models(shared: &Shared, settings: &Settings) -> BackendResult<Vec<String>> {
+    list_cloud_llm_models(shared, settings, Some(CloudLlm::Custom))
 }
 
 // 사용량에 적는 모델 이름. 기본값을 고르는 규칙이 백엔드에만 있도록 거기서 묻는다.
 
 pub(super) fn live_model(settings: &Settings) -> String {
+    let model = settings.cloud_stt_model_for(settings.cloud_stt);
     match settings.cloud_stt {
-        CloudStt::Gemini => Gemini::new("", &settings.cloud_stt_model)
-            .live_model()
-            .into(),
-        CloudStt::Deepgram => Deepgram::new("", &settings.cloud_stt_model).model().into(),
+        CloudStt::Gemini => Gemini::new("", model).live_model().into(),
+        CloudStt::Deepgram => Deepgram::new("", model).model().into(),
     }
 }
 
 pub(super) fn file_model(settings: &Settings) -> String {
+    let model = settings.cloud_stt_model_for(settings.cloud_stt);
     match settings.cloud_stt {
-        CloudStt::Gemini => Gemini::new("", &settings.cloud_stt_model)
-            .file_model()
-            .into(),
+        CloudStt::Gemini => Gemini::new("", model).file_model().into(),
         CloudStt::Deepgram => live_model(settings),
     }
 }
 
 pub(super) fn llm_model(settings: &Settings) -> String {
-    let model = &settings.cloud_llm_model;
+    let model = settings.cloud_llm_model_for(settings.cloud_llm);
     match settings.cloud_llm {
         CloudLlm::Gemini => OpenAi::gemini("", model).model().into(),
         CloudLlm::OpenAi => OpenAi::official("", model).model().into(),
         CloudLlm::Anthropic => Anthropic::new("", model).model().into(),
-        CloudLlm::Custom => settings.custom_llm_model.clone(),
+        CloudLlm::Custom => settings.cloud_llm_model_for(CloudLlm::Custom).into(),
     }
 }
 

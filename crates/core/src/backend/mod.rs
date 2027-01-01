@@ -140,6 +140,9 @@ pub struct LlmRequest {
     pub max_tokens: u32,
     /// 있으면 이 JSON 스키마에 맞는 객체를 요청한다. 지원하지 않는 백엔드는 무시할 수 있다.
     pub json_schema: Option<serde_json::Value>,
+    /// 요청을 묶는 안정 세션 ID(`conv-<id>`, `chat-<id>`, `test-<id>`).
+    /// 커스텀 헤더의 `{{session_id}}` 플레이스홀더 치환에 쓰인다.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -2806,3 +2806,178 @@ fn recover_cleans_stale_live_dotfile_only() {
     assert!(pending_wav.exists());
     assert!(retained_wav.exists());
 }
+
+#[test]
+fn custom_headers_session_ids_and_model_listing_work_end_to_end() {
+    use crate::{
+        backend::http::fake::{ok, serve},
+        settings::{CloudLlm, CustomHeader, EgressPolicy, opencode_go_header},
+    };
+    let server = serve(|r| {
+        if r.line == "GET /models" {
+            ok(serde_json::json!({"data": [{"id": "go-1"}, {"id": "go-2"}]}))
+        } else {
+            ok(serde_json::json!({
+                "choices": [{"message": {"content": r#"{"title":"t","summary":"s"}"#}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            }))
+        }
+    });
+    let rig = Rig::new();
+    let canary = "super-secret-header-canary";
+
+    // 잘못된 커스텀 헤더는 저장 전에 거부되며 DB에 남지 않는다.
+    for bad in [
+        CustomHeader {
+            name: "Authorization".into(),
+            value: canary.into(),
+        },
+        CustomHeader {
+            name: "X-Line".into(),
+            value: format!("{canary}\r\nInjected: 1"),
+        },
+        CustomHeader {
+            name: "".into(),
+            value: canary.into(),
+        },
+    ] {
+        let invalid = Settings {
+            llm: Backend::Cloud,
+            cloud_llm: CloudLlm::Custom,
+            custom_llm_url: server.url.clone(),
+            custom_llm_model: "go-1".into(),
+            custom_llm_headers: vec![bad],
+            ..Settings::default()
+        };
+        let err = rig.engine.save_settings(&invalid).unwrap_err().to_string();
+        assert!(!err.contains(canary), "{err}");
+    }
+    assert!(rig.engine.settings().unwrap().custom_llm_headers.is_empty());
+    assert!(server.lines().is_empty());
+
+    // 유효한 OpenCode Go 세션 헤더 + 정적 헤더 저장.
+    let mut settings = Settings {
+        llm: Backend::Cloud,
+        cloud_llm: CloudLlm::Custom,
+        custom_llm_url: server.url.clone(),
+        custom_llm_model: "go-1".into(),
+        custom_llm_headers: vec![
+            opencode_go_header(),
+            CustomHeader {
+                name: "x-team".into(),
+                value: "weft".into(),
+            },
+        ],
+        ..Settings::default()
+    };
+    rig.engine.save_settings(&settings).unwrap();
+
+    // list_cloud_llm_models / custom_llm_models는 정적 헤더만 보내고 {{session_id}} 헤더는 생략한다.
+    assert_eq!(
+        rig.engine
+            .list_cloud_llm_models(Some(CloudLlm::Custom))
+            .unwrap(),
+        ["go-1", "go-2"]
+    );
+    assert_eq!(rig.engine.custom_llm_models().unwrap(), ["go-1", "go-2"]);
+    for i in 0..2 {
+        let req = server.request(i);
+        assert_eq!(req.line, "GET /models");
+        assert_eq!(req.header("x-team"), Some("weft"));
+        assert_eq!(req.header("x-opencode-session"), None);
+    }
+
+    // 키 없는 공식 제공자 모델 조회는 요청 없이 NotConfigured.
+    for provider in [CloudLlm::OpenAi, CloudLlm::Gemini, CloudLlm::Anthropic] {
+        assert!(matches!(
+            rig.engine.list_cloud_llm_models(Some(provider)),
+            Err(EngineError::Backend(BackendError::NotConfigured("key")))
+        ));
+    }
+    assert_eq!(server.lines().len(), 2);
+
+    // test_llm은 test-* 세션 ID를 치환해서 전송한다.
+    rig.engine.test_llm().unwrap();
+    let test_sid = server
+        .request(2)
+        .header("x-opencode-session")
+        .unwrap()
+        .to_owned();
+    assert!(test_sid.starts_with("weft-test-"), "{test_sid}");
+    assert_eq!(server.request(2).header("x-team"), Some("weft"));
+
+    // 요약은 conv-<id> 세션 ID를 사용한다.
+    rig.engine
+        .with_store(|s| {
+            s.save_conversation(&Conversation {
+                id: "conv-xyz".into(),
+                created_at: now_ms(),
+                title: String::new(),
+                summary: String::new(),
+                segments: vec![segment("hello", now_ms())],
+                source: Some(Source::PhoneMic),
+                stt_backend: Some(Backend::OnDevice),
+                llm_backend: None,
+                topics: Vec::new(),
+                fragment: false,
+                speaker_names: HashMap::new(),
+            })
+        })
+        .unwrap();
+    rig.engine.reprocess("conv-xyz").unwrap();
+    rig.wait("summarized", |_| server.requests.lock().unwrap().len() >= 4);
+    assert_eq!(
+        server.request(3).header("x-opencode-session"),
+        Some("weft-conv-conv-xyz")
+    );
+
+    // 연속 질문은 같은 chat-* 세션 ID를 유지하고, 채팅 삭제 후에는 새 ID가 된다.
+    rig.engine.ask("first").unwrap();
+    rig.wait("first answer", |_| {
+        server.requests.lock().unwrap().len() >= 5
+    });
+    let chat_sid_1 = server
+        .request(4)
+        .header("x-opencode-session")
+        .unwrap()
+        .to_owned();
+    assert!(chat_sid_1.starts_with("weft-chat-"), "{chat_sid_1}");
+
+    rig.engine.ask("second").unwrap();
+    rig.wait("second answer", |_| {
+        server.requests.lock().unwrap().len() >= 6
+    });
+    let chat_sid_2 = server
+        .request(5)
+        .header("x-opencode-session")
+        .unwrap()
+        .to_owned();
+    assert_eq!(chat_sid_1, chat_sid_2);
+
+    rig.engine.with_store(|s| s.clear_chat()).unwrap();
+    rig.engine.ask("after clear").unwrap();
+    rig.wait("third answer", |_| {
+        server.requests.lock().unwrap().len() >= 7
+    });
+    let chat_sid_3 = server
+        .request(6)
+        .header("x-opencode-session")
+        .unwrap()
+        .to_owned();
+    assert!(chat_sid_3.starts_with("weft-chat-"), "{chat_sid_3}");
+    assert_ne!(chat_sid_1, chat_sid_3);
+
+    // PrivateOnly/DeviceOnly에서는 모델 조회가 차단된다.
+    settings.egress_policy = EgressPolicy::PrivateOnly;
+    rig.engine.save_settings(&settings).unwrap();
+    assert!(matches!(
+        rig.engine.list_cloud_llm_models(Some(CloudLlm::Custom)),
+        Err(EngineError::Backend(BackendError::BlockedByPolicy(_)))
+    ));
+    settings.egress_policy = EgressPolicy::DeviceOnly;
+    rig.engine.save_settings(&settings).unwrap();
+    assert!(matches!(
+        rig.engine.list_cloud_llm_models(Some(CloudLlm::Custom)),
+        Err(EngineError::Backend(BackendError::BlockedByPolicy(_)))
+    ));
+}

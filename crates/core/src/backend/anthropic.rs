@@ -16,6 +16,7 @@ pub const MODEL: &str = "claude-haiku-5-5";
 const URL: &str = "https://api.anthropic.com";
 const VERSION: &str = "2026-10-21";
 const TIMEOUT: Duration = Duration::from_secs(120);
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 사고 토큰도 `max_tokens`에서 나간다. 답이 잘리지 않게 더해 보내는 여유분.
 const THINKING_ROOM: u32 = 4_096;
 
@@ -41,6 +42,28 @@ impl Anthropic {
     /// 사용량을 셀 때 쓰는 이름.
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    /// 고를 수 있는 모델의 이름. 모델을 정하기 전에도 부를 수 있다.
+    pub fn models(&self, cancel: &Cancel) -> BackendResult<Vec<String>> {
+        if self.key.is_empty() {
+            return Err(BackendError::NotConfigured("key"));
+        }
+        let request = agent(LIST_TIMEOUT)
+            .get(format!("{}/v1/models", self.url))
+            .header("x-api-key", &self.key)
+            .header("anthropic-version", VERSION);
+        let reply = cancellable(cancel, move || read_json(request.call()))?;
+        let models = reply["data"].as_array().into_iter().flatten();
+        Ok(models
+            .filter_map(|m| {
+                m["id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect())
     }
 
     fn send(&self, body: &Value, cancel: &Cancel) -> BackendResult<Value> {
@@ -141,6 +164,7 @@ mod tests {
             }],
             max_tokens: 100,
             json_schema: Some(json!({"type": "object"})),
+            session_id: None,
         }
     }
 
@@ -244,5 +268,30 @@ mod tests {
             Err(BackendError::NotConfigured("key"))
         );
         assert!(server.lines().is_empty());
+    }
+
+    #[test]
+    fn lists_models_with_api_key_and_version_headers() {
+        let server = serve(|_| {
+            ok(json!({
+                "data": [{"id": "claude-haiku-5-5"}, {"id": " "}, {"id": "claude-sonnet"}]
+            }))
+        });
+        assert_eq!(
+            llm(&server).models(&Cancel::default()).unwrap(),
+            ["claude-haiku-5-5", "claude-sonnet"]
+        );
+        let sent = server.request(0);
+        assert_eq!(sent.line, "GET /v1/models");
+        assert_eq!(sent.header("x-api-key"), Some("k"));
+        assert_eq!(sent.header("anthropic-version"), Some(VERSION));
+
+        let mut no_key = llm(&server);
+        no_key.key.clear();
+        assert_eq!(
+            no_key.models(&Cancel::default()),
+            Err(BackendError::NotConfigured("key"))
+        );
+        assert_eq!(server.lines().len(), 1);
     }
 }
