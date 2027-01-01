@@ -873,9 +873,31 @@ mod unix {
         let (tx, lines) = mpsc::channel();
         if let Some(stdout) = child.stdout.take() {
             thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if tx.send(line).is_err() {
-                        break;
+                const MAX_ACP_LINE_BYTES: usize = 1024 * 1024;
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let mut buf = Vec::new();
+                    match std::io::Read::take(&mut reader, (MAX_ACP_LINE_BYTES + 1) as u64)
+                        .read_until(b'\n', &mut buf)
+                    {
+                        Ok(0) => break,
+                        Ok(_) if buf.len() > MAX_ACP_LINE_BYTES => {
+                            let _ = tx.send(Err("에이전트 출력 줄이 너무 김"));
+                            break;
+                        }
+                        Ok(_) => {
+                            let Ok(mut line) = String::from_utf8(buf) else {
+                                let _ = tx.send(Err("에이전트 출력 인코딩 오류"));
+                                break;
+                            };
+                            while line.ends_with(['\n', '\r']) {
+                                line.pop();
+                            }
+                            if tx.send(Ok(line)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
                     }
                 }
             });
@@ -891,6 +913,7 @@ mod unix {
             until: Instant::now() + timeout,
             next_id: 0,
             text: String::new(),
+            total_received_bytes: 0,
             message: Value::Null,
             cancel,
         };
@@ -960,11 +983,13 @@ mod unix {
     struct Session<'a> {
         child: Child,
         stdin: ChildStdin,
-        lines: Receiver<String>,
+        lines: Receiver<Result<String, &'static str>>,
         until: Instant,
         next_id: u64,
         /// 마지막 메시지. 답에 앞서 하는 말은 버린다.
         text: String,
+        /// `messageId` 교체로 초기화를 우회하지 못하도록 누적 총량도 제한한다.
+        total_received_bytes: usize,
         message: Value,
         cancel: &'a Cancel,
     }
@@ -987,7 +1012,8 @@ mod unix {
                     return Err(AcpFailure::retryable("시간 초과"));
                 }
                 match self.lines.recv_timeout(left.min(CANCEL_POLL)) {
-                    Ok(line) => return Ok(line),
+                    Ok(Ok(line)) => return Ok(line),
+                    Ok(Err(msg)) => return Err(AcpFailure::permanent(msg)),
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
                         return Err(AcpFailure::retryable("에이전트가 끝남"));
@@ -1054,6 +1080,11 @@ mod unix {
             }
             if let Some(text) = update["content"]["text"].as_str() {
                 const MAX_ACP_RESPONSE_BYTES: usize = 512 * 1024;
+                const MAX_ACP_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+                self.total_received_bytes = self.total_received_bytes.saturating_add(text.len());
+                if self.total_received_bytes > MAX_ACP_TOTAL_BYTES {
+                    return Err(AcpFailure::permanent("에이전트 누적 응답이 너무 김"));
+                }
                 if self.text.len().saturating_add(text.len()) > MAX_ACP_RESPONSE_BYTES {
                     return Err(AcpFailure::permanent("에이전트 응답이 너무 김"));
                 }
@@ -1267,6 +1298,30 @@ sleep 30"#
                     r#"n; printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update"}}}'; sleep 30"#
                 ),
                 Err((AgentError::Failed("도구를 쓰려고 해서 멈춤".into()), true))
+            );
+            // messageId를 매번 바꿔도 누적 총량 상한(2 MiB)을 넘으면 즉시 중단한다.
+            let rotate_script = r#"n; python3 -c '
+import json, sys
+chunk = "x" * (200 * 1024)
+for i in range(12):
+    print(json.dumps({"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":f"m{i}","content":{"text":chunk}}}}), flush=True)
+'; sleep 5"#;
+            assert_eq!(
+                after_hello(rotate_script),
+                Err((
+                    AgentError::Failed("에이전트 누적 응답이 너무 김".into()),
+                    true
+                ))
+            );
+            // 단일 stdout 줄이 1 MiB를 넘어도 JSON 파싱 전 즉시 차단한다.
+            let long_line_script =
+                r#"n; python3 -c 'print("{" + "a" * (1024 * 1024 + 32), flush=True)'; sleep 5"#;
+            assert_eq!(
+                after_hello(long_line_script),
+                Err((
+                    AgentError::Failed("에이전트 출력 줄이 너무 김".into()),
+                    true
+                ))
             );
             assert_eq!(
                 after_hello("n; sleep 30"),

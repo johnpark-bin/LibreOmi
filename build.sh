@@ -321,8 +321,8 @@ build_macos() {
                 -e "s/<string>1<\/string>/<string>${build_code:-1}<\/string>/g" \
                 apps/macos/widget/Info.plist >"$appex/Contents/Info.plist"
             if command -v codesign >/dev/null 2>&1; then
-                if ! codesign --force --sign "$sign_id" --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
-                    && ! codesign --force --sign - --entitlements "$widget_ent" "$appex" >/dev/null 2>&1; then
+                if ! codesign --force --sign "$sign_id" --entitlements "$widget_ent" "$appex" >/dev/null \
+                    && ! codesign --force --sign - --entitlements "$widget_ent" "$appex" >/dev/null; then
                     die "WeftWidget.appex 서명에 실패했습니다." 1
                 fi
             fi
@@ -432,19 +432,6 @@ macos_matching_pids() {
             cmd = $0
             sub(/^[0-9]+[[:space:]]+/, "", cmd)
             if (cmd == exec || index(cmd, exec " ") == 1) print pid
-        }
-    ' || true
-}
-
-macos_other_pids() {
-    local target_exec="$1"
-    command -v pgrep >/dev/null 2>&1 || return 0
-    pgrep -fl weft-macos 2>/dev/null | awk -v exec="$target_exec" '
-        {
-            pid = $1
-            cmd = $0
-            sub(/^[0-9]+[[:space:]]+/, "", cmd)
-            if (cmd != exec && index(cmd, exec " ") != 1) print pid
         }
     ' || true
 }
