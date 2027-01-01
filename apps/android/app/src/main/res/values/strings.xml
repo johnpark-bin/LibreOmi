@@ -286,6 +286,8 @@
     <string name="conversation_missing_hint">It may have been deleted.</string>
     <string name="conversation_summary">Summary</string>
     <string name="conversation_no_summary">There is no summary yet.</string>
+    <string name="conversation_no_summary_disabled">Automatic summary is off. You can enter a title and summary manually.</string>
+    <string name="conversation_add_title">Add title</string>
     <string name="conversation_transcript">Transcript</string>
     <string name="conversation_time_estimated">Omi doesn\'t record the time on the SD card, so the date and times are estimates.</string>
     <string name="conversation_no_transcript">There is no transcript.</string>

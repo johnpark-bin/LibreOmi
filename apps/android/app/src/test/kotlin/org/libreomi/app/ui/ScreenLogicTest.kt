@@ -1301,4 +1301,34 @@ class ScreenLogicTest {
         assertEquals("E4B", featuredLlmShortName(e4b))
         assertEquals("Demo Summary 2B", featuredLlmShortName(ModelInfo("demo-llm", ModelKind.LLM, "Demo Summary 2B", 1, true)))
     }
+
+    @Test
+    fun untitledOrDisabledLlmPromptsTitleAndListFallsBackToPreview() {
+        val blankTitle = Conversation(
+            id = "c1",
+            createdAt = 1_700_000_000_000L,
+            title = "  ",
+            summary = "",
+            segments = emptyList(),
+            source = null,
+            sttBackend = null,
+            llmBackend = null,
+            topics = emptyList(),
+            fragment = false,
+            speakerNames = emptyMap(),
+        )
+        val titled = blankTitle.copy(title = "Weekly Sync")
+
+        assertEquals(true, shouldShowTitlePromptCta(blankTitle, Backend.ON_DEVICE))
+        assertEquals(true, shouldShowTitlePromptCta(blankTitle, Backend.DISABLED))
+        assertEquals(true, shouldShowTitlePromptCta(titled, Backend.DISABLED))
+        assertEquals(false, shouldShowTitlePromptCta(titled, Backend.CLOUD))
+
+        val withSummary = ConversationSummary("s1", 10L, "", "Saved summary", 1_000L, null, false, "First spoken line")
+        val previewOnly = withSummary.copy(id = "s2", summary = "   ")
+        val emptyBoth = withSummary.copy(id = "s3", summary = "", preview = "  ")
+        assertEquals("Saved summary", conversationListSecondaryText(withSummary))
+        assertEquals("First spoken line", conversationListSecondaryText(previewOnly))
+        assertNull(conversationListSecondaryText(emptyBoth))
+    }
 }

@@ -464,9 +464,9 @@ fun HistoryCalendarView(
                                     conv.title.ifBlank { stringResource(R.string.untitled) },
                                     style = MaterialTheme.typography.titleMedium,
                                 )
-                                if (conv.summary.isNotBlank()) {
+                                conversationListSecondaryText(conv)?.let { secondary ->
                                     Text(
-                                        conv.summary,
+                                        secondary,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 2,

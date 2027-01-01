@@ -16,28 +16,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +53,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -55,10 +63,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.libreomi.app.R
 import org.libreomi.app.platform.AndroidLog
+import uniffi.weft.Backend
 import uniffi.weft.Conversation
 import uniffi.weft.CopyPreset
 import uniffi.weft.CorrectionSuggestion
@@ -78,6 +88,10 @@ private data class ConversationDetail(
     val audioInfo: RetainedAudioInfo?,
 )
 
+/** 제목이 비어 있거나 자동 요약이 꺼져 있으면 빠른 제목 입력 액션을 노출한다. */
+internal fun shouldShowTitlePromptCta(conversation: Conversation, llmBackend: Backend): Boolean =
+    conversation.title.isBlank() || llmBackend == Backend.DISABLED
+
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
 @Composable
 fun ConversationScreen(id: String) {
@@ -96,6 +110,7 @@ fun ConversationScreen(id: String) {
     val detail = model.valueOrNull()
     val conversation = detail?.conversation
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusTitleOnEdit by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
 
     Screen(
@@ -103,7 +118,10 @@ fun ConversationScreen(id: String) {
         actions = {
             if (conversation != null) {
                 IconAction(R.drawable.ic_copy, R.string.conversation_copy_transcript) { dialog = "copy" }
-                IconAction(R.drawable.ic_pencil, R.string.conversation_edit) { dialog = "edit" }
+                IconAction(R.drawable.ic_pencil, R.string.conversation_edit) {
+                    focusTitleOnEdit = false
+                    dialog = "edit"
+                }
                 IconAction(R.drawable.ic_ellipsis_vertical, R.string.common_more) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
@@ -167,16 +185,23 @@ fun ConversationScreen(id: String) {
                         loaded.audioInfo,
                         onOpenSpeakers = { dialog = "speakers" },
                         onOpenAddMarker = { dialog = "marker_add" },
+                        onOpenTitleEdit = {
+                            focusTitleOnEdit = true
+                            dialog = "edit"
+                        },
                     )
                 }
             }
         }
     }
     if (conversation == null) return
-    val close = { dialog = null }
+    val close = {
+        dialog = null
+        focusTitleOnEdit = false
+    }
     when (dialog) {
         "copy" -> CopyTranscriptDialog(conversation, close)
-        "edit" -> EditDialog(conversation, close)
+        "edit" -> EditDialog(conversation, focusTitle = focusTitleOnEdit, onDismiss = close)
         "speakers" -> SpeakersDialog(conversation, close)
         "marker_add" -> MarkerDialog(
             titleRes = R.string.marker_add,
@@ -215,6 +240,7 @@ private fun Details(
     audioInfo: RetainedAudioInfo?,
     onOpenSpeakers: () -> Unit,
     onOpenAddMarker: () -> Unit,
+    onOpenTitleEdit: () -> Unit,
 ) {
     val ui = LocalUi.current
     val context = LocalContext.current
@@ -358,6 +384,19 @@ private fun Details(
                     Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
+                if (shouldShowTitlePromptCta(conversation, settings.llm)) {
+                    FilledTonalButton(
+                        onClick = onOpenTitleEdit,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.padding(top = Space.xs).heightIn(min = Sizes.touch),
+                    ) {
+                        AppIcon(R.drawable.ic_pencil, null, Modifier.size(Sizes.iconSmall))
+                        Spacer(Modifier.width(Space.s))
+                        ButtonLabel(
+                            if (conversation.title.isBlank()) R.string.conversation_add_title else R.string.conversation_edit,
+                        )
+                    }
+                }
                 val at = TimeFormats.formatConversationHeaderRange(conversation.createdAt, durationMs)
                 val estimated = conversation.source == Source.SDCARD
                 Text(
@@ -459,7 +498,12 @@ private fun Details(
         item { Heading(R.string.conversation_summary) }
         item {
             if (conversation.summary.isBlank()) {
-                Hint(stringResource(R.string.conversation_no_summary))
+                val hintRes = if (settings.llm == Backend.DISABLED) {
+                    R.string.conversation_no_summary_disabled
+                } else {
+                    R.string.conversation_no_summary
+                }
+                Hint(stringResource(hintRes))
             } else {
                 SelectionContainer { Text(conversation.summary) }
             }
@@ -1032,19 +1076,37 @@ private fun JobNotice(job: Job) {
 }
 
 @Composable
-private fun EditDialog(conversation: Conversation, onDismiss: () -> Unit) {
+private fun EditDialog(conversation: Conversation, focusTitle: Boolean = false, onDismiss: () -> Unit) {
     val ui = LocalUi.current
-    var title by rememberSaveable { mutableStateOf(conversation.title) }
-    var summary by rememberSaveable { mutableStateOf(conversation.summary) }
+    var title by rememberSaveable(conversation.id) { mutableStateOf(conversation.title) }
+    var summary by rememberSaveable(conversation.id) { mutableStateOf(conversation.summary) }
+    val titleFocus = remember { FocusRequester() }
+    LaunchedEffect(conversation.id, focusTitle) {
+        if (focusTitle) {
+            try {
+                titleFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                // 다이얼로그 입력란 연결 직전 타이밍에는 포커스 요청을 건너뛴다.
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.conversation_edit)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.m)) {
-                OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.field_title)) })
+                OutlinedTextField(
+                    title,
+                    { title = it },
+                    Modifier.fillMaxWidth().focusRequester(titleFocus),
+                    label = { Text(stringResource(R.string.field_title)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
                 OutlinedTextField(
                     summary,
                     { summary = it },
+                    Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.conversation_summary)) },
                     minLines = 3,
                 )

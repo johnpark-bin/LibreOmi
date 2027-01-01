@@ -60,6 +60,10 @@ import org.libreomi.app.platform.queryLocalCalendars
 import uniffi.weft.ConversationSummary
 import uniffi.weft.Topic
 
+/** 요약이 비어 있으면 전사 발췌(preview)를 보조 텍스트로 돌려준다. */
+internal fun conversationListSecondaryText(conversation: ConversationSummary): String? =
+    conversation.summary.ifBlank { conversation.preview }.takeIf { it.isNotBlank() }
+
 /** 검색어에 맞는 목록. `more`면 뒤에 더 있다. */
 data class HistoryPage(val query: String, val items: List<ConversationSummary>, val more: Boolean)
 
@@ -346,9 +350,9 @@ private fun ConversationCard(
                     conversation.title.ifBlank { stringResource(R.string.untitled) },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                if (conversation.summary.isNotBlank()) {
+                conversationListSecondaryText(conversation)?.let { secondary ->
                     Text(
-                        conversation.summary,
+                        secondary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
