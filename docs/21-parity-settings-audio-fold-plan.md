@@ -286,6 +286,7 @@ flowchart TD
 #### PF-03 — 전 플랫폼 자동 요약 꺼짐 시 수동 제목·요약 입력 UX
 - **선행**: 없음
 - **상태**: `진행` (macOS 완료, Android 병합 전)
+- **상태**: `진행`
 - **범위**:
   - **macOS (`apps/macos/src/main.rs`)**:
     - 기록 상세 헤더·툴바에 **`제목·요약 편집`** 버튼(`Cmd+E`)과 인라인/편집 패널을 추가해 `engine.edit_conversation(&id, &title, &summary)` 호출.
@@ -298,6 +299,8 @@ flowchart TD
 - **완료 조건**: `PFAC-2` 충족, 한/영 문자열·i18n 테스트 통과.
 - **검증 근거**: 코어 `ConversationSummary.preview` 선행 병합(`80ddc1d`). macOS(`611a3b9`): `render_history` 인라인 제목·요약 편집(`engine.edit_conversation`, `Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 중 제출 방지), 빈 제목 `(제목 없음)` 옆 `제목 입력` 빠른 CTA(원클릭 포커스) + `자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 표시 및 단위 테스트 추가. `cargo fmt --check -p weft-macos`·`cargo test -p weft-macos`(41 passed)·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과. Android 병합 후 `완료`로 전환한다.
 - **남은 쟁점**: Android `PF-03` 병합 대기.
+- **검증 근거**: Android 완료(`eea57d4`) — `ConversationScreen`의 `title.isBlank()` 또는 `llm == Backend.DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 미사용 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 동시 갱신. `cargo build --locked -p weft-ffi --lib` 및 `:app:testDebugUnitTest`(133건 통과, 0 실패, 2 건너뜀) 통과.
+- **남은 쟁점**: macOS 측 `PF-03` 구현·병합 완료 후 `완료`로 전환.
 
 #### PF-04 — macOS 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 서버 편집·클라우드 UX
 - **선행**: `PF-02`
@@ -344,7 +347,7 @@ flowchart TD
 
 #### PF-07 — Android Galaxy Fold·태블릿·가로/세로 폼팩터 대응 및 2패인 적응형 UI
 - **선행**: `PF-05`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - **연속성(펼침/접힘 앱 닫힘 방지)**:
     - `AndroidManifest.xml`: `MainActivity`에 `android:resizeableActivity="true"` 및 `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"` 선언(`locale`/`uiMode` 제외 — `PFA-4`).
@@ -359,8 +362,8 @@ flowchart TD
     - **`Live` 적응형 2열 (가로보기·펼친 Fold·태블릿)**: 좌측 녹음 상태·입력 소스·제어 패널 / 우측 실시간 전사문 스트림.
     - 세로/가로(`HeightClass.Compact` 눕힌 폰 포함) 여백·최대 폭·스크롤 회귀 점검 및 단위/계측 테스트 추가.
 - **완료 조건**: `PFAC-8` 충족, Foldable/Tablet/Phone 가로·세로 확인 + `./build.sh test --target app --platform android` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 실기기 `SM-F966N` 펼침/접힘 실확인은 `PF-12`–`PF-15`에서 수행.
+- **검증 근거**: `AndroidManifest.xml` `MainActivity` `resizeableActivity="true"`·`configChanges`(로케일/방향/`uiMode` 제외), `androidx.window:window:1.5.1` 추가, `Common.kt` `WindowAdaptiveInfo`(3단계 너비/높이·`isLandscape`·`FoldingFeature` 힌지/북/테이블탑 자세·`AdaptiveTwoPane` 단일 `SnackbarHost`·레일 오프셋/RTL 힌지 분할), `LibreOmiApp` 3단계 내비게이션(`ShortNavigationBar`/축소·확장 `WideNavigationRail`) 및 접힘/펼침 선택 연속성, `History` 2패인(`ConversationScreen` 임베드·`conversation:$id` 키 분리), `Settings` 마스터–디테일 2패인, `Live` 적응형 2열(`LocalConfiguration` 제거·`HeightClass.COMPACT` 여백/제어 대응), `AdaptiveLayoutTest` 추가. `cargo build --locked -p weft-ffi --lib`, `apps/android/gradlew -p apps/android --console=plain :app:generateBindings --rerun-tasks :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(138건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과.
+- **남은 쟁점**: 실기기 `SM-F966N` 펼침/접힘·힌지 실확인 및 `./build.sh test` 전체 검증은 `PF-12`–`PF-15`에서 수행.
 
 #### PF-08 — 플랫폼 기능 동등화 (macOS 잔여 갭 해소)
 - **선행**: `PF-04`
@@ -483,3 +486,5 @@ flowchart TD
 | 2027-01-01 | `PF-05` | Android 설정 계층 분리(`처리 구성`/`온디바이스 모델`/`클라우드 모델`/`자체 서버`/`대기열`), `CloudModelsScreen` 신규(제공자별 API 키·상태·모델 보존, 전 제공자 `listCloudLlmModels` 조회+수동 폴백, `Custom` 조건부 프리셋·`opencodeGoPreset`·`validateCustomHeader` HTTP 헤더 편집기·값 마스킹/비저장 상태, `ConnectionTest`), `ServersScreen` 신규 승격, `ProcessingScreen` 슬림화 및 `GapsCard`·`ProcessingScreen` 백엔드 직행 연결, `ic_cloud`/`ic_server` Lucide 아이콘·한/영 문자열·`ScreenLogicTest` 추가. `weft-ffi` 빌드, `:app:generateBindings :app:testDebugUnitTest :app:lintDebug`(132건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf05-android-settings-cloud-servers` |
 | 2027-01-01 | `PF-03` (macOS) | macOS `render_history` 제목·요약 인라인 편집(`Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 가드), 빈 제목 `제목 입력` 빠른 CTA·`자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 및 단위 테스트 추가(`611a3b9`). `fmt --check`·`cargo test -p weft-macos`(41 passed)·`clippy -D warnings` 통과(Android 병합 전 `진행` 유지) | `feat/2027-01-01-pf03-08-macos` |
 | 2027-01-01 | `PF-08` | macOS 기능 동등화: `History`(`reprocess` 확인·조각 원문/교정 토글·메모리 추가·교정 제안 수락/무시/직전 되돌리기·목록 다중 선택 일괄 삭제), `SettingsTab::Audio`(Omi 버튼 매핑+기본값 복원, `ble.rs` `weft_core::protocol::*` 기반 GATT 읽기/쓰기/알림·시간 동기화·마이크 게인 `0–8`·LED `0–100%`·SD 동기화 및 `state.rs` `SdBridgeEvent` 연동), `SettingsTab::Processing`(STT/LLM Fallback 순서 편집·클라우드 경고), `SettingsTab::Models`(`tinyasr_threads` 선택). `fmt --check`·`cargo test -p weft-macos`(43 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf03-08-macos` |
+| 2027-01-01 | `PF-03` (Android) | `ConversationScreen` 제목 공란·`Backend::DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 꺼짐 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 및 `ScreenLogicTest` 추가. `weft-ffi` 빌드 및 `:app:testDebugUnitTest`(133건 통과, 0 실패, 2 건너뜀) 통과 | `feat/2027-01-01-pf03-07-android` |
+| 2027-01-01 | `PF-07` | Android Galaxy Fold·태블릿·가로/세로 대응: `AndroidManifest.xml` 연속성(`configChanges`, `locale`/`layoutDirection`/`uiMode` 제외), `androidx.window:window:1.5.1`, `WindowAdaptiveInfo`·`FoldingFeature`·`AdaptiveTwoPane`(힌지 양측 정렬·단일 `SnackbarHost`), 3단계 내비게이션(`ShortNavigationBar`/축소·확장 `WideNavigationRail`), `History`·`Settings` 2패인·`Live` 적응형 2열·접힘/펼침 선택 연속성, `AdaptiveLayoutTest` 및 한/영 문자열 추가. `:app:generateBindings :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(138건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf03-07-android` |

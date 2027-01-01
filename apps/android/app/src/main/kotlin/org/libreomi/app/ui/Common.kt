@@ -1,6 +1,8 @@
 package org.libreomi.app.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -10,15 +12,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -61,12 +67,14 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +92,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -92,10 +104,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -260,11 +279,301 @@ fun HeroIcon(
     AppIcon(icon, null, Modifier.size(Sizes.iconLarge), content)
 }
 
+// --- 적응형 창 크기·폴더블 ----------------------------------------------------
+
+enum class WidthClass {
+    COMPACT,
+    MEDIUM,
+    EXPANDED,
+}
+
+enum class HeightClass {
+    COMPACT,
+    MEDIUM,
+    EXPANDED,
+}
+
+enum class PaneSide {
+    FULL,
+    LEFT,
+    RIGHT,
+}
+
+data class HingeInfo(
+    val leftDp: Float,
+    val topDp: Float,
+    val rightDp: Float,
+    val bottomDp: Float,
+    val isVertical: Boolean,
+    val isSeparating: Boolean,
+    val isHalfOpened: Boolean,
+) {
+    val widthDp: Float get() = (rightDp - leftDp).coerceAtLeast(0f)
+    val heightDp: Float get() = (bottomDp - topDp).coerceAtLeast(0f)
+}
+
+data class WindowAdaptiveInfo(
+    val widthDp: Float,
+    val heightDp: Float,
+    val hinge: HingeInfo? = null,
+) {
+    val widthClass: WidthClass get() = computeWidthClass(widthDp)
+    val heightClass: HeightClass get() = computeHeightClass(heightDp)
+    val isLandscape: Boolean get() = widthDp > heightDp
+    val hingeBoundsDp: DpRect?
+        get() = hinge?.let { DpRect(it.leftDp.dp, it.topDp.dp, it.rightDp.dp, it.bottomDp.dp) }
+    val hingeIsVertical: Boolean get() = hinge?.isVertical == true
+    val isBookPosture: Boolean get() = hinge != null && hinge.isHalfOpened && hinge.isVertical
+    val isTabletopPosture: Boolean get() = hinge != null && hinge.isHalfOpened && !hinge.isVertical
+    val useTwoPane: Boolean get() = widthClass != WidthClass.COMPACT
+    val useLiveTwoColumn: Boolean get() =
+        widthClass != WidthClass.COMPACT || (isLandscape && widthDp >= LIVE_TWO_COLUMN_MIN_WIDTH_DP)
+}
+
+data class TwoPaneSplit(
+    val leftWidthDp: Float?,
+    val hingeGapDp: Float,
+)
+
+sealed interface HistoryFoldAction {
+    data object None : HistoryFoldAction
+    data class OpenDetail(val conversationId: String) : HistoryFoldAction
+    data object ReturnToTwoPane : HistoryFoldAction
+}
+
+sealed interface SettingsFoldAction {
+    data object None : SettingsFoldAction
+    data class OpenDetail(val route: String) : SettingsFoldAction
+    data object ReturnToTwoPane : SettingsFoldAction
+}
+
+private const val WIDTH_MEDIUM_DP = 600f
+private const val WIDTH_EXPANDED_DP = 840f
+private const val HEIGHT_MEDIUM_DP = 480f
+private const val HEIGHT_EXPANDED_DP = 900f
+private const val LIVE_TWO_COLUMN_MIN_WIDTH_DP = 560f
+private const val MIN_TWO_PANE_DP = 240f
+
+fun computeWidthClass(widthDp: Float): WidthClass = when {
+    widthDp < WIDTH_MEDIUM_DP -> WidthClass.COMPACT
+    widthDp < WIDTH_EXPANDED_DP -> WidthClass.MEDIUM
+    else -> WidthClass.EXPANDED
+}
+
+fun computeHeightClass(heightDp: Float): HeightClass = when {
+    heightDp < HEIGHT_MEDIUM_DP -> HeightClass.COMPACT
+    heightDp < HEIGHT_EXPANDED_DP -> HeightClass.MEDIUM
+    else -> HeightClass.EXPANDED
+}
+
+fun parseHingeInfo(
+    leftPx: Int,
+    topPx: Int,
+    rightPx: Int,
+    bottomPx: Int,
+    density: Float,
+    isVertical: Boolean,
+    isSeparating: Boolean,
+    isHalfOpened: Boolean,
+): HingeInfo {
+    val scale = density.takeIf { it > 0f } ?: 1f
+    return HingeInfo(
+        leftDp = leftPx / scale,
+        topDp = topPx / scale,
+        rightDp = rightPx / scale,
+        bottomDp = bottomPx / scale,
+        isVertical = isVertical,
+        isSeparating = isSeparating,
+        isHalfOpened = isHalfOpened,
+    )
+}
+
+fun computeTwoPaneSplit(
+    info: WindowAdaptiveInfo,
+    availableWidthDp: Float,
+    paneStartInWindowDp: Float = 0f,
+    isRtl: Boolean = false,
+    minPaneDp: Float = MIN_TWO_PANE_DP,
+): TwoPaneSplit {
+    val hinge = info.hinge
+    if (hinge == null || !hinge.isVertical || (!hinge.isSeparating && !hinge.isHalfOpened)) {
+        return TwoPaneSplit(leftWidthDp = null, hingeGapDp = 0f)
+    }
+    val gap = hinge.widthDp.coerceAtLeast(0f)
+    val relStart = if (!isRtl) {
+        hinge.leftDp - paneStartInWindowDp
+    } else {
+        (paneStartInWindowDp + availableWidthDp) - hinge.rightDp
+    }
+    val remaining = availableWidthDp - (relStart + gap)
+    return if (relStart >= minPaneDp && remaining >= minPaneDp) {
+        TwoPaneSplit(leftWidthDp = relStart, hingeGapDp = gap)
+    } else {
+        TwoPaneSplit(leftWidthDp = null, hingeGapDp = 0f)
+    }
+}
+
+fun resolveHistoryFoldAction(
+    wasTwoPane: Boolean,
+    isTwoPane: Boolean,
+    route: String?,
+    selectedId: String?,
+): HistoryFoldAction = when {
+    wasTwoPane && !isTwoPane && route == Routes.HISTORY && !selectedId.isNullOrBlank() ->
+        HistoryFoldAction.OpenDetail(selectedId)
+    !wasTwoPane && isTwoPane && route == Routes.CONVERSATION ->
+        HistoryFoldAction.ReturnToTwoPane
+    else -> HistoryFoldAction.None
+}
+
+fun resolveSettingsFoldAction(
+    wasTwoPane: Boolean,
+    isTwoPane: Boolean,
+    route: String?,
+    detailRoute: String?,
+    detailChosen: Boolean,
+): SettingsFoldAction = when {
+    wasTwoPane && !isTwoPane && route == Routes.SETTINGS && detailChosen && !detailRoute.isNullOrBlank() ->
+        SettingsFoldAction.OpenDetail(detailRoute)
+    !wasTwoPane && isTwoPane && route != null && isSettingsDetailRoutePattern(route) ->
+        SettingsFoldAction.ReturnToTwoPane
+    else -> SettingsFoldAction.None
+}
+
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+val LocalWindowAdaptiveInfo = staticCompositionLocalOf { WindowAdaptiveInfo(412f, 915f) }
+val LocalEmbeddedPane = staticCompositionLocalOf { false }
+val LocalPaneSide = staticCompositionLocalOf { PaneSide.FULL }
+
+/** 창 크기(`LocalWindowInfo`)와 `FoldingFeature` 힌지/자세를 통합 관찰한다. */
+@Composable
+fun rememberWindowAdaptiveInfo(): WindowAdaptiveInfo {
+    val container = LocalWindowInfo.current.containerDpSize
+    val density = LocalDensity.current
+    val activity = LocalContext.current.findActivity()
+    val layoutInfo = if (activity != null) {
+        val flow = remember(activity) {
+            WindowInfoTracker.getOrCreate(activity)
+                .windowLayoutInfo(activity)
+                .catch { /* Preview·비표준 컨텍스트는 힌지 없음으로 폴백한다. */ }
+        }
+        flow.collectAsStateWithLifecycle(initialValue = null).value
+    } else {
+        null
+    }
+    val folding = layoutInfo?.displayFeatures?.filterIsInstance<FoldingFeature>()?.firstOrNull()
+    val hinge = folding?.let { feature ->
+        parseHingeInfo(
+            leftPx = feature.bounds.left,
+            topPx = feature.bounds.top,
+            rightPx = feature.bounds.right,
+            bottomPx = feature.bounds.bottom,
+            density = density.density,
+            isVertical = feature.orientation == FoldingFeature.Orientation.VERTICAL,
+            isSeparating = feature.isSeparating,
+            isHalfOpened = feature.state == FoldingFeature.State.HALF_OPENED,
+        )
+    }
+    return remember(container.width, container.height, hinge) {
+        WindowAdaptiveInfo(
+            widthDp = container.width.value,
+            heightDp = container.height.value,
+            hinge = hinge,
+        )
+    }
+}
+
+/** 2패인(좌: 목록/설정, 우: 상세) 레이아웃. 세로 힌지가 양쪽 최소 폭을 만족하면 힌지 양측으로 정렬한다. */
+@Composable
+fun AdaptiveTwoPane(
+    info: WindowAdaptiveInfo,
+    listPane: @Composable () -> Unit,
+    detailPane: @Composable () -> Unit,
+) {
+    val ui = LocalUi.current
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var paneStartInWindowDp by remember { mutableFloatStateOf(0f) }
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val next = with(density) { coords.positionInWindow().x.toDp().value }
+                if (kotlin.math.abs(next - paneStartInWindowDp) > 0.5f) {
+                    paneStartInWindowDp = next
+                }
+            },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val split = computeTwoPaneSplit(
+                info = info,
+                availableWidthDp = maxWidth.value,
+                paneStartInWindowDp = paneStartInWindowDp,
+                isRtl = isRtl,
+            )
+            Row(Modifier.fillMaxSize()) {
+                if (split.leftWidthDp != null) {
+                    Box(Modifier.width(split.leftWidthDp.dp).fillMaxHeight()) {
+                        CompositionLocalProvider(
+                            LocalEmbeddedPane provides true,
+                            LocalPaneSide provides PaneSide.LEFT,
+                            content = listPane,
+                        )
+                    }
+                    Spacer(
+                        Modifier
+                            .width(split.hingeGapDp.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    )
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        CompositionLocalProvider(
+                            LocalEmbeddedPane provides true,
+                            LocalPaneSide provides PaneSide.RIGHT,
+                            content = detailPane,
+                        )
+                    }
+                } else {
+                    val listWeight = if (info.widthClass == WidthClass.EXPANDED) 0.36f else 0.42f
+                    Box(Modifier.weight(listWeight).fillMaxHeight()) {
+                        CompositionLocalProvider(
+                            LocalEmbeddedPane provides true,
+                            LocalPaneSide provides PaneSide.LEFT,
+                            content = listPane,
+                        )
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Box(Modifier.weight(1f - listWeight).fillMaxHeight()) {
+                        CompositionLocalProvider(
+                            LocalEmbeddedPane provides true,
+                            LocalPaneSide provides PaneSide.RIGHT,
+                            content = detailPane,
+                        )
+                    }
+                }
+            }
+        }
+        SnackbarHost(
+            ui.snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .imePadding(),
+        )
+    }
+}
+
 // --- 틀 -----------------------------------------------------------------------
 
-/** 창이 넓으면 하단 탭 대신 옆 레일을 쓰고 단추를 나란히 놓는다. */
+/** 창이 넓으면 하단 탭 대신 옆 레일을 쓰고 2패인으로 전환한다. */
 @Composable
-fun isWideWindow(): Boolean = LocalWindowInfo.current.containerDpSize.width >= Sizes.wideWindow
+fun isWideWindow(): Boolean = LocalWindowAdaptiveInfo.current.useTwoPane
 
 /** 자리가 정해진 막대의 글자. 한 줄을 지킬 만큼만 커진다. */
 @Composable
@@ -285,11 +594,31 @@ fun Screen(
     floating: @Composable () -> Unit = {},
     /** 아래에 붙는 주 동작. 스낵바가 가리지 않는다. */
     bottom: (@Composable () -> Unit)? = null,
+    /** 넓은 창에서 본문 최대 폭. 2패인·2열 화면은 null을 넘겨 전체 폭을 쓴다. */
+    maxContentWidth: Dp? = Sizes.content,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val ui = LocalUi.current
+    val embedded = LocalEmbeddedPane.current
+    val paneSide = LocalPaneSide.current
+    val showBack = canGoBack && !embedded
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val topBarInsets = when (paneSide) {
+        PaneSide.FULL -> insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        PaneSide.LEFT -> insets.only(WindowInsetsSides.Start + WindowInsetsSides.Top)
+        PaneSide.RIGHT -> insets.only(WindowInsetsSides.End + WindowInsetsSides.Top)
+    }
+    val contentInsets = when (paneSide) {
+        PaneSide.FULL -> insets
+        PaneSide.LEFT -> insets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)
+        PaneSide.RIGHT -> insets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+    }
+    val bottomInsets = when (paneSide) {
+        PaneSide.FULL -> insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+        PaneSide.LEFT -> insets.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom)
+        PaneSide.RIGHT -> insets.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
+    }
     Scaffold(
         Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
@@ -299,7 +628,7 @@ fun Screen(
                         Text(
                             title,
                             Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.run { if (canGoBack) titleLarge else headlineSmall },
+                            style = MaterialTheme.typography.run { if (canGoBack || embedded) titleLarge else headlineSmall },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -308,45 +637,62 @@ fun Screen(
                 navigationIcon = {
                     when {
                         navigation != null -> navigation()
-                        canGoBack -> IconAction(R.drawable.ic_arrow_left, R.string.common_back, onClick = ui.back)
+                        showBack -> IconAction(R.drawable.ic_arrow_left, R.string.common_back, onClick = ui.back)
                     }
                 },
                 actions = actions,
-                windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                windowInsets = topBarInsets,
                 scrollBehavior = scroll,
             )
         },
         bottomBar = {
             bottom?.let {
                 Box(
-                    Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .imePadding(),
+                    Modifier.fillMaxWidth().windowInsetsPadding(bottomInsets).imePadding(),
                     contentAlignment = Alignment.Center,
-                ) { Box(Modifier.widthIn(max = Sizes.content)) { it() } }
+                ) {
+                    if (maxContentWidth != null) {
+                        Box(Modifier.widthIn(max = maxContentWidth)) { it() }
+                    } else {
+                        Box(Modifier.fillMaxWidth()) { it() }
+                    }
+                }
             }
         },
-        snackbarHost = { SnackbarHost(ui.snackbar, if (bottom == null) Modifier.imePadding() else Modifier) },
+        snackbarHost = {
+            if (!embedded) {
+                SnackbarHost(ui.snackbar, if (bottom == null) Modifier.imePadding() else Modifier)
+            }
+        },
         floatingActionButton = floating,
-        contentWindowInsets = insets,
+        contentWindowInsets = contentInsets,
     ) { padding ->
-        // 넓은 창에서는 내용을 가운데에 모은다.
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = Sizes.content).fillMaxSize()) { content(padding) }
+        if (maxContentWidth != null) {
+            // 넓은 창에서는 단일 컬럼 내용을 가운데에 모은다.
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.widthIn(max = maxContentWidth).fillMaxSize()) { content(padding) }
+            }
+        } else {
+            content(padding)
         }
     }
 }
 
 /** 카드가 세로로 쌓이는 화면. */
 @Composable
-fun CardScreen(title: String, canGoBack: Boolean = true, content: @Composable ColumnScope.() -> Unit) =
-    Screen(title, canGoBack) { padding ->
-        Column(
-            Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = Space.l, vertical = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-            content = content,
-        )
-    }
+fun CardScreen(
+    title: String,
+    canGoBack: Boolean = true,
+    maxContentWidth: Dp? = Sizes.content,
+    content: @Composable ColumnScope.() -> Unit,
+) = Screen(title, canGoBack, maxContentWidth = maxContentWidth) { padding ->
+    Column(
+        Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
+        content = content,
+    )
+}
 
 @Composable
 fun AppCard(
@@ -451,16 +797,32 @@ fun Line(
     subtitle: String? = null,
     @DrawableRes icon: Int? = null,
     enabled: Boolean = true,
+    selected: Boolean = false,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val click = if (onClick == null) Modifier else Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
-    val leading = icon?.let { @Composable { AppIcon(it, null, tint = MaterialTheme.colorScheme.primary) } }
-    LineBody(title, subtitle, enabled, click, leading, trailing ?: {
-        if (onClick != null) {
-            AppIcon(R.drawable.ic_chevron_right, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val scheme = MaterialTheme.colorScheme
+    val click = if (onClick == null) {
+        Modifier
+    } else {
+        Modifier
+            .semantics { if (selected) this.selected = true }
+            .clickable(enabled, role = Role.Button, onClick = onClick)
+    }
+    val rowModifier = if (selected) click.background(scheme.primaryContainer) else click
+    val iconTint = if (selected) scheme.onPrimaryContainer else scheme.primary
+    val leading = icon?.let { @Composable { AppIcon(it, null, tint = iconTint) } }
+    LineBody(title, subtitle, enabled, rowModifier, leading, selected = selected) {
+        if (trailing != null) {
+            trailing()
+        } else if (onClick != null) {
+            AppIcon(
+                R.drawable.ic_chevron_right,
+                null,
+                tint = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            )
         }
-    })
+    }
 }
 
 @Composable
@@ -486,6 +848,7 @@ private fun LineBody(
     enabled: Boolean,
     modifier: Modifier,
     leading: (@Composable () -> Unit)?,
+    selected: Boolean = false,
     trailing: @Composable () -> Unit,
 ) = Row(
     modifier.fillMaxWidth().heightIn(min = Sizes.line).padding(horizontal = Space.l, vertical = Space.m),
@@ -495,8 +858,14 @@ private fun LineBody(
     leading?.invoke()
     Column(Modifier.weight(1f)) {
         val scheme = MaterialTheme.colorScheme
-        Text(title, color = if (enabled) scheme.onSurface else scheme.onSurface.copy(alpha = 0.5f))
-        if (!subtitle.isNullOrBlank()) Hint(subtitle)
+        val titleColor = when {
+            !enabled -> scheme.onSurface.copy(alpha = 0.5f)
+            selected -> scheme.onPrimaryContainer
+            else -> scheme.onSurface
+        }
+        val subtitleColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+        Text(title, color = titleColor)
+        if (!subtitle.isNullOrBlank()) Hint(subtitle, color = subtitleColor)
     }
     trailing()
 }

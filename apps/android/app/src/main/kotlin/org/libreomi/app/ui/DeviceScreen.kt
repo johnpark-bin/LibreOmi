@@ -193,13 +193,14 @@ private fun LevelSlider(
 // --- Omi 버튼 -----------------------------------------------------------------
 
 @Composable
-internal fun ButtonSettingsLine(settings: Settings, icon: Int? = null) {
+internal fun ButtonSettingsLine(settings: Settings, icon: Int? = null, selected: Boolean = false) {
     val ui = LocalUi.current
     val resources = LocalResources.current
     Line(
         stringResource(R.string.button_title),
         buttonSummaryText(resources, settings),
         icon = icon,
+        selected = selected,
         onClick = { ui.go(Routes.BUTTON_SETTINGS) },
     )
 }

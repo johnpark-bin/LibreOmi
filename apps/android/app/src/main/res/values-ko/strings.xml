@@ -275,6 +275,8 @@
     <string name="history_select">선택</string>
     <string name="history_select_all">전체 선택</string>
     <string name="history_selected">%1$d개 선택</string>
+    <string name="history_select_prompt">대화를 선택하세요</string>
+    <string name="history_select_prompt_hint">목록이나 캘린더에서 기록을 선택하면 요약과 전사문이 표시됩니다.</string>
     <string name="history_delete_selected">선택 항목 삭제</string>
     <string name="history_delete_title">대화를 삭제할까요?</string>
     <string name="history_delete_one">전사문과 요약을 되돌릴 수 없이 삭제합니다. 이 대화에서 나온 메모리, 태스크, 노트는 남습니다.</string>

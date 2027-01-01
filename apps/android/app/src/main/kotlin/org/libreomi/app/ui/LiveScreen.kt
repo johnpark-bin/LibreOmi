@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,7 +25,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
@@ -95,6 +97,11 @@ fun LiveScreen() {
         session?.let { TimeFormats.resolveLiveStartMs(observedStartMs, it.segments) }
     }
 
+    val adaptive = LocalWindowAdaptiveInfo.current
+    val twoColumn = adaptive.useLiveTwoColumn
+    val tall = adaptive.heightClass != HeightClass.COMPACT
+    val connected = device.link == DeviceLink.CONNECTED
+
     Screen(
         stringResource(R.string.app_name),
         canGoBack = false,
@@ -103,8 +110,9 @@ fun LiveScreen() {
             IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
             IconAction(R.drawable.ic_shield_check, R.string.privacy_title) { ui.go(Routes.PRIVACY) }
         },
-        // 기기가 없으면 카드가 할 일을 안내한다.
-        bottom = if (session != null || device.link == DeviceLink.CONNECTED) ({ Controls(session, paused) }) else null,
+        // 기기가 없으면 카드가 할 일을 안내한다. 2열에서는 좌측 제어 패널 하단에 둔다.
+        bottom = if (!twoColumn && (session != null || connected)) ({ Controls(session, paused) }) else null,
+        maxContentWidth = if (twoColumn) null else Sizes.content,
     ) { padding ->
         val list = rememberLazyListState()
         FollowNewSegments(list, session, problem)
@@ -112,33 +120,72 @@ fun LiveScreen() {
         LaunchedEffect(problem) { if (problem != null) list.scrollToItem(0) }
         // 듣기를 멈추면 목록이 바뀐다. 전사문의 끝에 머물면 첫 안내가 가려진다.
         LaunchedEffect(gaps.isNotEmpty(), session == null) { if (session == null) list.scrollToItem(0) }
-        Column(
-            Modifier.padding(padding).fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
-            // 목록과 함께 밀려 올라가지 않는다. 듣고 있는지는 늘 보여야 한다.
-            // 눕힌 화면은 낮아서, 듣는 중임을 보이는 카드만 남기고 나머지는 목록과 함께 민다.
-            val connected = device.link == DeviceLink.CONNECTED
-            val tall = LocalConfiguration.current.screenHeightDp >= 480
-            val pinStatus = session != null || (connected && tall)
-            if (pinStatus) StatusCard(session, paused, recordingStartMs)
-            if (settings.egressPolicy != EgressPolicy.STANDARD) {
-                EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) }
-            }
-            if (connected && tall) BacklogCard(overview)
-            LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                if (connected && !pinStatus) item("status") { StatusCard(null, paused, null) }
-                if (connected && !tall) item("backlog") { BacklogCard(overview) }
-                problem?.let { item("problem") { ProblemCard(it) } }
-                // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
-                if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
-                overview.storageWarning?.let { item("storage") { StorageWarningCard(it, overview) } }
-                if (session != null && recordingStartMs != null) {
-                    session(session, recordingStartMs)
-                } else {
-                    idle(device, overview, scan, paused)
+        if (twoColumn) {
+            Row(
+                Modifier.padding(padding).fillMaxSize().padding(horizontal = Space.l, vertical = Space.s),
+                horizontalArrangement = Arrangement.spacedBy(Space.l),
+            ) {
+                Column(Modifier.weight(0.44f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(Space.m),
+                    ) {
+                        StatusCard(session, paused, recordingStartMs)
+                        if (settings.egressPolicy != EgressPolicy.STANDARD) {
+                            EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) }
+                        }
+                        if (connected) BacklogCard(overview)
+                        problem?.let { ProblemCard(it) }
+                        if (gaps.isNotEmpty() && problem !is SessionProblem.Start) GapsCard(gaps)
+                        overview.storageWarning?.let { StorageWarningCard(it, overview) }
+                        if (session == null && paused && !connected && device.id.isNotEmpty()) {
+                            PausedCard()
+                        }
+                    }
+                    if (session != null || connected) {
+                        Controls(session, paused, horizontal = !tall)
+                    }
                 }
-                item("end") { Spacer(Modifier.size(Space.hair)) }
+                LazyColumn(
+                    Modifier.weight(0.56f).fillMaxHeight(),
+                    list,
+                    verticalArrangement = Arrangement.spacedBy(Space.m),
+                ) {
+                    if (session != null && recordingStartMs != null) {
+                        session(session, recordingStartMs)
+                    } else {
+                        idle(device, overview, scan, paused, includePaused = false)
+                    }
+                    item("end") { Spacer(Modifier.size(Space.hair)) }
+                }
+            }
+        } else {
+            Column(
+                Modifier.padding(padding).fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.s),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                // 목록과 함께 밀려 올라가지 않는다. 듣고 있는지는 늘 보여야 한다.
+                // 눕힌 화면은 낮아서, 듣는 중임을 보이는 카드만 남기고 나머지는 목록과 함께 민다.
+                val pinStatus = session != null || (connected && tall)
+                if (pinStatus) StatusCard(session, paused, recordingStartMs)
+                if (settings.egressPolicy != EgressPolicy.STANDARD) {
+                    EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) }
+                }
+                if (connected && tall) BacklogCard(overview)
+                LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                    if (connected && !pinStatus) item("status") { StatusCard(null, paused, null) }
+                    if (connected && !tall) item("backlog") { BacklogCard(overview) }
+                    problem?.let { item("problem") { ProblemCard(it) } }
+                    // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
+                    if (gaps.isNotEmpty() && problem !is SessionProblem.Start) item("gaps") { GapsCard(gaps) }
+                    overview.storageWarning?.let { item("storage") { StorageWarningCard(it, overview) } }
+                    if (session != null && recordingStartMs != null) {
+                        session(session, recordingStartMs)
+                    } else {
+                        idle(device, overview, scan, paused, includePaused = true)
+                    }
+                    item("end") { Spacer(Modifier.size(Space.hair)) }
+                }
             }
         }
     }
@@ -290,10 +337,16 @@ private fun StorageWarningCard(warning: StorageWarning, overview: DeviceOverview
 
 // --- 쉬는 중 ------------------------------------------------------------------
 
-private fun LazyListScope.idle(device: DeviceState, overview: DeviceOverview, scan: ScanState, paused: Boolean) {
+private fun LazyListScope.idle(
+    device: DeviceState,
+    overview: DeviceOverview,
+    scan: ScanState,
+    paused: Boolean,
+    includePaused: Boolean,
+) {
     // 연결돼 있으면 위의 상태 카드와 아래 버튼이 같은 일을 한다.
     val off = paused && device.link != DeviceLink.CONNECTED && device.id.isNotEmpty()
-    if (off) item("paused") { PausedCard() }
+    if (off && includePaused) item("paused") { PausedCard() }
     if (device.link != DeviceLink.CONNECTED && !off) {
         item("intro") {
             Column(Modifier.padding(vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -598,16 +651,18 @@ fun SegmentRow(
 }
 
 @Composable
-private fun Controls(session: SessionSnapshot?, paused: Boolean) {
+private fun Controls(session: SessionSnapshot?, paused: Boolean, horizontal: Boolean = false) {
     val ui = LocalUi.current
     val controller = ui.services.session
     if (session == null) {
         val start = rememberStartListening(Source.OMI)
-        ControlBar { BigButton(if (paused) R.string.paused_turn_on else R.string.live_start, it, stop = false, enabled = true, onClick = start) }
+        ControlBar(horizontal = horizontal, inPane = true) {
+            BigButton(if (paused) R.string.paused_turn_on else R.string.live_start, it, stop = false, enabled = true, onClick = start)
+        }
         return
     }
     val stopping = session.state == State.STOPPING
-    ControlBar {
+    ControlBar(horizontal = horizontal, inPane = true) {
         if (session.segments.isNotEmpty() || session.partial.isNotEmpty()) {
             SideButton(R.string.live_save_now, it.heightIn(min = Sizes.mainButton), !stopping) { controller.saveNow() }
         }
@@ -615,12 +670,16 @@ private fun Controls(session: SessionSnapshot?, paused: Boolean) {
     }
 }
 
-/** 세로로 쌓고, 창이 넓으면 나란히 놓아 전사문의 자리를 지킨다. 버튼에는 받은 `Modifier`를 준다. */
+/** 좁은 패널·세로 화면에서는 세로로 쌓고, 낮은 가로 화면에서는 나란히 놓아 높이를 지킨다. */
 @Composable
-private fun ControlBar(content: @Composable (Modifier) -> Unit) {
-    val padding = Modifier.padding(horizontal = Space.l, vertical = Space.m)
+private fun ControlBar(horizontal: Boolean = false, inPane: Boolean = false, content: @Composable (Modifier) -> Unit) {
+    val padding = if (inPane) {
+        Modifier.padding(vertical = Space.xs)
+    } else {
+        Modifier.padding(horizontal = Space.l, vertical = Space.m)
+    }
     val gap = Arrangement.spacedBy(Space.s)
-    if (isWideWindow()) {
+    if (horizontal) {
         Row(padding, gap) { content(Modifier.weight(1f)) }
     } else {
         Column(padding, gap) { content(Modifier.fillMaxWidth()) }

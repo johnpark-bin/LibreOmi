@@ -275,6 +275,8 @@
     <string name="history_select">Select</string>
     <string name="history_select_all">Select all</string>
     <string name="history_selected">%1$d selected</string>
+    <string name="history_select_prompt">Select a conversation</string>
+    <string name="history_select_prompt_hint">Choose a recording from the list or calendar to view its summary and transcript.</string>
     <string name="history_delete_selected">Delete selected</string>
     <string name="history_delete_title">Delete conversations?</string>
     <string name="history_delete_one">The transcript and summary are deleted for good. Memories, tasks and notes from this conversation stay.</string>

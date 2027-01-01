@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,8 +99,116 @@ val DEVELOPER_SETTINGS_ENTRIES: List<SettingsEntryKey> = listOf(
     SettingsEntryKey.DEVELOPER_BLE_CAPTURE,
 )
 
+/** 설정 2패인의 우측 상세 영역에 표시할 수 있는 하위 경로. */
+internal val SETTINGS_DETAIL_ROUTES: Set<String> = setOf(
+    Routes.PROCESSING,
+    Routes.MODELS,
+    Routes.CLOUD_MODELS,
+    Routes.SERVERS,
+    Routes.QUEUE,
+    Routes.DEVICE,
+    Routes.BUTTON_SETTINGS,
+    Routes.SD_CARD,
+    Routes.AUDIO_TEST,
+    Routes.BATTERY,
+    Routes.NOTES,
+    Routes.REPLACEMENTS,
+    Routes.MCP,
+    Routes.STATS,
+    Routes.PRIVACY,
+    Routes.ABOUT,
+)
+
+internal fun isSettingsDetailRoute(route: String): Boolean =
+    route in SETTINGS_DETAIL_ROUTES || route.startsWith("${Routes.MODELS}/")
+
+internal fun isSettingsDetailRoutePattern(pattern: String): Boolean =
+    pattern in SETTINGS_DETAIL_ROUTES || pattern == Routes.MODELS_FILTERED
+
+internal fun resolveSettingsRoute(pattern: String, filterArg: String?): String =
+    if (pattern == Routes.MODELS_FILTERED) Routes.models(ModelFilter.fromRouteArg(filterArg)) else pattern
+
+internal fun settingsBaseRoute(route: String): String = when {
+    route.startsWith("${Routes.MODELS}/") -> Routes.MODELS
+    route == Routes.SD_CARD -> Routes.DEVICE
+    else -> route
+}
+
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    selectedDetailRoute: String? = null,
+    onSelectDetailRoute: (String) -> Unit = {},
+) {
+    val rootUi = LocalUi.current
+    val adaptive = LocalWindowAdaptiveInfo.current
+    val twoPane = adaptive.useTwoPane
+    val activeDetailRoute = selectedDetailRoute?.takeIf(::isSettingsDetailRoute) ?: Routes.PROCESSING
+    val openDetail: (String) -> Unit = { target ->
+        if (twoPane && isSettingsDetailRoute(target)) {
+            onSelectDetailRoute(target)
+        } else {
+            rootUi.go(target)
+        }
+    }
+    if (!twoPane) {
+        SettingsListPane(selectedBaseRoute = null, openDetail = openDetail)
+        return
+    }
+    val selectedBase = settingsBaseRoute(activeDetailRoute)
+    val detailUi = remember(rootUi, onSelectDetailRoute) {
+        Ui(
+            services = rootUi.services,
+            act = rootUi.act,
+            snackbar = rootUi.snackbar,
+            go = { target ->
+                if (isSettingsDetailRoute(target)) {
+                    onSelectDetailRoute(target)
+                } else {
+                    rootUi.go(target)
+                }
+            },
+            back = { onSelectDetailRoute(Routes.PROCESSING) },
+        )
+    }
+    AdaptiveTwoPane(
+        info = adaptive,
+        listPane = { SettingsListPane(selectedBaseRoute = selectedBase, openDetail = openDetail) },
+        detailPane = {
+            CompositionLocalProvider(LocalUi provides detailUi) {
+                SettingsDetailPane(activeDetailRoute)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SettingsDetailPane(route: String) = key(route) {
+    when {
+        route == Routes.PROCESSING -> ProcessingScreen()
+        route == Routes.MODELS -> ModelsScreen()
+        route.startsWith("${Routes.MODELS}/") -> {
+            ModelsScreen(initialFilter = ModelFilter.fromRouteArg(route.removePrefix("${Routes.MODELS}/")))
+        }
+        route == Routes.CLOUD_MODELS -> CloudModelsScreen()
+        route == Routes.SERVERS -> ServersScreen()
+        route == Routes.QUEUE -> QueueScreen()
+        route == Routes.DEVICE -> DeviceScreen()
+        route == Routes.BUTTON_SETTINGS -> ButtonSettingsScreen()
+        route == Routes.SD_CARD -> SdCardScreen()
+        route == Routes.AUDIO_TEST -> AudioTestScreen()
+        route == Routes.BATTERY -> BatteryScreen()
+        route == Routes.NOTES -> NotesScreen()
+        route == Routes.REPLACEMENTS -> ReplacementsScreen()
+        route == Routes.MCP -> McpScreen()
+        route == Routes.STATS -> StatsScreen()
+        route == Routes.PRIVACY -> PrivacyScreen()
+        route == Routes.ABOUT -> AboutScreen()
+        else -> ProcessingScreen()
+    }
+}
+
+@Composable
+private fun SettingsListPane(selectedBaseRoute: String?, openDetail: (String) -> Unit) {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val queueProgress = rememberQueueProgress().valueOrNull()
@@ -114,38 +225,59 @@ fun SettingsScreen() {
             } else {
                 stringResource(R.string.settings_processing_mixed, stringResource(settings.stt.label()), stringResource(settings.llm.label()))
             }
-            Line(stringResource(R.string.processing_title), stages, R.drawable.ic_sliders_horizontal, onClick = { ui.go(Routes.PROCESSING) })
-            Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), R.drawable.ic_box, onClick = { ui.go(Routes.MODELS) })
+            Line(
+                stringResource(R.string.processing_title),
+                stages,
+                R.drawable.ic_sliders_horizontal,
+                selected = selectedBaseRoute == Routes.PROCESSING,
+                onClick = { openDetail(Routes.PROCESSING) },
+            )
+            Line(
+                stringResource(R.string.models_title),
+                stringResource(R.string.models_hint),
+                R.drawable.ic_box,
+                selected = selectedBaseRoute == Routes.MODELS,
+                onClick = { openDetail(Routes.MODELS) },
+            )
             Line(
                 stringResource(R.string.cloud_models_title),
                 cloudModelsSummaryText(settings),
                 R.drawable.ic_cloud,
-                onClick = { ui.go(Routes.CLOUD_MODELS) },
+                selected = selectedBaseRoute == Routes.CLOUD_MODELS,
+                onClick = { openDetail(Routes.CLOUD_MODELS) },
             )
             Line(
                 stringResource(R.string.servers_title),
                 serversSummaryText(settings),
                 R.drawable.ic_server,
-                onClick = { ui.go(Routes.SERVERS) },
+                selected = selectedBaseRoute == Routes.SERVERS,
+                onClick = { openDetail(Routes.SERVERS) },
             )
             Line(
                 stringResource(R.string.queue_title),
                 queueProgress?.let { queueSummaryText(resources, it) } ?: stringResource(R.string.queue_empty),
                 icon = R.drawable.ic_hourglass,
-                onClick = { ui.go(Routes.QUEUE) },
+                selected = selectedBaseRoute == Routes.QUEUE,
+                onClick = { openDetail(Routes.QUEUE) },
             )
         }
 
         // 2. 오디오 · 기기
-        DeviceAudioSection(settings)
+        DeviceAudioSection(settings, selectedBaseRoute, openDetail)
 
         // 3. 편집 · 자동화
-        EditingAutomationSection(settings, ::save)
+        EditingAutomationSection(settings, selectedBaseRoute, openDetail, ::save)
 
         // 4. 데이터 · 앱
         Section(SettingsGroup.DATA_APP.titleRes, SettingsGroup.DATA_APP.descriptionRes) {
             BackupLines()
-            Line(stringResource(R.string.stats_title), stringResource(R.string.stats_hint), R.drawable.ic_chart_column, onClick = { ui.go(Routes.STATS) })
+            Line(
+                stringResource(R.string.stats_title),
+                stringResource(R.string.stats_hint),
+                R.drawable.ic_chart_column,
+                selected = selectedBaseRoute == Routes.STATS,
+                onClick = { openDetail(Routes.STATS) },
+            )
             ChoiceLine(
                 stringResource(R.string.settings_language),
                 settings.appLanguage,
@@ -156,8 +288,20 @@ fun SettingsScreen() {
                 ),
                 R.drawable.ic_languages,
             ) { save { copy(appLanguage = it) } }
-            Line(stringResource(R.string.privacy_title), stringResource(R.string.privacy_hint), R.drawable.ic_shield_check, onClick = { ui.go(Routes.PRIVACY) })
-            Line(stringResource(R.string.about_title), BuildConfig.VERSION_NAME, R.drawable.ic_info, onClick = { ui.go(Routes.ABOUT) })
+            Line(
+                stringResource(R.string.privacy_title),
+                stringResource(R.string.privacy_hint),
+                R.drawable.ic_shield_check,
+                selected = selectedBaseRoute == Routes.PRIVACY,
+                onClick = { openDetail(Routes.PRIVACY) },
+            )
+            Line(
+                stringResource(R.string.about_title),
+                BuildConfig.VERSION_NAME,
+                R.drawable.ic_info,
+                selected = selectedBaseRoute == Routes.ABOUT,
+                onClick = { openDetail(Routes.ABOUT) },
+            )
         }
 
         // 개발자(하단 분리 · 기본 접힘)
@@ -200,7 +344,11 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun DeviceAudioSection(settings: Settings) {
+private fun DeviceAudioSection(
+    settings: Settings,
+    selectedBaseRoute: String?,
+    openDetail: (String) -> Unit,
+) {
     val ui = LocalUi.current
     val controller = ui.services.device
     val device by controller.state.collectAsStateWithLifecycle()
@@ -226,16 +374,23 @@ private fun DeviceAudioSection(settings: Settings) {
                     },
                 ),
                 icon = R.drawable.ic_bluetooth,
-                onClick = if (connected) ({ ui.go(Routes.DEVICE) }) else null,
+                selected = connected && selectedBaseRoute == Routes.DEVICE,
+                onClick = if (connected) ({ openDetail(Routes.DEVICE) }) else null,
             )
             Actions {
                 TextAction(R.string.device_forget, danger = true) { forgetting = true }
                 if (device.link == DeviceLink.DISCONNECTED) TextAction(R.string.device_connect, onClick = connect)
             }
         }
-        ButtonSettingsLine(settings)
-        Line(stringResource(R.string.audio_title), stringResource(R.string.audio_hint), R.drawable.ic_audio_lines, onClick = { ui.go(Routes.AUDIO_TEST) })
-        BatteryLine()
+        ButtonSettingsLine(settings, selected = selectedBaseRoute == Routes.BUTTON_SETTINGS)
+        Line(
+            stringResource(R.string.audio_title),
+            stringResource(R.string.audio_hint),
+            R.drawable.ic_audio_lines,
+            selected = selectedBaseRoute == Routes.AUDIO_TEST,
+            onClick = { openDetail(Routes.AUDIO_TEST) },
+        )
+        BatteryLine(selected = selectedBaseRoute == Routes.BATTERY, openDetail = openDetail)
     }
     if (forgetting) {
         ConfirmDialog(
@@ -248,7 +403,12 @@ private fun DeviceAudioSection(settings: Settings) {
 }
 
 @Composable
-private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> Settings) -> Unit) {
+private fun EditingAutomationSection(
+    settings: Settings,
+    selectedBaseRoute: String?,
+    openDetail: (String) -> Unit,
+    save: (Settings.() -> Settings) -> Unit,
+) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val allowed = rememberOnResume { Need.NOTIFICATIONS.granted(context) }
@@ -267,7 +427,8 @@ private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> S
             stringResource(R.string.notes_title),
             stringResource(if (settings.vaultFolder.isEmpty()) R.string.notes_off else R.string.notes_on),
             icon = R.drawable.ic_file_text,
-            onClick = { ui.go(Routes.NOTES) },
+            selected = selectedBaseRoute == Routes.NOTES,
+            onClick = { openDetail(Routes.NOTES) },
         )
         val count = settings.replacements.size
         Line(
@@ -278,13 +439,15 @@ private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> S
                 stringResource(R.string.replacements_count, count)
             },
             icon = R.drawable.ic_pencil,
-            onClick = { ui.go(Routes.REPLACEMENTS) },
+            selected = selectedBaseRoute == Routes.REPLACEMENTS,
+            onClick = { openDetail(Routes.REPLACEMENTS) },
         )
         Line(
             stringResource(R.string.mcp_title),
             stringResource(if (settings.mcpEnabled) R.string.mcp_line_on else R.string.mcp_line_off),
             icon = R.drawable.ic_plug,
-            onClick = { ui.go(Routes.MCP) },
+            selected = selectedBaseRoute == Routes.MCP,
+            onClick = { openDetail(Routes.MCP) },
         )
         if (!allowed) {
             Line(
@@ -325,7 +488,7 @@ private fun EditingAutomationSection(settings: Settings, save: (Settings.() -> S
 }
 
 @Composable
-private fun BatteryLine() {
+private fun BatteryLine(selected: Boolean, openDetail: (String) -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val exempt = rememberOnResume { isBatteryUnrestricted(context) }
@@ -333,6 +496,7 @@ private fun BatteryLine() {
         stringResource(R.string.battery_title),
         stringResource(if (exempt) R.string.battery_exempt else R.string.battery_active),
         icon = R.drawable.ic_battery_full,
-        onClick = { ui.go(Routes.BATTERY) },
+        selected = selected,
+        onClick = { openDetail(Routes.BATTERY) },
     )
 }

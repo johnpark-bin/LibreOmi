@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,9 +95,9 @@ internal fun shouldShowTitlePromptCta(conversation: Conversation, llmBackend: Ba
 
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
 @Composable
-fun ConversationScreen(id: String) {
+fun ConversationScreen(id: String, onDeleted: (() -> Unit)? = null) {
     val ui = LocalUi.current
-    val model = rememberLoad("conversation") {
+    val model = rememberLoad("conversation:$id") {
         ui.data.watch(Topic.CONVERSATIONS, Topic.JOBS) {
             // 작업을 먼저 읽는다. 거꾸로 하면 그사이 끝난 요약이 없는 것처럼 보일 수 있다.
             val jobs = jobs()
@@ -109,9 +110,9 @@ fun ConversationScreen(id: String) {
     }
     val detail = model.valueOrNull()
     val conversation = detail?.conversation
-    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusTitleOnEdit by rememberSaveable { mutableStateOf(false) }
-    var menu by rememberSaveable { mutableStateOf(false) }
+    var dialog by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var focusTitleOnEdit by rememberSaveable(id) { mutableStateOf(false) }
+    var menu by rememberSaveable(id) { mutableStateOf(false) }
 
     Screen(
         stringResource(R.string.conversation_title),
@@ -177,19 +178,21 @@ fun ConversationScreen(id: String) {
                         stringResource(R.string.conversation_missing_hint),
                     )
                 } else {
-                    Details(
-                        loaded.conversation,
-                        loaded.jobs,
-                        loaded.suggestions,
-                        loaded.markers,
-                        loaded.audioInfo,
-                        onOpenSpeakers = { dialog = "speakers" },
-                        onOpenAddMarker = { dialog = "marker_add" },
-                        onOpenTitleEdit = {
-                            focusTitleOnEdit = true
-                            dialog = "edit"
-                        },
-                    )
+                    key(loaded.conversation.id) {
+                        Details(
+                            loaded.conversation,
+                            loaded.jobs,
+                            loaded.suggestions,
+                            loaded.markers,
+                            loaded.audioInfo,
+                            onOpenSpeakers = { dialog = "speakers" },
+                            onOpenAddMarker = { dialog = "marker_add" },
+                            onOpenTitleEdit = {
+                                focusTitleOnEdit = true
+                                dialog = "edit"
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -226,7 +229,7 @@ fun ConversationScreen(id: String) {
             onDismiss = close,
         ) {
             ui.act.run(R.string.common_deleted) { ui.data.io { deleteConversation(id) } }
-            ui.back()
+            if (onDeleted != null) onDeleted() else ui.back()
         }
     }
 }

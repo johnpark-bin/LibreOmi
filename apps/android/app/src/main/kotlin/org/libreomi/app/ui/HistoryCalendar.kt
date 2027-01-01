@@ -230,6 +230,8 @@ fun HistoryCalendarView(
     selectedDate: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
     calendarColors: Map<String, Int>,
+    selectedConversationId: String? = null,
+    onOpenConversation: ((String) -> Unit)? = null,
 ) {
     val ui = LocalUi.current
     val context = LocalContext.current
@@ -454,10 +456,23 @@ fun HistoryCalendarView(
                     }
                     is DayTimelineEntry.ConversationEntry -> {
                         val conv = entry.conversation
-                        val open = { ui.go(Routes.conversation(conv.id)) }
-                        AppCard {
+                        val highlighted = conv.id == selectedConversationId
+                        val scheme = MaterialTheme.colorScheme
+                        val secondaryColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                        val open = {
+                            if (onOpenConversation != null) {
+                                onOpenConversation(conv.id)
+                            } else {
+                                ui.go(Routes.conversation(conv.id))
+                            }
+                        }
+                        AppCard(color = if (highlighted) scheme.primaryContainer else scheme.surfaceContainer) {
                             Column(
-                                Modifier.clickable(onClick = open).fillMaxWidth().padding(Space.l),
+                                Modifier
+                                    .semantics { if (highlighted) selected = true }
+                                    .clickable(onClick = open)
+                                    .fillMaxWidth()
+                                    .padding(Space.l),
                                 verticalArrangement = Arrangement.spacedBy(Space.xs),
                             ) {
                                 Text(
@@ -467,7 +482,7 @@ fun HistoryCalendarView(
                                 conversationListSecondaryText(conv)?.let { secondary ->
                                     Text(
                                         secondary,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = secondaryColor,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
@@ -480,6 +495,7 @@ fun HistoryCalendarView(
                                         conv.source?.let { stringResource(it.label()) },
                                         if (conv.fragment) stringResource(R.string.fragment_label) else null,
                                     ).joinToString(" · "),
+                                    color = secondaryColor,
                                 )
                             }
                         }
