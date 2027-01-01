@@ -303,6 +303,49 @@ pub(super) fn stt_live(shared: &Shared, settings: &Settings) -> BackendResult<Li
     )?))
 }
 
+struct PostDiarizingStt<B> {
+    inner: B,
+    diarizer: super::PostDiarizer,
+    model_id: String,
+}
+
+impl<B: SttBackend> SttBackend for PostDiarizingStt<B> {
+    fn open_live(
+        &self,
+        options: &crate::backend::SttOptions,
+        sink: crate::backend::SttSink,
+    ) -> BackendResult<Box<dyn crate::backend::LiveTranscriber>> {
+        self.inner.open_live(options, sink)
+    }
+
+    fn transcribe(
+        &self,
+        recording: &crate::recording::RecordingFile,
+        options: &crate::backend::SttOptions,
+        cancel: &crate::backend::Cancel,
+    ) -> BackendResult<Vec<crate::model::Segment>> {
+        let mut segments = self.inner.transcribe(recording, options, cancel)?;
+        if segments.is_empty() {
+            return Ok(segments);
+        }
+        let mut turns = (self.diarizer)(recording, &self.model_id, &segments, cancel);
+        if turns.is_empty() {
+            return Ok(segments);
+        }
+        crate::diarization::compact_speaker_turns(&mut turns);
+        let all_absolute = segments
+            .iter()
+            .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
+        if all_absolute {
+            crate::diarization::assign_speakers_by_overlap(&mut segments, &turns);
+        } else {
+            crate::diarization::assign_speakers_by_relative_overlap(&mut segments, &turns);
+        }
+        crate::diarization::compact_segment_speakers(&mut segments);
+        Ok(segments)
+    }
+}
+
 pub(super) fn stt_for_candidate(
     shared: &Shared,
     settings: &Settings,
@@ -315,7 +358,20 @@ pub(super) fn stt_for_candidate(
             if shared.tinyasr.dir().is_none() {
                 return Err(BackendError::NotConfigured("stt model"));
             }
-            Box::new(shared.tinyasr.clone())
+            let inner = shared.tinyasr.clone();
+            if crate::diarization::should_run_on_device_diarization(
+                settings,
+                &settings.on_device_stt_model,
+            ) && let Some(diarizer) = super::lock(&shared.post_diarizer).clone()
+            {
+                Box::new(PostDiarizingStt {
+                    inner,
+                    diarizer,
+                    model_id: settings.on_device_stt_model.clone(),
+                })
+            } else {
+                Box::new(inner)
+            }
         }
         (Candidate::OnDevice, _) => shared
             .platform
@@ -586,6 +642,7 @@ mod tests {
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
             tinyasr: TinyAsr::new(tinyasr_dir),
+            post_diarizer: Mutex::new(None),
             replacements: Mutex::new(Arc::new(Vec::new())),
         }
     }
@@ -622,6 +679,89 @@ mod tests {
             );
         }
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn post_diarizing_stt_maps_and_compacts_non_contiguous_turns() {
+        struct FakeStt;
+        impl SttBackend for FakeStt {
+            fn open_live(
+                &self,
+                _options: &crate::backend::SttOptions,
+                _sink: crate::backend::SttSink,
+            ) -> BackendResult<Box<dyn crate::backend::LiveTranscriber>> {
+                Err(BackendError::Permanent("unused".into()))
+            }
+
+            fn transcribe(
+                &self,
+                _recording: &crate::recording::RecordingFile,
+                _options: &crate::backend::SttOptions,
+                _cancel: &Cancel,
+            ) -> BackendResult<Vec<crate::model::Segment>> {
+                Ok(vec![
+                    crate::model::Segment {
+                        text: "a".into(),
+                        speaker_id: 0,
+                        start: 0.0,
+                        end: 3.0,
+                        is_user: false,
+                        start_at: Some(1_000),
+                        end_at: Some(4_000),
+                        raw_text: None,
+                        user_edited: false,
+                    },
+                    crate::model::Segment {
+                        text: "b".into(),
+                        speaker_id: 0,
+                        start: 4.0,
+                        end: 7.0,
+                        is_user: false,
+                        start_at: Some(5_000),
+                        end_at: Some(8_000),
+                        raw_text: None,
+                        user_edited: false,
+                    },
+                ])
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rec_path = dir.path().join("r.wav");
+        std::fs::write(&rec_path, b"").unwrap();
+        let rec = crate::recording::RecordingFile {
+            path: rec_path,
+            format: crate::backend::AudioFormat::Pcm16,
+            started_at: 1_000,
+        };
+        let diarizer: super::super::PostDiarizer = Arc::new(|_, _, _, _| {
+            vec![
+                crate::diarization::SpeakerTurn {
+                    start_ms: 1_000,
+                    end_ms: 4_000,
+                    speaker_id: 3,
+                },
+                crate::diarization::SpeakerTurn {
+                    start_ms: 5_000,
+                    end_ms: 8_000,
+                    speaker_id: 1,
+                },
+            ]
+        });
+        let wrapped = PostDiarizingStt {
+            inner: FakeStt,
+            diarizer,
+            model_id: tinyasr::MODEL_ID.into(),
+        };
+        let opts = crate::backend::SttOptions {
+            input: crate::backend::AudioFormat::Pcm16,
+            language: "ko".into(),
+            terms: vec![],
+        };
+        let segs = wrapped.transcribe(&rec, &opts, &Cancel::default()).unwrap();
+        assert_eq!(
+            segs.iter().map(|s| s.speaker_id).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
     }
 
     #[test]

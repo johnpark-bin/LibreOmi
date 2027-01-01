@@ -703,7 +703,50 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     let engine = Engine::open(&dir, platform)?;
     let models_dir = shared_models_dir();
     link_legacy_models_into_shared(&models_dir);
-    engine.set_tinyasr_dir(Some(models_dir));
+    engine.set_tinyasr_dir(Some(models_dir.clone()));
+
+    // 코어 내장 `TinyASR`의 파일 전사·가져오기에도 공용 화자 구분(`pyannote-segmentation-3.0`)을 자동 배선한다.
+    let diar_models_dir = models_dir;
+    let diar_cfg = shared_on_device_config();
+    engine.set_post_diarizer(Some(Arc::new(
+        move |recording, model_id, segments, cancel| {
+            if segments.is_empty() {
+                return Vec::new();
+            }
+            let cfg = diar_cfg.read().map(|g| g.clone()).unwrap_or_default();
+            let settings = cfg.to_settings();
+            if !weft_core::diarization::should_run_on_device_diarization(&settings, model_id) {
+                return Vec::new();
+            }
+            let Ok(frames) = recording.pcm() else {
+                return Vec::new();
+            };
+            let mut pcm = Vec::new();
+            for frame in frames.flatten() {
+                pcm.extend_from_slice(&frame);
+            }
+            if pcm.is_empty() {
+                return Vec::new();
+            }
+            let diarizer =
+                crate::platform::diarizer::SherpaDiarizer::new(diar_models_dir.clone(), None);
+            let Ok(mut turns) = diarizer.diarize_pcm(
+                &pcm,
+                &settings.diarization_embedding_model,
+                settings.diarization_threshold,
+                settings.diarization_max_speakers,
+                settings.diarization_threads,
+                cancel,
+            ) else {
+                return Vec::new();
+            };
+            for turn in &mut turns {
+                turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
+                turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
+            }
+            turns
+        },
+    )));
 
     // macOS 기본 온디바이스 STT가 비어 있을 때만 TinyASR로 지정하고 사용자 선택(Cohere/Whisper/SenseVoice 등)은 보존한다.
     if let Ok(mut s) = engine.settings() {

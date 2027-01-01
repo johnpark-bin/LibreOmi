@@ -171,6 +171,18 @@ enum Msg {
     Shutdown,
 }
 
+/// `TinyASR` 등 코어 내장 온디바이스 STT의 파일 전사 완료 직후 플랫폼이 공용 화자 구분을 실행하는 훅.
+pub type PostDiarizer = Arc<
+    dyn Fn(
+            &crate::recording::RecordingFile,
+            &str,
+            &[crate::model::Segment],
+            &Cancel,
+        ) -> Vec<crate::diarization::SpeakerTurn>
+        + Send
+        + Sync,
+>;
+
 /// 플랫폼, 저장소, 작업 스레드가 함께 보는 것.
 pub(crate) struct Shared {
     store: Mutex<Store>,
@@ -183,6 +195,7 @@ pub(crate) struct Shared {
     wake: (Mutex<u64>, Condvar),
     shutdown: Cancel,
     tinyasr: TinyAsr,
+    post_diarizer: Mutex<Option<PostDiarizer>>,
     replacements: Mutex<Arc<Vec<ReplacementRule>>>,
 }
 
@@ -273,6 +286,7 @@ impl Engine {
             wake: (Mutex::new(0), Condvar::new()),
             shutdown: Cancel::default(),
             tinyasr: TinyAsr::default(),
+            post_diarizer: Mutex::new(None),
             replacements: Mutex::new(Arc::new(initial_replacements.clone())),
         });
         shared.tinyasr.set_threads(tinyasr_threads);
@@ -1310,6 +1324,11 @@ impl Engine {
     /// 코어 내장 TinyASR 모델 폴더를 설정한다. `None`이면 해제한다.
     pub fn set_tinyasr_dir(&self, path: Option<PathBuf>) {
         self.shared.tinyasr.set_dir(path);
+    }
+
+    /// 코어 내장 `TinyASR` 파일 전사 직후 호출할 공용 화자 구분 콜백을 등록한다.
+    pub fn set_post_diarizer(&self, callback: Option<PostDiarizer>) {
+        *lock(&self.shared.post_diarizer) = callback;
     }
 
     /// 멈춘 작업을 다시 시작한다. 키를 바꾸거나 모델을 받은 뒤에도 부른다.
