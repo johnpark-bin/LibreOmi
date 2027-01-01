@@ -136,6 +136,26 @@ pub fn backup_file_name() -> String {
     weft_core::backup::file_name(now_ms())
 }
 
+/// Custom LLM 추가 HTTP 헤더를 검증한다. 오류 메시지에 값 원문을 넣지 않는다.
+#[uniffi::export]
+pub fn validate_custom_header(name: &str, value: &str) -> Result<(), CoreError> {
+    settings::validate_custom_header(name, value).map_err(|reason| CoreError::Backend {
+        kind: FailureKind::Permanent,
+        reason: reason.to_owned(),
+    })
+}
+
+/// OpenCode Go 원클릭 프리셋(베이스 URL 및 세션 ID 헤더 템플릿).
+#[uniffi::export]
+pub fn opencode_go_preset() -> OpenCodeGoPreset {
+    let header = settings::opencode_go_header();
+    OpenCodeGoPreset {
+        base_url: settings::OPENCODE_GO_BASE_URL.to_owned(),
+        header_name: header.name,
+        header_value: header.value,
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Core {
     engine: Engine,
@@ -383,13 +403,13 @@ impl Core {
     // --- 설정, 사용량, 대기열 ---
 
     pub fn settings(&self) -> Result<Settings, CoreError> {
-        Ok(self.engine.settings()?)
+        Ok(self.engine.settings()?.into())
     }
 
     /// 경로 틀이 잘못되면 `Backend`(`Permanent`)이고 아무것도 저장하지 않는다. 이유의 종류는
     /// `preview_path_rule`이 준다.
     pub fn save_settings(&self, settings: Settings) -> Result<(), CoreError> {
-        Ok(self.engine.save_settings(&settings)?)
+        Ok(self.engine.save_settings(&settings.into())?)
     }
 
     /// 저장한 기기에서 마지막으로 읽은 값. 없으면 `None`.
@@ -552,6 +572,14 @@ impl Core {
     /// 저장한 설정으로 LLM에 짧은 질문을 보내 키, 주소, 모델이 맞는지 본다.
     pub fn test_llm(&self) -> Result<(), CoreError> {
         Ok(self.engine.test_llm()?)
+    }
+
+    /// 클라우드 LLM 제공자가 내놓는 모델 이름. `provider`가 `None`이면 현재 설정된 제공자를 쓴다.
+    pub fn list_cloud_llm_models(
+        &self,
+        provider: Option<CloudLlm>,
+    ) -> Result<Vec<String>, CoreError> {
+        Ok(self.engine.list_cloud_llm_models(provider)?)
     }
 
     /// 직접 입력한 LLM 주소가 내놓는 모델 이름.
