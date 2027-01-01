@@ -11,15 +11,34 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import java.security.MessageDigest
 
-/** 깨졌을 때 sherpa-onnx가 예외 대신 프로세스를 끝내는 파일. 작아서 열 때마다 확인한다. */
-private val FRAGILE = mapOf(
-    "silero_vad.onnx" to VAD.sha256,
-    "tokens.txt" to "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
-)
+/**
+ * 깨졌을 때 sherpa-onnx가 예외 대신 프로세스를 끝내는 작은 파일.
+ * - 직접 내려받는 파일(`unpack.isEmpty()`)은 카탈로그의 SHA-256을 그대로 쓴다.
+ * - `Nemotron`은 `tokens.txt`가 `.tar.bz2` 안에 들어 있어 압축 해제 후 해시를 유지한다.
+ */
+private const val NEMOTRON_TOKENS_SHA256 =
+    "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a"
+private const val FRAGILE_MAX_BYTES = 5L * 1024 * 1024
 
-internal fun fragileFilesIntact(dir: File) = FRAGILE.all { (name, sha256) ->
-    MessageDigest.getInstance("SHA-256").digest(dir.resolve(name).readBytes()).toHex() == sha256
+internal fun fragileFilesFor(model: CatalogModel): Map<String, String> = buildMap {
+    for (file in model.files) {
+        if (file.unpack.isEmpty() && file.bytes <= FRAGILE_MAX_BYTES) {
+            put(file.installs.keys.single(), file.sha256)
+        }
+    }
+    if (model.sttEngine == SttEngine.ONLINE_NEMOTRON) {
+        putIfAbsent("tokens.txt", NEMOTRON_TOKENS_SHA256)
+    }
 }
+
+internal fun fragileFilesIntact(dir: File, model: CatalogModel): Boolean =
+    fragileFilesFor(model).all { (name, sha256) ->
+        val file = dir.resolve(name)
+        file.isFile && MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toHex() == sha256
+    }
+
+internal fun fragileFilesIntact(dir: File): Boolean =
+    fragileFilesIntact(dir, CATALOG.first { it.id == NEMOTRON_MODEL_ID })
 
 internal fun openRecognizer(dir: File) = OnlineRecognizer(
     config = OnlineRecognizerConfig(

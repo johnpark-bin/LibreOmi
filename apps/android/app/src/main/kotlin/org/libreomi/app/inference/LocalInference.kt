@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.LiteRtLmJniException
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -18,7 +19,18 @@ import uniffi.weft.SttSinkHandle
 import uniffi.weft.SttSinkHandleInterface
 import uniffi.weft.SttStream
 
-/** 전사는 sherpa-onnx, LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
+/** 온라인·오프라인 인식기를 하나의 유휴 풀에서 관리해 전환 시 동시에 메모리에 남지 않게 한다. */
+private sealed interface PooledRecognizer : AutoCloseable {
+    class Online(val recognizer: OnlineRecognizer) : PooledRecognizer {
+        override fun close() = recognizer.release()
+    }
+
+    class Offline(val recognizer: OfflineRecognizer) : PooledRecognizer {
+        override fun close() = recognizer.release()
+    }
+}
+
+/** 전사는 sherpa-onnx(온라인·오프라인), LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
 class LocalInference internal constructor(
     private val root: File,
     private val freeMemory: () -> Long,
@@ -30,7 +42,7 @@ class LocalInference internal constructor(
         scope,
     )
 
-    private val recognizers = IdlePool(scope, IDLE_MS, ::loadRecognizer, OnlineRecognizer::release)
+    private val recognizers = KeyedIdlePool<SttPoolKey, PooledRecognizer>(scope, IDLE_MS, PooledRecognizer::close)
     private val engines = IdlePool(scope, IDLE_MS, ::loadLlm, Engine::close)
 
     /** 엔진 하나는 한 번에 한 대화만 처리한다. */
@@ -42,9 +54,13 @@ class LocalInference internal constructor(
     internal fun openStt(model: String, language: String, sink: SttSinkHandleInterface): SttStream = guarded("stt") {
         val chosen = pick(ModelKind.STT, model)
         val dir = dirOf(chosen)
-        val lease = recognizers.acquire(chosen)
-        val engine = try {
-            SherpaSpeech(lease.value, dir, language, lease::close)
+        val key = sttPoolKey(chosen, language)
+        val lease = recognizers.acquire(key) { loadRecognizer(key, chosen) }
+        val engine: SpeechEngine = try {
+            when (val pooled = lease.value) {
+                is PooledRecognizer.Online -> SherpaSpeech(pooled.recognizer, dir, language, lease::close)
+                is PooledRecognizer.Offline -> OfflineSherpaSpeech(pooled.recognizer, dir, lease::close)
+            }
         } catch (e: Throwable) {
             lease.close()
             throw e
@@ -84,11 +100,15 @@ class LocalInference internal constructor(
     private fun pick(kind: ModelKind, id: String) = find(kind, id) ?: throw InferenceFailure.ModelMissing()
     private fun dirOf(model: CatalogModel) = model.installedIn(root) ?: throw InferenceFailure.ModelMissing()
 
-    private fun loadRecognizer(model: CatalogModel): OnlineRecognizer {
+    private fun loadRecognizer(key: SttPoolKey, model: CatalogModel): PooledRecognizer {
         val dir = dirOf(model)
-        if (!fragileFilesIntact(dir)) throw InferenceFailure.Permanent("stt: model is damaged")
+        if (!fragileFilesIntact(dir, model)) throw InferenceFailure.Permanent("stt: model is damaged")
         needMemory(model.memoryBytes)
-        return openRecognizer(dir)
+        return when (speechBackendKindFor(model)) {
+            SpeechBackendKind.ONLINE_STREAMING -> PooledRecognizer.Online(openRecognizer(dir))
+            SpeechBackendKind.OFFLINE_UTTERANCE ->
+                PooledRecognizer.Offline(openOfflineRecognizer(model, dir, key.language))
+        }
     }
 
     private fun loadLlm(model: CatalogModel) = openLlm(model, dirOf(model), ::needMemory)

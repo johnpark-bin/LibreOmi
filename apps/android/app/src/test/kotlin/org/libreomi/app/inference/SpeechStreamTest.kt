@@ -1,5 +1,7 @@
 package org.libreomi.app.inference
 
+import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -7,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -217,5 +220,231 @@ class SpeechStreamTest {
         delay(200)
         assertEquals("close b", log.last())
         assertEquals(4, log.size)
+    }
+
+    @Test
+    fun `Cohere와 SenseVoice 언어 매핑이 명시 언어와 안전 폴백 규칙을 따른다`() {
+        assertEquals("ko", resolveCohereLanguage("ko", deviceLang = "en"))
+        assertEquals("ko", resolveCohereLanguage("KO-KR", deviceLang = "en"))
+        assertEquals("zh", resolveCohereLanguage("zh_TW", deviceLang = "en"))
+        assertEquals("ja", resolveCohereLanguage("ja-JP", deviceLang = "ko"))
+        // 빈 값·auto·미지원 언어는 기기 지원 언어로 폴백한다.
+        assertEquals("ko", resolveCohereLanguage("", deviceLang = "ko"))
+        assertEquals("fr", resolveCohereLanguage("auto", deviceLang = "fr-FR"))
+        assertEquals("de", resolveCohereLanguage("ru", deviceLang = "de"))
+        // 기기 언어도 미지원이면 영어로 폴백한다.
+        assertEquals("en", resolveCohereLanguage("", deviceLang = "tr"))
+        assertEquals("en", resolveCohereLanguage("auto", deviceLang = "uk"))
+        assertEquals(14, COHERE_SUPPORTED_LANGUAGES.size)
+
+        assertEquals("auto", resolveSenseVoiceLanguage(""))
+        assertEquals("auto", resolveSenseVoiceLanguage("   "))
+        assertEquals("auto", resolveSenseVoiceLanguage("auto"))
+        assertEquals("ko", resolveSenseVoiceLanguage("ko-KR"))
+        assertEquals("en", resolveSenseVoiceLanguage("EN_US"))
+        assertEquals("ja", resolveSenseVoiceLanguage("ja"))
+        assertEquals("zh", resolveSenseVoiceLanguage("zh-CN"))
+        assertEquals("yue", resolveSenseVoiceLanguage("yue"))
+        assertEquals("auto", resolveSenseVoiceLanguage("fr"))
+    }
+
+    @Test
+    fun `SttEngine 분기와 유휴 풀 키 및 오프라인 설정이 일치한다`() {
+        val nemotron = CATALOG.first { it.id == NEMOTRON_MODEL_ID }
+        val cohere = CATALOG.first { it.id == COHERE_NANO_MODEL_ID }
+        val senseVoice = CATALOG.first { it.id == SENSE_VOICE_MODEL_ID }
+
+        assertEquals(SpeechBackendKind.ONLINE_STREAMING, speechBackendKindFor(nemotron))
+        assertEquals(SpeechBackendKind.OFFLINE_UTTERANCE, speechBackendKindFor(cohere))
+        assertEquals(SpeechBackendKind.OFFLINE_UTTERANCE, speechBackendKindFor(senseVoice))
+
+        assertEquals(SttPoolKey(NEMOTRON_MODEL_ID, SttEngine.ONLINE_NEMOTRON, ""), sttPoolKey(nemotron, "ko", "ko"))
+        assertEquals(SttPoolKey(NEMOTRON_MODEL_ID, SttEngine.ONLINE_NEMOTRON, ""), sttPoolKey(nemotron, "en", "ko"))
+        assertEquals(SttPoolKey(COHERE_NANO_MODEL_ID, SttEngine.OFFLINE_COHERE, "ko"), sttPoolKey(cohere, "", "ko"))
+        assertEquals(SttPoolKey(COHERE_NANO_MODEL_ID, SttEngine.OFFLINE_COHERE, "en"), sttPoolKey(cohere, "en-US", "ko"))
+        assertEquals(SttPoolKey(SENSE_VOICE_MODEL_ID, SttEngine.OFFLINE_SENSE_VOICE, "auto"), sttPoolKey(senseVoice, "", "ko"))
+        assertEquals(SttPoolKey(SENSE_VOICE_MODEL_ID, SttEngine.OFFLINE_SENSE_VOICE, "ja"), sttPoolKey(senseVoice, "ja-JP", "ko"))
+
+        val dir = java.io.File("/models/test")
+        val cohereCfg = offlineRecognizerConfig(cohere, dir, "ko")
+        assertEquals(2, cohereCfg.modelConfig.numThreads)
+        assertEquals(dir.resolve("tokens.txt").path, cohereCfg.modelConfig.tokens)
+        assertEquals(dir.resolve("encoder.onnx").path, cohereCfg.modelConfig.cohereTranscribe.encoder)
+        assertEquals(dir.resolve("decoder.onnx").path, cohereCfg.modelConfig.cohereTranscribe.decoder)
+        assertEquals("ko", cohereCfg.modelConfig.cohereTranscribe.language)
+        assertTrue(cohereCfg.modelConfig.cohereTranscribe.usePunct)
+        assertTrue(cohereCfg.modelConfig.cohereTranscribe.useItn)
+
+        val senseCfg = offlineRecognizerConfig(senseVoice, dir, "auto")
+        assertEquals(2, senseCfg.modelConfig.numThreads)
+        assertEquals(dir.resolve("tokens.txt").path, senseCfg.modelConfig.tokens)
+        assertEquals(dir.resolve("model.int8.onnx").path, senseCfg.modelConfig.senseVoice.model)
+        assertEquals("auto", senseCfg.modelConfig.senseVoice.language)
+        assertTrue(senseCfg.modelConfig.senseVoice.useInverseTextNormalization)
+
+        val rejected = runCatching { offlineRecognizerConfig(nemotron, dir, "ko") }
+        assertTrue(rejected.isFailure)
+    }
+
+    @Test
+    fun `모델별 fragile 검증 파일 선택이 기존 Nemotron 계약을 유지하고 오프라인 모델을 일반화한다`() {
+        val nemotron = CATALOG.first { it.id == NEMOTRON_MODEL_ID }
+        val cohere = CATALOG.first { it.id == COHERE_NANO_MODEL_ID }
+        val senseVoice = CATALOG.first { it.id == SENSE_VOICE_MODEL_ID }
+
+        assertEquals(
+            mapOf(
+                "silero_vad.onnx" to VAD.sha256,
+                "tokens.txt" to "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+            ),
+            fragileFilesFor(nemotron),
+        )
+        assertEquals(
+            setOf("encoder.onnx", "decoder.onnx", "tokens.txt", "silero_vad.onnx"),
+            fragileFilesFor(cohere).keys,
+        )
+        assertEquals(
+            setOf("tokens.txt", "silero_vad.onnx"),
+            fragileFilesFor(senseVoice).keys,
+        )
+
+        // 합성 모델로 누락·변조·정상 판정을 확인한다.
+        val goodBytes = "ok-tokens".toByteArray()
+        val goodSha = MessageDigest.getInstance("SHA-256").digest(goodBytes).toHex()
+        val smallModel = CatalogModel(
+            id = "synthetic-offline",
+            kind = ModelKind.STT,
+            name = "Synthetic",
+            recommended = false,
+            files = listOf(RemoteFile("https://example.com/tokens.txt", goodBytes.size.toLong(), goodSha)),
+            memoryBytes = 1_000,
+            sttEngine = SttEngine.OFFLINE_SENSE_VOICE,
+        )
+        val tmp = Files.createTempDirectory("fragile-test").toFile()
+        try {
+            assertFalse(fragileFilesIntact(tmp, smallModel))
+            tmp.resolve("tokens.txt").writeBytes("corrupted".toByteArray())
+            assertFalse(fragileFilesIntact(tmp, smallModel))
+            tmp.resolve("tokens.txt").writeBytes(goodBytes)
+            assertTrue(fragileFilesIntact(tmp, smallModel))
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `UtteranceBuffer 상한을 지키고 종료·재설정 시 즉시 비운다`() {
+        val buf = UtteranceBuffer(maxSamples = 10)
+        buf.append(floatArrayOf(1f, 2f, 3f, 4f))
+        buf.append(floatArrayOf(5f, 6f, 7f, 8f, 9f, 10f, 11f, 12f))
+        assertEquals(10, buf.size)
+        val drained = buf.drain()
+        assertArrayEquals(FloatArray(10) { (it + 1).toFloat() }, drained, 0f)
+        assertEquals(0, buf.size)
+        assertEquals(0, buf.drain().size)
+
+        buf.append(floatArrayOf(9f, 8f))
+        buf.clear()
+        assertEquals(0, buf.size)
+    }
+
+    @Test
+    fun `오프라인 발화 엔진은 중간 자막 없이 발화 종료 시 Segment를 방출하고 닫을 때 해제한다`() {
+        var loud = 0
+        var quiet = 0
+        var speaking = false
+        val partials = LinkedBlockingQueue<String>()
+        val segments = LinkedBlockingQueue<String>()
+        val done = CountDownLatch(1)
+        val decodedLengths = LinkedBlockingQueue<Int>()
+        var resetCount = 0
+        var released = false
+
+        val offlineSink = object : SttSinkHandleInterface {
+            override fun ready() = Unit
+            override fun overloaded() = Unit
+            override fun partial(text: String) {
+                partials += text
+            }
+            override fun finished() = done.countDown()
+            override fun failed(reason: String) {
+                segments += "failed $reason"
+                done.countDown()
+            }
+            override fun segment(text: String, startAt: Long, endAt: Long) {
+                segments += "$text ${startAt - T0} ${endAt - T0}"
+            }
+        }
+        val offlineEngine = OfflineSpeechCore(
+            detectSpeech = { window ->
+                if (window[0] != 0f) {
+                    loud += window.size
+                    quiet = 0
+                    if (loud > SpeechStream.MIN_SPEECH) speaking = true
+                } else {
+                    loud = 0
+                    quiet += window.size
+                    if (quiet >= SpeechStream.MIN_SILENCE) speaking = false
+                }
+                speaking
+            },
+            decodeAudio = { audio ->
+                decodedLengths += audio.size
+                "안녕 hello"
+            },
+            resetVad = {
+                speaking = false
+                loud = 0
+                resetCount++
+            },
+            releaseResources = { released = true },
+        )
+        val offlineStream = SpeechStream(offlineEngine, offlineSink)
+        offlineStream.start()
+        val loudChunk = ByteArray(3_200) { 1 }
+        val quietChunk = ByteArray(3_200) { 0 }
+        var at = 0L
+        repeat(10) { offlineStream.feed(quietChunk, T0 + at); at += 100 }
+        repeat(15) { offlineStream.feed(loudChunk, T0 + at); at += 100 }
+        repeat(10) { offlineStream.feed(quietChunk, T0 + at); at += 100 }
+        offlineStream.finish()
+
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue(released)
+        assertEquals(0, offlineEngine.buffer.size)
+        assertTrue("오프라인 엔진은 중간 partial을 내지 않는다", partials.isEmpty())
+        assertEquals(1, decodedLengths.size)
+        assertTrue(decodedLengths.peek()!! > SpeechStream.RATE)
+        val emitted = segments.poll()!!
+        val parts = emitted.split(' ')
+        assertEquals("안녕", parts[0])
+        assertEquals("hello", parts[1])
+        assertTrue(parts[2].toLong() in 800..1_050)
+        assertTrue(parts[3].toLong() in 2_450..2_550)
+        assertEquals(0, resetCount)
+    }
+
+    @Test
+    fun `KeyedIdlePool은 엔진·언어 전환 시 기존 인식기를 즉시 내린다`() = runBlocking {
+        val log = LinkedBlockingQueue<String>()
+        val pool = KeyedIdlePool<SttPoolKey, String>(this, 200) { log += "close $it" }
+
+        val onlineKey = SttPoolKey(NEMOTRON_MODEL_ID, SttEngine.ONLINE_NEMOTRON, "")
+        val cohereKo = SttPoolKey(COHERE_NANO_MODEL_ID, SttEngine.OFFLINE_COHERE, "ko")
+        val cohereEn = SttPoolKey(COHERE_NANO_MODEL_ID, SttEngine.OFFLINE_COHERE, "en")
+
+        val l1 = pool.acquire(onlineKey) { "online".also { log += "open $it" } }
+        l1.close()
+        // 쉬고 있는 온라인 인식기는 오프라인 전환 시 바로 해제된다.
+        val l2 = pool.acquire(cohereKo) { "cohere-ko".also { log += "open $it" } }
+        assertEquals(listOf("open online", "close online", "open cohere-ko"), log.toList())
+        // 사용 중인 Cohere(ko)를 둔 채 영어로 바꾸면 기존 것은 반환 시점에 해제된다.
+        val l3 = pool.acquire(cohereEn) { "cohere-en".also { log += "open $it" } }
+        assertEquals(listOf("open online", "close online", "open cohere-ko", "open cohere-en"), log.toList())
+        l2.close()
+        assertEquals("close cohere-ko", log.last())
+        l3.close()
+        delay(260)
+        assertEquals("close cohere-en", log.last())
     }
 }
