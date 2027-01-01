@@ -5972,17 +5972,19 @@ impl WeftView {
     }
 
     fn set_capture_mode(&mut self, mode: CaptureMode, cx: &mut Context<Self>) {
-        if !self.recording {
-            self.set_widget_input_source(mode, cx);
+        if self.recording {
+            if self.capture_mode != mode {
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => {
+                        "녹음 중에는 입력 소스를 변경할 수 없습니다. 종료 후 다시 시도하세요".into()
+                    }
+                    Lang::En => "Stop recording before switching the input source".into(),
+                });
+                cx.notify();
+            }
             return;
         }
-        self.capture_mode = mode;
-        if let Some(engine) = &self.engine {
-            let key = prefs::capture_mode_to_key(mode);
-            let _ = engine.with_store(|s| s.put(prefs::KEY_CAPTURE_MODE, &key));
-        }
-        self.sync_widget_snapshot();
-        cx.notify();
+        self.set_widget_input_source(mode, cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

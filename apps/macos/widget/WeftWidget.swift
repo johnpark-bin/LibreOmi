@@ -558,8 +558,9 @@ private struct WidgetAppearance {
         return isRecording ? .white : palette.onMauve
     }
 
-    func chipForeground(isSelected: Bool) -> Color {
+    func chipForeground(isSelected: Bool, isLocked: Bool) -> Color {
         guard isFullColor else { return isSelected ? .primary : .secondary }
+        if isSelected && isLocked { return palette.mauve }
         return isSelected ? palette.onMauve : palette.subtext
     }
 
@@ -623,8 +624,8 @@ private struct WidgetActionButtonSurface: View {
         if appearance.isFullColor {
             if isRecording && isPaused {
                 shape
-                    .fill(appearance.palette.warn.opacity(0.16))
-                    .overlay(shape.strokeBorder(appearance.palette.warn.opacity(0.75), lineWidth: 1.25))
+                    .fill(appearance.palette.card)
+                    .overlay(shape.strokeBorder(appearance.palette.warn.opacity(0.85), lineWidth: 1.4))
             } else {
                 shape.fill(isRecording ? appearance.palette.recording : appearance.palette.mauve)
             }
@@ -652,12 +653,16 @@ private struct WidgetSourceChipSurface: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if appearance.isFullColor {
-            if isSelected {
+            if isSelected && isLocked {
+                shape
+                    .fill(appearance.palette.mauve.opacity(0.14))
+                    .overlay(shape.strokeBorder(appearance.palette.mauve.opacity(0.65), lineWidth: 1.0))
+            } else if isSelected {
                 shape.fill(appearance.palette.mauve)
             } else {
                 shape
                     .fill(appearance.palette.card)
-                    .overlay(shape.strokeBorder(appearance.palette.hairline.opacity(isLocked ? 0.45 : 0.70), lineWidth: 0.75))
+                    .overlay(shape.strokeBorder(appearance.palette.hairline.opacity(0.75), lineWidth: 0.75))
             }
         } else if isSelected {
             shape
@@ -692,7 +697,7 @@ private struct WidgetProgressBar: View {
                 Capsule()
                     .fill(isFullColor ? trackColor : Color.primary.opacity(0.22))
                 Capsule()
-                    .fill(isFullColor ? fillColor : Color.primary.opacity(clamped == 0 ? 0.55 : 1.0))
+                    .fill(isFullColor ? fillColor : Color.primary.opacity(clamped == 0 ? 0.35 : 1.0))
                     .frame(width: clamped == 0 ? height : fillWidth)
                     .widgetAccentable(clamped > 0)
             }
@@ -727,10 +732,11 @@ private struct RecordingTimerText: View {
     var body: some View {
         if paused {
             Text(WeftWidgetText.formattedDuration(elapsedSeconds))
-                .font(font)
+                .font(font.monospacedDigit())
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.trailing)
         } else {
             let startDate = entryDate.addingTimeInterval(-TimeInterval(max(0, elapsedSeconds)))
             Text(startDate, style: .timer)
@@ -738,6 +744,7 @@ private struct RecordingTimerText: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.trailing)
                 .widgetAccentable(accentable)
         }
     }
@@ -819,8 +826,9 @@ private struct SmallStatusWidgetView: View {
     let appearance: WidgetAppearance
 
     var body: some View {
+        let isPaused = state.recording && state.paused
         let isActiveRec = appearance.isActiveRecording(state)
-        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: state.paused)
+        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: isPaused)
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -849,11 +857,13 @@ private struct SmallStatusWidgetView: View {
                     RecordingTimerText(
                         entryDate: entryDate,
                         elapsedSeconds: state.elapsedSeconds,
-                        paused: state.paused,
+                        paused: isPaused,
                         font: .system(.caption, design: .monospaced).weight(.semibold),
                         color: appearance.text,
                         accentable: isActiveRec
                     )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                 }
             }
 
@@ -863,7 +873,7 @@ private struct SmallStatusWidgetView: View {
                     .foregroundStyle(state.queue.held > 0 ? appearance.warnText : appearance.subtext)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
-                    .widgetAccentable(state.queue.held > 0 && !state.paused)
+                    .widgetAccentable(state.queue.held > 0 && !isPaused)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(WeftWidgetText.queueTitle(appLanguage: state.appLanguage)), \(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))")
@@ -875,7 +885,7 @@ private struct SmallStatusWidgetView: View {
                 symbolName: state.egressSymbolName,
                 color: appearance.egressColor(for: state),
                 isFullColor: appearance.isFullColor,
-                dimAccent: state.paused,
+                dimAccent: isPaused,
                 appLanguage: state.appLanguage
             )
 
@@ -914,8 +924,9 @@ private struct MediumStatusWidgetView: View {
     let appearance: WidgetAppearance
 
     var body: some View {
+        let isPaused = state.recording && state.paused
         let isActiveRec = appearance.isActiveRecording(state)
-        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: state.paused)
+        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: isPaused)
 
         VStack(spacing: 8) {
             HStack(spacing: 12) {
@@ -992,7 +1003,7 @@ private struct MediumStatusWidgetView: View {
                         symbolName: state.egressSymbolName,
                         color: appearance.egressColor(for: state),
                         isFullColor: appearance.isFullColor,
-                        dimAccent: state.paused,
+                        dimAccent: isPaused,
                         appLanguage: state.appLanguage
                     )
 
@@ -1017,10 +1028,9 @@ private struct MediumStatusWidgetView: View {
                             if let progressEta = WeftWidgetText.progressEtaLine(state.queue, appLanguage: state.appLanguage) {
                                 Text(progressEta)
                                     .font(.system(size: 10).monospacedDigit())
-                                    .foregroundStyle(state.queue.held > 0 ? appearance.warnText : appearance.subtext)
+                                    .foregroundStyle(appearance.subtext)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
-                                    .widgetAccentable(state.queue.held > 0 && !state.paused)
                             }
                         }
                         .padding(8)
@@ -1070,7 +1080,7 @@ private struct MediumStatusWidgetView: View {
                     .minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
-                    .foregroundStyle(appearance.chipForeground(isSelected: isSelected))
+                    .foregroundStyle(appearance.chipForeground(isSelected: isSelected, isLocked: isLocked))
                     .background(
                         WidgetSourceChipSurface(
                             cornerRadius: 7,
@@ -1347,8 +1357,9 @@ private struct QuickRecordWidgetView: View {
     let appearance: WidgetAppearance
 
     var body: some View {
+        let isPaused = state.recording && state.paused
         let isActiveRec = appearance.isActiveRecording(state)
-        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: state.paused)
+        let toggleFg = appearance.buttonForeground(isRecording: state.recording, isPaused: isPaused)
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
@@ -1370,7 +1381,7 @@ private struct QuickRecordWidgetView: View {
                 symbolName: state.egressSymbolName,
                 color: appearance.egressColor(for: state),
                 isFullColor: appearance.isFullColor,
-                dimAccent: state.paused,
+                dimAccent: isPaused,
                 appLanguage: state.appLanguage
             )
 
@@ -1388,10 +1399,10 @@ private struct QuickRecordWidgetView: View {
                         RecordingTimerText(
                             entryDate: entryDate,
                             elapsedSeconds: state.elapsedSeconds,
-                            paused: state.paused,
+                            paused: isPaused,
                             font: .system(.caption2, design: .monospaced).weight(.semibold),
                             color: toggleFg,
-                            accentable: isActiveRec
+                            accentable: false
                         )
                     }
                 }
@@ -1424,7 +1435,9 @@ private struct EgressBadge: View {
 
     var body: some View {
         let labelText = WeftWidgetText.egressLabel(for: policy, appLanguage: appLanguage)
-        let shouldAccent = !dimAccent && policy != "standard" && policy != "private_only"
+        // 알 수 없는 정책(경고)만 단일 채널 accent를 부여해 안전 상태(device_only)와 활성 녹음이 섞이지 않게 한다.
+        let isUnknownPolicy = !matchesKnownPolicy(policy)
+        let shouldAccent = !dimAccent && isUnknownPolicy
         let bgOpacity: Double = isFullColor ? (policy == "standard" ? 0.10 : 0.15) : (policy == "standard" ? 0.06 : 0.10)
         HStack(spacing: 4) {
             Image(systemName: symbolName)
@@ -1445,6 +1458,10 @@ private struct EgressBadge: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(WeftWidgetText.egressTitle(appLanguage: appLanguage)): \(labelText)")
+    }
+
+    private func matchesKnownPolicy(_ raw: String) -> Bool {
+        raw == "standard" || raw == "private_only" || raw == "device_only"
     }
 }
 
