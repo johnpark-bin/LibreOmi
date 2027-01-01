@@ -1094,7 +1094,7 @@ impl WeftView {
                     "헤더 값 (예: weft-{{session_id}})",
                     "Header value (e.g., weft-{{session_id}})",
                 ),
-                false,
+                true,
                 cx,
             )
         });
@@ -2054,63 +2054,49 @@ impl WeftView {
 
     fn cloud_test_route_and_model(&self) -> (String, String) {
         let lang = self.lang;
-        match self.llm_backend {
-            Backend::Cloud => {
-                let provider = cloud_llm_label(self.cloud_llm).to_owned();
-                let model = match self.cloud_llm {
-                    CloudLlm::Custom => self.custom_llm_model.trim().to_owned(),
-                    other => self
-                        .cloud_llm_models
-                        .get(other.as_str())
-                        .cloned()
-                        .unwrap_or_default(),
-                };
-                let model_label = if model.is_empty() {
-                    i18n::tr(lang, "기본 모델", "default model").to_owned()
-                } else {
-                    model
-                };
-                (provider, model_label)
-            }
-            Backend::OnDevice => (
-                i18n::tr(lang, "온디바이스", "On-Device").to_owned(),
-                i18n::tr(lang, "로컬 LLM", "local LLM").to_owned(),
-            ),
-            Backend::Server => (
-                i18n::tr(lang, "자체 서버", "Self-Hosted").to_owned(),
-                self.servers
-                    .iter()
-                    .find(|s| s.is_active())
-                    .map(|s| {
-                        if s.name.is_empty() {
-                            s.id.clone()
-                        } else {
-                            s.name.clone()
-                        }
-                    })
-                    .unwrap_or_else(|| i18n::tr(lang, "활성 서버 없음", "no active server").into()),
-            ),
-            Backend::Disabled => (
-                i18n::tr(lang, "사용 안 함", "Disabled").to_owned(),
-                "—".to_owned(),
-            ),
-        }
+        let provider = cloud_llm_label(self.cloud_llm).to_owned();
+        let model = match self.cloud_llm {
+            CloudLlm::Custom => self.custom_llm_model.trim().to_owned(),
+            other => self
+                .cloud_llm_models
+                .get(other.as_str())
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let model_label = if model.is_empty() {
+            i18n::tr(lang, "기본 모델", "default model").to_owned()
+        } else {
+            model
+        };
+        (provider, model_label)
     }
 
     fn start_test_llm(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        if self.cloud_test_running {
+        if !can_test_cloud_llm(self.egress_policy, self.cloud_test_running) {
+            if self.egress_policy == EgressPolicy::DeviceOnly {
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "기기 내 완결 모드에서는 클라우드 연결 테스트를 실행할 수 없습니다.",
+                        "Cloud connection test is disabled in Device-Only mode.",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
             return;
         }
+        let provider = self.cloud_llm;
         let (route_label, model_label) = self.cloud_test_route_and_model();
         self.cloud_test_running = true;
         self.cloud_test_result = None;
         let tx = self.cloud_test_tx.clone();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let result = engine.test_llm();
+            let result = engine.test_cloud_llm(provider);
             let elapsed_ms = started.elapsed().as_millis() as u64;
             let payload = match result {
                 Ok(()) => CloudTestResult {
@@ -2830,7 +2816,7 @@ impl WeftView {
                 if let Some(c) = &self.ble_central {
                     let _ = c.set_storage_notify(false);
                 }
-                let msg = format!("{err:?}");
+                let msg = sd_error_message(&err, self.lang);
                 self.sd_sync_state = SdSyncUiState::Failed(msg.clone());
                 self.status_toast = Some(match self.lang {
                     Lang::Ko => format!("Omi SD 동기화 실패: {msg}"),
@@ -4758,12 +4744,13 @@ impl WeftView {
                         i18n::tr(lang, "미연결", "Disconnected").into()
                     };
                     let backlog = self.ble.pending_recordings;
+                    let auth_label = ble_auth_label(ble_auth, lang);
                     match lang {
                         Lang::Ko => {
-                            format!("상태: {conn_status} · 블루투스 권한: {ble_auth:?} · 밀린 녹음: {backlog}초")
+                            format!("상태: {conn_status} · 블루투스 권한: {auth_label} · 밀린 녹음: {backlog}초")
                         }
                         Lang::En => {
-                            format!("Status: {conn_status} · Bluetooth auth: {ble_auth:?} · Backlog: {backlog}s")
+                            format!("Status: {conn_status} · Bluetooth auth: {auth_label} · Backlog: {backlog}s")
                         }
                     }
                 }));
@@ -8304,8 +8291,8 @@ impl WeftView {
                         if !omi_connected {
                             i18n::tr(
                                 lang,
-                                "Omi 기기를 연결하면 SD 카드 상태를 확인하고 가져올 수 있습니다. (macOS 실기기 BLE 검증 필요)",
-                                "Connect an Omi device to check and import SD card recordings. (Real-device verification pending on macOS)",
+                                "Omi 기기를 연결하면 SD 카드 상태를 확인하고 가져올 수 있습니다.",
+                                "Connect an Omi device to check and import SD card recordings.",
                             )
                             .into()
                         } else if let SdSyncUiState::Syncing(pct) = self.sd_sync_state {
@@ -8316,10 +8303,8 @@ impl WeftView {
                             }
                         } else if let SdSyncUiState::Failed(err) = &self.sd_sync_state {
                             match lang {
-                                Lang::Ko => format!("동기화 오류: {err} (실기기 BLE 검증 필요)"),
-                                Lang::En => {
-                                    format!("Sync error: {err} (real-device verification pending)")
-                                }
+                                Lang::Ko => format!("동기화 오류: {err}"),
+                                Lang::En => format!("Sync error: {err}"),
                             }
                         } else if !cur_has_storage {
                             i18n::tr(
@@ -8331,7 +8316,7 @@ impl WeftView {
                         } else if let Some(info) = storage_info {
                             match lang {
                                 Lang::Ko => format!(
-                                    "밀린 녹음: {}초 · 사용: {} KB · 시계 유효: {} (macOS 실기기 검증 필요)",
+                                    "밀린 녹음: {}초 · 사용: {} KB · 시계 유효: {}",
                                     info.pending_seconds,
                                     info.used_bytes / 1024,
                                     info.clock_valid
@@ -8339,7 +8324,7 @@ impl WeftView {
                                         .unwrap_or("-"),
                                 ),
                                 Lang::En => format!(
-                                    "Pending: {}s · Used: {} KB · Clock valid: {} (real-device verification pending)",
+                                    "Pending: {}s · Used: {} KB · Clock valid: {}",
                                     info.pending_seconds,
                                     info.used_bytes / 1024,
                                     info.clock_valid
@@ -8350,8 +8335,8 @@ impl WeftView {
                         } else {
                             i18n::tr(
                                 lang,
-                                "상태 확인 버튼으로 SD 카드 잔여 녹음을 읽어 오세요. (macOS 실기기 검증 필요)",
-                                "Click Check to read pending SD card recordings. (Real-device verification pending on macOS)",
+                                "상태 확인 버튼으로 SD 카드 잔여 녹음을 읽어 오세요.",
+                                "Click Check to read pending SD card recordings.",
                             )
                             .into()
                         },
@@ -8426,8 +8411,9 @@ impl WeftView {
                                             }
                                             Err(err) => {
                                                 let _ = c.set_storage_notify(false);
-                                                this.sd_sync_state =
-                                                    SdSyncUiState::Failed(format!("{err:?}"));
+                                                this.sd_sync_state = SdSyncUiState::Failed(
+                                                    engine_error_message(&err, this.lang),
+                                                );
                                             }
                                         }
                                         cx.notify();
@@ -10005,7 +9991,7 @@ impl WeftView {
                                     p.danger
                                 }).child(match daily_preview {
                                     Ok(ex) => match lang { Lang::Ko => format!("예시 경로: {ex}.md"), Lang::En => format!("Example path: {ex}.md") },
-                                    Err(err) => match lang { Lang::Ko => format!("규칙 오류: {err:?}"), Lang::En => format!("Rule error: {err:?}") },
+                                    Err(err) => path_rule_error_message(&err, lang),
                                 }))
                         })
                         .child(ui::components::hairline(p))
@@ -10420,8 +10406,9 @@ impl WeftView {
                                                     );
                                                 }
                                                 Err(err) => {
-                                                    this.status_toast =
-                                                        Some(match this.lang { Lang::Ko => format!("토큰 발급 실패: {err:?}"), Lang::En => format!("Failed to issue token: {err:?}") });
+                                                    this.status_toast = Some(
+                                                        mcp_token_error_message(&err, this.lang),
+                                                    );
                                                 }
                                             }
                                             cx.notify();
@@ -11354,13 +11341,19 @@ impl WeftView {
         let lang = self.lang;
         let (route_label, model_label) = self.cloud_test_route_and_model();
         let active_is_cloud = self.llm_backend == Backend::Cloud;
+        let test_enabled = can_test_cloud_llm(self.egress_policy, self.cloud_test_running);
+        let test_button_label = if self.cloud_test_running {
+            i18n::tr(lang, "테스트 중…", "Testing…")
+        } else {
+            i18n::tr(lang, "연결 테스트", "Test Connection")
+        };
 
         // 1) 연결 테스트 카드
         let mut test_card = ui::components::inset_group(p).child(ui::components::setting_row(
             i18n::tr(lang, "클라우드 연결 테스트", "Cloud Connection Test"),
             match lang {
-                Lang::Ko => format!("현재 활성 LLM 경로: {route_label} · {model_label}"),
-                Lang::En => format!("Active LLM route: {route_label} · {model_label}"),
+                Lang::Ko => format!("선택된 클라우드 제공자: {route_label} · {model_label}"),
+                Lang::En => format!("Selected cloud provider: {route_label} · {model_label}"),
             },
             div()
                 .flex()
@@ -11378,18 +11371,18 @@ impl WeftView {
                         }),
                     ))
                 })
-                .child(ui::components::primary_button(
-                    if self.cloud_test_running {
-                        i18n::tr(lang, "테스트 중…", "Testing…")
-                    } else {
-                        i18n::tr(lang, "연결 테스트", "Test Connection")
-                    },
-                    Some("icons/plug.svg"),
-                    p,
-                    cx.listener(|this, _, _, cx| {
-                        this.start_test_llm(cx);
-                    }),
-                )),
+                .child(if test_enabled {
+                    ui::components::primary_button(
+                        test_button_label,
+                        Some("icons/plug.svg"),
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.start_test_llm(cx);
+                        }),
+                    )
+                } else {
+                    ui::components::disabled_button(test_button_label, Some("icons/plug.svg"), p)
+                }),
             p,
         ));
         if self.egress_policy == EgressPolicy::DeviceOnly {
@@ -11401,8 +11394,8 @@ impl WeftView {
                     .text_color(p.warn)
                     .child(i18n::tr(
                         lang,
-                        "현재 '기기 내 완결' 정책이 켜져 있어 외부 클라우드 요청이 차단됩니다.",
-                        "Device-Only policy is active; outbound cloud requests are blocked.",
+                        "현재 '기기 내 완결' 정책이 켜져 있어 연결 테스트가 비활성화되었습니다. 외부 클라우드 요청을 시험하려면 '저장 · 보안'에서 전송 정책을 변경하세요.",
+                        "Device-Only policy is active, so connection testing is disabled. Change the egress policy under Storage & Security to test an outbound cloud provider.",
                     )),
             );
         } else if !active_is_cloud {
@@ -11411,8 +11404,8 @@ impl WeftView {
                 .child(div().px(px(18.)).py(px(10.)).text_xs().text_color(p.muted).child(
                     i18n::tr(
                         lang,
-                        "연결 테스트는 '처리 구성'에서 선택된 현재 LLM 경로를 검사합니다. 클라우드 모델을 시험하려면 LLM 1순위를 클라우드로 바꾸세요.",
-                        "Connection test checks the active LLM route selected under Processing. Switch primary LLM to Cloud to test a cloud provider.",
+                        "1순위 LLM 설정을 바꾸지 않고 위에서 선택한 클라우드 제공자에 직접 연결 테스트를 보냅니다. 실제 요약 경로에 쓰려면 '처리 구성'에서 LLM 1순위를 클라우드로 선택하세요.",
+                        "Connection test probes the selected cloud provider directly without changing your primary LLM. To use it for summaries, set primary LLM to Cloud under Processing.",
                     ),
                 ));
         }
@@ -12016,8 +12009,8 @@ impl WeftView {
                 )))
                 .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
                     lang,
-                    "값에 {{session_id}}를 넣으면 요약(conv-*)·질문(chat-*)·테스트(test-*)별로 안정적인 고유 ID로 자동 치환됩니다. 저장된 임의 값은 화면에 마스킹됩니다. Authorization·Host·Content-Length·Transfer-Encoding 및 개행은 허용되지 않습니다.",
-                    "Use {{session_id}} in a header value to substitute stable per-conversation (conv-*), chat (chat-*), or test (test-*) IDs. Arbitrary saved values are masked. Authorization, Host, Content-Length, Transfer-Encoding, and newlines are rejected.",
+                    "값에 {{session_id}}를 넣으면 요약(conv-*)·질문(chat-*)·테스트(test-*)별로 안정적인 고유 ID로 자동 치환됩니다. 입력 값과 저장된 임의 값은 화면에 마스킹되며 공개 OpenCode Go 템플릿만 그대로 표시됩니다. Authorization·Host·Content-Length·Transfer-Encoding 및 개행은 허용되지 않습니다.",
+                    "Use {{session_id}} in a header value to substitute stable per-conversation (conv-*), chat (chat-*), or test (test-*) IDs. Typed values and arbitrary saved values are masked; only the public OpenCode Go template is shown as-is. Authorization, Host, Content-Length, Transfer-Encoding, and newlines are rejected.",
                 )))
                 .child(header_list)
                 .child(
@@ -13902,6 +13895,112 @@ fn path_rule_error_message(err: &weft_core::path_rule::PathRuleError, lang: Lang
     }
 }
 
+fn can_test_cloud_llm(policy: EgressPolicy, running: bool) -> bool {
+    policy != EgressPolicy::DeviceOnly && !running
+}
+
+fn sd_error_message(err: &weft_core::sdcard::SdError, lang: Lang) -> String {
+    use weft_core::sdcard::SdError;
+    match err {
+        SdError::Stalled => i18n::tr(
+            lang,
+            "기기 응답이 지연되어 전송이 중단되었습니다. 기기를 가까이 두고 다시 시도하세요.",
+            "Transfer stalled waiting for the device. Keep it nearby and try again.",
+        )
+        .into(),
+        SdError::Incomplete { received, expected } => match lang {
+            Lang::Ko => {
+                format!("데이터가 일부 누락되었습니다 ({received}/{expected}바이트). 다시 동기화하세요.")
+            }
+            Lang::En => {
+                format!("Transfer incomplete ({received}/{expected} bytes). Please sync again.")
+            }
+        },
+        SdError::Empty => i18n::tr(
+            lang,
+            "가져올 SD 카드 녹음이 비어 있습니다.",
+            "The SD card recording is empty.",
+        )
+        .into(),
+        SdError::Device(code) => match lang {
+            Lang::Ko => format!("기기에서 저장소 오류를 반환했습니다 (코드 {code})."),
+            Lang::En => format!("The device returned a storage error (code {code})."),
+        },
+        SdError::Disk => i18n::tr(
+            lang,
+            "로컬 저장 공간에 녹음 파일을 기록하지 못했습니다. 디스크 여유 공간과 권한을 확인하세요.",
+            "Failed to save the recording locally. Check disk space and permissions.",
+        )
+        .into(),
+    }
+}
+
+fn engine_error_message(err: &weft_core::engine::EngineError, lang: Lang) -> String {
+    use weft_core::engine::EngineError;
+    match err {
+        EngineError::Busy => i18n::tr(
+            lang,
+            "다른 작업이 이미 진행 중입니다. 잠시 후 다시 시도하세요.",
+            "Another session is already running. Please try again shortly.",
+        )
+        .into(),
+        EngineError::UnsupportedCodec => i18n::tr(
+            lang,
+            "지원하지 않는 기기 오디오 코덱입니다.",
+            "Unsupported device audio codec.",
+        )
+        .into(),
+        EngineError::NothingPending => i18n::tr(
+            lang,
+            "가져올 SD 카드 녹음이 없습니다.",
+            "No pending SD card recordings to transfer.",
+        )
+        .into(),
+        EngineError::Stopped => i18n::tr(
+            lang,
+            "처리 엔진이 중지되었습니다. 앱을 다시 시작하세요.",
+            "The processing engine has stopped. Please restart the app.",
+        )
+        .into(),
+        EngineError::Io(_) => i18n::tr(
+            lang,
+            "로컬 저장소에 접근하지 못했습니다. 디스크 여유 공간과 권한을 확인하세요.",
+            "Could not access local storage. Check available disk space and permissions.",
+        )
+        .into(),
+        EngineError::Store(_) => i18n::tr(
+            lang,
+            "로컬 기록 데이터베이스를 처리하지 못했습니다.",
+            "Could not access the local recording database.",
+        )
+        .into(),
+        EngineError::Backend(_) => i18n::tr(
+            lang,
+            "처리 백엔드 요청이 실패했습니다. 연결 설정을 확인하세요.",
+            "The processing backend request failed. Check your connection settings.",
+        )
+        .into(),
+    }
+}
+
+fn mcp_token_error_message(err: &weft_core::platform::PlatformError, lang: Lang) -> String {
+    use weft_core::platform::PlatformError;
+    match err {
+        PlatformError::AccessLost(_) => i18n::tr(
+            lang,
+            "키체인 접근 권한이 없습니다. macOS 키체인 권한을 확인한 뒤 다시 시도하세요.",
+            "Keychain access was lost. Check macOS Keychain permissions and try again.",
+        )
+        .into(),
+        PlatformError::Failed(_) => i18n::tr(
+            lang,
+            "토큰을 키체인에 안전하게 저장하지 못했습니다. 다시 시도하세요.",
+            "Failed to store the token securely in Keychain. Please try again.",
+        )
+        .into(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProcessingGap {
     kind: ProcessingGapKind,
@@ -14247,5 +14346,99 @@ mod tests {
             true,
         );
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn cloud_llm_test_guard_blocks_device_only_and_running() {
+        assert!(!can_test_cloud_llm(EgressPolicy::DeviceOnly, false));
+        assert!(!can_test_cloud_llm(EgressPolicy::DeviceOnly, true));
+        assert!(can_test_cloud_llm(EgressPolicy::PrivateOnly, false));
+        assert!(!can_test_cloud_llm(EgressPolicy::PrivateOnly, true));
+        assert!(can_test_cloud_llm(EgressPolicy::Standard, false));
+        assert!(!can_test_cloud_llm(EgressPolicy::Standard, true));
+    }
+
+    #[test]
+    fn sd_error_messages_are_user_friendly_without_raw_debug() {
+        use weft_core::sdcard::SdError;
+
+        let cases = [
+            SdError::Stalled,
+            SdError::Incomplete {
+                received: 120,
+                expected: 256,
+            },
+            SdError::Empty,
+            SdError::Device(9),
+            SdError::Disk,
+        ];
+        for err in cases {
+            let debug = format!("{err:?}");
+            for lang in [Lang::Ko, Lang::En] {
+                let msg = sd_error_message(&err, lang);
+                assert!(!msg.trim().is_empty());
+                assert!(!msg.contains(&debug), "raw debug leaked: {msg}");
+                assert!(!msg.contains("SdError"));
+                assert!(!msg.contains("Incomplete {"));
+                assert!(!msg.contains("Device("));
+            }
+            let en = sd_error_message(&err, Lang::En);
+            assert!(
+                !en.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)),
+                "unexpected hangul in en message: {en}"
+            );
+        }
+        assert!(
+            sd_error_message(
+                &SdError::Incomplete {
+                    received: 120,
+                    expected: 256
+                },
+                Lang::Ko
+            )
+            .contains("120/256")
+        );
+        assert!(sd_error_message(&SdError::Device(9), Lang::En).contains("code 9"));
+    }
+
+    #[test]
+    fn engine_and_mcp_error_messages_do_not_leak_paths_or_secrets() {
+        use weft_core::engine::EngineError;
+        use weft_core::platform::PlatformError;
+
+        let secret_path = "/Users/alice/private/sk-secret-token";
+        let io_err = EngineError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            secret_path,
+        ));
+        for err in [
+            EngineError::Busy,
+            EngineError::UnsupportedCodec,
+            EngineError::NothingPending,
+            EngineError::Stopped,
+            io_err,
+        ] {
+            for lang in [Lang::Ko, Lang::En] {
+                let msg = engine_error_message(&err, lang);
+                assert!(!msg.trim().is_empty());
+                assert!(!msg.contains(secret_path));
+                assert!(!msg.contains("sk-secret-token"));
+                assert!(!msg.contains("PermissionDenied"));
+            }
+        }
+
+        for err in [
+            PlatformError::AccessLost(secret_path.into()),
+            PlatformError::Failed(secret_path.into()),
+        ] {
+            for lang in [Lang::Ko, Lang::En] {
+                let msg = mcp_token_error_message(&err, lang);
+                assert!(!msg.trim().is_empty());
+                assert!(!msg.contains(secret_path));
+                assert!(!msg.contains("sk-secret-token"));
+                assert!(!msg.contains("AccessLost"));
+                assert!(!msg.contains("Failed("));
+            }
+        }
     }
 }
