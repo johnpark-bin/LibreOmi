@@ -46,7 +46,9 @@
    `libweft_llama_jni.so`(`dlopen(..., RTLD_NOW | RTLD_LOCAL)`)를 배치한다. `libweft_llama.so`는
    `llvm-nm -D --defined-only`로 `weft_llama_complete`, `weft_llama_unload`, `weft_llama_free_string` 외의
    허용되지 않은 심볼(`ggml_`/`llama_` 등) 유출이 0건인지 자동 검증한다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
-10. `--platform macos`는 macOS 호스트에서 `build`, `install`, `run`, `test`를 지원한다. `build`는 `weft-macos`를
+10. `--platform macos`는 macOS 호스트에서 `build`, `install`, `run`, `test`를 지원한다. `build`와 `test`는
+    `cargo` 실행 전에 `xcrun --sdk macosx --find metal`과 `metallib`을 확인하고, 미설치 시
+    `xcodebuild -downloadComponent MetalToolchain`으로 자동 설치를 시도한 뒤 재검증한다. `build`는 `weft-macos`를
     빌드하고 `apps/macos/Info.plist.in`, `Weft.icns`, 그리고 `swiftc`가 있으면 `WeftWidget.appex`를
     `Contents/PlugIns/`에 넣어 `target/macos/Weft.app` 번들을 조립·서명한다(`WEFT_SIGNING_IDENTITY` →
     `Apple Development:` → `-`, `WEFT_SIGNING_TEAM`이 있으면 App Group entitlement, 없으면 로컬 최소 권한
