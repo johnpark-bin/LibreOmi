@@ -643,7 +643,7 @@
     <string name="models_filter_all">All</string>
     <string name="models_filter_stt">Speech</string>
     <string name="models_filter_llm">Inference</string>
-    <string name="models_filter_diarization">Diarization</string>
+    <string name="models_filter_diarization">Speakers</string>
     <string name="models_group_stt">Transcription models (STT)</string>
     <string name="models_group_llm">Inference &amp; translation models (LLM)</string>
     <string name="models_group_diarization">Shared diarization models</string>

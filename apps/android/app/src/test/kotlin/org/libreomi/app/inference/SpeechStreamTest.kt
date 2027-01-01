@@ -646,9 +646,9 @@ class SpeechStreamTest {
                 captured += Triple(text, speakerId, endAt - startAt)
             }
         }
-        val diarizing = DiarizingSpeechEngine(FakeEngine()) { audio, text ->
+        val diarizing = DiarizingSpeechEngine(FakeEngine()) { audio, seg ->
             assertTrue(audio.isNotEmpty())
-            assertEquals("말", text)
+            assertEquals("말", seg.text)
             2L
         }
         val s = SpeechStream(diarizing, speakerSink)

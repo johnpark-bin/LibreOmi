@@ -367,6 +367,7 @@ class LlamaLlm internal constructor(
         }
 
         var evictImmediately = false
+        var attemptedLoad = false
         try {
             if (cancelled()) return ""
             val needSwitchUnload = synchronized(stateLock) {
@@ -385,6 +386,7 @@ class LlamaLlm internal constructor(
 
             val userPrompt = formatLlamaMessages(request.messages)
             val effectiveDisableThinking = options.disableThinking && spec.supportsDisableThinking
+            attemptedLoad = true
             val raw = runtime.complete(
                 modelPath = modelFile.path,
                 system = request.system,
@@ -400,20 +402,22 @@ class LlamaLlm internal constructor(
         } catch (e: InferenceFailure) {
             throw e
         } catch (_: CancellationException) {
+            if (attemptedLoad) evictImmediately = true
             return ""
         } catch (_: OutOfMemoryError) {
             evictImmediately = true
             throw InferenceFailure.Retryable("llm: out of memory")
         } catch (e: LinkageError) {
+            if (attemptedLoad) evictImmediately = true
             throw InferenceFailure.Permanent("llm: ${e.javaClass.simpleName}")
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
+            if (attemptedLoad) evictImmediately = true
             if (LLAMA_CANCELLED_MARKER in msg || cancelled()) return ""
             val lower = msg.lowercase()
             when {
                 "alloc" in lower || "out of memory" in lower || "oom" in lower ||
                     "memory" in lower || "메모리" in msg || "부족" in msg -> {
-                    evictImmediately = true
                     throw InferenceFailure.Retryable("llm: out of memory")
                 }
                 "문맥 상한" in msg || "context" in lower || "최대 길이" in msg || "허용 범위" in msg -> {

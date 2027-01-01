@@ -1370,7 +1370,12 @@ private fun ModelCard(
                 onDownload = onDownload,
                 onDelete = onDelete,
                 extraAction = if (showSelectButton) {
-                    { SideButton(useLabel, onClick = onSelect) }
+                    // 미설치 카드에서는 Download를 단일 주 동작으로 두고 사전 선택은 보조 텍스트 액션으로 낮춘다.
+                    if (state == ModelState.Ready) {
+                        { SideButton(useLabel, onClick = onSelect) }
+                    } else {
+                        { TextAction(useLabel, onClick = onSelect) }
+                    }
                 } else {
                     null
                 },

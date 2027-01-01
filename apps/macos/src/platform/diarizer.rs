@@ -108,12 +108,15 @@ pub fn build_diarizer_args(
     args
 }
 
-/// `sherpa-onnx-offline-speaker-diarization` stdout 줄(`0.50 -- 2.10 speaker_00`)을 파싱한다.
+/// `sherpa-onnx-offline-speaker-diarization` stdout 줄(`0.50 -- 2.10 speaker_00` 또는 `-->`)을 파싱한다.
 pub fn parse_diarization_output(stdout: &str) -> Vec<SpeakerTurn> {
     let mut turns = Vec::new();
     for line in stdout.lines() {
         let trimmed = line.trim();
-        let Some((left, right)) = trimmed.split_once("--") else {
+        let Some((left, right)) = trimmed
+            .split_once("-->")
+            .or_else(|| trimmed.split_once("--"))
+        else {
             continue;
         };
         let Ok(start_sec) = left.trim().parse::<f64>() else {
