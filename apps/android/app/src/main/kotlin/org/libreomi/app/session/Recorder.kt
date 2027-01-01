@@ -40,6 +40,31 @@ import uniffi.weft.Source
 import uniffi.weft.State
 import uniffi.weft.Topic
 
+/** `Settings.buttonToggleSource` 저장 값. 위젯 기본 입력 소스와 독립이다. */
+const val BUTTON_TOGGLE_SOURCE_OMI = "omi"
+const val BUTTON_TOGGLE_SOURCE_PHONE_MIC = "phone_mic"
+
+/** `Settings.buttonToggleSource`를 Omi 버튼 녹음 토글 입력 소스로 해석한다. `"phone_mic"`만 휴대폰 마이크이고 나머지는 Omi다. */
+fun parseButtonToggleSource(raw: String): Source =
+    if (raw.trim().equals(BUTTON_TOGGLE_SOURCE_PHONE_MIC, ignoreCase = true)) Source.PHONE_MIC else Source.OMI
+
+/** Omi 버튼 녹음 토글 입력 소스를 `Settings.buttonToggleSource` 저장 문자열로 바꾼다. */
+fun buttonToggleSourceValue(source: Source): String =
+    if (source == Source.PHONE_MIC) BUTTON_TOGGLE_SOURCE_PHONE_MIC else BUTTON_TOGGLE_SOURCE_OMI
+
+/** `ToggleRecording` 실행 뒤 햅틱·실패 안내 분기에 쓰는 결과. */
+internal enum class ToggleOutcome {
+    STARTED,
+    STOPPED,
+    FAILED,
+}
+
+internal fun resolveToggleOutcome(wasRunning: Boolean, problem: SessionProblem?): ToggleOutcome = when {
+    wasRunning -> ToggleOutcome.STOPPED
+    problem == null -> ToggleOutcome.STARTED
+    else -> ToggleOutcome.FAILED
+}
+
 /** 녹음이 기기에서 쓰는 것. */
 interface Wearable {
     val state: StateFlow<DeviceState>
@@ -222,11 +247,15 @@ class Recorder(
         if (running != null) {
             scope.launch { vibrate(Haptic.LONG) }
             turnOff()
-        } else {
-            turnOn()
-            if (currentProblem.value != SessionProblem.ServiceBlocked) {
-                scope.launch { vibrate(Haptic.MEDIUM) }
-            }
+            return
+        }
+        // Omi 물리 버튼 토글은 위젯 기본 소스와 분리된 buttonToggleSource를 따른다.
+        val target = parseButtonToggleSource(data.settings.value.buttonToggleSource)
+        turnOn(target)
+        when (resolveToggleOutcome(wasRunning = false, problem = currentProblem.value)) {
+            ToggleOutcome.STARTED -> scope.launch { vibrate(Haptic.MEDIUM) }
+            ToggleOutcome.FAILED -> vibrateBlocked()
+            ToggleOutcome.STOPPED -> Unit
         }
     }
 
@@ -310,7 +339,7 @@ class Recorder(
 
     // --- 코어의 사건 ---
 
-    private fun onEvent(event: Event) {
+    internal fun onEvent(event: Event) {
         when (event) {
             is Event.Haptic -> scope.launch { vibrate(event.level) }
             is Event.Notice -> notifications.notice(event.notice)
@@ -355,6 +384,20 @@ class Recorder(
         context.getSystemService(Vibrator::class.java)
             ?.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE))
         device.vibrate(level)
+    }
+
+    /**
+     * 백그라운드 OS 제약 등으로 버튼 녹음 시작에 실패했을 때 시작(`Haptic.MEDIUM`)이나 기기 햅틱을 울리지 않고,
+     * 휴대폰에만 짧은 2회 진동으로 실패를 구분한다.
+     */
+    private fun vibrateBlocked() {
+        val vibrator = context.getSystemService(Vibrator::class.java) ?: return
+        if (!vibrator.hasVibrator()) return
+        try {
+            vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 40L, 60L, 40L), -1))
+        } catch (_: RuntimeException) {
+            // 진동 서비스가 일시적으로 막힌 기기에서도 녹음 실패 처리를 깨뜨리지 않는다.
+        }
     }
 
     // --- 오디오 시험 ---

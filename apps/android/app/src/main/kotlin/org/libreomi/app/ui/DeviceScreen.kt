@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -36,6 +38,9 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_OMI
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_PHONE_MIC
+import org.libreomi.app.session.parseButtonToggleSource
 import uniffi.weft.ButtonAction
 import uniffi.weft.DeviceStorage
 import uniffi.weft.Settings
@@ -210,40 +215,69 @@ fun ButtonSettingsScreen() {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val options = ButtonAction.entries.map { it to stringResource(it.label()) }
+    val descriptions = ButtonAction.entries.associateWith { stringResource(it.description()) }
+    val toggleSource = parseButtonToggleSource(settings.buttonToggleSource)
     fun save(change: Settings.() -> Settings) {
         ui.act.run { ui.data.updateSettings(change) }
     }
     CardScreen(stringResource(R.string.button_title)) {
-        Hint(stringResource(R.string.button_body))
-        Section(R.string.button_gestures) {
+        Section(R.string.button_gestures, R.string.button_body) {
             ChoiceLine(
-                stringResource(R.string.button_single_tap),
-                settings.buttonSingleTap,
-                options,
+                title = stringResource(R.string.button_single_tap),
+                value = settings.buttonSingleTap,
+                options = options,
+                optionDescriptions = descriptions::get,
             ) { action -> save { copy(buttonSingleTap = action) } }
             ChoiceLine(
-                stringResource(R.string.button_double_tap),
-                settings.buttonDoubleTap,
-                options,
+                title = stringResource(R.string.button_double_tap),
+                value = settings.buttonDoubleTap,
+                options = options,
+                optionDescriptions = descriptions::get,
             ) { action -> save { copy(buttonDoubleTap = action) } }
+            Line(
+                stringResource(R.string.button_long_press_title),
+                stringResource(R.string.button_long_press_hint),
+                R.drawable.ic_info,
+            )
         }
-        NoticeCard(
-            R.drawable.ic_info,
-            stringResource(R.string.button_long_press_title),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            detail = stringResource(R.string.button_long_press_hint),
-        )
-        Section(R.string.button_actions_info) {
-            for (action in ButtonAction.entries) {
-                Line(stringResource(action.label()), stringResource(action.description()))
+        Section(R.string.button_toggle_source_section, R.string.button_toggle_source_independent_hint) {
+            RadioLine(
+                title = stringResource(R.string.source_omi),
+                subtitle = stringResource(R.string.button_toggle_source_omi_hint),
+                selected = toggleSource == Source.OMI,
+            ) { save { copy(buttonToggleSource = BUTTON_TOGGLE_SOURCE_OMI) } }
+            RadioLine(
+                title = stringResource(R.string.source_phone),
+                subtitle = stringResource(R.string.button_toggle_source_phone_hint),
+                selected = toggleSource == Source.PHONE_MIC,
+            ) { save { copy(buttonToggleSource = BUTTON_TOGGLE_SOURCE_PHONE_MIC) } }
+            if (toggleSource == Source.PHONE_MIC) {
+                Row(
+                    Modifier.fillMaxWidth().padding(Space.l),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    AppIcon(R.drawable.ic_triangle_exclamation_point, null, tint = MaterialTheme.colorScheme.warn)
+                    Hint(
+                        stringResource(R.string.button_toggle_source_phone_bg_warning),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
-        SideButton(
-            R.string.button_reset,
-            Modifier.fillMaxWidth(),
-            enabled = !settings.hasDefaultButtonActions(),
-        ) {
-            ui.act.run(R.string.button_reset_done) { ui.data.updateSettings { resetButtonActions() } }
+        Section(R.string.button_defaults_section) {
+            Line(
+                stringResource(R.string.button_defaults_title),
+                stringResource(R.string.button_reset_hint),
+            )
+            Actions {
+                TextAction(
+                    R.string.button_reset,
+                    enabled = !settings.hasDefaultButtonActions(),
+                ) {
+                    ui.act.run(R.string.button_reset_done) { ui.data.updateSettings { resetButtonActions() } }
+                }
+            }
         }
     }
 }

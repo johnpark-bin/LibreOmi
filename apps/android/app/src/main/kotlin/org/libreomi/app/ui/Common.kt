@@ -1016,10 +1016,14 @@ fun <T> ChoiceLine(
     value: T,
     options: List<Pair<T, String>>,
     @DrawableRes icon: Int? = null,
+    optionDescriptions: ((T) -> String?)? = null,
     onPick: (T) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Line(title, options.find { it.first == value }?.second, icon, onClick = { open = true })
+    val currentLabel = options.find { it.first == value }?.second
+    val currentDescription = optionDescriptions?.invoke(value)?.takeIf { it.isNotBlank() }
+    val subtitle = listOfNotNull(currentLabel, currentDescription).joinToString("\n").ifEmpty { null }
+    Line(title, subtitle, icon, onClick = { open = true })
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -1027,7 +1031,7 @@ fun <T> ChoiceLine(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     for ((option, label) in options) {
-                        RadioLine(label, null, option == value) {
+                        RadioLine(label, optionDescriptions?.invoke(option), option == value) {
                             open = false
                             onPick(option)
                         }

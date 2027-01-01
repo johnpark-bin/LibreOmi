@@ -92,6 +92,9 @@ class RecordingService : Service() {
             } catch (e: IllegalStateException) {
                 Log.w(AndroidLog.TAG, "task=service.start result=blocked error=${e.javaClass.simpleName}")
                 false
+            } catch (e: SecurityException) {
+                Log.w(AndroidLog.TAG, "task=service.start result=blocked error=${e.javaClass.simpleName}")
+                false
             }
         }
 

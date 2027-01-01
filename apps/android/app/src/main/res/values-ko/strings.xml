@@ -206,15 +206,22 @@
     <string name="button_action_toggle_recording">녹음 시작/중단</string>
     <string name="button_action_save">대화 저장</string>
     <string name="button_action_ask">질문하기</string>
-    <string name="button_actions_info">동작 설명</string>
     <string name="button_action_none_hint">아무 반응이 없으며 진동이나 알림도 울리지 않습니다.</string>
     <string name="button_action_toggle_recording_hint">녹음 중에는 일시 중지로, 일시 중지·대기 중에는 녹음 시작으로 전환합니다. 시작은 중간 진동, 중단은 긴 진동으로 알립니다.</string>
     <string name="button_action_save_hint">듣기를 유지한 채 현재 대화를 바로 저장하고 요약합니다.</string>
     <string name="button_action_ask_hint">질문을 시작하거나 마칩니다. 일시 중지 중에는 녹음을 시작하지 않습니다.</string>
     <string name="button_long_press_title">길게 누르기는 바꿀 수 없습니다</string>
     <string name="button_long_press_hint">길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없습니다.</string>
+    <string name="button_toggle_source_section">녹음 시작/중단 입력 소스</string>
+    <string name="button_toggle_source_independent_hint">Omi 버튼의 \'녹음 시작/중단\' 동작에만 적용됩니다. 홈 화면 위젯의 기본 입력 소스와는 독립적으로 동작합니다.</string>
+    <string name="button_toggle_source_omi_hint">Omi 웨어러블 마이크로 녹음합니다(백그라운드 사용 권장).</string>
+    <string name="button_toggle_source_phone_hint">Omi 버튼을 누를 때 이 휴대폰의 마이크로 녹음합니다.</string>
+    <string name="button_toggle_source_phone_bg_warning">Android 14/15는 백그라운드에서 휴대폰 마이크 녹음 시작을 제한합니다. 앱이 열려 있지 않으면 고우선순위 알림을 띄워 한 번 눌러 앱을 열고 시작할 수 있게 안내합니다.</string>
+    <string name="button_defaults_section">기본값</string>
+    <string name="button_defaults_title">기본 설정</string>
+    <string name="button_reset_hint">1회: 질문하기 · 2회: 대화 저장 · 토글 입력: Omi</string>
     <string name="button_reset">기본값 복원</string>
-    <string name="button_reset_done">기본값으로 복원했습니다(1회: 질문하기, 2회: 대화 저장).</string>
+    <string name="button_reset_done">기본값으로 복원했습니다(1회: 질문하기, 2회: 대화 저장, 토글 입력: Omi).</string>
 
     <!-- SD 카드 -->
     <string name="storage_title">저장소</string>
@@ -990,6 +997,7 @@
     <string name="channel_answers">답변</string>
     <string name="channel_reminders">태스크 알림</string>
     <string name="channel_device">기기와 녹음 상태</string>
+    <string name="channel_recording_alerts">녹음 알림</string>
     <string name="session_omi">Omi로 듣는 중</string>
     <string name="session_phone_mic">폰 마이크로 듣는 중</string>
     <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>

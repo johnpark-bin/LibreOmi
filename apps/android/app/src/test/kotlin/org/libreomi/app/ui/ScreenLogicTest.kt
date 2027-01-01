@@ -11,6 +11,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.libreomi.app.R
 import org.libreomi.app.platform.LocalCalendarEvent
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_OMI
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_PHONE_MIC
+import org.libreomi.app.session.SessionProblem
+import org.libreomi.app.session.ToggleOutcome
+import org.libreomi.app.session.buttonToggleSourceValue
+import org.libreomi.app.session.parseButtonToggleSource
+import org.libreomi.app.session.resolveToggleOutcome
 import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
@@ -427,8 +434,29 @@ class ScreenLogicTest {
         val onlyDoubleChanged = settings.copy(buttonDoubleTap = ButtonAction.ASK)
         assertEquals(false, onlyDoubleChanged.hasDefaultButtonActions())
 
+        val onlySourceChanged = settings.copy(buttonToggleSource = BUTTON_TOGGLE_SOURCE_PHONE_MIC)
+        assertEquals(false, onlySourceChanged.hasDefaultButtonActions())
+        val restoredSource = onlySourceChanged.resetButtonActions()
+        assertEquals(true, restoredSource.hasDefaultButtonActions())
+        assertEquals(BUTTON_TOGGLE_SOURCE_OMI, restoredSource.buttonToggleSource)
+
         assertEquals(4, ButtonAction.entries.map { it.label() }.toSet().size)
         assertEquals(4, ButtonAction.entries.map { it.description() }.toSet().size)
+
+        // Omi 버튼 토글 입력 소스 파싱·직렬화·결과 판별(위젯 소스와 독립).
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource(""))
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource("omi"))
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource("unknown"))
+        assertEquals(uniffi.weft.Source.PHONE_MIC, parseButtonToggleSource("phone_mic"))
+        assertEquals(uniffi.weft.Source.PHONE_MIC, parseButtonToggleSource(" PHONE_MIC "))
+        assertEquals(BUTTON_TOGGLE_SOURCE_OMI, buttonToggleSourceValue(uniffi.weft.Source.OMI))
+        assertEquals(BUTTON_TOGGLE_SOURCE_PHONE_MIC, buttonToggleSourceValue(uniffi.weft.Source.PHONE_MIC))
+
+        assertEquals(ToggleOutcome.STOPPED, resolveToggleOutcome(wasRunning = true, problem = null))
+        assertEquals(ToggleOutcome.STOPPED, resolveToggleOutcome(wasRunning = true, problem = SessionProblem.ServiceBlocked))
+        assertEquals(ToggleOutcome.STARTED, resolveToggleOutcome(wasRunning = false, problem = null))
+        assertEquals(ToggleOutcome.FAILED, resolveToggleOutcome(wasRunning = false, problem = SessionProblem.ServiceBlocked))
+        assertEquals(ToggleOutcome.FAILED, resolveToggleOutcome(wasRunning = false, problem = SessionProblem.MicrophonePermission))
     }
 
     @Test
