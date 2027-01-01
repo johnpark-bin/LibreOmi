@@ -51,13 +51,13 @@ use weft_core::{
 use crate::{
     i18n::{Key, Lang, t},
     menus::{
-        About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, ExportBackup, Find,
-        HideApp, HideOthers, ImportBackup, ImportFile, Minimize, OpenMainWindow, OpenSettings,
-        PauseResume, PolicyDeviceOnly, PolicyPrivateOnly, PolicyStandard, Quit, ShowAll,
-        ShowLicenses, ShowPrivacy, ShowShortcuts, SourceMicAndSystem, SourceMicOnly, SourceOmiBle,
-        SourceSystemOnly, ToggleFullscreen, ToggleRecording, ToggleScreenShareHide, ToggleSidebar,
-        ViewCalendar, ViewChat, ViewHistory, ViewLive, ViewMemories, ViewTasks, ZoomIn, ZoomOut,
-        ZoomReset, ZoomWindow,
+        About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, EditConversation,
+        ExportBackup, Find, HideApp, HideOthers, ImportBackup, ImportFile, Minimize,
+        OpenMainWindow, OpenSettings, PauseResume, PolicyDeviceOnly, PolicyPrivateOnly,
+        PolicyStandard, Quit, ShowAll, ShowLicenses, ShowPrivacy, ShowShortcuts,
+        SourceMicAndSystem, SourceMicOnly, SourceOmiBle, SourceSystemOnly, ToggleFullscreen,
+        ToggleRecording, ToggleScreenShareHide, ToggleSidebar, ViewCalendar, ViewChat, ViewHistory,
+        ViewLive, ViewMemories, ViewTasks, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
     },
     platform::{
         audio_capture::{MicCaptureHandle, list_cpal_input_devices},
@@ -518,6 +518,8 @@ struct WeftView {
     selected_conversation: Option<Conversation>,
     selected_markers: Vec<Marker>,
     editing_segment: Option<(String, usize)>,
+    editing_conversation_id: Option<String>,
+    conv_edit_error: Option<String>,
     cal_conversations: Vec<ConversationSummary>,
     memories: Vec<Memory>,
     tasks: Vec<Task>,
@@ -542,6 +544,8 @@ struct WeftView {
     marker_input: Entity<TextInput>,
     speaker_input: Entity<TextInput>,
     segment_edit_input: Entity<TextInput>,
+    conv_edit_title_input: Entity<TextInput>,
+    conv_edit_summary_input: Entity<TextInput>,
     memory_input: Entity<TextInput>,
     task_input: Entity<TextInput>,
     chat_input: Entity<TextInput>,
@@ -803,6 +807,20 @@ impl WeftView {
         let segment_edit_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(lang, "구간 전사 텍스트 편집…", "Edit segment transcript…"),
+                false,
+                cx,
+            )
+        });
+        let conv_edit_title_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "대화 제목 입력…", "Enter conversation title…"),
+                false,
+                cx,
+            )
+        });
+        let conv_edit_summary_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "대화 요약 입력 (선택)…", "Enter summary (optional)…"),
                 false,
                 cx,
             )
@@ -1258,6 +1276,8 @@ impl WeftView {
             selected_conversation: None,
             selected_markers: Vec::new(),
             editing_segment: None,
+            editing_conversation_id: None,
+            conv_edit_error: None,
             cal_conversations: Vec::new(),
             memories: Vec::new(),
             tasks: Vec::new(),
@@ -1288,6 +1308,8 @@ impl WeftView {
             marker_input,
             speaker_input,
             segment_edit_input,
+            conv_edit_title_input,
+            conv_edit_summary_input,
             memory_input,
             task_input,
             chat_input,
@@ -2562,11 +2584,81 @@ impl WeftView {
     }
 
     fn select_conversation(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editing_conversation_id.as_deref() != Some(id) {
+            self.editing_conversation_id = None;
+            self.conv_edit_error = None;
+        }
         if let Some(engine) = &self.engine {
             self.selected_conversation = engine.with_store(|s| s.conversation(id)).ok().flatten();
             self.selected_markers = engine.markers_for(id).unwrap_or_default();
         }
         self.refresh_selected_audio();
+        cx.notify();
+    }
+
+    fn open_conversation_editor(
+        &mut self,
+        focus_title: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.selected_conversation.clone() else {
+            return;
+        };
+        let title = conv.title;
+        let summary = conv.summary;
+        self.conv_edit_title_input
+            .update(cx, |inp, cx| inp.set_value(title, cx));
+        self.conv_edit_summary_input
+            .update(cx, |inp, cx| inp.set_value(summary, cx));
+        self.editing_conversation_id = Some(conv.id);
+        self.conv_edit_error = None;
+        if focus_title {
+            let fh = self.conv_edit_title_input.read(cx).focus_handle(cx);
+            fh.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn save_conversation_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.editing_conversation_id.clone() else {
+            return;
+        };
+        let raw_title = self.conv_edit_title_input.read(cx).value().to_owned();
+        let raw_summary = self.conv_edit_summary_input.read(cx).value().to_owned();
+        let (title, summary) = prefs::normalize_conversation_edit(&raw_title, &raw_summary);
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        match engine.edit_conversation(&id, &title, &summary) {
+            Ok(()) => {
+                self.editing_conversation_id = None;
+                self.conv_edit_error = None;
+                self.refresh_data(cx);
+                self.select_conversation(&id, cx);
+                self.status_toast = Some(
+                    i18n::tr(
+                        self.lang,
+                        "제목·요약을 저장했습니다",
+                        "Saved title and summary",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.conv_edit_error = Some(match self.lang {
+                    Lang::Ko => format!("저장 실패: {err}"),
+                    Lang::En => format!("Save failed: {err}"),
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_conversation_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing_conversation_id = None;
+        self.conv_edit_error = None;
         cx.notify();
     }
 
@@ -2898,6 +2990,14 @@ impl WeftView {
             (
                 &self.segment_edit_input,
                 i18n::tr(lang, "구간 전사 텍스트 편집…", "Edit segment transcript…"),
+            ),
+            (
+                &self.conv_edit_title_input,
+                i18n::tr(lang, "대화 제목 입력…", "Enter conversation title…"),
+            ),
+            (
+                &self.conv_edit_summary_input,
+                i18n::tr(lang, "대화 요약 입력 (선택)…", "Enter summary (optional)…"),
             ),
             (
                 &self.memory_input,
@@ -4407,8 +4507,12 @@ impl WeftView {
                     .selected_conversation
                     .as_ref()
                     .is_some_and(|c| c.id == conv.id);
+                let excerpt = prefs::history_list_preview(&conv.summary, &conv.preview);
                 list = list.child(
                     div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
                         .p(px(10.))
                         .rounded(px(8.))
                         .border_1()
@@ -4419,7 +4523,17 @@ impl WeftView {
                             cx.listener(move |this, _, _, cx| this.select_conversation(&id, cx)),
                         )
                         .child(div().text_sm().text_color(p.text).child(title))
-                        .child(div().text_xs().text_color(p.muted).child(format!(
+                        .when_some(excerpt, |d, text| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(text),
+                            )
+                        })
+                        .child(div().text_xs().text_color(p.subtle).child(format!(
                             "{} · {}",
                             format_list_datetime(
                                 conv.created_at,
@@ -4459,17 +4573,174 @@ impl WeftView {
                 .p(px(18.))
                 .rounded(px(14.))
                 .bg(p.surface)
-                .child(
-                    div()
+                .child({
+                    let title_empty = conv.title.trim().is_empty();
+                    let is_editing_conv =
+                        self.editing_conversation_id.as_deref() == Some(conv.id.as_str());
+                    let mut header = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
                         .w_full()
                         .min_w_0()
-                        .text_lg()
-                        .text_color(p.text)
-                        .child(if conv.title.is_empty() {
-                            i18n::tr(lang, "(제목 없음)", "(Untitled)").into()
-                        } else {
-                            conv.title.clone()
-                        }),
+                        .gap(px(8.))
+                        .child(
+                            div().text_lg().text_color(p.text).child(if title_empty {
+                                i18n::tr(lang, "(제목 없음)", "(Untitled)").into()
+                            } else {
+                                conv.title.clone()
+                            }),
+                        );
+                    if title_empty && !is_editing_conv {
+                        header = header.child(
+                            ui::components::primary_button(
+                                i18n::tr(lang, "제목 입력", "Enter Title"),
+                                Some("icons/pencil.svg"),
+                                p,
+                                cx.listener(|this, _, window, cx| {
+                                    this.open_conversation_editor(true, window, cx);
+                                }),
+                            )
+                            .flex_shrink_0(),
+                        );
+                        if self.llm_disabled {
+                            header = header.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(8.))
+                                    .py(px(3.))
+                                    .rounded(px(999.))
+                                    .bg(p.elevated)
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(i18n::tr(
+                                        lang,
+                                        "자동 요약 꺼짐",
+                                        "Auto-summary off",
+                                    )),
+                            );
+                        }
+                    }
+                    header
+                })
+                .when(
+                    self.editing_conversation_id.as_deref() == Some(conv.id.as_str()),
+                    |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(8.))
+                                .p(px(12.))
+                                .rounded(px(10.))
+                                .bg(p.elevated)
+                                .border_1()
+                                .border_color(p.accent)
+                                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                                    let composing = this
+                                        .conv_edit_title_input
+                                        .read(cx)
+                                        .buffer
+                                        .marked
+                                        .is_some()
+                                        || this
+                                            .conv_edit_summary_input
+                                            .read(cx)
+                                            .buffer
+                                            .marked
+                                            .is_some();
+                                    if composing {
+                                        return;
+                                    }
+                                    match event.keystroke.key.as_str() {
+                                        "enter"
+                                            if !event.keystroke.modifiers.shift
+                                                && !event.keystroke.modifiers.platform =>
+                                        {
+                                            this.save_conversation_edit(cx);
+                                        }
+                                        "escape" => {
+                                            this.cancel_conversation_edit(cx);
+                                        }
+                                        _ => {}
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(i18n::tr(lang, "제목", "Title")),
+                                )
+                                .child(self.conv_edit_title_input.clone())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(i18n::tr(lang, "요약 (선택)", "Summary (optional)")),
+                                )
+                                .child(self.conv_edit_summary_input.clone())
+                                .when_some(self.conv_edit_error.clone(), |err_div, err| {
+                                    err_div.child(div().text_xs().text_color(p.danger).child(err))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.))
+                                        .child(div().text_xs().text_color(p.subtle).child(
+                                            i18n::tr(
+                                                lang,
+                                                "Enter로 저장 · Esc로 취소",
+                                                "Press Enter to save · Esc to cancel",
+                                            ),
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(ui::components::soft_button(
+                                                    i18n::tr(lang, "취소", "Cancel"),
+                                                    None,
+                                                    false,
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.cancel_conversation_edit(cx);
+                                                    }),
+                                                ))
+                                                .child(ui::components::primary_button(
+                                                    i18n::tr(lang, "저장", "Save"),
+                                                    Some("icons/check.svg"),
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.save_conversation_edit(cx);
+                                                    }),
+                                                )),
+                                        ),
+                                ),
+                        )
+                    },
+                )
+                .when(
+                    self.editing_conversation_id.as_deref() != Some(conv.id.as_str())
+                        && !conv.summary.trim().is_empty(),
+                    |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .px(px(12.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(p.elevated)
+                                .text_sm()
+                                .text_color(p.text)
+                                .child(conv.summary.clone()),
+                        )
+                    },
                 )
                 .child({
                     let dur_ms = weft_core::model::duration_ms(&conv.segments);
@@ -4501,6 +4772,27 @@ impl WeftView {
                         .flex()
                         .flex_wrap()
                         .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.open_conversation_editor(true, window, cx);
+                                    }),
+                                )
+                                .child(assets::icon("icons/pencil.svg", 12., p.muted))
+                                .child(i18n::tr(lang, "제목·요약 편집 (⌘E)", "Edit Title & Summary (⌘E)")),
+                        )
                         .child(
                             div()
                                 .px(px(10.))
@@ -11382,6 +11674,12 @@ impl Render for WeftView {
                 let fh = this.search_input.read(cx).focus_handle(cx);
                 fh.focus(window, cx);
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &EditConversation, window, cx| {
+                if this.selected_conversation.is_some() {
+                    this.page = Page::History;
+                    this.open_conversation_editor(true, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ImportFile, _, cx| {
                 this.import_audio_via_dialog(cx);

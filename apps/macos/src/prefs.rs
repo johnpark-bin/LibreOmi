@@ -244,6 +244,45 @@ pub fn validate_server_url(raw: &str) -> Result<String, ServerEditError> {
     Ok(normalized)
 }
 
+/// 기록 목록 카드의 발췌 보조 텍스트를 결정한다.
+/// 요약이 비어 있고 `preview`가 있을 때만 최대 2줄·약 110자로 정리해 반환한다.
+pub fn history_list_preview(summary: &str, preview: &str) -> Option<String> {
+    if !summary.trim().is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = preview
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(2)
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let had_more_lines = preview
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .count()
+        > 2;
+    let joined = lines.join("\n");
+    const MAX_CHARS: usize = 110;
+    if joined.chars().count() > MAX_CHARS {
+        let mut truncated: String = joined.chars().take(MAX_CHARS).collect();
+        truncated.push('…');
+        Some(truncated)
+    } else if had_more_lines {
+        Some(format!("{joined}…"))
+    } else {
+        Some(joined)
+    }
+}
+
+/// 제목·요약 수동 편집 값을 저장 전에 정리한다(공란 허용).
+pub fn normalize_conversation_edit(title: &str, summary: &str) -> (String, String) {
+    (title.trim().to_owned(), summary.trim().to_owned())
+}
+
 /// 자체 서버 프로파일 우선순위를 이동한다(`delta = -1` 위로, `+1` 아래로).
 pub fn move_server_profile(
     servers: &[ServerProfile],
@@ -495,5 +534,28 @@ mod tests {
         assert!(!scrubbed.contains("hdr-tok-999"));
         assert!(scrubbed.contains("[redacted]"));
         assert!(!scrubbed.contains('\n'));
+    }
+
+    #[test]
+    fn history_list_preview_uses_excerpt_only_when_summary_blank() {
+        assert_eq!(history_list_preview("요약 있음", "첫 문장"), None);
+        assert_eq!(history_list_preview("   ", "   \n  "), None);
+        assert_eq!(
+            history_list_preview("", "  첫 줄  \n\n  둘째 줄  "),
+            Some("첫 줄\n둘째 줄".into())
+        );
+        assert_eq!(
+            history_list_preview("", "1줄\n2줄\n3줄"),
+            Some("1줄\n2줄…".into())
+        );
+        let long = "가".repeat(130);
+        let clamped = history_list_preview("", &long).unwrap();
+        assert!(clamped.ends_with('…'));
+        assert_eq!(clamped.chars().count(), 111);
+
+        assert_eq!(
+            normalize_conversation_edit("  제목  ", "  요약  "),
+            ("제목".into(), "요약".into())
+        );
     }
 }
