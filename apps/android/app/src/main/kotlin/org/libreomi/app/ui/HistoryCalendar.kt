@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +34,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,8 +52,10 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,11 +74,15 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
+import org.libreomi.app.platform.CalendarAccountGroup
 import org.libreomi.app.platform.LocalCalendarEvent
 import org.libreomi.app.platform.LocalCalendarInfo
+import org.libreomi.app.platform.calendarGroupSelectionCount
+import org.libreomi.app.platform.groupCalendarsByAccount
 import org.libreomi.app.platform.hasCalendarPermission
 import org.libreomi.app.platform.queryLocalCalendarEvents
 import org.libreomi.app.platform.queryLocalCalendars
+import org.libreomi.app.platform.toggleCalendarAccount
 import uniffi.weft.ConversationSummary
 import uniffi.weft.DayBucket
 import uniffi.weft.Topic
@@ -86,6 +95,58 @@ enum class HistoryViewMode {
 enum class CalendarSpan {
     MONTH,
     WEEK,
+}
+
+/** 캘린더 → 대화 상세 왕복 시 보존해야 할 보기 상태 스냅샷. */
+data class CalendarViewSnapshot(
+    val viewMode: HistoryViewMode = HistoryViewMode.LIST,
+    val selectedDateIso: String,
+    val span: CalendarSpan = CalendarSpan.MONTH,
+    val scrollIndex: Int = 0,
+    val scrollOffset: Int = 0,
+    val selectedConversationId: String? = null,
+)
+
+/** 대화 열기 시 캘린더 상태(보기·월/일·구간·스크롤)를 유지한 채 선택 대화만 갱신한다. */
+fun preserveCalendarOnOpenConversation(
+    snapshot: CalendarViewSnapshot,
+    conversationId: String,
+): CalendarViewSnapshot = snapshot.copy(selectedConversationId = conversationId)
+
+/**
+ * 대화 상세에서 복귀(1패인 뒤로 가기 또는 2패인 선택 유지)할 때의 캘린더 상태.
+ * 1패인은 선택 강조만 풀고 보기·월/일·구간·스크롤을 그대로 복원하며, 2패인은 선택 대화도 유지한다.
+ */
+fun resolveCalendarReturnState(
+    saved: CalendarViewSnapshot,
+    isTwoPane: Boolean,
+): CalendarViewSnapshot = if (isTwoPane) saved else saved.copy(selectedConversationId = null)
+
+/** 캘린더 범위별 대화 목록 메모리 캐시(복귀 첫 프레임 스크롤 클램핑 방지). */
+data class CalendarConversationsCache(
+    val range: Pair<Long, Long>,
+    val items: List<ConversationSummary>,
+)
+
+/** 캘린더 범위별 로컬 일정 메모리 캐시(DB·백업·로그 미저장, 권한 해제 시 즉시 폐기). */
+data class CalendarEventsCache(
+    val range: Pair<Long, Long>,
+    val visibleIds: Set<String>,
+    val events: List<LocalCalendarEvent>,
+)
+
+/** 중복 계정명이 있을 때만 계정 타입을 덧붙여 구분 가능한 헤더 이름을 돌려준다. */
+fun formatCalendarAccountHeader(
+    group: CalendarAccountGroup,
+    localLabel: String,
+    duplicateNames: Set<String>,
+): String {
+    if (group.accountName.isBlank()) return localLabel
+    return if (group.accountName.lowercase(Locale.ROOT) in duplicateNames && group.accountType.isNotBlank()) {
+        "${group.accountName} (${group.accountType})"
+    } else {
+        group.accountName
+    }
 }
 
 /** 날짜의 `[자정, 다음 날 자정)` 밀리초 범위. */
@@ -231,6 +292,11 @@ fun HistoryCalendarView(
     onSelectDate: (LocalDate) -> Unit,
     calendarColors: Map<String, Int>,
     selectedConversationId: String? = null,
+    listState: LazyListState = rememberLazyListState(),
+    cachedConversations: CalendarConversationsCache? = null,
+    onCacheConversations: (CalendarConversationsCache) -> Unit = {},
+    cachedEvents: CalendarEventsCache? = null,
+    onCacheEvents: (CalendarEventsCache) -> Unit = {},
     onOpenConversation: ((String) -> Unit)? = null,
 ) {
     val ui = LocalUi.current
@@ -249,11 +315,19 @@ fun HistoryCalendarView(
     val (gridStartMs, gridEndMs) = remember(gridDays, zone) {
         dayRangeMs(gridDays.first(), zone).first to dayRangeMs(gridDays.last(), zone).second
     }
+    val gridRange = remember(gridStartMs, gridEndMs) { gridStartMs to gridEndMs }
+    val initialConversations = remember(gridRange, cachedConversations) {
+        if (cachedConversations?.range == gridRange) cachedConversations.items else emptyList()
+    }
     val (dayStartMs, dayEndMs) = remember(selectedDate, zone) { dayRangeMs(selectedDate, zone) }
-    val gridConversations by produceState(emptyList<ConversationSummary>(), gridStartMs, gridEndMs) {
+    val gridConversations by produceState(initialConversations, gridRange) {
+        if (cachedConversations?.range == gridRange) value = cachedConversations.items
         ui.data.watch(Topic.CONVERSATIONS) {
-            conversationsInRange(gridStartMs, gridEndMs)
-        }.collect { value = it }
+            conversationsInRange(gridRange.first, gridRange.second)
+        }.collect {
+            onCacheConversations(CalendarConversationsCache(gridRange, it))
+            value = it
+        }
     }
     val dayStats = remember(gridDays, gridConversations, zone) {
         dayStatsFromConversations(gridDays, gridConversations, zone)
@@ -272,15 +346,29 @@ fun HistoryCalendarView(
     val permissionGranted = rememberOnResume { hasCalendarPermission(context) }
 
     // 로컬 캘린더 일정은 메모리에서만 조회하며 DB·백업·로그에 남기지 않는다.
-    var gridEvents by remember { mutableStateOf<List<LocalCalendarEvent>>(emptyList()) }
-    LaunchedEffect(permissionGranted, visibleIds, gridStartMs, gridEndMs) {
-        gridEvents = if (permissionGranted && visibleIds.isNotEmpty()) {
+    val matchingCachedEvents = if (
+        permissionGranted &&
+        visibleIds.isNotEmpty() &&
+        cachedEvents?.range == gridRange &&
+        cachedEvents.visibleIds == visibleIds
+    ) {
+        cachedEvents.events
+    } else {
+        emptyList()
+    }
+    var gridEvents by remember(permissionGranted, visibleIds, gridRange) {
+        mutableStateOf(matchingCachedEvents)
+    }
+    LaunchedEffect(permissionGranted, visibleIds, gridRange) {
+        val loaded = if (permissionGranted && visibleIds.isNotEmpty()) {
             withContext(Dispatchers.IO) {
-                queryLocalCalendarEvents(context, gridStartMs, gridEndMs, visibleIds)
+                queryLocalCalendarEvents(context, gridRange.first, gridRange.second, visibleIds)
             }
         } else {
             emptyList()
         }
+        onCacheEvents(CalendarEventsCache(gridRange, visibleIds, loaded))
+        gridEvents = loaded
     }
     val eventCountsByDate = remember(gridDays, gridEvents, zone) {
         gridDays.associateWith { d -> gridEvents.count { localCalendarEventOverlapsDay(it, d, zone) } }
@@ -313,6 +401,7 @@ fun HistoryCalendarView(
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s),
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
@@ -643,28 +732,105 @@ fun CalendarCheckboxList(
     calendars: List<LocalCalendarInfo>,
     selectedIds: Set<String>,
     onToggle: (id: String, checked: Boolean) -> Unit,
+    onToggleGroup: ((nextSelectedIds: Set<String>) -> Unit)? = null,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        for (calendar in calendars) {
-            val checked = calendar.id in selectedIds
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
-                    .toggleable(checked, role = Role.Checkbox) { next ->
-                        onToggle(calendar.id, next)
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-            ) {
-                Checkbox(checked, onCheckedChange = null)
-                Box(
-                    Modifier.size(10.dp).background(
-                        if (calendar.colorArgb != 0) Color(calendar.colorArgb) else MaterialTheme.colorScheme.tertiary,
-                        CircleShape,
-                    ),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(calendar.title.ifBlank { calendar.id })
-                    if (calendar.sourceName.isNotBlank()) Hint(calendar.sourceName)
+    val groups = remember(calendars) { groupCalendarsByAccount(calendars) }
+    val duplicateNames = remember(groups) {
+        groups
+            .filter { it.accountName.isNotBlank() }
+            .groupingBy { it.accountName.lowercase(Locale.ROOT) }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
+    val localLabel = stringResource(R.string.calendar_account_local)
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        for (group in groups) {
+            val (selectedCount, totalCount) = calendarGroupSelectionCount(group, selectedIds)
+            val toggleState = when {
+                totalCount > 0 && selectedCount == totalCount -> ToggleableState.On
+                selectedCount > 0 -> ToggleableState.Indeterminate
+                else -> ToggleableState.Off
+            }
+            val headerTitle = formatCalendarAccountHeader(group, localLabel, duplicateNames)
+            val headerToggleCd = stringResource(
+                R.string.calendar_account_toggle_cd,
+                headerTitle,
+                selectedCount,
+                totalCount,
+            )
+            val handleGroupToggle = {
+                val next = toggleCalendarAccount(selectedIds, group)
+                if (onToggleGroup != null) {
+                    onToggleGroup(next)
+                } else {
+                    val selectAll = next.size > selectedIds.size
+                    for (calendar in group.calendars) {
+                        val isChecked = calendar.id in selectedIds
+                        if (isChecked != selectAll) onToggle(calendar.id, selectAll)
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Space.hair)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Sizes.touch)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .toggleable(
+                            value = toggleState == ToggleableState.On,
+                            role = Role.Checkbox,
+                            onValueChange = { handleGroupToggle() },
+                        )
+                        .semantics { contentDescription = headerToggleCd }
+                        .padding(horizontal = Space.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                ) {
+                    TriStateCheckbox(state = toggleState, onClick = null)
+                    Text(
+                        headerTitle,
+                        Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        stringResource(R.string.calendar_account_count, selectedCount, totalCount),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                for (calendar in group.calendars) {
+                    val checked = calendar.id in selectedIds
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Sizes.touch)
+                            .toggleable(checked, role = Role.Checkbox) { next ->
+                                onToggle(calendar.id, next)
+                            }
+                            .padding(start = Space.l, end = Space.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        Checkbox(checked, onCheckedChange = null)
+                        Box(
+                            Modifier.size(10.dp).background(
+                                if (calendar.colorArgb != 0) Color(calendar.colorArgb) else MaterialTheme.colorScheme.tertiary,
+                                CircleShape,
+                            ),
+                        )
+                        Text(
+                            calendar.title.ifBlank { calendar.id },
+                            Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -699,6 +865,9 @@ fun CalendarFilterDialog(
                             selectedIds = draft,
                             onToggle = { id, next ->
                                 draft = toggleCalendarId(draft, id, next)
+                            },
+                            onToggleGroup = { next ->
+                                draft = next
                             },
                         )
                     }

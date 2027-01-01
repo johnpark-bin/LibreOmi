@@ -10,7 +10,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.libreomi.app.R
+import org.libreomi.app.platform.LOCAL_CALENDAR_ACCOUNT_TYPE
 import org.libreomi.app.platform.LocalCalendarEvent
+import org.libreomi.app.platform.LocalCalendarInfo
+import org.libreomi.app.platform.calendarGroupSelectionCount
+import org.libreomi.app.platform.groupCalendarsByAccount
+import org.libreomi.app.platform.isLocalAccount
+import org.libreomi.app.platform.toggleCalendarAccount
 import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_OMI
 import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_PHONE_MIC
 import org.libreomi.app.session.SessionProblem
@@ -1593,5 +1599,79 @@ class ScreenLogicTest {
         assertEquals(false, isFoldableDevice(false, false, "Samsung", "SM-S931N", 412f, 915f))
         assertEquals(false, isFoldableDevice(false, false, "Google", "Pixel 9", 412f, 915f))
         assertEquals(false, isFoldableDevice(false, false, "Samsung", "SM-X910", 1280f, 800f))
+    }
+
+    @Test
+    fun calendarAccountGroupingBulkToggleAndReturnStateWork() {
+        val calendars = listOf(
+            LocalCalendarInfo("c-local-2", "Personal", "", 0xFF111111.toInt(), ""),
+            LocalCalendarInfo("c-work-b", "Team", "work@example.com", 0xFF222222.toInt(), "com.google"),
+            LocalCalendarInfo("c-home", "Home", "alpha@example.com", 0xFF333333.toInt(), "com.google"),
+            LocalCalendarInfo("c-local-1", "Birthdays", "", 0xFF444444.toInt(), LOCAL_CALENDAR_ACCOUNT_TYPE),
+            LocalCalendarInfo("c-work-a", "Focus", "work@example.com", 0xFF555555.toInt(), "com.google"),
+            LocalCalendarInfo("c-work-ex", "Meetings", "work@example.com", 0xFF666666.toInt(), "com.exchange"),
+            LocalCalendarInfo("c-samsung-local", "My phone", "Phone", 0xFF777777.toInt(), "local"),
+        )
+        assertEquals(true, calendars[0].isLocalAccount())
+        assertEquals(true, calendars[3].isLocalAccount())
+        assertEquals(true, calendars[6].isLocalAccount())
+        assertEquals(false, calendars[1].isLocalAccount())
+
+        val groups = groupCalendarsByAccount(calendars)
+        // 일반 계정(알파벳·타입 순) → 이름 있는 로컬 계정 → 이름 없는 로컬 기기 묶음 순서.
+        assertEquals(
+            listOf("alpha@example.com", "work@example.com", "work@example.com", "Phone", ""),
+            groups.map { it.accountName },
+        )
+        assertEquals(
+            listOf("com.google", "com.exchange", "com.google", "local", LOCAL_CALENDAR_ACCOUNT_TYPE),
+            groups.map { it.accountType },
+        )
+        assertEquals(listOf("c-work-a", "c-work-b"), groups[2].calendars.map { it.id })
+        assertEquals(listOf("c-local-1", "c-local-2"), groups[4].calendars.map { it.id })
+
+        // 중복 계정명만 타입을 함께 표시한다.
+        val duplicates = setOf("work@example.com")
+        assertEquals("alpha@example.com", formatCalendarAccountHeader(groups[0], "On this device", duplicates))
+        assertEquals("work@example.com (com.exchange)", formatCalendarAccountHeader(groups[1], "On this device", duplicates))
+        assertEquals("On this device", formatCalendarAccountHeader(groups[4], "On this device", duplicates))
+
+        // 계정 일괄 토글: 일부만 선택 → 전체 선택 → 전체 해제 (다른 계정 선택 보존).
+        val workGoogle = groups[2]
+        assertEquals(1 to 2, calendarGroupSelectionCount(workGoogle, setOf("c-home", "c-work-a")))
+        val allSelected = toggleCalendarAccount(setOf("c-home", "c-work-a"), workGoogle)
+        assertEquals(setOf("c-home", "c-work-a", "c-work-b"), allSelected)
+        val noneSelected = toggleCalendarAccount(allSelected, workGoogle)
+        assertEquals(setOf("c-home"), noneSelected)
+        val emptySelected = toggleCalendarAccount(setOf("c-home"), workGoogle.copy(calendars = emptyList()))
+        assertEquals(setOf("c-home"), emptySelected)
+
+        // 캘린더 → 대화 열기 → 복귀 상태 보존(1패인 vs 2패인).
+        val initial = CalendarViewSnapshot(
+            viewMode = HistoryViewMode.CALENDAR,
+            selectedDateIso = "2026-12-15",
+            span = CalendarSpan.WEEK,
+            scrollIndex = 4,
+            scrollOffset = 128,
+            selectedConversationId = null,
+        )
+        val opened = preserveCalendarOnOpenConversation(initial, "conv-42")
+        assertEquals("conv-42", opened.selectedConversationId)
+        assertEquals(HistoryViewMode.CALENDAR, opened.viewMode)
+        assertEquals("2026-12-15", opened.selectedDateIso)
+        assertEquals(CalendarSpan.WEEK, opened.span)
+        assertEquals(4, opened.scrollIndex)
+        assertEquals(128, opened.scrollOffset)
+
+        val returnedCompact = resolveCalendarReturnState(opened, isTwoPane = false)
+        assertEquals(HistoryViewMode.CALENDAR, returnedCompact.viewMode)
+        assertEquals("2026-12-15", returnedCompact.selectedDateIso)
+        assertEquals(CalendarSpan.WEEK, returnedCompact.span)
+        assertEquals(4, returnedCompact.scrollIndex)
+        assertEquals(128, returnedCompact.scrollOffset)
+        assertNull(returnedCompact.selectedConversationId)
+
+        val returnedTwoPane = resolveCalendarReturnState(opened, isTwoPane = true)
+        assertEquals(opened, returnedTwoPane)
     }
 }

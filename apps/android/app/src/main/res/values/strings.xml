@@ -1214,6 +1214,9 @@
     <string name="calendar_summary_context_title">Use local calendar titles in summaries</string>
     <string name="calendar_summary_context_hint">Includes overlapping event titles from selected calendars when summarizing conversations. Titles are only sent to your configured summary backend.</string>
     <string name="calendar_visible_section">Calendars to show</string>
+    <string name="calendar_account_local">On this device</string>
+    <string name="calendar_account_count">%1$d/%2$d</string>
+    <string name="calendar_account_toggle_cd">Toggle all calendars in %1$s (%2$d of %3$d selected)</string>
 
     <!-- 위젯 입력 소스 선택·전환 (PF-10) -->
     <string name="widget_source_toggle_cd">Input source: %1$s. Tap to switch</string>

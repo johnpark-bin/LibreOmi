@@ -338,7 +338,8 @@ flowchart TD
 
 #### WF-09 — 플랫폼 공통 로컬 캘린더 계정별 그룹핑 & 캘린더 뷰 인라인 대화 보기
 - **선행**: 없음
-- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `완료` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `진행` (Android 완료 — macOS 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **계정별 그룹핑**:
     - Android `LocalCalendar.kt`: `CalendarContract.Calendars.ACCOUNT_TYPE`까지 조회해 계정(`sourceName` / 로컬 기기)별 정렬·그룹화 순수 함수 `groupCalendarsByAccount` 추가.
@@ -349,10 +350,12 @@ flowchart TD
 - **완료 조건**: `WFAC-10` 충족, 계정 그룹핑·캘린더 상태 전환 단위 테스트 통과.
 - **검증 근거**: macOS 완료(커밋 `1e99245`: `platform/calendar.rs` `group_calendars_by_source`·`account_selection_counts`·`toggle_account_calendars`·`apply_calendar_date_click`·`apply_calendar_month_shift`, `SettingsTab::Calendar` 계정 헤더 `N/M` + 전체 선택/해제 토글, `Page::Calendar` 좌측 6주 월간 유지 + 우측 `아젠다 ↔ 인라인 대화 상세` 및 `render_conversation_detail` 공용 헬퍼 추출, `Cmd+E` 인라인 유지; `cargo test -p weft-macos` 68/68·`clippy -D warnings` 통과). Android 병합 대기.
 - **남은 쟁점**: Android `WF-09` 병합 후 `완료` 전환 필요.
+- **검증 근거**: Android 완료(`LocalCalendar.kt` `ACCOUNT_TYPE` 조회·`groupCalendarsByAccount`·`calendarGroupSelectionCount`·`toggleCalendarAccount`, `HistoryCalendar.kt` `CalendarCheckboxList` `TriStateCheckbox` 계정 헤더+`N/M`+일괄 토글 및 `CalendarViewSnapshot`·`CalendarConversationsCache`·`CalendarEventsCache`, `CalendarSettingsScreen.kt` 일괄 저장, `HistoryScreen.kt` `calendarListState`·메모리 캐시 보존). macOS 병합 대기.
+- **남은 쟁점**: macOS `Page::Calendar` 인라인 대화 상세 및 계정 일괄 선택/해제 병합 후 `완료` 전환 필요.
 
 #### WF-10 — 플랫폼 공통 기록 검색: 대화 내부 매칭 지점 하이라이트 & 이전/다음 점프
 - **선행**: `WF-01`, `WF-09`
-- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `완료` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **Android (`HistoryScreen.kt`, `ConversationScreen.kt`)**:
     - 목록 검색 중일 때 각 카드에 매칭된 전사 조각 스니펫(키워드 강조) 표시.
@@ -449,3 +452,4 @@ flowchart TD
 | 2027-01-01 | `WF-08` Android 완료 (`진행`) | `PermissionsScreen.kt` 신설(`Routes.PERMISSIONS`, `SettingsScreen` `데이터 · 앱` 및 2패인 임베드), 알림·블루투스(API≤30 위치 안내)·마이크·캘린더·배터리 최적화·정확한 알람 상태(`ON_RESUME` 자동 갱신)·필수/권장/선택 배지·직접 요청/시스템 설정 열기 + `isFoldableDevice()` 삼성 One UI `설정 → 디스플레이 → 커버 화면에서 앱 계속 사용` 안내 카드 및 디스플레이 설정 바로가기, 한/영 문자열, `docs/04` 정합, `ScreenLogicTest` API 30/35·폴더블 감지 테스트 통과(`testDebugUnitTest` 163건·`lintDebug`·`assembleDebug` 통과; macOS 병합 대기) | `feat/2027-01-01-wf02-08-android` |
 | 2027-01-01 | `WF-09` macOS 완료 (`진행`) | `platform/calendar.rs` 계정 그룹핑·`N/M` 집계·전체 선택/해제(`group_calendars_by_source`/`account_selection_counts`/`toggle_account_calendars`) 및 인라인 상태 전이(`apply_calendar_date_click`/`apply_calendar_month_shift`) 추가, `SettingsTab::Calendar` 계정 헤더 토글, `Page::Calendar` 좌측 6주 유지 + 우측 `아젠다 ↔ 인라인 대화 상세` 및 `render_conversation_detail` 공용 헬퍼 추출·`Cmd+E` 인라인 유지(커밋 `1e99245`, Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |
 | 2027-01-01 | `WF-10` macOS 완료 (`진행`) | `search_nav.rs` 신설(`weft_core::search` 재사용, 인덱스·순환 점프·`N / M`·UTF-8 접두사 하이라이트 분할·`Cmd+F` 분기), `theme.rs` Catppuccin Latte/Mocha 검색 강조 토큰 AA 4.5:1 검증, `menus.rs`/`i18n.rs` `Find`/`FindInConversation`, `History` 목록 스니펫 강조 및 다중 토큰 검색, 상세·캘린더 인라인 고정 검색 바 + `Enter`/`Shift+Enter`/`Escape`/IME 가드 + `ScrollHandle` 자동 스크롤(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |
+| 2027-01-01 | `WF-09` Android 완료 (`진행`) | `LocalCalendar.kt` `ACCOUNT_TYPE` 조회 및 `groupCalendarsByAccount`·`calendarGroupSelectionCount`·`toggleCalendarAccount`(일반→이름 있는 로컬→이름 없는 로컬 순 정렬), `HistoryCalendar.kt` `CalendarCheckboxList` `TriStateCheckbox` 계정 헤더+`N/M`+전체 선택/해제 토글(중복 계정명만 타입 병기), `CalendarSettingsScreen.kt` 원자적 그룹 저장, `HistoryScreen.kt`·`HistoryCalendar.kt` 1패인 복귀 시 보기·월/일·구간·스크롤 보존(`calendarListState` + `HistoryModel` 메모리 캐시, 권한 해제 시 즉시 폐기) 및 2패인 좌측 유지, 한/영 문자열·단위 테스트 추가(macOS 병합 대기) | `feat/2027-01-01-wf09-10-android` |

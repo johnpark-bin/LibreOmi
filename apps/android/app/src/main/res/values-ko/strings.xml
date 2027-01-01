@@ -1214,6 +1214,9 @@
     <string name="calendar_summary_context_title">요약 시 로컬 캘린더 일정 제목 참고</string>
     <string name="calendar_summary_context_hint">대화 요약 시 선택한 캘린더의 겹치는 일정 제목을 맥락으로 참고합니다. 제목은 설정된 요약 백엔드로만 전달됩니다.</string>
     <string name="calendar_visible_section">표시할 캘린더</string>
+    <string name="calendar_account_local">이 기기</string>
+    <string name="calendar_account_count">%1$d/%2$d</string>
+    <string name="calendar_account_toggle_cd">%1$s 계정의 캘린더 전체 선택/해제 (%2$d/%3$d 선택됨)</string>
 
     <!-- 위젯 입력 소스 선택·전환 (PF-10) -->
     <string name="widget_source_toggle_cd">입력 소스: %1$s. 눌러서 전환</string>

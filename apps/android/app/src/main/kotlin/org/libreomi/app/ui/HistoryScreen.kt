@@ -104,6 +104,10 @@ class HistoryModel(private val data: AppData) : ViewModel() {
     /** null이면 고르는 중이 아니다. */
     val selected = MutableStateFlow<Set<String>?>(null)
 
+    /** 캘린더 보기 → 대화 열기 → 복귀 첫 프레임에서 스크롤 위치가 클램핑되지 않게 범위를 기억한다. */
+    var calendarConversationsCache: CalendarConversationsCache? = null
+    var calendarEventsCache: CalendarEventsCache? = null
+
     val page: Flow<HistoryPage> = combine(
         query.map { it.trim() }.debounce { if (it.isEmpty()) 0L else SEARCH_DELAY_MS }.distinctUntilChanged(),
         pages,
@@ -227,6 +231,7 @@ private fun HistoryListPane(
     var viewMode by rememberSaveable { mutableStateOf(HistoryViewMode.LIST) }
     var selectedDateIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var showCalendarFilter by rememberSaveable { mutableStateOf(false) }
+    val calendarListState = rememberLazyListState()
     val selectedDate = remember(selectedDateIso) { LocalDate.parse(selectedDateIso) }
     val selecting = selected != null
 
@@ -362,6 +367,11 @@ private fun HistoryListPane(
                     onSelectDate = { selectedDateIso = it.toString() },
                     calendarColors = calendarColors,
                     selectedConversationId = highlightedConversationId,
+                    listState = calendarListState,
+                    cachedConversations = model.calendarConversationsCache,
+                    onCacheConversations = { model.calendarConversationsCache = it },
+                    cachedEvents = model.calendarEventsCache,
+                    onCacheEvents = { model.calendarEventsCache = it },
                     onOpenConversation = onOpenConversation,
                 )
             } else {
