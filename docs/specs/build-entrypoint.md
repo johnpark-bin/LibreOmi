@@ -43,11 +43,11 @@
    생긴다.
 9. `build --target core`는 `mise.toml`의 `ANDROID_NDK_VERSION`으로 arm64 라이브러리를 교차 컴파일해
    `target/jniLibs/`에 둔다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
-10. `--platform macos`는 macOS 호스트에서 `build`, `run`, `test`를 지원한다. `build`는 `weft-macos`를
+10. `--platform macos`는 macOS 호스트에서 `build`, `install`, `run`, `test`를 지원한다. `build`는 `weft-macos`를
     빌드하고 `apps/macos/Info.plist.in`, `Weft.icns`, 그리고 `swiftc`가 있으면 `WeftWidget.appex`를
     `Contents/PlugIns/`에 넣어 `target/macos/Weft.app` 번들을 조립·서명한다(`WEFT_SIGNING_IDENTITY` →
     `Apple Development:` → `-`, `WEFT_SIGNING_TEAM`이 있으면 App Group entitlement, 없으면 로컬 최소 권한
-    `WeftWidget.local.entitlements`). `test`는 `weft-macos`에 `cargo fmt --check`, `clippy -D warnings`,
+    `WeftWidget.local.entitlements`). `install`은 `build` 후 실행 중인 기존 앱을 안전하게 정리하고 `/Applications/Weft.app`에 원자적으로 설치한 뒤 `codesign --verify --deep --strict`로 재검증한다(`--device` 옵션은 macOS에서 거부). `test`는 `weft-macos`에 `cargo fmt --check`, `clippy -D warnings`,
     `cargo test`를 실행한다.
 
 ## 수용 기준과 검증

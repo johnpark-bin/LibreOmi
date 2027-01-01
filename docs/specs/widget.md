@@ -6,7 +6,13 @@
 
 ## 범위
 
-홈 화면 위젯 한 종류다. 잠금 화면 위젯, 빠른 설정 타일, iOS 위젯은 다루지 않는다.
+Android와 macOS 모두 **3종 위젯**을 동등하게 제공한다(`WF-03`):
+
+1. **녹음·상태 위젯 (`StatusWidget` / `WeftStatusWidget`)**: 녹음 상태·입력 소스 전환 배지·녹음 토글 버튼·**대기열 요약 1줄(`진행 N · 대기 M · 보류 K`)**·기기/밀린 녹음 상태.
+2. **처리 대기열 위젯 (`QueueWidget` / `WeftQueueWidget`)**: 대기열 진행률·ETA·진행/대기/보류 건수 및 보류 안내, 탭 시 `처리 대기열` 화면 직행.
+3. **빠른 녹음 위젯 (`QuickRecordWidget` / `WeftQuickRecordWidget`)**: 컴팩트(1×1/2×1, `.systemSmall`) 원탭 녹음 시작/중지 + 현재 입력 소스 표시.
+
+잠금 화면 위젯, 빠른 설정 타일, iOS 위젯은 다루지 않는다.
 
 ## 동작 계약
 
@@ -15,9 +21,8 @@
 2. **버튼 및 입력 소스.** 듣는 중이거나 기다리는 중이면 끄기, 아니면 켜기다. `Settings.widget_input_source` (`"omi"` | `"phone_mic"`, 기본 `"omi"`, 앱 `설정` → `오디오 · 기기`의 `위젯 기본 입력 소스`와 연동)에 따라 Omi 또는 휴대폰 마이크로 녹음을 시작하며, 폭 180dp 이상(`WIDE_DP = 180`, 예: 4×1 이상) 위젯에서는 입력 소스 배지(`SOURCE_TOGGLE`)를 눌러 `Omi` ↔ `휴대폰 마이크`를 바로 전환할 수 있다(`canToggleWidgetSource`: 녹음·시작·종료·대기 중에는 전환을 잠근다). `canStartWidgetSource` 기준(Omi: 저장된 기기 + 블루투스 권한, 휴대폰 마이크: 마이크 권한)을 충족하지 못하면 앱을 연다. 켜기와 끄기는 색과 그림이 함께 다르고, 접근성 이름에 할 일이 있다.
 3. **켜기.** 앱이 죽어 있어도 켤 수 있다. 연결돼 있지 않으면 서비스를 띄워 기다린다. 서비스가 막히면 "녹음할
    수 없음"으로 보이고 알림이 뜨며, 앱을 열면 이유가 있다. 녹음 중으로 보이지 않는다.
-4. **줄.** 밀린 녹음의 길이, 멈춘 처리 작업의 수, Omi의 배터리나 마지막으로 확인한 시각이다. 높이와 글자
-   크기에 따라 1–3줄이 들어가고, 모자라면 앞의 것부터 보인다.
-5. **누르는 곳.** 밀린 녹음 줄은 SD 카드 동기화, 나머지는 실시간 탭을 연다. 밖에서 온 화면 이름은 이 둘만 받는다.
+4. **줄.** `StatusWidget`은 대기열 요약(`진행 N · 대기 M · 보류 K`, 1건 이상이면 4×1에서도 밀리지 않고 표시), 밀린 녹음의 길이, Omi 배터리/최근 확인 또는 휴대폰 마이크 준비 상태를 높이와 글자 크기에 따라 1–3줄로 보인다. `QueueWidget`은 진행률·ETA·진행/대기/보류 건수를 표시한다.
+5. **누르는 곳.** 밀린 녹음 줄은 `SD_CARD`, 대기열 요약 줄 및 `QueueWidget`은 `QUEUE`, 나머지는 `LIVE`를 연다. 밖에서 온 화면 이름은 이 셋만 받는다.
 6. **크기.** 기본 4×1. 폭이 180dp보다 좁으면 버튼만 남고 버튼의 접근성 이름이 상태까지 말한다.
 7. **갱신.** 상태가 바뀔 때 앱이 밀어 넣는다. 놓을 때, 크기나 시스템 언어가 바뀔 때, 재부팅한 뒤에는 시스템이
    앱을 깨워 다시 그린다. 앱의 언어 설정을 따른다.
@@ -50,7 +55,7 @@
 번들 ID는 `org.weft.app.widget`(`com.apple.widgetkit-extension`, 최소 macOS 14.4)이며, 서명 빌드에서
 `Weft.app/Contents/PlugIns/WeftWidget.appex`에 번들링한다(DQ-6).
 
-- **지원 크기.** `.systemSmall`(녹음 상태·경과 시간 또는 입력 소스·전송 정책 배지·녹음 토글), `.systemMedium`(Small 정보 + 대기열 진행/대기/보류 건수 및 대기열 열기 링크).
+- **지원 위젯 및 크기 (`WidgetBundle` 3종).** `WeftStatusWidget`(`.systemSmall`·`.systemMedium`: 녹음 상태·입력 소스 선택·전송 정책 배지·대기열 요약·녹음 토글), `WeftQueueWidget`(`.systemSmall`·`.systemMedium`: 대기열 진행률·ETA·진행/대기/보류 건수·`weft://open/queue`), `WeftQuickRecordWidget`(`.systemSmall`: 원탭 녹음 시작/중지 + 현재 입력 소스).
 - **공유 스냅샷.** App Group `group.org.weft.app` 컨테이너(또는 로컬 개발 서명 폴백 `~/Library/Application Support/Weft/widget_state.json`)에서 아래 비민감 필드만 읽는다(`apps/macos/src/platform/menubar.rs` `WidgetSnapshot`과 동일 스키마). 파일이 없거나 손상되면 대기 상태(`.idle`)로 표시하고, 녹음 중 1분·대기 중 15분 주기 갱신을 안전망으로 둔다.
 
   ```json

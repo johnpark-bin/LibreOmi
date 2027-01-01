@@ -98,6 +98,7 @@ mise trust && mise install
 | [`docs/19-polish-and-audit-loop-plan.md`](docs/19-polish-and-audit-loop-plan.md) | 전 플랫폼 완성도 보완 및 최소 3회 재귀적 검수·개선 루프 계획(PL-nn) |
 | [`docs/20-ux-parity-models-timestamp-plan.md`](docs/20-ux-parity-models-timestamp-plan.md) | 타임스탬프·장치 영속화·권장 모델(Gemma/Cohere)·모바일 UX 정합 및 3회 재귀 검수(UX-nn) |
 | [`docs/21-parity-settings-audio-fold-plan.md`](docs/21-parity-settings-audio-fold-plan.md) | 설정 계층 분리·클라우드(OpenCode Go)·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 및 3회 재귀 검수(PF-nn) |
+| [`docs/22-widgets-omi-fold-acp-search-plan.md`](docs/22-widgets-omi-fold-acp-search-plan.md) | 3종 위젯·Omi 버튼 소스 분리·Fold 연속성/Live 재설계·macOS ACP/메모리·권한/캘린더/검색 및 3회 재귀 검수(WF-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|

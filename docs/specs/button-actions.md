@@ -35,6 +35,8 @@ BLE 패킷 상수와 파서는 [`../05-omi-ble-protocol.md`](../05-omi-ble-proto
 
 - `Settings.button_single_tap: ButtonAction` — 기본값 `ButtonAction::Ask`
 - `Settings.button_double_tap: ButtonAction` — 기본값 `ButtonAction::SaveConversation`
+- `Settings.button_toggle_source: String` — `ToggleRecording` 실행 시 사용할 입력 소스(`"omi"` 기본 | `"phone_mic"` 선택). **위젯 기본 입력 소스(`widget_input_source`)와 완전히 독립**이며, 사용자가 명시적으로 변경하지 않으면 Omi 물리 버튼은 항상 Omi 녹음을 시작/중단한다(`WF-02`).
+- 백그라운드 OS 제약: `button_toggle_source == "phone_mic"`일 때 Android 14/15는 백그라운드에서 `FOREGROUND_SERVICE_MICROPHONE` 시작을 금지하므로, 앱이 백그라운드이면 크래시 없이 고우선순위 1탭 복구 알림(`tapToRecord(PHONE_MIC)`)으로 포그라운드 시작을 유도하고 설정 화면에서 이를 사전에 안내한다.
 - 기본값에서는 기존 동작(1회=질문하기, 2회=대화 저장)과 완전히 같다.
 - `Core::handle(Msg::Button(raw))`는 `protocol::parse_button(&raw)`로 `SingleTap`·`DoubleTap`을 얻은 뒤
   현재 `Settings`의 `ButtonAction`으로 해석해 `session.button_action(action, now)`에 넘긴다.
