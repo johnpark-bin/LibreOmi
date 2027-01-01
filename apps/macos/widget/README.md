@@ -5,7 +5,7 @@ Android 위젯과 동일한 개인정보 원칙을 따르며, 전사 원문·제
 
 ## 파일 구성
 
-- `WeftWidget.swift`: `WidgetBundle` 및 `.systemSmall`/`.systemMedium` 위젯 뷰, App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://open/queue`)
+- `WeftWidget.swift`: `WidgetBundle` 및 `.systemSmall`/`.systemMedium` 위젯 뷰, App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`)
 - `Info.plist`: `org.weft.app.widget` (`com.apple.widgetkit-extension`, 최소 macOS 14.4)
 - `WeftWidget.entitlements`: 샌드박스 및 App Group `group.org.weft.app`
 
@@ -44,5 +44,5 @@ xcrun swiftc -typecheck -parse-as-library \
 
 ## 참고
 
-- `AppIntents` 기반 `Button(intent:)`는 Xcode 빌드 시 AppIntents 메타데이터 추출 단계가 추가로 필요하므로, 현재 구현은 `Link(destination:)` 기반 커스텀 URL(`weft://action/toggle-recording`, `weft://open/queue`)로 동작한다.
+- `AppIntents` 기반 `Button(intent:)`는 Xcode 빌드 시 AppIntents 메타데이터 추출 단계가 추가로 필요하므로, 현재 구현은 `Link(destination:)` 기반 커스텀 URL(`weft://action/toggle-recording`, `weft://action/set-source/...`, `weft://action/start-recording?source=...`, `weft://open/queue`)로 동작한다.
 - 메인 앱의 원자적 파일 쓰기(`widget_bridge.rs`)와 `./build.sh build --platform macos`의 `.appex` 자동 번들링, `app_language` 전달은 연결 완료됐다. macOS 27 `chronod`는 `TeamIdentifier`/Apple 루트 서명이 없는 Ad-hoc 확장을 캐시에서 제외(`isApple? false`)하므로, 갤러리 노출에는 `WEFT_SIGNING_TEAM`·`WEFT_SIGNING_IDENTITY` 기반 서명 빌드가 필요하다(`DQ-6`). `WidgetCenter.shared.reloadAllTimelines()` 직접 호출은 서명 팀 환경에서 추가 연결한다.

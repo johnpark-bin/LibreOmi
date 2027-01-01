@@ -66,11 +66,28 @@ pub const RESERVED_CUSTOM_HEADERS: &[&str] = &[
 ];
 
 /// Custom LLM 요청에 붙이는 추가 HTTP 헤더.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` 출력에서는 공개 `OpenCode Go` 템플릿 외의 임의 값을 마스킹해 비밀 토큰 유출을 막는다.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CustomHeader {
     pub name: String,
     pub value: String,
+}
+
+impl std::fmt::Debug for CustomHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = if self.value.is_empty() {
+            ""
+        } else if self.value == OPENCODE_GO_SESSION_VALUE {
+            OPENCODE_GO_SESSION_VALUE
+        } else {
+            "[redacted]"
+        };
+        f.debug_struct("CustomHeader")
+            .field("name", &self.name)
+            .field("value", &shown)
+            .finish()
+    }
 }
 
 /// OpenCode Go 기본 세션 헤더 항목.
@@ -1281,5 +1298,24 @@ mod tests {
         let loaded = Settings::load(&store).unwrap();
         assert_eq!(loaded.custom_llm_headers, vec![opencode_go_header()]);
         assert_eq!(loaded.widget_input_source, "phone_mic");
+    }
+
+    #[test]
+    fn custom_header_debug_redacts_arbitrary_values_only() {
+        let canary = "super-secret-header-token-123";
+        let secret_header = CustomHeader {
+            name: "x-api-token".into(),
+            value: canary.into(),
+        };
+        let debug_secret = format!("{secret_header:?}");
+        assert!(
+            !debug_secret.contains(canary),
+            "Debug must redact arbitrary header value"
+        );
+        assert!(debug_secret.contains("[redacted]"));
+        assert!(debug_secret.contains("x-api-token"));
+
+        let preset_debug = format!("{:?}", opencode_go_header());
+        assert!(preset_debug.contains(OPENCODE_GO_SESSION_VALUE));
     }
 }

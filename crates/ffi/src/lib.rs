@@ -574,6 +574,11 @@ impl Core {
         Ok(self.engine.test_llm()?)
     }
 
+    /// 지정한 클라우드 LLM 제공자의 키, 주소, 모델, 헤더를 1순위 변경 없이 시험한다.
+    pub fn test_cloud_llm(&self, provider: CloudLlm) -> Result<(), CoreError> {
+        Ok(self.engine.test_cloud_llm(provider)?)
+    }
+
     /// 클라우드 LLM 제공자가 내놓는 모델 이름. `provider`가 `None`이면 현재 설정된 제공자를 쓴다.
     pub fn list_cloud_llm_models(
         &self,

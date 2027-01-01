@@ -3276,3 +3276,44 @@ fn import_audio_wav_queues_transcribe_job_and_rejects_bad_headers() {
         Err(EngineError::UnsupportedCodec)
     ));
 }
+
+#[test]
+fn test_cloud_llm_tests_selected_provider_independent_of_primary_and_respects_policy() {
+    use crate::{
+        backend::http::fake::{ok, serve},
+        settings::{CloudLlm, EgressPolicy, opencode_go_header},
+    };
+    let server = serve(|r| {
+        assert_eq!(r.line, "POST /chat/completions");
+        let sid = r.header("x-opencode-session");
+        assert!(
+            sid.is_some_and(|v| v.starts_with("weft-test-")),
+            "unexpected session header: {sid:?}"
+        );
+        ok(serde_json::json!({
+            "choices": [{"message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}
+        }))
+    });
+
+    let rig = Rig::new();
+    let mut settings = rig.engine.settings().unwrap();
+    // 1순위 LLM이 Disabled여도 선택 클라우드 제공자 직접 시험이 동작해야 한다.
+    settings.llm = Backend::Disabled;
+    settings.cloud_llm = CloudLlm::OpenAi;
+    settings.custom_llm_url = server.url.clone();
+    settings.set_cloud_llm_model(CloudLlm::Custom, "test-model");
+    settings.custom_llm_headers = vec![opencode_go_header()];
+    rig.engine.save_settings(&settings).unwrap();
+
+    rig.engine.test_cloud_llm(CloudLlm::Custom).unwrap();
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+
+    settings.egress_policy = EgressPolicy::DeviceOnly;
+    rig.engine.save_settings(&settings).unwrap();
+    assert!(matches!(
+        rig.engine.test_cloud_llm(CloudLlm::Custom),
+        Err(EngineError::Backend(BackendError::BlockedByPolicy(_)))
+    ));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+}

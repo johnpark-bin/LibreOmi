@@ -467,7 +467,7 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`PF-12`) | 대기 | — | — | — |
+| Cycle 1 (`PF-12`) | `daeeca9` (태블릿·폰·macOS·Server Web 스크린샷 + 코드 교차 검수) | Top 3: (1) [치명] `custom_llm_headers` 저장 값 평문 재노출(Core `Debug`, Android `CustomHeaderDialog`, Server `Snapshot`/Web/TUI), (2) [높음] Android `Medium` 2패인 `기록` 제목 `...` 소실·`대화` 중복 헤더·`HeightClass.Compact` 가로 과밀, (3) [높음] Android 위젯 `휴대폰 마이크` 백그라운드 시작 무음 실패. 추가 3건: `test_cloud_llm(provider)` 부재 및 macOS 무가드 클릭, `AudioImport.kt` 취소 시 임시 `.wav` 누수, macOS Omi `MIC_GAIN` 범위 표기·원시 `{err:?}`/개발 문구 노출 | `docs/manual/server.md` 구 `libreomi-server` 명칭, `apps/macos/widget/README.md` 신규 URL, `docs/14` 줄71/75 충돌, `docs/05` CV1 `0–8` 주석, `DemoActivity` `configChanges`, Android `strings.xml` `Mac 전사`→`자체 서버`, `HistoryScreen` 메타 줄바꿈, `ConversationScreen` `ic_pencil`, macOS `custom_header_value_input` 마스킹 | 진행 중 (`fix/2027-01-01-pf12-c1-*`) |
 | Cycle 2 (`PF-13`) | 대기 | — | — | — |
 | Cycle 3 (`PF-14`) | 대기 | — | — | — |
 

@@ -1333,6 +1333,15 @@ impl Engine {
         Ok(jobs::test_llm(&self.shared, &self.settings()?)?)
     }
 
+    /// 1순위 LLM 설정을 바꾸지 않고 지정한 클라우드 LLM 제공자를 시험한다. 화면 스레드에서 부르지 않는다.
+    pub fn test_cloud_llm(&self, provider: crate::settings::CloudLlm) -> Result<(), EngineError> {
+        Ok(jobs::test_cloud_llm(
+            &self.shared,
+            &self.settings()?,
+            provider,
+        )?)
+    }
+
     /// 클라우드 LLM 제공자가 내놓는 모델 목록. `provider`가 `None`이면 현재 선택된 제공자를 쓴다.
     /// 화면 스레드에서 부르지 않는다.
     pub fn list_cloud_llm_models(

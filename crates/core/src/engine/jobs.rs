@@ -403,8 +403,8 @@ fn add_tokens(shared: &Shared, settings: &Settings, backend: Backend, usage: Tok
 }
 
 /// 짧은 질문 하나로 키, 주소, 모델을 한꺼번에 확인한다. 모델 목록은 키 없이도 주는 업체가 있다.
-pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()> {
-    let request = LlmRequest {
+fn test_llm_request() -> LlmRequest {
+    LlmRequest {
         system: String::new(),
         messages: vec![LlmMessage {
             from_user: true,
@@ -414,13 +414,34 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
         max_tokens: 1_024,
         json_schema: None,
         session_id: Some(format!("test-{}", new_id())),
-    };
+    }
+}
+
+pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()> {
+    let request = test_llm_request();
     let reply = providers::llm(shared, settings)?.complete(&request, &shared.shutdown)?;
     let usage = TokenUsage {
         input: reply.input_tokens,
         output: reply.output_tokens,
     };
     add_tokens(shared, settings, settings.llm, usage);
+    Ok(())
+}
+
+/// 1순위 LLM 설정을 바꾸지 않고 지정한 클라우드 제공자의 키·주소·모델·헤더를 시험한다.
+pub(super) fn test_cloud_llm(
+    shared: &Shared,
+    settings: &Settings,
+    provider: crate::settings::CloudLlm,
+) -> BackendResult<()> {
+    let request = test_llm_request();
+    let reply = providers::llm_for_cloud_provider(shared, settings, provider)?
+        .complete(&request, &shared.shutdown)?;
+    let usage = TokenUsage {
+        input: reply.input_tokens,
+        output: reply.output_tokens,
+    };
+    add_tokens(shared, settings, Backend::Cloud, usage);
     Ok(())
 }
 
