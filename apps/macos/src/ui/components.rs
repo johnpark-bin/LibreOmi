@@ -239,3 +239,28 @@ pub fn primary_button(
     }
     el.child(label.into())
 }
+
+/// 비활성화된 액션 버튼(클릭 불가, 시각적으로 비활성 상태를 구분한다).
+pub fn disabled_button(
+    label: impl Into<String>,
+    icon_path: Option<&'static str>,
+    p: Palette,
+) -> Div {
+    let mut el = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(14.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .bg(p.elevated)
+        .border_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.subtle)
+        .opacity(0.65);
+    if let Some(ic) = icon_path {
+        el = el.child(assets::icon(ic, 13., p.subtle));
+    }
+    el.child(label.into())
+}
