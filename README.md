@@ -101,6 +101,7 @@ mise trust && mise install
 | [`docs/22-widgets-omi-fold-acp-search-plan.md`](docs/22-widgets-omi-fold-acp-search-plan.md) | 3종 위젯·Omi 버튼 소스 분리·Fold 연속성/Live 재설계·macOS ACP/메모리·권한/캘린더/검색 및 3회 재귀 검수(WF-nn) |
 | [`docs/23-ondevice-model-switching-plan.md`](docs/23-ondevice-model-switching-plan.md) | macOS·Android 온디바이스 전사/요약 모델 교체·실행 배선 및 3회 재귀 검수(OM-nn) |
 | [`docs/24-unified-ondevice-models-diarization-plan.md`](docs/24-unified-ondevice-models-diarization-plan.md) | 6대 전사·3대 추론·공용 화자 구분(`pyannote`) 온디바이스 확장 및 유형별/모델 하위 설정 UI 개편(UM-nn) |
+| [`docs/25-corporate-tls-system-certs-plan.md`](docs/25-corporate-tls-system-certs-plan.md) | 폐쇄망·Zscaler 시스템 인증서(TLS) 대응 및 3회 재귀 검수(TLS-nn) |
 
 | 스펙 (동작 계약) | 내용 |
 |------|------|

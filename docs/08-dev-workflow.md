@@ -94,7 +94,8 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
    [`21-parity-settings-audio-fold-plan.md`](21-parity-settings-audio-fold-plan.md), 3종 위젯·Omi 버튼·Fold/Live 재설계·macOS ACP·권한/캘린더/검색(WF-nn)은
    [`22-widgets-omi-fold-acp-search-plan.md`](22-widgets-omi-fold-acp-search-plan.md), macOS·Android 온디바이스 모델 교체·실행(OM-nn)은
    [`23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md), 통합 온디바이스 모델·공용 화자 구분·유형별 UI(UM-nn)는
-   [`24-unified-ondevice-models-diarization-plan.md`](24-unified-ondevice-models-diarization-plan.md)가 기준이고, 열
+   [`24-unified-ondevice-models-diarization-plan.md`](24-unified-ondevice-models-diarization-plan.md), 폐쇄망·Zscaler 시스템 인증서 TLS 대응(TLS-nn)은
+   [`25-corporate-tls-system-certs-plan.md`](25-corporate-tls-system-certs-plan.md)가 기준이고, 열
    문서에 있는 작업은 그 문서의 상태와 검증 근거까지 고쳐야 끝난다.
 2. `./build.sh test`가 통과했고, 화면이나 조작 흐름을 바꿨으면 [`11-ui-guide.md`](11-ui-guide.md) §9, [`14-server-ui-guide.md`](14-server-ui-guide.md) §7, 또는 [`18-desktop-ui-guide.md`](18-desktop-ui-guide.md) §6을 확인했다.
 3. 동작이나 프로토콜 가정이 바뀌면 스펙, 매뉴얼, `05-omi-ble-protocol.md`를 함께 고쳤다.
@@ -125,8 +126,8 @@ GitHub Actions는 크레딧 때문에 쓰지 않는다. 워크플로를 지우�
 
 재작성 작업(RW-nn)은 이슈 본문 대신 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md)의 작업
 항목이 위임 단위다. 인계 절차는 그 문서 §9에 있다. 기능 확장(FX-nn), 운영·UX 개선(OP-nn),
-macOS 데스크톱(DT-nn), 완성도 보완(PL-nn), 타임스탬프·모바일 정합(UX-nn), 설정 계층·Fold·동등화(PF-nn), 3종 위젯·ACP·권한·캘린더·검색(WF-nn), 온디바이스 모델 교체·실행(OM-nn), 통합 온디바이스 모델·화자 구분(UM-nn)도
-[`15`](15-feature-expansion-plan.md)·[`16`](16-operations-ux-plan.md)·[`17`](17-macos-desktop-plan.md)·[`19`](19-polish-and-audit-loop-plan.md)·[`20`](20-ux-parity-models-timestamp-plan.md)·[`21`](21-parity-settings-audio-fold-plan.md)·[`22`](22-widgets-omi-fold-acp-search-plan.md)·[`23`](23-ondevice-model-switching-plan.md)·[`24`](24-unified-ondevice-models-diarization-plan.md)의 작업 항목과 §9(또는 §8)를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
+macOS 데스크톱(DT-nn), 완성도 보완(PL-nn), 타임스탬프·모바일 정합(UX-nn), 설정 계층·Fold·동등화(PF-nn), 3종 위젯·ACP·권한·캘린더·검색(WF-nn), 온디바이스 모델 교체·실행(OM-nn), 통합 온디바이스 모델·화자 구분(UM-nn), 폐쇄망·Zscaler 시스템 인증서 TLS 대응(TLS-nn)도
+[`15`](15-feature-expansion-plan.md)·[`16`](16-operations-ux-plan.md)·[`17`](17-macos-desktop-plan.md)·[`19`](19-polish-and-audit-loop-plan.md)·[`20`](20-ux-parity-models-timestamp-plan.md)·[`21`](21-parity-settings-audio-fold-plan.md)·[`22`](22-widgets-omi-fold-acp-search-plan.md)·[`23`](23-ondevice-model-switching-plan.md)·[`24`](24-unified-ondevice-models-diarization-plan.md)·[`25`](25-corporate-tls-system-certs-plan.md)의 작업 항목과 §9(또는 §8)를 같은 방식으로 쓴다. 폰이 개발 Mac에 USB로 연결돼 있으면 설치와
 `adb logcat` 수집은 에이전트가 하고, 손으로 해야 하는 조작만 소유자가 한다.
 
 ## 5. 기기 스모크 체크리스트 (PR에 복사)
