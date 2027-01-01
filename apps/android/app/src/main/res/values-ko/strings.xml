@@ -1161,7 +1161,9 @@
     <string name="calendar_day_full_cd">%1$s%2$s%3$s, 녹음 %4$d건, 일정 %5$d건</string>
     <string name="calendar_day_today_tag">, 오늘</string>
     <string name="calendar_day_adjacent_tag">, 다른 달</string>
-    <string name="calendar_legend">보라: 녹음 · 초록: 일정 · 앰버 테두리: 오늘 (표시 중인 캘린더 %1$d개)</string>
+    <string name="calendar_legend_recordings">녹음</string>
+    <string name="calendar_legend_events">일정</string>
+    <string name="calendar_legend_calendars_shown">표시 중인 캘린더 %1$d개</string>
     <string name="calendar_untitled_event">제목 없는 일정</string>
 
     <!-- 외부 오디오 가져오기 · 대화 분할 · 화자 사전 · 로컬 캘린더 설정 (PF-09) -->

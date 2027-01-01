@@ -1109,6 +1109,7 @@ fun IconAction(
     @StringRes label: Int,
     enabled: Boolean = true,
     iconModifier: Modifier = Modifier,
+    tint: Color? = null,
     onClick: () -> Unit,
 ) {
     val name = stringResource(label)
@@ -1116,7 +1117,7 @@ fun IconAction(
         TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = { PlainTooltip { Text(name) } },
         state = rememberTooltipState(),
-    ) { IconButton(onClick, enabled = enabled) { AppIcon(icon, name, iconModifier) } }
+    ) { IconButton(onClick, enabled = enabled) { AppIcon(icon, name, iconModifier, tint ?: LocalContentColor.current) } }
 }
 
 /** 왼쪽 취소, 오른쪽 실행. 되돌릴 수 없는 일이면 실행을 빨갛게 보인다. */

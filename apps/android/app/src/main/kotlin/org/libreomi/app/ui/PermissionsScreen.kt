@@ -345,7 +345,12 @@ private fun PermissionRow(
             }
         }
         if (row.action != PermissionActionKind.NONE) {
-            Actions {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Space.hair),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 when (row.action) {
                     PermissionActionKind.REQUEST_DIALOG -> {
                         TextAction(R.string.permissions_request, onClick = onRequest)
