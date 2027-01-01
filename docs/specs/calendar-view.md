@@ -44,6 +44,12 @@
 - **일정 기반 빠른 녹음 시작**:
   - 사용자가 특정 일정에서 "이 일정으로 녹음 시작"을 직접 눌렀을 때만 해당 일정 제목을 새 대화 제목 초안으로 채운다.
 
+- **계정별 그룹핑 및 일괄 선택/해제 (`WF-09`)**:
+  - Android `LocalCalendar.kt`는 `ACCOUNT_NAME`/`ACCOUNT_TYPE`을 읽어 `groupCalendarsByAccount`·`calendarGroupSelectionCount`·`toggleCalendarAccount`로 일반 → 이름 있는 로컬 → 이름 없는 로컬 순으로 정렬·그룹핑한다. `CalendarCheckboxList`는 계정 헤더에 **`TriStateCheckbox` + `N/M` 집계 + 계정 단위 전체 선택/해제**를 제공한다(중복 계정명만 타입 병기).
+  - macOS `platform/calendar.rs`는 `source_name` 기준 `group_calendars_by_source`·`account_selection_counts`·`toggle_account_calendars`로 동등한 계정 헤더 `N/M` 및 전체 선택/해제 토글을 제공한다.
+- **인라인 대화 상세 및 1패인 복귀 상태 보존 (`WF-09`)**:
+  - macOS `Page::Calendar`는 아젠다에서 대화를 눌러도 `Page::History`로 전환하지 않고 **좌측 6주 월간 캘린더를 유지한 채 우측 패널을 `아젠다 ↔ 인라인 대화 상세`로 전환**한다(`render_conversation_detail` 공용 헬퍼, `Cmd+E` 편집 인라인 유지, 다른 날짜 클릭 시 `apply_calendar_date_click`으로 즉시 전환, `apply_calendar_month_shift`로 월 이동).
+  - Android는 2패인에서 좌측 캘린더를 유지하고 우측 상세를 표시하며, 1패인에서 대화를 열었다 돌아와도 `CalendarViewSnapshot`·`CalendarConversationsCache`·`CalendarEventsCache`·`calendarListState`로 월/일·구간·스크롤을 보존한다(권한 해제 시 메모리 캐시를 즉시 폐기한다).
 - **월간 격자 표시 규칙(macOS·Android 공통, 2027-01-01 확정)**:
   - 모든 월은 **고정 6주 × 7열(42칸)** 격자로 렌더링해 달을 넘길 때 높이와 모양이 바뀌지 않게 한다.
   - 빈 칸으로 두지 않고 **이전 달 말일과 다음 달 초일**을 채워 표시하며, 해당 인접 월 날짜의 **기록·로컬 일정 건수 모두** 격자 전체 범위(`[첫 셀 자정, 마지막 셀 다음 날 자정)`)로 직접 조회해 보여 준다(목록 검색어·100건 한도·±365일 고정 범위의 영향을 받지 않으며 자정 넘김 대화·종일/다일 일정 겹침을 포함한다).
@@ -69,6 +75,7 @@
 | `conversations_in_range`·`daily_conversation_stats` 자정 넘김·시간대 경계·인덱스 사용 | `crates/core/src/store.rs` 단위 테스트 (`list_queries_use_indexes` 포함) |
 | `visible_calendar_ids` 기본값 빈 목록·중복 제거·하위 호환 JSON 로드 | `crates/core/src/settings.rs` 단위 테스트 |
 | macOS·Android 권한 거부/미선택/일부 선택 상태에서 모두 정상 동작하고 일정이 DB/외부로 나가지 않음 | 각 플랫폼 단위/UI 테스트 및 실기기 확인 |
+| 계정별 그룹핑·`N/M`·전체 선택/해제, macOS 인라인 전환·Android 1패인 복귀 상태 보존 | `platform/calendar.rs` 단위 테스트, Android `ScreenLogicTest` |
 
 ## 미결 사항
 

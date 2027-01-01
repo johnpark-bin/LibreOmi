@@ -44,7 +44,7 @@ agy login                                              # Antigravity를 쓸 때.
 
 **모델** 화면에서 `Claude Haiku`, `Claude Sonnet`, `OpenAI GPT-6 Luna`, `Gemini Helium` 중 하나를 고르고 `Enter`를 누른다. 빠진 것이
 있으면 **상태** 화면의 요약 줄에 실행할 명령이 나온다. Codex는 서버 전용 폴더를 쓰므로 로그인을 한 번 따로 한다.
-에이전트의 도구와 개인 설정은 꺼지고 대화 기록은 남지 않는다.
+에이전트의 도구와 개인 설정은 꺼지고 대화 기록은 남지 않는다. 프로토콜·샌드박스 구현은 공용 `weft_core::backend::acp`를 재사용하며, 서버 TUI·웹은 위 4종(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`)을 노출한다(`opencode`·`custom`은 macOS 데스크톱 `로컬 ACP`에서 직접 선택 가능).
 
 구독 로그인을 이렇게 쓰는 조건은 업체마다 다르다. [`../13-model-selection.md`](../13-model-selection.md) §5.1을 먼저
 읽는다.

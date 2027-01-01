@@ -36,7 +36,7 @@ BLE 패킷 상수와 파서는 [`../05-omi-ble-protocol.md`](../05-omi-ble-proto
 - `Settings.button_single_tap: ButtonAction` — 기본값 `ButtonAction::Ask`
 - `Settings.button_double_tap: ButtonAction` — 기본값 `ButtonAction::SaveConversation`
 - `Settings.button_toggle_source: String` — `ToggleRecording` 실행 시 사용할 입력 소스(`"omi"` 기본 | `"phone_mic"` 선택). **위젯 기본 입력 소스(`widget_input_source`)와 완전히 독립**이며, 사용자가 명시적으로 변경하지 않으면 Omi 물리 버튼은 항상 Omi 녹음을 시작/중단한다(`WF-02`).
-- 백그라운드 OS 제약: `button_toggle_source == "phone_mic"`일 때 Android 14/15는 백그라운드에서 `FOREGROUND_SERVICE_MICROPHONE` 시작을 금지하므로, 앱이 백그라운드이면 크래시 없이 고우선순위 1탭 복구 알림(`tapToRecord(PHONE_MIC)`)으로 포그라운드 시작을 유도하고 설정 화면에서 이를 사전에 안내한다.
+- 백그라운드 OS 제약: `button_toggle_source == "phone_mic"`일 때 Android 14/15는 백그라운드에서 `FOREGROUND_SERVICE_MICROPHONE` 시작을 금지하므로, 앱이 백그라운드이면 크래시(`SecurityException`) 없이 `recording_alerts`(`IMPORTANCE_HIGH`) 채널의 고우선순위 1탭 복구 알림(`tapToRecord(PHONE_MIC)`)으로 포그라운드 시작을 유도하고 설정 화면에서 이를 사전에 안내한다.
 - 기본값에서는 기존 동작(1회=질문하기, 2회=대화 저장)과 완전히 같다.
 - `Core::handle(Msg::Button(raw))`는 `protocol::parse_button(&raw)`로 `SingleTap`·`DoubleTap`을 얻은 뒤
   현재 `Settings`의 `ButtonAction`으로 해석해 `session.button_action(action, now)`에 넘긴다.
@@ -84,10 +84,8 @@ BLE 패킷 상수와 파서는 [`../05-omi-ble-protocol.md`](../05-omi-ble-proto
 2. `engine/mod.rs`는 `Effect::ToggleRecording`을 `Event::ToggleRecordingRequested`로 변환해 플랫폼에 전달한다.
 3. `Recorder.kt`는 `inbox` 직렬 큐에서 `Event.ToggleRecordingRequested`를 받아 현재 상태로 분기한다.
    - `running != null`(녹음 중): `turnOff()` 실행(`savedDeviceId`가 있으면 `setPaused(true)`, `end()`로 `core.stop()` 호출).
-   - `running == null`(일시 중지 또는 대기 중): `turnOn()` 실행(`setPaused(false)` 뒤 연결됨 또는 저장 기기 없음이면
-     `begin(Source.OMI)`, 미연결이고 저장 기기 있음이면 `hold(Source.OMI)` 성공 시 `waitForDevice()` + `device.resume()`).
-   - 앱이 백그라운드라 포그라운드 서비스 시작이 막히면(`ServiceBlocked`) 녹음 중으로 표시하지 않고
-     기존 `hold(Source.OMI)` 계약대로 `notifications.tapToRecord()` 알림을 띄우고 `startWhenVisible = true`로 둔다.
+   - `running == null`(일시 중지 또는 대기 중): `button_toggle_source`(기본 `Source.OMI`, 위젯 소스와 독립)를 해석해 `turnOn(target)` 실행(`setPaused(false)` 뒤 `OMI`는 연결됨 또는 저장 기기 없음이면 `begin(Source.OMI)`, 미연결이고 저장 기기 있음이면 `hold(Source.OMI)` 성공 시 `waitForDevice()` + `device.resume()`, `PHONE_MIC`는 `begin(Source.PHONE_MIC)`).
+   - 앱이 백그라운드라 포그라운드 서비스 시작이 막히면(`ServiceBlocked` 또는 `SecurityException`) 녹음 중으로 표시하지 않고 `recording_alerts`(`IMPORTANCE_HIGH`) 채널의 `notifications.tapToRecord(source)` 알림을 띄우고 `startWhenVisible = true`로 두며 시작 햅틱(`Haptic::Medium`)을 생략한다.
 4. `Recorder`가 `turnOn()`을 시도할 때 `ServiceBlocked`로 막히지 않았다면 `Haptic::Medium`을, `turnOff()`를 실행하면
    `Haptic::Long`을 한 번 울린다. `session.rs`는 `ToggleRecording`에서 직접 `Effect::Haptic`을 방출하지 않는다(중복 진동 방지).
 
@@ -128,9 +126,10 @@ BLE 패킷 상수와 파서는 [`../05-omi-ble-protocol.md`](../05-omi-ble-proto
 - 진입 경로는 두 곳 모두 제공한다.
   1. `SettingsScreen`의 기기 섹션(`Omi 버튼` 줄) — 연결 여부·저장 기기 여부와 무관하게 노출.
   2. `DeviceScreen`의 기기 맞춤 설정 섹션 — 기기 연결 중 바로 접근.
-- `1회 누르기`와 `2회 누르기` 각각에 `ChoiceLine`으로 4가지 동작(`없음`, `녹음 시작/중단`, `대화 저장`, `질문하기`)을 고르게 한다.
-- 기본값 복원 동작(`1회 = 질문하기`, `2회 = 대화 저장`)을 제공한다.
-- "길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없음" 안내 문구를 함께 보인다.
+- `ButtonSettingsScreen`은 다른 설정 화면과 동일한 `CardScreen` + 3개 `Section` 문법을 따른다.
+  1. 제스처 매핑 `Section`: `1회 누르기`와 `2회 누르기` 각각에 `ChoiceLine`(동작별 1줄 설명 포함)으로 4가지 동작(`없음`, `녹음 시작/중단`, `대화 저장`, `질문하기`) 선택 + "길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없음" 안내 줄.
+  2. 녹음 시작/중단 입력 소스 `Section`: `RadioLine`으로 `Omi`(기본) / `휴대폰 마이크` 선택(위젯 기본 입력 소스와 독립 명시) + `휴대폰 마이크` 선택 시 Android 14/15 백그라운드 제한 경고.
+  3. 기본값 복원 `Section`: `Actions` 내 `TextAction`으로 기본값(`1회 = 질문하기`, `2회 = 대화 저장`, `button_toggle_source = "omi"`) 복원(`hasDefaultButtonActions`/`resetButtonActions` 공통).
 - 새 문자열은 `values/strings.xml`(영어)과 `values-ko/strings.xml`(한국어)에 함께 넣는다.
 
 ## 수용 기준과 검증
@@ -141,7 +140,7 @@ BLE 패킷 상수와 파서는 [`../05-omi-ble-protocol.md`](../05-omi-ble-proto
 | `SingleTap`/`DoubleTap` 매핑, 서로 바꾼 매핑, 둘 다 `None`, 길게 누르기·떼기·`Unknown` 무시 | `session.rs` 단위 테스트 |
 | 모든 `State`(6종) × `ToggleRecording`/`SaveConversation`/`Ask`/`None` 전이, `Asking` 중 토글 시 질문 대기 정리(`Effect::Ask`·`QuestionUnheard` 미발생) | `session.rs`·`engine/tests.rs` 단위 테스트 |
 | `paused = true` 중 `ToggleRecording`은 일시 중지 해제+시작(`Haptic::Medium`), `Ask`는 `pausedTap()`만 표시하고 `ask_on_start`가 남지 않음 | `engine/tests.rs`, `RecorderTest` |
-| `ToggleRecording` 중 `ServiceBlocked` 시 녹음 중으로 표시하지 않고 `tapToRecord()` 알림 및 시작 햅틱 생략 | `RecorderTest` |
+| `ToggleRecording` 중 `button_toggle_source` 독립 동작(`widget_input_source == "phone_mic"`일 때 `Source.OMI` 시작), `ServiceBlocked` 시 녹음 중 미표시·`recording_alerts` `tapToRecord()` 알림·시작 햅틱 생략 | `RecorderTest#toggleRecordingUsesButtonToggleSourceIndependentlyOfWidgetSource` 외 |
 | `Event::ToggleRecordingRequested`와 `ButtonAction` FFI 직렬화·바인딩 | `CoreBindingTest` |
 | Omi 미연결·저장 기기 없음 상태에서도 `SettingsScreen`에서 버튼 설정 변경 가능, `DeviceScreen` 진입, 기본값 복원, 길게 누르기 안내 문구(한/영, 글자 200%, 가로) | `ScreensTest` |
 | 실제 Omi 1회·2회·길게 누르기 전원 동작, 햅틱 길이 체감, 일시 중지 토글 | 실기기([`../09-device-verification.md`](../09-device-verification.md), `OP-60` §13) |
