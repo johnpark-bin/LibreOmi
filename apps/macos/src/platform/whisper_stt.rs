@@ -38,6 +38,7 @@ use crate::{
 
 /// `Settings.on_device_stt_model` 및 `offline_models` 카탈로그의 Whisper 모델 ID.
 pub const MODEL_ID: &str = "whisper-large-v3-turbo-q8";
+pub const SMALL_MODEL_ID: &str = "whisper-small-q8";
 /// Whisper Q8 GGML 가중치 파일명.
 pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q8_0.bin";
 /// `whisper-cli` 미설치 시 안내할 설치 명령.
@@ -133,9 +134,17 @@ pub fn whisper_cli_path() -> Option<PathBuf> {
 
 /// 공용 모델 저장소(평면 또는 모델 ID 하위 경로)에서 Whisper 가중치 파일 경로를 찾는다.
 pub fn whisper_model_path(models_root: &Path) -> Option<PathBuf> {
-    let spec = HIGH_ACCURACY_OFFLINE_MODELS
-        .iter()
-        .find(|m| m.id == MODEL_ID)?;
+    whisper_model_path_for(models_root, MODEL_ID)
+}
+
+/// 지정한 Whisper 모델 ID(`whisper-small-q8` / `whisper-large-v3-turbo-q8`) 가중치 파일 경로를 찾는다.
+pub fn whisper_model_path_for(models_root: &Path, model_id: &str) -> Option<PathBuf> {
+    let id = match model_id.trim() {
+        SMALL_MODEL_ID => SMALL_MODEL_ID,
+        MODEL_ID => MODEL_ID,
+        _ => return None,
+    };
+    let spec = HIGH_ACCURACY_OFFLINE_MODELS.iter().find(|m| m.id == id)?;
     let file = spec.files.first()?;
     [
         models_root.join(file.name),
@@ -604,6 +613,8 @@ fn map_chunk_segments(
 #[derive(Debug, Clone)]
 pub struct WhisperCliStt {
     models_root: Option<PathBuf>,
+    model_id: String,
+    language_override: String,
     cli_override: Option<Option<PathBuf>>,
     model_override: Option<Option<PathBuf>>,
     threads: usize,
@@ -615,9 +626,35 @@ impl WhisperCliStt {
     pub fn new(models_root: PathBuf) -> Self {
         Self {
             models_root: Some(models_root),
+            model_id: MODEL_ID.to_owned(),
+            language_override: String::new(),
             cli_override: None,
             model_override: None,
             threads: recommended_threads(),
+            chunk_timeout: CHUNK_TIMEOUT,
+        }
+    }
+
+    /// 지정한 Whisper 모델 ID와 하위 옵션(언어·스레드)으로 실행기를 만든다.
+    pub fn new_for_model(
+        models_root: PathBuf,
+        model_id: &str,
+        language_override: String,
+        threads: u8,
+        cli_override: Option<Option<PathBuf>>,
+    ) -> Self {
+        let effective_threads = if threads == 0 {
+            recommended_threads()
+        } else {
+            usize::from(threads.clamp(1, 8))
+        };
+        Self {
+            models_root: Some(models_root),
+            model_id: model_id.trim().to_owned(),
+            language_override: language_override.trim().to_owned(),
+            cli_override,
+            model_override: None,
+            threads: effective_threads,
             chunk_timeout: CHUNK_TIMEOUT,
         }
     }
@@ -626,10 +663,20 @@ impl WhisperCliStt {
     pub fn with_paths(cli_path: Option<PathBuf>, model_path: Option<PathBuf>) -> Self {
         Self {
             models_root: None,
+            model_id: MODEL_ID.to_owned(),
+            language_override: String::new(),
             cli_override: Some(cli_path),
             model_override: Some(model_path),
             threads: recommended_threads(),
             chunk_timeout: CHUNK_TIMEOUT,
+        }
+    }
+
+    fn effective_language(&self, raw: &str) -> String {
+        if !self.language_override.is_empty() {
+            normalize_whisper_language(&self.language_override)
+        } else {
+            normalize_whisper_language(raw)
         }
     }
 
@@ -647,10 +694,13 @@ impl WhisperCliStt {
         let model = match &self.model_override {
             Some(Some(p)) if p.is_file() => Some(p.clone()),
             Some(_) => None,
-            None => self.models_root.as_deref().and_then(whisper_model_path),
+            None => self
+                .models_root
+                .as_deref()
+                .and_then(|root| whisper_model_path_for(root, &self.model_id)),
         };
         let Some(model_path) = model else {
-            log::warn!("event=whisper_model_missing model={MODEL_ID}");
+            log::warn!("event=whisper_model_missing model={}", self.model_id);
             return Err(BackendError::NotConfigured("whisper model"));
         };
 
@@ -799,7 +849,7 @@ impl SttBackend for WhisperCliStt {
         let cancel = Cancel::default();
         let worker_cancel = cancel.clone();
         let runner = self.clone();
-        let language = normalize_whisper_language(&options.language);
+        let language = self.effective_language(&options.language);
 
         thread::Builder::new()
             .name("whisper-cli-live".into())
@@ -827,7 +877,7 @@ impl SttBackend for WhisperCliStt {
     ) -> BackendResult<Vec<Segment>> {
         cancel.check()?;
         let (cli_path, model_path) = self.resolve_paths()?;
-        let language = normalize_whisper_language(&options.language);
+        let language = self.effective_language(&options.language);
         let mut pcm_iter = recording
             .pcm()
             .map_err(|e| BackendError::Permanent(format!("recording: {}", e.kind())))?;

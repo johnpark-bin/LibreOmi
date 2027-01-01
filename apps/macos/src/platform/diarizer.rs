@@ -1,0 +1,539 @@
+#![allow(dead_code)]
+//! 공용 온디바이스 화자 구분(`pyannote-segmentation-3.0` + `CAM++` / `NeMo TitaNet`) 어댑터(UM-06).
+//!
+//! `sherpa-onnx-offline-speaker-diarization` 외부 서브프로세스를 셸 미경유로 호출하고,
+//! 출력 줄을 `Vec<weft_core::diarization::SpeakerTurn>`으로 파싱해
+//! `assign_speakers_by_relative_overlap` / `assign_speakers_by_overlap`로 전사 조각에 배정한다.
+//! 모델이나 런타임이 미설치된 경우에는 오류 없이 안전하게 건너뛴다.
+
+use std::{
+    ffi::OsString,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use weft_core::{
+    backend::{BackendError, BackendResult, Cancel},
+    diarization::{
+        SpeakerTurn, assign_speakers_by_overlap, assign_speakers_by_relative_overlap,
+        should_run_on_device_diarization,
+    },
+    model::Segment,
+    settings::{
+        DIARIZATION_EMBEDDING_TITANET, Settings, clamp_diarization_max_speakers,
+        clamp_diarization_threshold, normalize_diarization_embedding,
+    },
+};
+
+use crate::platform::{
+    offline_models::{
+        DIAR_CAMPPLUS_MODEL_ID, DIAR_PYANNOTE_SEG_MODEL_ID, DIAR_TITANET_LARGE_MODEL_ID,
+        find_sherpa_runtime_dir, offline_model_paths,
+    },
+    sherpa_runtime::{ChildGuard, TempWavFile, apply_scoped_dyld_env, resolve_sherpa_paths},
+};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const DIARIZE_TIMEOUT: Duration = Duration::from_secs(180);
+const DEFAULT_THREADS: u8 = 4;
+
+/// 설정 임베딩 ID(`"campplus"` / `"titanet"`)에 해당하는 카탈로그 모델 ID를 돌려준다.
+pub fn embedding_catalog_id(raw: &str) -> &'static str {
+    if normalize_diarization_embedding(raw) == DIARIZATION_EMBEDDING_TITANET {
+        DIAR_TITANET_LARGE_MODEL_ID
+    } else {
+        DIAR_CAMPPLUS_MODEL_ID
+    }
+}
+
+/// 공용 화자 구분용 `pyannote-segmentation-3.0`과 선택 임베딩 모델이 모두 설치돼 있는지 확인한다.
+pub fn diarization_models_paths(
+    models_root: &Path,
+    embedding_id: &str,
+) -> Option<(PathBuf, PathBuf)> {
+    let seg = offline_model_paths(models_root, DIAR_PYANNOTE_SEG_MODEL_ID)?
+        .into_iter()
+        .next()?;
+    let emb = offline_model_paths(models_root, embedding_catalog_id(embedding_id))?
+        .into_iter()
+        .next()?;
+    Some((seg, emb))
+}
+
+pub fn diarization_ready(
+    models_root: &Path,
+    embedding_id: &str,
+    sherpa_runtime_present: bool,
+) -> bool {
+    sherpa_runtime_present && diarization_models_paths(models_root, embedding_id).is_some()
+}
+
+fn effective_threads(raw: u8) -> u8 {
+    if raw == 0 {
+        thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(1, usize::from(DEFAULT_THREADS)) as u8)
+            .unwrap_or(DEFAULT_THREADS)
+    } else {
+        raw.clamp(1, 8)
+    }
+}
+
+/// `sherpa-onnx-offline-speaker-diarization` CLI 인자 구성.
+pub fn build_diarizer_args(
+    seg_model: &Path,
+    emb_model: &Path,
+    wav_path: &Path,
+    threshold: f32,
+    max_speakers: u8,
+    threads: u8,
+) -> Vec<OsString> {
+    let t = effective_threads(threads);
+    let mut args: Vec<OsString> = vec![
+        format!("--segmentation.pyannote-model={}", seg_model.display()).into(),
+        format!("--embedding.model={}", emb_model.display()).into(),
+        format!("--segmentation.num-threads={t}").into(),
+        format!("--embedding.num-threads={t}").into(),
+    ];
+    let max_spk = clamp_diarization_max_speakers(max_speakers);
+    if max_spk > 0 {
+        args.push(format!("--clustering.num-clusters={max_spk}").into());
+    } else {
+        let th = clamp_diarization_threshold(threshold);
+        args.push(format!("--clustering.cluster-threshold={th:.2}").into());
+    }
+    args.push(wav_path.as_os_str().to_owned());
+    args
+}
+
+/// `sherpa-onnx-offline-speaker-diarization` stdout 줄(`0.50 -- 2.10 speaker_00`)을 파싱한다.
+pub fn parse_diarization_output(stdout: &str) -> Vec<SpeakerTurn> {
+    let mut turns = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let Some((left, right)) = trimmed.split_once("--") else {
+            continue;
+        };
+        let Ok(start_sec) = left.trim().parse::<f64>() else {
+            continue;
+        };
+        let mut parts = right.split_whitespace();
+        let Some(end_str) = parts.next() else {
+            continue;
+        };
+        let Some(speaker_label) = parts.next() else {
+            continue;
+        };
+        let Ok(end_sec) = end_str.parse::<f64>() else {
+            continue;
+        };
+        let Some(id_digits) = speaker_label
+            .strip_prefix("speaker_")
+            .or_else(|| speaker_label.strip_prefix("SPEAKER_"))
+        else {
+            continue;
+        };
+        let Ok(speaker_id) = id_digits.parse::<i64>() else {
+            continue;
+        };
+        if !start_sec.is_finite() || !end_sec.is_finite() || start_sec < 0.0 {
+            continue;
+        }
+        let start_ms = (start_sec * 1_000.0).round() as i64;
+        let end_ms = (end_sec * 1_000.0).round() as i64;
+        if end_ms <= start_ms {
+            continue;
+        }
+        turns.push(SpeakerTurn {
+            start_ms,
+            end_ms,
+            speaker_id,
+        });
+    }
+    turns
+}
+
+/// 화자 구간(`turns`, 상대 ms 기준)을 전사 조각에 시간 겹침으로 배정한다.
+/// 모든 조각에 절대 시각(`start_at`/`end_at`)이 있으면 `recording_started_at`으로 오프셋해
+/// `assign_speakers_by_overlap`을 호출하고, 없으면 `assign_speakers_by_relative_overlap`을 호출한다.
+pub fn apply_turns_to_segments(
+    segments: &mut [Segment],
+    turns: &[SpeakerTurn],
+    recording_started_at: i64,
+) {
+    if segments.is_empty() || turns.is_empty() {
+        return;
+    }
+    let all_absolute = segments
+        .iter()
+        .all(|s| s.start_at.is_some() && s.end_at.is_some());
+    if all_absolute {
+        let shifted: Vec<SpeakerTurn> = turns
+            .iter()
+            .map(|t| SpeakerTurn {
+                start_ms: recording_started_at.saturating_add(t.start_ms),
+                end_ms: recording_started_at.saturating_add(t.end_ms),
+                speaker_id: t.speaker_id,
+            })
+            .collect();
+        assign_speakers_by_overlap(segments, &shifted);
+    } else {
+        assign_speakers_by_relative_overlap(segments, turns);
+    }
+}
+
+/// 공용 화자 구분 CLI 실행기(추론 중 외부 네트워크 요청 0회).
+#[derive(Debug, Clone)]
+pub struct SherpaDiarizer {
+    models_root: PathBuf,
+    runtime_override: Option<PathBuf>,
+    timeout: Duration,
+}
+
+impl SherpaDiarizer {
+    pub fn new(models_root: PathBuf, runtime_override: Option<PathBuf>) -> Self {
+        Self {
+            models_root,
+            runtime_override,
+            timeout: DIARIZE_TIMEOUT,
+        }
+    }
+
+    pub fn diarize_pcm(
+        &self,
+        pcm: &[i16],
+        embedding_id: &str,
+        threshold: f32,
+        max_speakers: u8,
+        threads: u8,
+        cancel: &Cancel,
+    ) -> BackendResult<Vec<SpeakerTurn>> {
+        cancel.check()?;
+        if pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(rt_root) = self
+            .runtime_override
+            .clone()
+            .or_else(find_sherpa_runtime_dir)
+        else {
+            return Ok(Vec::new());
+        };
+        let Some(paths) = resolve_sherpa_paths(&rt_root) else {
+            return Ok(Vec::new());
+        };
+        let Some(bin) = paths.diarization_bin else {
+            return Ok(Vec::new());
+        };
+        let Some((seg_model, emb_model)) =
+            diarization_models_paths(&self.models_root, embedding_id)
+        else {
+            return Ok(Vec::new());
+        };
+
+        let temp = TempWavFile::create("diar", pcm)?;
+        let args = build_diarizer_args(
+            &seg_model,
+            &emb_model,
+            &temp.path,
+            threshold,
+            max_speakers,
+            threads,
+        );
+        let mut cmd = Command::new(&bin);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        apply_scoped_dyld_env(&mut cmd, paths.lib_dir.as_deref());
+
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(BackendError::Retryable("diarizer launch failed".into())),
+        };
+        let mut guard = ChildGuard(Some(child));
+        let started = Instant::now();
+        let status = loop {
+            if cancel.is_cancelled() {
+                guard.kill_and_wait();
+                return Err(BackendError::Cancelled);
+            }
+            if started.elapsed() >= self.timeout {
+                guard.kill_and_wait();
+                return Err(BackendError::Retryable("diarizer timed out".into()));
+            }
+            let Some(child_ref) = guard.0.as_mut() else {
+                return Err(BackendError::Retryable("diarizer disappeared".into()));
+            };
+            match child_ref.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Err(_) => {
+                    guard.kill_and_wait();
+                    return Err(BackendError::Retryable("diarizer wait failed".into()));
+                }
+            }
+        };
+        let stdout_bytes = guard
+            .0
+            .take()
+            .and_then(|mut c| {
+                let mut buf = Vec::new();
+                c.stdout.take()?.read_to_end(&mut buf).ok()?;
+                Some(buf)
+            })
+            .unwrap_or_default();
+        if !status.success() {
+            log::warn!(
+                "event=macos_diarizer_failed code={}",
+                status.code().unwrap_or(-1)
+            );
+            return Ok(Vec::new());
+        }
+        Ok(parse_diarization_output(&String::from_utf8_lossy(
+            &stdout_bytes,
+        )))
+    }
+}
+
+/// 정책(`should_run_on_device_diarization`)이 켜져 있고 런타임/모델이 설치돼 있을 때만
+/// 전사 조각에 공용 화자 구분 결과를 자동 병합한다(미설치 시 오류 없이 스킵).
+#[allow(clippy::too_many_arguments)]
+pub fn maybe_diarize_segments(
+    models_root: &Path,
+    runtime_override: Option<PathBuf>,
+    settings: &Settings,
+    model_id: &str,
+    pcm: &[i16],
+    recording_started_at: i64,
+    segments: &mut [Segment],
+    cancel: &Cancel,
+) -> BackendResult<Vec<SpeakerTurn>> {
+    if !should_run_on_device_diarization(settings, model_id)
+        || pcm.is_empty()
+        || segments.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), runtime_override);
+    let turns = diarizer.diarize_pcm(
+        pcm,
+        &settings.diarization_embedding_model,
+        settings.diarization_threshold,
+        settings.diarization_max_speakers,
+        settings.diarization_threads,
+        cancel,
+    )?;
+    apply_turns_to_segments(segments, &turns, recording_started_at);
+    Ok(turns)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, os::unix::fs::PermissionsExt};
+
+    use super::*;
+
+    #[test]
+    fn builds_diarizer_args_and_parses_turns_and_overlap() {
+        let seg = Path::new("/models/seg.onnx");
+        let emb = Path::new("/models/emb.onnx");
+        let wav = Path::new("/tmp/in.wav");
+        let auto_args: Vec<String> = build_diarizer_args(seg, emb, wav, 0.65, 0, 2)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            auto_args
+                .iter()
+                .any(|s| s == "--clustering.cluster-threshold=0.65")
+        );
+        assert!(
+            !auto_args
+                .iter()
+                .any(|s| s.starts_with("--clustering.num-clusters="))
+        );
+        assert!(
+            auto_args
+                .iter()
+                .any(|s| s == "--segmentation.num-threads=2")
+        );
+        assert!(auto_args.iter().any(|s| s == "--embedding.num-threads=2"));
+
+        let fixed_args: Vec<String> = build_diarizer_args(seg, emb, wav, 0.65, 3, 4)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            fixed_args
+                .iter()
+                .any(|s| s == "--clustering.num-clusters=3")
+        );
+
+        let stdout = "\
+Processing...
+0.00 -- 1.40 speaker_00
+1.500 -- 3.200 speaker_01
+2.00 -- 2.00 speaker_02
+bad line
+3.50 -- 4.90 speaker_00
+";
+        let turns = parse_diarization_output(stdout);
+        assert_eq!(
+            turns,
+            vec![
+                SpeakerTurn {
+                    start_ms: 0,
+                    end_ms: 1_400,
+                    speaker_id: 0
+                },
+                SpeakerTurn {
+                    start_ms: 1_500,
+                    end_ms: 3_200,
+                    speaker_id: 1
+                },
+                SpeakerTurn {
+                    start_ms: 3_500,
+                    end_ms: 4_900,
+                    speaker_id: 0
+                },
+            ]
+        );
+
+        // 상대 시간 매핑 확인
+        let mut rel_segs = vec![
+            Segment {
+                text: "a".into(),
+                speaker_id: 9,
+                start: 0.1,
+                end: 1.2,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "b".into(),
+                speaker_id: 9,
+                start: 1.6,
+                end: 3.1,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        apply_turns_to_segments(&mut rel_segs, &turns, 0);
+        assert_eq!(rel_segs[0].speaker_id, 0);
+        assert_eq!(rel_segs[1].speaker_id, 1);
+
+        // 절대 시각 매핑 확인
+        let mut abs_segs = vec![
+            Segment {
+                text: "a".into(),
+                speaker_id: 9,
+                start: 0.0,
+                end: 0.0,
+                is_user: false,
+                start_at: Some(10_100),
+                end_at: Some(11_200),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "b".into(),
+                speaker_id: 9,
+                start: 0.0,
+                end: 0.0,
+                is_user: false,
+                start_at: Some(11_600),
+                end_at: Some(13_100),
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        apply_turns_to_segments(&mut abs_segs, &turns, 10_000);
+        assert_eq!(abs_segs[0].speaker_id, 0);
+        assert_eq!(abs_segs[1].speaker_id, 1);
+    }
+
+    #[test]
+    fn skips_gracefully_when_missing_and_runs_fake_diarizer_end_to_end() {
+        let dir = env::temp_dir().join(format!("weft-diar-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let models = dir.join("models");
+        let rt = dir.join("rt");
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(rt.join("bin")).unwrap();
+        fs::create_dir_all(rt.join("lib")).unwrap();
+
+        let mut segs = vec![Segment {
+            text: "hi".into(),
+            speaker_id: 0,
+            start: 0.0,
+            end: 2.0,
+            is_user: false,
+            start_at: Some(1_000),
+            end_at: Some(3_000),
+            raw_text: None,
+            user_edited: false,
+        }];
+        let settings = Settings::default();
+        // 미설치 상태 -> 오류 없이 빈 결과 반환 & speaker_id 유지
+        let skipped = maybe_diarize_segments(
+            &models,
+            Some(rt.clone()),
+            &settings,
+            "sense-voice-small-int8",
+            &vec![1000i16; 16_000],
+            1_000,
+            &mut segs,
+            &Cancel::default(),
+        )
+        .unwrap();
+        assert!(skipped.is_empty());
+        assert_eq!(segs[0].speaker_id, 0);
+
+        // 모델 및 가짜 바이너리 설치
+        let seg_dir = models.join(DIAR_PYANNOTE_SEG_MODEL_ID);
+        let emb_dir = models.join(DIAR_TITANET_LARGE_MODEL_ID);
+        fs::create_dir_all(&seg_dir).unwrap();
+        fs::create_dir_all(&emb_dir).unwrap();
+        fs::write(seg_dir.join("model.int8.onnx"), b"seg").unwrap();
+        fs::write(emb_dir.join("nemo_en_titanet_large.onnx"), b"emb").unwrap();
+        let bin = rt.join("bin/sherpa-onnx-offline-speaker-diarization");
+        fs::write(
+            &bin,
+            "#!/bin/sh\necho '0.00 -- 1.80 speaker_02'\necho '1.80 -- 2.50 speaker_01'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        // `resolve_sherpa_paths`는 `sherpa-onnx-offline` 존재 여부를 함께 확인한다.
+        fs::write(rt.join("bin/sherpa-onnx-offline"), b"#!/bin/sh\nexit 0\n").unwrap();
+
+        let titanet_settings = Settings {
+            diarization_embedding_model: DIARIZATION_EMBEDDING_TITANET.into(),
+            ..Settings::default()
+        };
+        let turns = maybe_diarize_segments(
+            &models,
+            Some(rt),
+            &titanet_settings,
+            "cohere-transcribe-2.0-q8",
+            &vec![1000i16; 32_000],
+            1_000,
+            &mut segs,
+            &Cancel::default(),
+        )
+        .unwrap();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(segs[0].speaker_id, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

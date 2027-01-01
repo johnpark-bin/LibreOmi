@@ -19,26 +19,111 @@ use crate::{
     platform::{
         audio_input::AudioInputDevice,
         offline_models::{
-            COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, WHISPER_TURBO_MODEL_ID,
+            COHERE_NANO_MODEL_ID, COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID,
+            HY_MT3_1_8B_MODEL_ID, NEMOTRON_160MS_MODEL_ID, NEMOTRON_320MS_MODEL_ID,
+            NEMOTRON_560MS_MODEL_ID, NEMOTRON_1120MS_MODEL_ID, QWEN3_4B_MODEL_ID,
+            QWEN3_5_4B_MODEL_ID, QWEN3_5_9B_MODEL_ID, QWEN3_8B_MODEL_ID, QWEN3_14B_MODEL_ID,
+            QWEN3_ASR_0_6B_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID, SENSEVOICE_MODEL_ID,
+            WHISPER_SMALL_MODEL_ID, WHISPER_TURBO_MODEL_ID,
         },
         system_audio::CaptureMode,
     },
 };
 
-pub const ON_DEVICE_STT_MODELS: [&str; 3] = [
+/// `온디바이스 모델` 화면의 유형별 필터(`UM-07`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelFilter {
+    #[default]
+    All,
+    Stt,
+    Llm,
+    Diarization,
+}
+
+impl ModelFilter {
+    pub const ALL: [Self; 4] = [Self::All, Self::Stt, Self::Llm, Self::Diarization];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::All => i18n::tr(lang, "전체", "All"),
+            Self::Stt => i18n::tr(lang, "전사", "STT"),
+            Self::Llm => i18n::tr(lang, "추론", "LLM"),
+            Self::Diarization => i18n::tr(lang, "화자 구분", "Diarization"),
+        }
+    }
+
+    pub fn shows_stt(self) -> bool {
+        matches!(self, Self::All | Self::Stt)
+    }
+
+    pub fn shows_llm(self) -> bool {
+        matches!(self, Self::All | Self::Llm)
+    }
+
+    pub fn shows_diarization(self) -> bool {
+        matches!(self, Self::All | Self::Diarization)
+    }
+}
+
+pub const ON_DEVICE_STT_MODELS: [&str; 9] = [
     tinyasr::MODEL_ID,
+    SENSEVOICE_MODEL_ID,
     COHERE_STT_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
+    QWEN3_ASR_0_6B_MODEL_ID,
+    QWEN3_ASR_1_7B_MODEL_ID,
+    WHISPER_SMALL_MODEL_ID,
     WHISPER_TURBO_MODEL_ID,
+    NEMOTRON_560MS_MODEL_ID,
 ];
 
 #[cfg(test)]
-pub const ON_DEVICE_LLM_MODELS: [&str; 2] = [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID];
-pub const ON_DEVICE_LLM_OPTIONS: [&str; 3] = ["", GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID];
+pub const ON_DEVICE_LLM_MODELS: [&str; 8] = [
+    GEMMA_12B_MODEL_ID,
+    GEMMA_26B_MODEL_ID,
+    QWEN3_4B_MODEL_ID,
+    QWEN3_8B_MODEL_ID,
+    QWEN3_14B_MODEL_ID,
+    QWEN3_5_4B_MODEL_ID,
+    QWEN3_5_9B_MODEL_ID,
+    HY_MT3_1_8B_MODEL_ID,
+];
+pub const ON_DEVICE_LLM_OPTIONS: [&str; 9] = [
+    "",
+    GEMMA_12B_MODEL_ID,
+    GEMMA_26B_MODEL_ID,
+    QWEN3_4B_MODEL_ID,
+    QWEN3_8B_MODEL_ID,
+    QWEN3_14B_MODEL_ID,
+    QWEN3_5_4B_MODEL_ID,
+    QWEN3_5_9B_MODEL_ID,
+    HY_MT3_1_8B_MODEL_ID,
+];
+
+pub const QWEN_CHUNK_SECONDS_OPTIONS: [u8; 5] = [10, 15, 20, 25, 30];
+pub const NEMOTRON_LATENCY_OPTIONS: [u16; 4] = [160, 320, 560, 1120];
+pub const LLM_CONTEXT_OPTIONS: [u32; 4] = [4_096, 8_192, 16_384, 32_768];
+pub const DIARIZATION_THRESHOLD_OPTIONS: [f32; 6] = [0.3, 0.4, 0.5, 0.6, 0.7, 0.85];
+pub const DIARIZATION_MAX_SPEAKER_OPTIONS: [u8; 6] = [0, 2, 3, 4, 6, 8];
+pub const MODEL_LANGUAGE_OPTIONS: [&str; 5] = ["", "ko", "en", "ja", "zh"];
+pub const SENSEVOICE_LANGUAGE_OPTIONS: [&str; 6] = ["", "ko", "en", "ja", "zh", "yue"];
+
+pub fn is_nemotron_model_id(id: &str) -> bool {
+    matches!(
+        id.trim(),
+        NEMOTRON_160MS_MODEL_ID
+            | NEMOTRON_320MS_MODEL_ID
+            | NEMOTRON_560MS_MODEL_ID
+            | NEMOTRON_1120MS_MODEL_ID
+    )
+}
 
 /// 현재 설정된 `on_device_stt_model`이 후보 모델 ID와 일치하는지 판정한다.
 pub fn is_on_device_stt_selected(selected: &str, candidate: &str) -> bool {
     if candidate == tinyasr::MODEL_ID {
         tinyasr::is_tinyasr_model(selected)
+    } else if is_nemotron_model_id(candidate) && candidate == NEMOTRON_560MS_MODEL_ID {
+        is_nemotron_model_id(selected)
     } else {
         selected.trim() == candidate
     }
@@ -54,10 +139,22 @@ pub fn on_device_stt_model_label(model_id: &str, lang: Lang) -> &'static str {
     let trimmed = model_id.trim();
     if tinyasr::is_tinyasr_model(trimmed) {
         "TinyASR"
+    } else if trimmed == SENSEVOICE_MODEL_ID {
+        "SenseVoice Small (int8)"
     } else if trimmed == COHERE_STT_MODEL_ID {
         "Cohere Transcribe 2 2B Q8"
+    } else if trimmed == COHERE_NANO_MODEL_ID {
+        "Cohere Transcribe 2.0 Nano (int8)"
+    } else if trimmed == QWEN3_ASR_0_6B_MODEL_ID {
+        "Qwen3-ASR 0.6B (int8)"
+    } else if trimmed == QWEN3_ASR_1_7B_MODEL_ID {
+        "Qwen3-ASR 1.7B Q8"
+    } else if trimmed == WHISPER_SMALL_MODEL_ID {
+        "Whisper small Q8"
     } else if trimmed == WHISPER_TURBO_MODEL_ID {
         "Whisper large-v3-turbo Q8"
+    } else if is_nemotron_model_id(trimmed) {
+        "Nemotron 3.5 Streaming"
     } else if trimmed.is_empty() {
         i18n::tr(lang, "미선택", "Not Selected")
     } else {
@@ -70,10 +167,22 @@ pub fn on_device_stt_model_short_label(model_id: &str) -> &'static str {
     let trimmed = model_id.trim();
     if tinyasr::is_tinyasr_model(trimmed) {
         "TinyASR"
+    } else if trimmed == SENSEVOICE_MODEL_ID {
+        "SenseVoice"
     } else if trimmed == COHERE_STT_MODEL_ID {
         "Cohere 2B"
+    } else if trimmed == COHERE_NANO_MODEL_ID {
+        "Cohere Nano"
+    } else if trimmed == QWEN3_ASR_0_6B_MODEL_ID {
+        "Qwen3 0.6B"
+    } else if trimmed == QWEN3_ASR_1_7B_MODEL_ID {
+        "Qwen3 1.7B"
+    } else if trimmed == WHISPER_SMALL_MODEL_ID {
+        "Whisper small"
     } else if trimmed == WHISPER_TURBO_MODEL_ID {
         "Whisper turbo"
+    } else if is_nemotron_model_id(trimmed) {
+        "Nemotron"
     } else {
         "Unknown"
     }
@@ -84,6 +193,12 @@ pub fn on_device_llm_model_label(model_id: &str, lang: Lang) -> &'static str {
     match model_id.trim() {
         GEMMA_12B_MODEL_ID => "Gemma 4 12B QAT Q4",
         GEMMA_26B_MODEL_ID => "Gemma 4 26B-A4B QAT Q4",
+        QWEN3_4B_MODEL_ID => "Qwen3 4B Q4_K_M",
+        QWEN3_8B_MODEL_ID => "Qwen3 8B Q4_K_M",
+        QWEN3_14B_MODEL_ID => "Qwen3 14B Q4_K_M",
+        QWEN3_5_4B_MODEL_ID => "Qwen3.5 4B Q4_K_M",
+        QWEN3_5_9B_MODEL_ID => "Qwen3.5 9B Q4_K_M",
+        HY_MT3_1_8B_MODEL_ID => "Hy-MT3 1.8B Q4_K_M",
         "" => i18n::tr(lang, "미선택", "None"),
         _ => i18n::tr(lang, "미지원 모델", "Unsupported Model"),
     }
@@ -94,6 +209,12 @@ pub fn on_device_llm_model_short_label(model_id: &str) -> &'static str {
     match model_id.trim() {
         GEMMA_12B_MODEL_ID => "Gemma 4 12B",
         GEMMA_26B_MODEL_ID => "Gemma 4 26B-A4B",
+        QWEN3_4B_MODEL_ID => "Qwen3 4B",
+        QWEN3_8B_MODEL_ID => "Qwen3 8B",
+        QWEN3_14B_MODEL_ID => "Qwen3 14B",
+        QWEN3_5_4B_MODEL_ID => "Qwen3.5 4B",
+        QWEN3_5_9B_MODEL_ID => "Qwen3.5 9B",
+        HY_MT3_1_8B_MODEL_ID => "Hy-MT3 1.8B",
         _ => "Unknown",
     }
 }
@@ -1275,17 +1396,40 @@ mod tests {
             ON_DEVICE_STT_MODELS,
             [
                 tinyasr::MODEL_ID,
+                SENSEVOICE_MODEL_ID,
                 COHERE_STT_MODEL_ID,
-                WHISPER_TURBO_MODEL_ID
+                COHERE_NANO_MODEL_ID,
+                QWEN3_ASR_0_6B_MODEL_ID,
+                QWEN3_ASR_1_7B_MODEL_ID,
+                WHISPER_SMALL_MODEL_ID,
+                WHISPER_TURBO_MODEL_ID,
+                NEMOTRON_560MS_MODEL_ID,
             ]
         );
         assert_eq!(
             ON_DEVICE_LLM_MODELS,
-            [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID]
+            [
+                GEMMA_12B_MODEL_ID,
+                GEMMA_26B_MODEL_ID,
+                QWEN3_4B_MODEL_ID,
+                QWEN3_8B_MODEL_ID,
+                QWEN3_14B_MODEL_ID,
+                QWEN3_5_4B_MODEL_ID,
+                QWEN3_5_9B_MODEL_ID,
+                HY_MT3_1_8B_MODEL_ID,
+            ]
         );
-        assert_eq!(
-            ON_DEVICE_LLM_OPTIONS,
-            ["", GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID]
+        assert_eq!(ON_DEVICE_LLM_OPTIONS.len(), 9);
+        assert_eq!(ON_DEVICE_LLM_OPTIONS[0], "");
+        assert!(is_on_device_stt_selected(
+            NEMOTRON_160MS_MODEL_ID,
+            NEMOTRON_560MS_MODEL_ID
+        ));
+        assert!(ModelFilter::All.shows_stt());
+        assert!(ModelFilter::Stt.shows_stt() && !ModelFilter::Stt.shows_llm());
+        assert!(ModelFilter::Llm.shows_llm() && !ModelFilter::Llm.shows_diarization());
+        assert!(
+            ModelFilter::Diarization.shows_diarization() && !ModelFilter::Diarization.shows_stt()
         );
         assert!(is_on_device_llm_selected("", ""));
         assert!(!is_on_device_llm_selected(GEMMA_12B_MODEL_ID, ""));
@@ -1352,5 +1496,59 @@ mod tests {
             on_device_llm_model_short_label(GEMMA_26B_MODEL_ID),
             "Gemma 4 26B-A4B"
         );
+        assert_eq!(
+            on_device_llm_model_short_label(HY_MT3_1_8B_MODEL_ID),
+            "Hy-MT3 1.8B"
+        );
+    }
+
+    #[test]
+    fn model_options_and_diarization_settings_persist_in_store() {
+        let dir = std::env::temp_dir().join(format!("weft-um07-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = weft_core::store::Store::open(&dir.join("prefs.db")).unwrap();
+
+        let mut s = Settings::default();
+        s.model_options.tinyasr.language = "ko".into();
+        s.model_options.tinyasr.threads = 6;
+        s.model_options.cohere.language = "en".into();
+        s.model_options.cohere.use_punct = false;
+        s.model_options.cohere.use_itn = true;
+        s.model_options.sense_voice.use_itn = false;
+        s.model_options.qwen_asr.chunk_seconds = 15;
+        s.model_options.qwen_asr.hotwords = "Weft, Omi".into();
+        s.model_options.nemotron.latency_ms = 320;
+        s.model_options.llm.disable_thinking = false;
+        s.model_options.llm.use_gpu = false;
+        s.model_options.llm.context_size = 16_384;
+        s.diarization_enabled = false;
+        s.diarization_embedding_model = "titanet".into();
+        s.diarization_threshold = 0.65;
+        s.diarization_max_speakers = 4;
+        s.diarization_threads = 2;
+        s.save(&store).unwrap();
+
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.model_options.tinyasr.language, "ko");
+        assert_eq!(loaded.model_options.tinyasr.threads, 6);
+        assert_eq!(loaded.tinyasr_threads, 6);
+        assert_eq!(loaded.model_options.cohere.language, "en");
+        assert!(!loaded.model_options.cohere.use_punct);
+        assert!(loaded.model_options.cohere.use_itn);
+        assert!(!loaded.model_options.sense_voice.use_itn);
+        assert_eq!(loaded.model_options.qwen_asr.chunk_seconds, 15);
+        assert_eq!(loaded.model_options.qwen_asr.hotwords, "Weft, Omi");
+        assert_eq!(loaded.model_options.nemotron.latency_ms, 320);
+        assert!(!loaded.model_options.llm.disable_thinking);
+        assert!(!loaded.model_options.llm.use_gpu);
+        assert_eq!(loaded.model_options.llm.context_size, 16_384);
+        assert!(!loaded.diarization_enabled);
+        assert_eq!(loaded.diarization_embedding_model, "titanet");
+        assert!((loaded.diarization_threshold - 0.65).abs() < 1e-4);
+        assert_eq!(loaded.diarization_max_speakers, 4);
+        assert_eq!(loaded.diarization_threads, 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

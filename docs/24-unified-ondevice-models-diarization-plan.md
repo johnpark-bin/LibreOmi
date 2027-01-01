@@ -213,19 +213,19 @@ flowchart TD
 
 #### UM-06 — macOS 6대 STT 군, 3대 LLM 군 및 공용 화자 구분 런타임 배선
 - **선행**: `UM-02` (Android 트랙과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `apps/macos/src/platform/`에 `sherpa-onnx` 로컬 런타임(`SenseVoice Small`, `Cohere Nano`, `Qwen3-ASR 0.6B`, `Whisper small`, `Nemotron Streaming`, 공용 화자 구분 `pyannote-segmentation-3.0` + `CAM++`/`TitaNet`) 및 `llama-server` 카탈로그 확장(`Qwen3/3.5`, `Hy-MT3`, `Qwen3-ASR 1.7B` GGUF) 배선. `MacOnDevice` 통합 및 `DeviceOnly` 외부 연결 0회 테스트.
 - **완료 조건**: `UMAC-5`, `UMAC-7`·`UMAC-9` macOS 충족.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `offline_models.rs`(22종 모델 + `sherpa-onnx v2.0.4` macOS arm64 아카이브 SHA-256 검증·안전 압축 해제), `sherpa_runtime.rs`(셸 미경유 `Command::new`·`ChildGuard`·임시 WAV 삭제·자식 전용 `DYLD_LIBRARY_PATH`), `diarizer.rs`(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet` → `SpeakerTurn` 겹침 매핑·미설치 스킵), `local_runtime.rs`(`LlamaModel` 2 STT+8 LLM, `--reasoning off`·`-c`·`-t`·`-ngl 0`), `whisper_stt.rs`(`Whisper small` 추가·옵션 전달), `state.rs`(`MacOnDevice` + `DiarizingStt` + `OnDeviceRuntimeConfig`). `./build.sh test --target app --platform macos` 통과(114 passed, 0 failed, `unsafe_code = "deny"` 유지).
+- **남은 쟁점**: 실모델 다운로드 및 실제 `sherpa-onnx v2.0.4` CLI 출력 포맷 실기기 대조는 `UM-09` 통합 검증에서 확인.
 
 #### UM-07 — macOS `SettingsTab::Models` 유형별 그룹핑 및 모델 하위 설정 UI 개편
 - **선행**: `UM-06`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: macOS `SettingsTab::Models`를 `전사 모델 (STT)` / `추론 · 번역 모델 (LLM)` / `공용 화자 구분 모델 (Diarization)` 3대 유형 그룹으로 재편하고, 기존 상단에 흩어져 있던 `TinyASR` 언어팩·스레드·언어 고정을 `TinyASR` 카드 하위로 이동하며 전 모델 종속 설정을 각 모델 카드 하위 패널로 통일. i18n 회귀 테스트 통과.
 - **완료 조건**: `UMAC-8` macOS 충족, `./build.sh test --target app --platform macos` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `apps/macos/src/{main,prefs}.rs` 개편 — `ModelFilter`(`전체 | 전사 | 추론 | 화자 구분`), 3대 유형 그룹, `TinyASR` 스레드·언어 고정·보조 모델·38개 언어팩 검색/목록의 카드 하위 귀속, 전 모델군 하위 설정 패널(`SenseVoice`·`Cohere`·`Qwen3-ASR` 고메모리 안내/hotwords/청크·`Whisper`·`Nemotron` 지연 전환·`LLM` 사고 모드/GPU/컨텍스트/스레드·`pyannote` 켜기/끄기/임베딩/임계값/최대 화자 수/스레드), `sherpa-onnx v2.0.4` 1클릭 런타임 설치 배선. `./build.sh test --target app --platform macos` 통과(i18n 미번역 한글 0건 포함).
+- **남은 쟁점**: `Weft.app` 실앱 실행 스크린샷 대조는 `UM-09`/검수 사이클에서 확인.
 
 #### UM-08 — 자체 서버(`crates/server`) 6대 STT·3대 LLM·공용 화자 구분 및 TUI/Web 유형별 UI 개편
 - **선행**: `UM-02` (Android/macOS 트랙과 병렬 가능)
@@ -292,3 +292,4 @@ flowchart TD
 | 2027-01-01 | `UM-08` 완료 | 자체 서버 6대 STT(`TinyASR` 코어 직접·`SenseVoice`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`)·3대 LLM(`Gemma`·`Qwen`·`Hy-MT`)·공용 화자 구분(`pyannote`+`CAM++`/`TitaNet`)·`sherpa-onnx v2.0.4` 런타임 정본 해시 카탈로그, `config` 하위 호환·정규화, `infer`/`queue` 화자 구분 자동 배선, TUI/Web 3그룹+필터+종속 하위 설정 UI 완료. `node --check` 및 `./build.sh test --target server`(101 passed) 통과 | `feat/2027-01-01-um08-server` |
 | 2027-01-01 | `UM-04` 완료 | `sherpa-onnx 2.0.4` 유지 상태로 `ModelCatalog.kt` 확장(`Qwen3-ASR 0.6B`·`Whisper small/turbo`·`Nemotron 160/320/1120ms`·`DIARIZATION_CATALOG`), `ModelStore.kt` `installPath` 원자적 하위 경로 설치, `OfflineSherpaSpeech.kt`/`SherpaSpeech.kt`/`LocalInference.kt`/`SpeechStream.kt` 6대 STT 단일 `KeyedIdlePool`·OOM `Retryable`+풀 해제 및 `SherpaDiarizer.kt`(코어 FFI 겹침 매핑·미설치 스킵·`DeviceOnly` 네트워크 0회) 신설 완료. `mise exec -- ./build.sh test --target app --platform android` 통과(182 passed, 2 skipped, `lintDebug` 통과) | `feat/2027-01-01-um04-android-stt-diar` |
 | 2027-01-01 | `UM-03` 완료 | 심볼 격리 `crates/weft-llama` cdylib(`weft_llama_{complete,unload,free_string}` 3종만 노출, `ggml_`/`llama_` 유출 0건), C JNI 브리지(`weft_llama_jni.c`, `RTLD_NOW \| RTLD_LOCAL`, UTF-8 `byte[]`)·`libc++_shared.so` 배치 및 `build.sh` 자동 심볼 검증, `LlamaLlm.kt`(§13.3 4종, 60초 유휴 해제, 취소·`Retryable` 매핑) 구현·테스트 완료. `weft-llama` 8건, 호스트/Android 심볼 검증, `build_test.sh` 57건, `LlamaLlmTest`·`lintDebug` 통과 | `feat/2027-01-01-um03-weft-llama` |
+| 2027-01-01 | `UM-06`·`UM-07` 완료 | macOS `offline_models.rs` 22종 모델·`sherpa-onnx v2.0.4` CLI 런타임 정본 추가, `sherpa_runtime.rs`·`diarizer.rs` 신설(`unsafe_code = "deny"` 유지), `local_runtime.rs`·`whisper_stt.rs`·`state.rs` 전 모델·옵션·자동 화자 구분 배선, `SettingsTab::Models` 3대 유형 그룹핑·필터·`TinyASR` 하위 이동·전 모델 하위 패널 개편. `./build.sh test --target app --platform macos` 통과(114 passed, 0 failed) | `feat/2027-01-01-um06-07-macos` |
