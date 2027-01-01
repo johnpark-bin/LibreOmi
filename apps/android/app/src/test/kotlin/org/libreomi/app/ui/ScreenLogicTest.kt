@@ -1,5 +1,6 @@
 package org.libreomi.app.ui
 
+import java.net.URLDecoder
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -1673,6 +1674,23 @@ class ScreenLogicTest {
 
         val returnedTwoPane = resolveCalendarReturnState(opened, isTwoPane = true)
         assertEquals(opened, returnedTwoPane)
+    }
+
+    /** 퍼센트 인코딩된 라우트 인자의 왕복 계약을 검증하는 테스트 전용 디코더. */
+    private fun decodeRouteQueryArg(value: String): String =
+        try {
+            URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
+        } catch (_: IllegalArgumentException) {
+            value
+        }
+
+    @Test
+    fun sourceChipsStackOnLargeFontOrNarrowWidth() {
+        assertEquals(true, shouldStackSourceChips(availableWidthDp = 348f, fontScale = 1.0f))
+        assertEquals(false, shouldStackSourceChips(availableWidthDp = 609f, fontScale = 1.0f))
+        assertEquals(true, shouldStackSourceChips(availableWidthDp = 400f, fontScale = 1.2f))
+        assertEquals(false, shouldStackSourceChips(availableWidthDp = 460f, fontScale = 1.2f))
+        assertEquals(true, shouldStackSourceChips(availableWidthDp = 609f, fontScale = 1.3f))
     }
 
     @Test

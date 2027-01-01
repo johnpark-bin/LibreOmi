@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.drop
@@ -100,6 +101,13 @@ private const val LIVE_RAIL_COMPACT_THRESHOLD_DP = 660f
 private const val LIVE_RAIL_WIDTH_RATIO = 0.42f
 private const val LIVE_INLINE_ACTIONS_MIN_WIDTH_DP = 600f
 private const val LIVE_INLINE_ACTIONS_MAX_FONT_SCALE = 1.3f
+internal const val SOURCE_CHIPS_STACK_FONT_SCALE = 1.3f
+internal const val SOURCE_CHIPS_MIN_ROW_WIDTH_DP = 360f
+
+/** 글자 배율 1.3배 이상이거나 좁은 폭에서는 입력 소스 칩을 세로로 쌓아 낱말 중간 개행을 막는다. */
+internal fun shouldStackSourceChips(availableWidthDp: Float, fontScale: Float): Boolean =
+    fontScale >= SOURCE_CHIPS_STACK_FONT_SCALE ||
+        availableWidthDp < SOURCE_CHIPS_MIN_ROW_WIDTH_DP * maxOf(fontScale, 1f)
 
 /** `Expanded` 대형 태블릿에서는 300–320dp 고정 레일을 쓰고, 좁은 가로 화면에서는 전사문 폭을 보호한다. */
 internal fun computeLiveRailWidthDp(availableWidthDp: Float): Float = when {
@@ -197,10 +205,15 @@ fun LiveScreen() {
                     if (settings.egressPolicy != EgressPolicy.STANDARD) {
                         item("egress") { EgressPolicyBadge(settings.egressPolicy) { ui.go(Routes.PROCESSING) } }
                     }
+                    problem?.let { item("problem") { ProblemCard(it) } }
+                    // Omi가 연결된 대기 화면에서는 기기 설정 진입 카드가 스크롤 없이 보이도록 GapsCard보다 위에 둔다.
+                    if (connected) {
+                        item("omi_heading") { Heading(R.string.live_source_omi_section) }
+                        item("omi") { OmiCard(device, overview, scan) }
+                    }
                     if (connected && (overview.transfer is SdState.Syncing || overview.backlogSeconds != null)) {
                         item("backlog") { BacklogCard(overview) }
                     }
-                    problem?.let { item("problem") { ProblemCard(it) } }
                     // 시작하지 못한 이유가 곧 빠진 구성이라 두 번 보이지 않는다.
                     if (gaps.isNotEmpty() && problem !is SessionProblem.Start) {
                         item("gaps") { GapsCard(gaps) }
@@ -213,6 +226,7 @@ fun LiveScreen() {
                         device = device,
                         overview = overview,
                         scan = scan,
+                        includeOmi = !connected,
                         onSelectPhoneMic = { pickedSourceName = Source.PHONE_MIC.name },
                     )
                     item("end") { Spacer(Modifier.size(Space.l)) }
@@ -419,24 +433,49 @@ private fun IdleFocusCard(
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-            ) {
-                SourceChip(
-                    label = R.string.source_omi,
-                    icon = R.drawable.ic_bluetooth,
-                    selected = selectedSource == Source.OMI,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectSource(Source.OMI) },
-                )
-                SourceChip(
-                    label = R.string.source_phone,
-                    icon = R.drawable.ic_smartphone,
-                    selected = selectedSource == Source.PHONE_MIC,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectSource(Source.PHONE_MIC) },
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stackSources = shouldStackSourceChips(maxWidth.value, LocalDensity.current.fontScale)
+                if (stackSources) {
+                    Column(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        SourceChip(
+                            label = R.string.source_omi,
+                            icon = R.drawable.ic_bluetooth,
+                            selected = selectedSource == Source.OMI,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onSelectSource(Source.OMI) },
+                        )
+                        SourceChip(
+                            label = R.string.source_phone,
+                            icon = R.drawable.ic_smartphone,
+                            selected = selectedSource == Source.PHONE_MIC,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onSelectSource(Source.PHONE_MIC) },
+                        )
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        SourceChip(
+                            label = R.string.source_omi,
+                            icon = R.drawable.ic_bluetooth,
+                            selected = selectedSource == Source.OMI,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectSource(Source.OMI) },
+                        )
+                        SourceChip(
+                            label = R.string.source_phone,
+                            icon = R.drawable.ic_smartphone,
+                            selected = selectedSource == Source.PHONE_MIC,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectSource(Source.PHONE_MIC) },
+                        )
+                    }
+                }
             }
 
             // 한 화면의 주 동작은 하나다(docs/11-ui-guide.md §1.2).
@@ -512,6 +551,9 @@ private fun SourceChip(
                 stringResource(label),
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -521,20 +563,23 @@ private fun LazyListScope.idleReadiness(
     device: DeviceState,
     overview: DeviceOverview,
     scan: ScanState,
+    includeOmi: Boolean,
     onSelectPhoneMic: () -> Unit,
 ) {
-    item("omi_heading") { Heading(R.string.live_source_omi_section) }
-    item("omi") { OmiCard(device, overview, scan) }
-    if (device.link != DeviceLink.CONNECTED) {
-        items(scan.found, key = { "found-${it.id}" }) { found ->
-            val ui = LocalUi.current
-            val connect = rememberBatteryPrompt { ui.services.device.connect(found.id, found.name) }
-            AppCard {
-                Line(
-                    found.name.ifBlank { stringResource(R.string.device_unknown) },
-                    stringResource(R.string.device_found_detail, found.id, found.rssi),
-                    trailing = { TextAction(R.string.device_connect, enabled = !device.busy, onClick = connect) },
-                )
+    if (includeOmi) {
+        item("omi_heading") { Heading(R.string.live_source_omi_section) }
+        item("omi") { OmiCard(device, overview, scan) }
+        if (device.link != DeviceLink.CONNECTED) {
+            items(scan.found, key = { "found-${it.id}" }) { found ->
+                val ui = LocalUi.current
+                val connect = rememberBatteryPrompt { ui.services.device.connect(found.id, found.name) }
+                AppCard {
+                    Line(
+                        found.name.ifBlank { stringResource(R.string.device_unknown) },
+                        stringResource(R.string.device_found_detail, found.id, found.rssi),
+                        trailing = { TextAction(R.string.device_connect, enabled = !device.busy, onClick = connect) },
+                    )
+                }
             }
         }
     }

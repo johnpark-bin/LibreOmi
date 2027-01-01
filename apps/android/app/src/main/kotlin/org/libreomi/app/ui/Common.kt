@@ -983,6 +983,7 @@ private fun LineBody(
     modifier: Modifier,
     leading: (@Composable () -> Unit)?,
     selected: Boolean = false,
+    subtitleContent: (@Composable (valueColor: Color, hintColor: Color) -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
     val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
@@ -1003,7 +1004,11 @@ private fun LineBody(
             }
             val subtitleColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
             Text(title, color = titleColor)
-            if (!subtitle.isNullOrBlank()) Hint(subtitle, color = subtitleColor)
+            if (subtitleContent != null) {
+                subtitleContent(titleColor, subtitleColor)
+            } else if (!subtitle.isNullOrBlank()) {
+                Hint(subtitle, color = subtitleColor)
+            }
         }
         trailing()
     }
@@ -1020,10 +1025,41 @@ fun <T> ChoiceLine(
     onPick: (T) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val currentLabel = options.find { it.first == value }?.second
+    val currentLabel = options.find { it.first == value }?.second?.takeIf { it.isNotBlank() }
     val currentDescription = optionDescriptions?.invoke(value)?.takeIf { it.isNotBlank() }
-    val subtitle = listOfNotNull(currentLabel, currentDescription).joinToString("\n").ifEmpty { null }
-    Line(title, subtitle, icon, onClick = { open = true })
+    val hasSubtitle = currentLabel != null || currentDescription != null
+    val scheme = MaterialTheme.colorScheme
+    val leading = icon?.let { @Composable { AppIcon(it, null, tint = scheme.primary) } }
+    LineBody(
+        title = title,
+        subtitle = null,
+        enabled = true,
+        modifier = Modifier.clickable(role = Role.Button, onClick = { open = true }),
+        leading = leading,
+        subtitleContent = if (hasSubtitle) {
+            { valueColor, hintColor ->
+                Column(
+                    Modifier.padding(top = Space.hair),
+                    verticalArrangement = Arrangement.spacedBy(Space.hair),
+                ) {
+                    if (currentLabel != null) {
+                        Text(
+                            currentLabel,
+                            color = valueColor,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    if (currentDescription != null) {
+                        Hint(currentDescription, color = hintColor)
+                    }
+                }
+            }
+        } else {
+            null
+        },
+    ) {
+        AppIcon(R.drawable.ic_chevron_right, null, tint = scheme.onSurfaceVariant)
+    }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
