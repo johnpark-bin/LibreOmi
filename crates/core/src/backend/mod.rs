@@ -9,6 +9,7 @@ mod live;
 pub mod openai;
 pub mod server;
 pub mod tinyasr;
+pub mod tls;
 
 use std::sync::{
     Arc,
