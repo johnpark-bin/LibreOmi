@@ -1234,4 +1234,13 @@
     <string name="widget_queue_held_hint">눌러서 멈춘 작업 확인</string>
     <string name="widget_quick_name">빠른 녹음</string>
     <string name="widget_quick_description">한 번 눌러 녹음을 시작하거나 중지합니다</string>
+
+    <!-- 대화 내 검색 및 하이라이트 점프 (WF-10) -->
+    <string name="conversation_search">대화 내 검색</string>
+    <string name="conversation_search_hint">제목·요약·전사·마커에서 찾기</string>
+    <string name="conversation_search_close">검색 닫기</string>
+    <string name="conversation_search_prev">이전 일치 항목</string>
+    <string name="conversation_search_next">다음 일치 항목</string>
+    <string name="conversation_search_count">%1$d / %2$d</string>
+    <string name="conversation_search_empty">이 대화에 일치하는 항목이 없습니다</string>
 </resources>

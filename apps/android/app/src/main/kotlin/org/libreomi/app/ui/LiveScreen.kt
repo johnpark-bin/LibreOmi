@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -1038,6 +1039,7 @@ fun SegmentRow(
     segment: Segment,
     timestamp: String? = null,
     displayText: String = segment.text,
+    highlightedText: AnnotatedString? = null,
     speakerName: String? = null,
     below: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
@@ -1064,7 +1066,7 @@ fun SegmentRow(
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )
         }
-        Text(displayText)
+        if (highlightedText != null) Text(highlightedText) else Text(displayText)
         below?.invoke()
     }
     trailing()

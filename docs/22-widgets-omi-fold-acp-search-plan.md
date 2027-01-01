@@ -339,7 +339,7 @@ flowchart TD
 #### WF-09 — 플랫폼 공통 로컬 캘린더 계정별 그룹핑 & 캘린더 뷰 인라인 대화 보기
 - **선행**: 없음
 - **상태**: `완료` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
-- **상태**: `진행` (Android 완료 — macOS 병합 후 메인이 `완료` 전환)
+- **상태**: `완료` (Android 완료 — macOS 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **계정별 그룹핑**:
     - Android `LocalCalendar.kt`: `CalendarContract.Calendars.ACCOUNT_TYPE`까지 조회해 계정(`sourceName` / 로컬 기기)별 정렬·그룹화 순수 함수 `groupCalendarsByAccount` 추가.
@@ -356,6 +356,7 @@ flowchart TD
 #### WF-10 — 플랫폼 공통 기록 검색: 대화 내부 매칭 지점 하이라이트 & 이전/다음 점프
 - **선행**: `WF-01`, `WF-09`
 - **상태**: `완료` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `완료` (Android 완료 — macOS 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **Android (`HistoryScreen.kt`, `ConversationScreen.kt`)**:
     - 목록 검색 중일 때 각 카드에 매칭된 전사 조각 스니펫(키워드 강조) 표시.
@@ -367,6 +368,8 @@ flowchart TD
 - **완료 조건**: `WFAC-11` 충족, 양 플랫폼 검색·하이라이트·점프 테스트 통과.
 - **검증 근거**: macOS 완료(`search_nav.rs`에서 `weft_core::search` 재사용, `theme.rs` Catppuccin Latte/Mocha 검색 하이라이트 토큰 AA 4.5:1 검증, `menus.rs`/`i18n.rs` `Find`/`FindInConversation`, `History` 목록 스니펫 강조 및 다중 토큰 검색, 상세·캘린더 인라인 고정 검색 바 + `N / M` + `이전(↑)`/`다음(↓)` + `Enter`/`Shift+Enter`/`Escape`/IME 가드 + `ScrollHandle` 자동 스크롤; `cargo fmt --check -p weft-macos`·`cargo test -p weft-macos` 73/73·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과). Android 병합 대기.
 - **남은 쟁점**: Android `WF-10` 병합 후 `완료` 전환 필요.
+- **검증 근거**: Android 완료(`SearchHighlight.kt` 코어 FFI `searchMatchRanges`/`searchCount`/`conversationSearchSnippet` 재사용·UTF-16 클램프·`AnnotatedString` 강조·라우트 퍼센트 인코딩/디코딩, `Theme.kt` `searchHighlight`/`searchActiveHighlight` 및 `ThemeTest` AA 4.5:1 검증, `HistoryScreen.kt` 목록 제목·스니펫 강조 및 2패인 디바운스 쿼리 공유, `LibreOmiApp.kt` `Routes.conversation(id, query)`, `ConversationScreen.kt` 상단 `ic_search` 검색 바·`N / M` 건수·`0 / 0` 안내·`이전(↑)`/`다음(↓)` 순환 점프·첫 매칭 자동 스크롤·제목/요약/마커/전사 강조, `LiveScreen.kt` `SegmentRow` `highlightedText`, Lucide `ic_chevron_up`/`ic_chevron_down`, 한/영 문자열·단위 테스트). macOS 병합 대기.
+- **남은 쟁점**: macOS `Cmd+F` 대화 내 검색 하이라이트·점프 및 캘린더 인라인 상세 연동 병합 후 `완료` 전환 필요.
 
 #### WF-11 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `WF-01`–`WF-10`
@@ -453,3 +456,4 @@ flowchart TD
 | 2027-01-01 | `WF-09` macOS 완료 (`진행`) | `platform/calendar.rs` 계정 그룹핑·`N/M` 집계·전체 선택/해제(`group_calendars_by_source`/`account_selection_counts`/`toggle_account_calendars`) 및 인라인 상태 전이(`apply_calendar_date_click`/`apply_calendar_month_shift`) 추가, `SettingsTab::Calendar` 계정 헤더 토글, `Page::Calendar` 좌측 6주 유지 + 우측 `아젠다 ↔ 인라인 대화 상세` 및 `render_conversation_detail` 공용 헬퍼 추출·`Cmd+E` 인라인 유지(커밋 `1e99245`, Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |
 | 2027-01-01 | `WF-10` macOS 완료 (`진행`) | `search_nav.rs` 신설(`weft_core::search` 재사용, 인덱스·순환 점프·`N / M`·UTF-8 접두사 하이라이트 분할·`Cmd+F` 분기), `theme.rs` Catppuccin Latte/Mocha 검색 강조 토큰 AA 4.5:1 검증, `menus.rs`/`i18n.rs` `Find`/`FindInConversation`, `History` 목록 스니펫 강조 및 다중 토큰 검색, 상세·캘린더 인라인 고정 검색 바 + `Enter`/`Shift+Enter`/`Escape`/IME 가드 + `ScrollHandle` 자동 스크롤(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |
 | 2027-01-01 | `WF-09` Android 완료 (`진행`) | `LocalCalendar.kt` `ACCOUNT_TYPE` 조회 및 `groupCalendarsByAccount`·`calendarGroupSelectionCount`·`toggleCalendarAccount`(일반→이름 있는 로컬→이름 없는 로컬 순 정렬), `HistoryCalendar.kt` `CalendarCheckboxList` `TriStateCheckbox` 계정 헤더+`N/M`+전체 선택/해제 토글(중복 계정명만 타입 병기), `CalendarSettingsScreen.kt` 원자적 그룹 저장, `HistoryScreen.kt`·`HistoryCalendar.kt` 1패인 복귀 시 보기·월/일·구간·스크롤 보존(`calendarListState` + `HistoryModel` 메모리 캐시, 권한 해제 시 즉시 폐기) 및 2패인 좌측 유지, 한/영 문자열·단위 테스트 추가(macOS 병합 대기) | `feat/2027-01-01-wf09-10-android` |
+| 2027-01-01 | `WF-10` Android 완료 (`진행`) | `SearchHighlight.kt`로 코어 FFI `searchMatchRanges`/`searchCount`/`conversationSearchSnippet` 재사용(UTF-16 클램프·병합·`AnnotatedString` 강조·JVM 안전 라우트 인코딩/디코딩), `Theme.kt` Catppuccin AA 4.5:1 `searchHighlight`/`searchActiveHighlight` 토큰 및 `ThemeTest` 추가, `HistoryScreen.kt` 검색 시 목록 제목·스니펫 강조 및 2패인 쿼리 공유, `LibreOmiApp.kt` `Routes.conversation(id, query)` 및 Fold 전환 쿼리 보존, `ConversationScreen.kt` 상단 `ic_search` 검색 바·`N / M` 건수·`0 / 0` 안내·`이전(↑)`/`다음(↓)` 순환 점프·첫 매칭 자동 스크롤(제목·요약·마커·전사 원문 토글 정합), `LiveScreen.kt` `SegmentRow` 강조 지원, Lucide `ic_chevron_up`/`ic_chevron_down`·한/영 문자열·단위 테스트 추가(macOS 병합 대기) | `feat/2027-01-01-wf09-10-android` |

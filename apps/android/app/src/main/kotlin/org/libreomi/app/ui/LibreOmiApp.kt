@@ -69,10 +69,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.libreomi.app.R
@@ -87,7 +89,8 @@ object Routes {
     const val MEMORIES = "memories"
     const val TASKS = "tasks"
     const val SETTINGS = "settings"
-    const val CONVERSATION = "conversation/{id}"
+    const val CONVERSATION_QUERY_ARG = "query"
+    const val CONVERSATION = "conversation/{id}?query={query}"
     const val CHAT = "chat"
     const val STATS = "stats"
     const val DEVICE = "device"
@@ -110,7 +113,15 @@ object Routes {
     const val PRIVACY = "privacy"
     const val ABOUT = "about"
 
-    fun conversation(id: String) = "conversation/$id"
+    fun conversation(id: String, query: String = ""): String {
+        val encodedId = encodeRouteQueryArg(id)
+        val trimmed = query.trim()
+        return if (trimmed.isEmpty()) {
+            "conversation/$encodedId"
+        } else {
+            "conversation/$encodedId?$CONVERSATION_QUERY_ARG=${encodeRouteQueryArg(trimmed)}"
+        }
+    }
 
     fun models(filter: ModelFilter = ModelFilter.ALL): String = when (filter) {
         ModelFilter.ALL -> MODELS
@@ -265,6 +276,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
     val expandRail = adaptive.widthClass == WidthClass.EXPANDED
     val twoPane = adaptive.useTwoPane
     var historySelectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var historySearchQuery by rememberSaveable { mutableStateOf("") }
     var settingsDetailRoute by rememberSaveable { mutableStateOf(Routes.PROCESSING) }
     var settingsDetailChosen by rememberSaveable { mutableStateOf(false) }
     var wasTwoPane by rememberSaveable { mutableStateOf(twoPane) }
@@ -273,10 +285,12 @@ private fun Main(ui: Ui, nav: NavHostController) {
         if (wasTwoPane == twoPane) return@LaunchedEffect
         when (val action = resolveHistoryFoldAction(wasTwoPane, twoPane, route, historySelectedId)) {
             is HistoryFoldAction.OpenDetail ->
-                nav.navigate(Routes.conversation(action.conversationId)) { launchSingleTop = true }
+                nav.navigate(Routes.conversation(action.conversationId, historySearchQuery)) { launchSingleTop = true }
             HistoryFoldAction.ReturnToTwoPane -> {
                 val convId = entry?.arguments?.getString("id").orEmpty()
+                val routeQuery = entry?.arguments?.getString(Routes.CONVERSATION_QUERY_ARG).orEmpty()
                 if (convId.isNotBlank()) historySelectedId = convId
+                if (routeQuery.isNotBlank() && historySearchQuery.isBlank()) historySearchQuery = routeQuery
                 if (!nav.popBackStack(Routes.HISTORY, inclusive = false)) {
                     nav.open(Routes.HISTORY)
                 }
@@ -325,6 +339,8 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.HISTORY) {
                     HistoryScreen(
                         selectedConversationId = historySelectedId,
+                        searchQuery = historySearchQuery,
+                        onSearchQueryChange = { historySearchQuery = it },
                         onSelectConversation = { historySelectedId = it },
                     )
                 }
@@ -339,8 +355,19 @@ private fun Main(ui: Ui, nav: NavHostController) {
                         },
                     )
                 }
-                composable(Routes.CONVERSATION) { backStackEntry ->
+                composable(
+                    Routes.CONVERSATION,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.StringType },
+                        navArgument(Routes.CONVERSATION_QUERY_ARG) {
+                            type = NavType.StringType
+                            defaultValue = ""
+                            nullable = true
+                        },
+                    ),
+                ) { backStackEntry ->
                     val convId = backStackEntry.arguments?.getString("id").orEmpty()
+                    val initialQuery = backStackEntry.arguments?.getString(Routes.CONVERSATION_QUERY_ARG).orEmpty()
                     val closeConversation = {
                         if (historySelectedId == convId) historySelectedId = null
                         ui.back()
@@ -350,7 +377,11 @@ private fun Main(ui: Ui, nav: NavHostController) {
                     }
                     BackHandler { closeConversation() }
                     CompositionLocalProvider(LocalUi provides detailUi) {
-                        ConversationScreen(convId, onDeleted = closeConversation)
+                        ConversationScreen(
+                            id = convId,
+                            initialSearchQuery = initialQuery,
+                            onDeleted = closeConversation,
+                        )
                     }
                 }
                 composable(Routes.CHAT) { ChatScreen(chat) }

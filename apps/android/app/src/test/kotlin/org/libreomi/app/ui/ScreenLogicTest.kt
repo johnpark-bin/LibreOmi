@@ -1674,4 +1674,125 @@ class ScreenLogicTest {
         val returnedTwoPane = resolveCalendarReturnState(opened, isTwoPane = true)
         assertEquals(opened, returnedTwoPane)
     }
+
+    @Test
+    fun searchRouteEncodingHighlightsCoreRangesIndexAndJumpWork() {
+        // 라우트 인코딩/디코딩: 빈 쿼리, 공백, 한글, 예약 문자(+, &, %, ?, #, /).
+        assertEquals("conversation/demo-0", Routes.conversation("demo-0"))
+        assertEquals("conversation/demo-0", Routes.conversation("demo-0", "   "))
+        assertEquals("conversation/demo-0?query=weft", Routes.conversation("demo-0", "  weft  "))
+        val tricky = "한글 + A&B 100% ?#/"
+        val encoded = encodeRouteQueryArg(tricky)
+        assertEquals(tricky, decodeRouteQueryArg(encoded))
+        assertEquals("conversation/demo-0?query=$encoded", Routes.conversation("demo-0", tricky))
+        assertEquals("bad%ZZ", decodeRouteQueryArg("bad%ZZ"))
+
+        // UTF-16 범위 클램프·빈 구간 제거·겹침 병합.
+        val clamped = clampUtf16Ranges(
+            textLength = 10,
+            ranges = listOf(
+                uniffi.weft.SearchMatchRange(0u, 0u, 5u, 8u),
+                uniffi.weft.SearchMatchRange(0u, 0u, 6u, 15u), // 겹침 + 상한 초과
+                uniffi.weft.SearchMatchRange(0u, 0u, 4u, 2u),  // 역전
+                uniffi.weft.SearchMatchRange(0u, 0u, 0u, 2u),
+                uniffi.weft.SearchMatchRange(0u, 0u, 20u, 30u), // 범위 밖
+            ),
+        )
+        assertEquals(listOf(ClampedMatchRange(0, 2), ClampedMatchRange(5, 10)), clamped)
+
+        // 이모지 서로게이트 페어 포함 강조 AnnotatedString 범위 정합성.
+        val emojiText = "😀 한글 Needle"
+        val ffiRanges = uniffi.weft.searchMatchRanges(emojiText, "needle 한글")
+        val passive = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.W600)
+        val active = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.W700)
+        val annotated = buildHighlightedTextFromFfi(
+            text = emojiText,
+            ranges = ffiRanges,
+            highlightStyle = passive,
+            activeMatchIndex = 1,
+            activeHighlightStyle = active,
+        )
+        assertEquals(2, annotated.spanStyles.size)
+        assertEquals("한글", emojiText.substring(annotated.spanStyles[0].start, annotated.spanStyles[0].end))
+        assertEquals(passive, annotated.spanStyles[0].item)
+        assertEquals("Needle", emojiText.substring(annotated.spanStyles[1].start, annotated.spanStyles[1].end))
+        assertEquals(active, annotated.spanStyles[1].item)
+
+        // 대화 내 인덱스: 제목 → 요약 → 마커 → 전사 조각(원문 토글 반영) + LazyColumn 인덱스 정합.
+        val seg0 = Segment("corrected weft note", 0, 0.0, 2.0, false, 1_000L, 3_000L, "raw legacy text", userEdited = true)
+        val seg1 = Segment("follow up WEFT", 1, 2.0, 4.0, false, 3_000L, 5_000L, null, userEdited = false)
+        val marker = Marker(7L, "c1", 2_000L, MarkerKind.DECISION, "weft milestone", 0L)
+        val conv = Conversation(
+            id = "c1",
+            createdAt = 1_000L,
+            title = "Weft Plan",
+            summary = "Summary mentions weft",
+            segments = listOf(seg0, seg1),
+            source = null,
+            sttBackend = null,
+            llmBackend = null,
+            topics = emptyList(),
+            fragment = true,
+            speakerNames = emptyMap(),
+        )
+        val timeline = mergeConversationTimeline(conv.createdAt, conv.segments, listOf(marker))
+        val items = buildConversationSearchItems(
+            conversation = conv,
+            jobsCount = 1,
+            hasSuggestions = true,
+            timeline = timeline,
+            showRawIndices = emptySet(),
+            markerText = { m -> markerDisplayText("Decision", m.note) },
+        )
+        // 0:header, 1:audio_bar, 2:job, 3:fragment, 4:summary_heading, 5:summary, 6:corrections, 7:transcript_heading, 8:seg_0, 9:mrk_7, 10:seg_1
+        val indexed = indexConversationMatches("weft", items)
+        assertEquals(5, indexed.totalCount)
+        assertEquals(listOf(0, 5, 8, 9, 10), indexed.hits.map { it.listItemIndex })
+        assertEquals(
+            listOf("header", "summary", "seg_0", "mrk_7", "seg_1"),
+            indexed.hits.map { it.itemKey },
+        )
+
+        // 원문 보기 토글 시 seg_0의 수정 전 원문("raw legacy text") 기준으로 검색 건수가 줄어든다.
+        val rawItems = buildConversationSearchItems(
+            conversation = conv,
+            jobsCount = 1,
+            hasSuggestions = true,
+            timeline = timeline,
+            showRawIndices = setOf(0),
+            markerText = { m -> markerDisplayText("Decision", m.note) },
+        )
+        val rawIndexed = indexConversationMatches("weft", rawItems)
+        assertEquals(4, rawIndexed.totalCount)
+        assertEquals(listOf("header", "summary", "mrk_7", "seg_1"), rawIndexed.hits.map { it.itemKey })
+
+        // 이전/다음 점프 순환 및 빈 결과 방어.
+        assertEquals(-1, nextSearchHitIndex(0, 0, 1))
+        assertEquals(0, nextSearchHitIndex(-1, 5, 1))
+        assertEquals(4, nextSearchHitIndex(-1, 5, -1))
+        assertEquals(1, nextSearchHitIndex(0, 5, 1))
+        assertEquals(0, nextSearchHitIndex(4, 5, 1))
+        assertEquals(4, nextSearchHitIndex(0, 5, -1))
+        assertEquals(3, nextSearchHitIndex(4, 5, -1))
+
+        // 목록 검색 스니펫: summary 우선 → preview → 필요 시 본문 전사 조각 로드 → 제목만 일치 시 null.
+        val sumHit = ConversationSummary("s1", 10L, "Title", "This summary highlights Weft clearly", 1_000L, null, false, "")
+        var loaded = 0
+        val s1 = buildConversationListSearchSnippet(sumHit, "weft") { loaded++; conv }
+        assertEquals(0, loaded)
+        assertEquals(true, s1 != null && s1.matches.isNotEmpty())
+
+        val prevHit = sumHit.copy(summary = "unrelated summary", preview = "preview has weft keyword")
+        val s2 = buildConversationListSearchSnippet(prevHit, "weft") { loaded++; conv }
+        assertEquals(0, loaded)
+        assertEquals(true, s2 != null && s2.matches.isNotEmpty())
+
+        val segFallback = sumHit.copy(summary = "unrelated", preview = "")
+        val s3 = buildConversationListSearchSnippet(segFallback, "legacy") { loaded++; conv.copy(segments = listOf(seg0.copy(text = "spoken legacy token"))) }
+        assertEquals(1, loaded)
+        assertEquals(true, s3 != null && s3.text.contains("legacy"))
+
+        val titleOnly = sumHit.copy(summary = "unrelated", preview = "")
+        assertNull(buildConversationListSearchSnippet(titleOnly, "missing") { conv })
+    }
 }

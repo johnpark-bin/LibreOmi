@@ -1234,4 +1234,13 @@
     <string name="widget_queue_held_hint">Tap to review stopped items</string>
     <string name="widget_quick_name">Quick record</string>
     <string name="widget_quick_description">Start or stop recording with one tap</string>
+
+    <!-- 대화 내 검색 및 하이라이트 점프 (WF-10) -->
+    <string name="conversation_search">Search in conversation</string>
+    <string name="conversation_search_hint">Find in title, summary, transcript</string>
+    <string name="conversation_search_close">Close search</string>
+    <string name="conversation_search_prev">Previous match</string>
+    <string name="conversation_search_next">Next match</string>
+    <string name="conversation_search_count">%1$d / %2$d</string>
+    <string name="conversation_search_empty">No matches in this conversation</string>
 </resources>
