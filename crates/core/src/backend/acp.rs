@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+#[cfg_attr(not(all(feature = "acp", unix)), allow(unused_imports))]
 use serde_json::{Value, json};
 
 use crate::{
@@ -337,6 +338,7 @@ pub enum AcpTarget {
 }
 
 /// `LlmBackend`를 구현하는 공용 ACP 클라이언트.
+#[cfg_attr(not(all(feature = "acp", unix)), allow(dead_code))]
 pub struct AcpBackend {
     target: AcpTarget,
     dir: PathBuf,
@@ -412,6 +414,7 @@ impl AcpBackend {
 
 /// 시스템 지시와 사용자 글. ACP에는 출력 스키마가 없어 지시로 적고,
 /// `/`로 시작하는 사용자 글이 명령으로 해석되지 않게 중화한다.
+#[cfg(any(test, all(feature = "acp", unix)))]
 pub(crate) fn prompts_from_openai(body: &Value) -> (String, String) {
     let messages = body["messages"].as_array().map_or(&[][..], Vec::as_slice);
     let text = |m: &Value| m["content"].as_str().unwrap_or_default().to_owned();
