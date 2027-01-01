@@ -27,6 +27,7 @@ actions!(
         Paste,
         SelectAll,
         Find,
+        FindInConversation,
         EditConversation,
         CopyTranscript,
         ViewLive,
@@ -75,6 +76,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-a", SelectAll, None),
         KeyBinding::new("cmd-f", Find, None),
+        KeyBinding::new("alt-cmd-f", FindInConversation, None),
         KeyBinding::new("cmd-e", EditConversation, None),
         // Cmd+M은 macOS 표준 Minimize로 보존하고 북마크는 Shift+Cmd+M을 사용한다.
         KeyBinding::new("shift-cmd-r", ToggleRecording, None),
@@ -131,6 +133,7 @@ pub fn install_menus(cx: &App, lang: Lang) {
             MenuItem::os_action(tr(Key::MenuSelectAll), SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             MenuItem::action(tr(Key::MenuFind), Find),
+            MenuItem::action(tr(Key::MenuFindInConversation), FindInConversation),
             MenuItem::action(tr(Key::MenuEditConversation), EditConversation),
             MenuItem::action(tr(Key::MenuCopyTranscript), CopyTranscript),
         ]),

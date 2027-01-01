@@ -338,7 +338,7 @@ flowchart TD
 
 #### WF-09 — 플랫폼 공통 로컬 캘린더 계정별 그룹핑 & 캘린더 뷰 인라인 대화 보기
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **계정별 그룹핑**:
     - Android `LocalCalendar.kt`: `CalendarContract.Calendars.ACCOUNT_TYPE`까지 조회해 계정(`sourceName` / 로컬 기기)별 정렬·그룹화 순수 함수 `groupCalendarsByAccount` 추가.
@@ -347,12 +347,12 @@ flowchart TD
     - **macOS (`apps/macos/src/main.rs` `Page::Calendar`)**: 아젠다에서 대화 클릭 시 `this.page = Page::History` 전환을 제거하고, **좌측 6주 월간 캘린더를 유지한 채 우측 패널을 `아젠다 ↔ 인라인 대화 상세`로 전환**한다(`← 날짜 일정으로` 버튼, 다른 날짜 클릭 시 즉시 해당 날짜 아젠다로 전환, 대화 상세의 제목·요약·편집·오디오 재생·전사문·마커를 공용 렌더 헬퍼로 재사용).
     - **Android (`HistoryScreen.kt`, `HistoryCalendar.kt`)**: 2패인에서는 좌측 캘린더 유지 + 우측 `ConversationScreen` 즉시 표시, 1패인에서는 캘린더에서 대화를 열고 뒤로 가기 시 `viewMode == CALENDAR`·선택 월/일·스크롤 위치를 100% 보존한다.
 - **완료 조건**: `WFAC-10` 충족, 계정 그룹핑·캘린더 상태 전환 단위 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: macOS 완료(커밋 `1e99245`: `platform/calendar.rs` `group_calendars_by_source`·`account_selection_counts`·`toggle_account_calendars`·`apply_calendar_date_click`·`apply_calendar_month_shift`, `SettingsTab::Calendar` 계정 헤더 `N/M` + 전체 선택/해제 토글, `Page::Calendar` 좌측 6주 월간 유지 + 우측 `아젠다 ↔ 인라인 대화 상세` 및 `render_conversation_detail` 공용 헬퍼 추출, `Cmd+E` 인라인 유지; `cargo test -p weft-macos` 68/68·`clippy -D warnings` 통과). Android 병합 대기.
+- **남은 쟁점**: Android `WF-09` 병합 후 `완료` 전환 필요.
 
 #### WF-10 — 플랫폼 공통 기록 검색: 대화 내부 매칭 지점 하이라이트 & 이전/다음 점프
 - **선행**: `WF-01`, `WF-09`
-- **상태**: `대기`
+- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **Android (`HistoryScreen.kt`, `ConversationScreen.kt`)**:
     - 목록 검색 중일 때 각 카드에 매칭된 전사 조각 스니펫(키워드 강조) 표시.
@@ -362,8 +362,8 @@ flowchart TD
     - `History` 좌측 목록 검색 시 카드에 매칭 스니펫 표시, 대화 선택 시 우측 상세에 검색어 자동 전달·하이라이트·첫 매칭 스크롤.
     - 대화 상세 및 캘린더 인라인 상세에서 `Cmd+F`(또는 검색 아이콘)로 대화 내 검색 바 토글 + `N / M` 건수 + `Enter`/`Shift+Enter` 및 `↑`/`↓` 버튼으로 매칭 지점 점프.
 - **완료 조건**: `WFAC-11` 충족, 양 플랫폼 검색·하이라이트·점프 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: macOS 완료(`search_nav.rs`에서 `weft_core::search` 재사용, `theme.rs` Catppuccin Latte/Mocha 검색 하이라이트 토큰 AA 4.5:1 검증, `menus.rs`/`i18n.rs` `Find`/`FindInConversation`, `History` 목록 스니펫 강조 및 다중 토큰 검색, 상세·캘린더 인라인 고정 검색 바 + `N / M` + `이전(↑)`/`다음(↓)` + `Enter`/`Shift+Enter`/`Escape`/IME 가드 + `ScrollHandle` 자동 스크롤; `cargo fmt --check -p weft-macos`·`cargo test -p weft-macos` 73/73·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과). Android 병합 대기.
+- **남은 쟁점**: Android `WF-10` 병합 후 `완료` 전환 필요.
 
 #### WF-11 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `WF-01`–`WF-10`
@@ -447,3 +447,5 @@ flowchart TD
 | 2027-01-01 | `WF-08` macOS 완료 (`진행`) | `apps/macos/src/platform/permissions.rs` 신설(`AVAudioApplication` 마이크, `ble.rs`/`calendar.rs`/`system_audio.rs` 기존 헬퍼 재사용, `UNUserNotificationCenter` 번들 가드 비동기 조회·요청, 고정 `x-apple.systempreferences:` 딥링크), `SettingsTab::Permissions` `데이터 · 앱` 등록·탭 진입 자동 갱신·`새로고침`·`권한 요청`·`시스템 설정 열기`, `i18n.rs` 검사 대상 추가(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf07-08-macos` |
 | 2027-01-01 | `WF-02` 완료 | 재현 테스트(`RecorderTest#toggleRecordingUsesButtonToggleSourceIndependentlyOfWidgetSource`) 선실패(`expected:<OMI> but was:<PHONE_MIC>`) 확인 후 `Recorder.toggleRecording()`을 `buttonToggleSource`로 분리, `RecordingService.start` `SecurityException` 방어, `Notifications.tapToRecord(PHONE_MIC)` `IMPORTANCE_HIGH` 전용 채널(`recording_alerts`) + 1탭 자동 시작, 실패 시 `Haptic.MEDIUM`·기기 햅틱 미발생 및 휴대폰 2회 진동 구분, `ButtonSettingsScreen` `CardScreen`+3 `Section`(`ChoiceLine` 1줄 설명·입력 소스 독립/Android 14/15 OS 제약 경고·`Actions` 기본값 복원), `hasDefaultButtonActions`/`resetButtonActions`에 `buttonToggleSource` 포함 (`RecorderTest` 12/12, 버튼 `ScreensTest`, `testDebugUnitTest` 163건·`lintDebug`·`assembleDebug` 통과) | `feat/2027-01-01-wf02-08-android` |
 | 2027-01-01 | `WF-08` Android 완료 (`진행`) | `PermissionsScreen.kt` 신설(`Routes.PERMISSIONS`, `SettingsScreen` `데이터 · 앱` 및 2패인 임베드), 알림·블루투스(API≤30 위치 안내)·마이크·캘린더·배터리 최적화·정확한 알람 상태(`ON_RESUME` 자동 갱신)·필수/권장/선택 배지·직접 요청/시스템 설정 열기 + `isFoldableDevice()` 삼성 One UI `설정 → 디스플레이 → 커버 화면에서 앱 계속 사용` 안내 카드 및 디스플레이 설정 바로가기, 한/영 문자열, `docs/04` 정합, `ScreenLogicTest` API 30/35·폴더블 감지 테스트 통과(`testDebugUnitTest` 163건·`lintDebug`·`assembleDebug` 통과; macOS 병합 대기) | `feat/2027-01-01-wf02-08-android` |
+| 2027-01-01 | `WF-09` macOS 완료 (`진행`) | `platform/calendar.rs` 계정 그룹핑·`N/M` 집계·전체 선택/해제(`group_calendars_by_source`/`account_selection_counts`/`toggle_account_calendars`) 및 인라인 상태 전이(`apply_calendar_date_click`/`apply_calendar_month_shift`) 추가, `SettingsTab::Calendar` 계정 헤더 토글, `Page::Calendar` 좌측 6주 유지 + 우측 `아젠다 ↔ 인라인 대화 상세` 및 `render_conversation_detail` 공용 헬퍼 추출·`Cmd+E` 인라인 유지(커밋 `1e99245`, Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |
+| 2027-01-01 | `WF-10` macOS 완료 (`진행`) | `search_nav.rs` 신설(`weft_core::search` 재사용, 인덱스·순환 점프·`N / M`·UTF-8 접두사 하이라이트 분할·`Cmd+F` 분기), `theme.rs` Catppuccin Latte/Mocha 검색 강조 토큰 AA 4.5:1 검증, `menus.rs`/`i18n.rs` `Find`/`FindInConversation`, `History` 목록 스니펫 강조 및 다중 토큰 검색, 상세·캘린더 인라인 고정 검색 바 + `Enter`/`Shift+Enter`/`Escape`/IME 가드 + `ScrollHandle` 자동 스크롤(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf09-10-macos` |

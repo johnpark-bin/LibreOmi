@@ -25,6 +25,10 @@ pub struct Palette {
     pub warn: Rgba,
     pub today_ring: Rgba,
     pub cal_badge_muted: Rgba,
+    pub search_match_bg: Rgba,
+    pub on_search_match: Rgba,
+    pub search_active_bg: Rgba,
+    pub on_search_active: Rgba,
     pub ok: Rgba,
     pub on_ok: Rgba,
 }
@@ -56,6 +60,10 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             warn: rgb(0xF9E2AF),
             today_ring: rgb(0xF9E2AF),
             cal_badge_muted: rgb(0x313244),
+            search_match_bg: rgb(0x4A3E1D),
+            on_search_match: rgb(0xF9E2AF),
+            search_active_bg: rgb(0xF9E2AF),
+            on_search_active: rgb(0x11111B),
             ok: rgb(0xA6E3A1),
             on_ok: rgb(0x11111B),
         }
@@ -81,6 +89,10 @@ pub fn palette(appearance: WindowAppearance) -> Palette {
             warn: rgb(0x805000),
             today_ring: rgb(0xB46B00),
             cal_badge_muted: rgb(0xDCE0E8),
+            search_match_bg: rgb(0xF6E1A8),
+            on_search_match: rgb(0x4C4F69),
+            search_active_bg: rgb(0xF2BF49),
+            on_search_active: rgb(0x1E1E2E),
             ok: rgb(0x266B1A),
             on_ok: rgb(0xFFFFFF),
         }
@@ -139,6 +151,16 @@ mod tests {
                 ("warn/accent_soft", p.warn, p.accent_soft),
                 ("subtle/surface", p.subtle, p.surface),
                 ("muted/cal_badge_muted", p.muted, p.cal_badge_muted),
+                (
+                    "on_search_match/search_match_bg",
+                    p.on_search_match,
+                    p.search_match_bg,
+                ),
+                (
+                    "on_search_active/search_active_bg",
+                    p.on_search_active,
+                    p.search_active_bg,
+                ),
             ];
             for (label, fg, bg) in pairs {
                 let ratio = contrast(fg, bg);

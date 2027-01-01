@@ -98,6 +98,7 @@ pub enum Key {
     MenuPaste,
     MenuSelectAll,
     MenuFind,
+    MenuFindInConversation,
     MenuEditConversation,
     MenuCopyTranscript,
     MenuToggleSidebar,
@@ -203,6 +204,7 @@ pub const ALL_KEYS: &[Key] = &[
     Key::MenuPaste,
     Key::MenuSelectAll,
     Key::MenuFind,
+    Key::MenuFindInConversation,
     Key::MenuEditConversation,
     Key::MenuCopyTranscript,
     Key::MenuToggleSidebar,
@@ -309,6 +311,7 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
             Key::MenuPaste => "붙여넣기",
             Key::MenuSelectAll => "전체 선택",
             Key::MenuFind => "찾기…",
+            Key::MenuFindInConversation => "대화 내 찾기…",
             Key::MenuEditConversation => "제목·요약 편집",
             Key::MenuCopyTranscript => "전체 대화 복사",
             Key::MenuToggleSidebar => "사이드바 보기/가리기",
@@ -412,6 +415,7 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
             Key::MenuPaste => "Paste",
             Key::MenuSelectAll => "Select All",
             Key::MenuFind => "Find…",
+            Key::MenuFindInConversation => "Find in Conversation…",
             Key::MenuEditConversation => "Edit Title & Summary",
             Key::MenuCopyTranscript => "Copy Full Transcript",
             Key::MenuToggleSidebar => "Toggle Sidebar",
@@ -1025,6 +1029,7 @@ mod tests {
             ("src/ui/about.rs", include_str!("ui/about.rs")),
             ("src/ui/components.rs", include_str!("ui/components.rs")),
             ("src/ui/text_input.rs", include_str!("ui/text_input.rs")),
+            ("src/search_nav.rs", include_str!("search_nav.rs")),
         ];
         for (rel, src) in files {
             verify_file_i18n(rel, src);
