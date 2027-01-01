@@ -1,5 +1,6 @@
 package org.libreomi.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.fadeIn
@@ -33,6 +34,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -117,7 +120,8 @@ fun LibreOmiApp(services: Services, requested: String? = null, onOpened: () -> U
         Ui(services, act, snackbar, { nav.open(it) }, { nav.popBackStack() })
     }
     val settings by services.data.settings.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalUi provides ui) {
+    val adaptive = rememberWindowAdaptiveInfo()
+    CompositionLocalProvider(LocalUi provides ui, LocalWindowAdaptiveInfo provides adaptive) {
         // 저장에 실패해도 이번 실행에서는 넘어간다.
         var passed by rememberSaveable { mutableStateOf(false) }
         if (settings.rationaleShown || passed) {
@@ -168,26 +172,99 @@ private fun Main(ui: Ui, nav: NavHostController) {
     val chat = viewModel { ChatModel(ui.data) }
 
     val tabbed = Tab.entries.any { it.route == route }
-    val wide = isWideWindow()
+    val adaptive = LocalWindowAdaptiveInfo.current
+    val showRail = adaptive.widthClass != WidthClass.COMPACT
+    val expandRail = adaptive.widthClass == WidthClass.EXPANDED
+    val twoPane = adaptive.useTwoPane
+    var historySelectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsDetailRoute by rememberSaveable { mutableStateOf(Routes.PROCESSING) }
+    var settingsDetailChosen by rememberSaveable { mutableStateOf(false) }
+    var wasTwoPane by remember { mutableStateOf(twoPane) }
+
+    LaunchedEffect(twoPane, route, entry) {
+        if (wasTwoPane == twoPane) return@LaunchedEffect
+        when (val action = resolveHistoryFoldAction(wasTwoPane, twoPane, route, historySelectedId)) {
+            is HistoryFoldAction.OpenDetail ->
+                nav.navigate(Routes.conversation(action.conversationId)) { launchSingleTop = true }
+            HistoryFoldAction.ReturnToTwoPane -> {
+                val convId = entry?.arguments?.getString("id").orEmpty()
+                if (convId.isNotBlank()) historySelectedId = convId
+                if (!nav.popBackStack(Routes.HISTORY, inclusive = false)) {
+                    nav.open(Routes.HISTORY)
+                }
+            }
+            HistoryFoldAction.None -> Unit
+        }
+        when (
+            val action = resolveSettingsFoldAction(
+                wasTwoPane = wasTwoPane,
+                isTwoPane = twoPane,
+                route = route,
+                detailRoute = settingsDetailRoute,
+                detailChosen = settingsDetailChosen,
+            )
+        ) {
+            is SettingsFoldAction.OpenDetail ->
+                nav.navigate(action.route) { launchSingleTop = true }
+            SettingsFoldAction.ReturnToTwoPane -> {
+                if (route != null) {
+                    settingsDetailRoute = resolveSettingsRoute(route, entry?.arguments?.getString("filter"))
+                    settingsDetailChosen = true
+                }
+                if (!nav.popBackStack(Routes.SETTINGS, inclusive = false)) {
+                    nav.open(Routes.SETTINGS)
+                }
+            }
+            SettingsFoldAction.None -> Unit
+        }
+        wasTwoPane = twoPane
+    }
+
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     Scaffold(
-        bottomBar = { if (tabbed && !wide) TabBar(route, ui.go) },
+        bottomBar = { if (tabbed && !showRail) TabBar(route, ui.go) },
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
         Row(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            if (tabbed && wide) TabRail(route, ui.go)
-            val beside = if (tabbed && wide) RailInsets.only(WindowInsetsSides.Start) else WindowInsets(0)
+            if (tabbed && showRail) TabRail(route, expanded = expandRail, go = ui.go)
+            val beside = if (tabbed && showRail) RailInsets.only(WindowInsetsSides.Start) else WindowInsets(0)
             NavHost(
                 nav, Routes.LIVE, Modifier.weight(1f).consumeWindowInsets(beside),
                 enterTransition = { fadeIn(fade) },
                 exitTransition = { fadeOut(fade) },
             ) {
                 composable(Routes.LIVE) { LiveScreen() }
-                composable(Routes.HISTORY) { HistoryScreen() }
+                composable(Routes.HISTORY) {
+                    HistoryScreen(
+                        selectedConversationId = historySelectedId,
+                        onSelectConversation = { historySelectedId = it },
+                    )
+                }
                 composable(Routes.MEMORIES) { MemoriesScreen() }
                 composable(Routes.TASKS) { TasksScreen() }
-                composable(Routes.SETTINGS) { SettingsScreen() }
-                composable(Routes.CONVERSATION) { ConversationScreen(it.arguments?.getString("id").orEmpty()) }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        selectedDetailRoute = settingsDetailRoute,
+                        onSelectDetailRoute = { next ->
+                            settingsDetailRoute = next
+                            settingsDetailChosen = true
+                        },
+                    )
+                }
+                composable(Routes.CONVERSATION) { backStackEntry ->
+                    val convId = backStackEntry.arguments?.getString("id").orEmpty()
+                    val closeConversation = {
+                        if (historySelectedId == convId) historySelectedId = null
+                        ui.back()
+                    }
+                    val detailUi = remember(ui, closeConversation) {
+                        Ui(ui.services, ui.act, ui.snackbar, ui.go, closeConversation)
+                    }
+                    BackHandler { closeConversation() }
+                    CompositionLocalProvider(LocalUi provides detailUi) {
+                        ConversationScreen(convId, onDeleted = closeConversation)
+                    }
+                }
                 composable(Routes.CHAT) { ChatScreen(chat) }
                 composable(Routes.STATS) { StatsScreen() }
                 composable(Routes.DEVICE) { DeviceScreen() }
@@ -229,8 +306,15 @@ private fun TabBar(route: String?, go: (String) -> Unit) = CappedText {
 }
 
 @Composable
-private fun TabRail(route: String?, go: (String) -> Unit) = CappedText {
+private fun TabRail(route: String?, expanded: Boolean, go: (String) -> Unit) = CappedText {
+    val railState = rememberWideNavigationRailState(
+        if (expanded) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
+    )
+    LaunchedEffect(expanded) {
+        if (expanded) railState.expand() else railState.collapse()
+    }
     WideNavigationRail(
+        state = railState,
         windowInsets = RailInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
         contentPadding = PaddingValues(),
     ) {
@@ -238,7 +322,8 @@ private fun TabRail(route: String?, go: (String) -> Unit) = CappedText {
         Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.xs)) {
             for (tab in Tab.entries) {
                 WideNavigationRailItem(
-                    tab.route == route, { go(tab.route) }, { AppIcon(tab.icon, null) }, { TabLabel(tab) }, railExpanded = false,
+                    tab.route == route, { go(tab.route) }, { AppIcon(tab.icon, null) }, { TabLabel(tab) },
+                    railExpanded = expanded,
                     colors = tabColors(),
                 )
             }

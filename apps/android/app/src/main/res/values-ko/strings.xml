@@ -275,6 +275,8 @@
     <string name="history_select">선택</string>
     <string name="history_select_all">전체 선택</string>
     <string name="history_selected">%1$d개 선택</string>
+    <string name="history_select_prompt">대화를 선택하세요</string>
+    <string name="history_select_prompt_hint">목록이나 캘린더에서 기록을 선택하면 요약과 전사문이 표시됩니다.</string>
     <string name="history_delete_selected">선택 항목 삭제</string>
     <string name="history_delete_title">대화를 삭제할까요?</string>
     <string name="history_delete_one">전사문과 요약을 되돌릴 수 없이 삭제합니다. 이 대화에서 나온 메모리, 태스크, 노트는 남습니다.</string>
@@ -286,6 +288,8 @@
     <string name="conversation_missing_hint">삭제된 대화일 수 있습니다.</string>
     <string name="conversation_summary">요약</string>
     <string name="conversation_no_summary">아직 요약이 없습니다.</string>
+    <string name="conversation_no_summary_disabled">자동 요약이 꺼져 있습니다. 제목과 요약을 직접 입력할 수 있습니다.</string>
+    <string name="conversation_add_title">제목 입력</string>
     <string name="conversation_transcript">전사문</string>
     <string name="conversation_time_estimated">Omi는 SD 카드에 녹음 시각을 남기지 않아 날짜와 시각은 추정한 값입니다.</string>
     <string name="conversation_no_transcript">전사문이 없습니다.</string>

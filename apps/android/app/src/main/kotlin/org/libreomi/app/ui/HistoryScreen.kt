@@ -60,6 +60,10 @@ import org.libreomi.app.platform.queryLocalCalendars
 import uniffi.weft.ConversationSummary
 import uniffi.weft.Topic
 
+/** 요약이 비어 있으면 전사 발췌(preview)를 보조 텍스트로 돌려준다. */
+internal fun conversationListSecondaryText(conversation: ConversationSummary): String? =
+    conversation.summary.ifBlank { conversation.preview }.takeIf { it.isNotBlank() }
+
 /** 검색어에 맞는 목록. `more`면 뒤에 더 있다. */
 data class HistoryPage(val query: String, val items: List<ConversationSummary>, val more: Boolean)
 
@@ -102,10 +106,11 @@ class HistoryModel(private val data: AppData) : ViewModel() {
         selected.value = data.io { conversations(query, UInt.MAX_VALUE, 0u) }.map { it.id }.toSet()
     }
 
-    suspend fun deleteSelected() {
+    suspend fun deleteSelected(): Set<String> {
         val ids = selected.value.orEmpty()
         selected.value = null
         data.io { ids.forEach { deleteConversation(it) } }
+        return ids
     }
 
     companion object {
@@ -115,7 +120,61 @@ class HistoryModel(private val data: AppData) : ViewModel() {
 }
 
 @Composable
-fun HistoryScreen() {
+fun HistoryScreen(
+    selectedConversationId: String? = null,
+    onSelectConversation: (String?) -> Unit = {},
+) {
+    val ui = LocalUi.current
+    val adaptive = LocalWindowAdaptiveInfo.current
+    val twoPane = adaptive.useTwoPane
+    val openConversation: (String) -> Unit = { id ->
+        onSelectConversation(id)
+        if (!twoPane) ui.go(Routes.conversation(id))
+    }
+    if (!twoPane) {
+        HistoryListPane(
+            highlightedConversationId = null,
+            onOpenConversation = openConversation,
+            onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
+        )
+        return
+    }
+    AdaptiveTwoPane(
+        info = adaptive,
+        listPane = {
+            HistoryListPane(
+                highlightedConversationId = selectedConversationId,
+                onOpenConversation = openConversation,
+                onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
+            )
+        },
+        detailPane = {
+            if (selectedConversationId != null) {
+                ConversationScreen(
+                    id = selectedConversationId,
+                    onDeleted = { onSelectConversation(null) },
+                )
+            } else {
+                Screen(stringResource(R.string.conversation_title), canGoBack = false) { padding ->
+                    Column(Modifier.padding(padding).fillMaxSize()) {
+                        Placeholder(
+                            R.drawable.ic_rotate_ccw_clock,
+                            stringResource(R.string.history_select_prompt),
+                            stringResource(R.string.history_select_prompt_hint),
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun HistoryListPane(
+    highlightedConversationId: String?,
+    onOpenConversation: (String) -> Unit,
+    onDeletedIds: (Set<String>) -> Unit,
+) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val model = viewModel { HistoryModel(ui.data) }
@@ -214,11 +273,20 @@ fun HistoryScreen() {
                     selectedDate = selectedDate,
                     onSelectDate = { selectedDateIso = it.toString() },
                     calendarColors = calendarColors,
+                    selectedConversationId = highlightedConversationId,
+                    onOpenConversation = onOpenConversation,
                 )
             } else {
                 LoadContent(list) { page ->
                     when {
-                        page.items.isNotEmpty() -> ConversationList(page, model, selected)
+                        page.items.isNotEmpty() -> ConversationList(
+                            page = page,
+                            model = model,
+                            selected = selected,
+                            highlightedConversationId = highlightedConversationId,
+                            onOpenConversation = onOpenConversation,
+                            onDeletedId = { id -> onDeletedIds(setOf(id)) },
+                        )
                         page.query.isNotEmpty() -> Placeholder(
                             R.drawable.ic_search_x,
                             stringResource(R.string.history_no_results, page.query),
@@ -240,7 +308,12 @@ fun HistoryScreen() {
             stringResource(R.string.history_delete_many, selected.orEmpty().size),
             R.string.common_delete,
             onDismiss = { deleting = false },
-        ) { ui.act.run(R.string.common_deleted) { model.deleteSelected() } }
+        ) {
+            ui.act.run(R.string.common_deleted) {
+                val ids = model.deleteSelected()
+                onDeletedIds(ids)
+            }
+        }
     }
     if (showCalendarFilter) {
         CalendarFilterDialog(
@@ -284,7 +357,14 @@ private fun HeldJobsCard() {
 }
 
 @Composable
-private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: Set<String>?) {
+private fun ConversationList(
+    page: HistoryPage,
+    model: HistoryModel,
+    selected: Set<String>?,
+    highlightedConversationId: String?,
+    onOpenConversation: (String) -> Unit,
+    onDeletedId: (String) -> Unit,
+) {
     val ui = LocalUi.current
     val state = rememberLazyListState()
     LaunchedEffect(page) {
@@ -302,14 +382,15 @@ private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: S
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         items(page.items, key = { it.id }) { conversation ->
-            val open = { ui.go(Routes.conversation(conversation.id)) }
+            val open = { onOpenConversation(conversation.id) }
+            val highlighted = selected == null && conversation.id == highlightedConversationId
             if (selected == null) {
                 SwipeToDelete({ deleting = conversation.id }) {
-                    ConversationCard(conversation, null, open) { model.toggle(conversation.id) }
+                    ConversationCard(conversation, null, highlighted, open) { model.toggle(conversation.id) }
                 }
             } else {
                 val toggle = { model.toggle(conversation.id) }
-                ConversationCard(conversation, conversation.id in selected, toggle, toggle)
+                ConversationCard(conversation, conversation.id in selected, false, toggle, toggle)
             }
         }
     }
@@ -319,7 +400,12 @@ private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: S
             stringResource(R.string.history_delete_one),
             R.string.common_delete,
             onDismiss = { deleting = null },
-        ) { ui.act.run(R.string.common_deleted) { ui.data.io { deleteConversation(id) } } }
+        ) {
+            ui.act.run(R.string.common_deleted) {
+                ui.data.io { deleteConversation(id) }
+                onDeletedId(id)
+            }
+        }
     }
 }
 
@@ -327,16 +413,21 @@ private fun ConversationList(page: HistoryPage, model: HistoryModel, selected: S
 private fun ConversationCard(
     conversation: ConversationSummary,
     checked: Boolean?,
+    highlighted: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    AppCard {
+    val scheme = MaterialTheme.colorScheme
+    val secondaryColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    AppCard(color = if (highlighted) scheme.primaryContainer else scheme.surfaceContainer) {
         Row(
             Modifier.combinedClickable(
                 onLongClickLabel = stringResource(R.string.history_select),
                 onLongClick = onLongClick,
                 onClick = onClick,
-            ).semantics { if (checked != null) selected = checked }.fillMaxWidth().padding(Space.l),
+            ).semantics {
+                if (checked != null) selected = checked else if (highlighted) selected = true
+            }.fillMaxWidth().padding(Space.l),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -346,10 +437,10 @@ private fun ConversationCard(
                     conversation.title.ifBlank { stringResource(R.string.untitled) },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                if (conversation.summary.isNotBlank()) {
+                conversationListSecondaryText(conversation)?.let { secondary ->
                     Text(
-                        conversation.summary,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        secondary,
+                        color = secondaryColor,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -361,7 +452,7 @@ private fun ConversationCard(
                         conversation.source?.let { stringResource(it.label()) },
                         if (conversation.fragment) stringResource(R.string.fragment_label) else null,
                     ).joinToString(" · "),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryColor,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             }

@@ -275,6 +275,8 @@
     <string name="history_select">Select</string>
     <string name="history_select_all">Select all</string>
     <string name="history_selected">%1$d selected</string>
+    <string name="history_select_prompt">Select a conversation</string>
+    <string name="history_select_prompt_hint">Choose a recording from the list or calendar to view its summary and transcript.</string>
     <string name="history_delete_selected">Delete selected</string>
     <string name="history_delete_title">Delete conversations?</string>
     <string name="history_delete_one">The transcript and summary are deleted for good. Memories, tasks and notes from this conversation stay.</string>
@@ -286,6 +288,8 @@
     <string name="conversation_missing_hint">It may have been deleted.</string>
     <string name="conversation_summary">Summary</string>
     <string name="conversation_no_summary">There is no summary yet.</string>
+    <string name="conversation_no_summary_disabled">Automatic summary is off. You can enter a title and summary manually.</string>
+    <string name="conversation_add_title">Add title</string>
     <string name="conversation_transcript">Transcript</string>
     <string name="conversation_time_estimated">Omi doesn\'t record the time on the SD card, so the date and times are estimates.</string>
     <string name="conversation_no_transcript">There is no transcript.</string>
