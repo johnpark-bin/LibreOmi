@@ -81,6 +81,7 @@ use crate::{
             query_events_safe, request_calendar_access, toggle_account_calendars,
         },
         keychain::KeychainSecrets,
+        local_runtime::shared_llama_supervisor,
         menubar::{
             MENU_CAPTURE_MODES, MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot,
             parse_weft_url, source_menu_label,
@@ -89,9 +90,11 @@ use crate::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
         offline_models::{
-            DownloadProgress, HIGH_ACCURACY_OFFLINE_MODELS, LocalRuntimeStatus, OfflineModelSpec,
-            delete_offline_model, detect_local_runtimes, download_offline_model_verified,
-            format_gb, offline_model_installed, offline_model_partial,
+            COHERE_STT_MODEL_ID, DownloadProgress, HIGH_ACCURACY_OFFLINE_MODELS, LLAMA_RUNTIME_ID,
+            LLAMA_RUNTIME_MACOS_ARM64, LocalRuntimeStatus, OfflineModelSpec, OfflineRole,
+            WHISPER_TURBO_MODEL_ID, delete_offline_model, detect_local_runtimes,
+            download_llama_runtime_verified, download_offline_model_verified, format_gb,
+            offline_model_installed, offline_model_partial,
         },
         retention::{
             AudioTimelineSync, RECOVERY_PCM_FILE, RecoveryMeta, RecoveryOutcome,
@@ -102,6 +105,7 @@ use crate::{
         system_audio::{
             CaptureMode, DualChannelMixer, ProcessTapCaptureHandle, process_tap_supported,
         },
+        whisper_stt::{WHISPER_INSTALL_HINT, whisper_cli_path},
         widget_bridge::{widget_state_path, write_widget_snapshot},
         window::{
             choose_audio_file, choose_folder, choose_open_json, choose_save_json,
@@ -508,6 +512,7 @@ struct WeftView {
     last_correction_undo: Option<LastCorrectionUndo>,
     rename_speaker_id: i64,
     local_runtimes: LocalRuntimeStatus,
+    whisper_cli_path: Option<std::path::PathBuf>,
     mic_stop_flag: Arc<AtomicBool>,
     live_audio_stats: Arc<Mutex<LiveAudioStats>>,
     page: Page,
@@ -527,6 +532,8 @@ struct WeftView {
     llm_backend: Backend,
     stt_fallbacks: Vec<Backend>,
     llm_fallbacks: Vec<Backend>,
+    on_device_stt_model: String,
+    on_device_llm_model: String,
     tinyasr_threads: u8,
     button_single_tap: ButtonAction,
     button_double_tap: ButtonAction,
@@ -695,6 +702,8 @@ impl WeftView {
             llm_backend,
             stt_fallbacks,
             llm_fallbacks,
+            on_device_stt_model,
+            on_device_llm_model,
             tinyasr_threads,
             button_single_tap,
             button_double_tap,
@@ -743,6 +752,8 @@ impl WeftView {
                     s.llm,
                     s.stt_fallbacks,
                     s.llm_fallbacks,
+                    s.on_device_stt_model,
+                    s.on_device_llm_model,
                     s.tinyasr_threads,
                     s.button_single_tap,
                     s.button_double_tap,
@@ -782,6 +793,8 @@ impl WeftView {
                 Backend::Cloud,
                 Vec::new(),
                 Vec::new(),
+                weft_core::backend::tinyasr::MODEL_ID.to_owned(),
+                String::new(),
                 0u8,
                 prefs::DEFAULT_SINGLE_TAP_ACTION,
                 prefs::DEFAULT_DOUBLE_TAP_ACTION,
@@ -908,6 +921,7 @@ impl WeftView {
         let permission_entries =
             platform::permissions::query_sync_permissions(notification_permission);
         let local_runtimes = detect_local_runtimes();
+        let detected_whisper_cli = whisper_cli_path();
 
         let search_input = cx.new(|cx| {
             TextInput::new(
@@ -1434,6 +1448,7 @@ impl WeftView {
             last_correction_undo: None,
             rename_speaker_id: 0,
             local_runtimes,
+            whisper_cli_path: detected_whisper_cli,
             mic_stop_flag: Arc::new(AtomicBool::new(false)),
             live_audio_stats: Arc::new(Mutex::new(LiveAudioStats::default())),
             page: Page::Live,
@@ -1453,6 +1468,8 @@ impl WeftView {
             llm_backend,
             stt_fallbacks,
             llm_fallbacks,
+            on_device_stt_model,
+            on_device_llm_model,
             tinyasr_threads,
             button_single_tap,
             button_double_tap,
@@ -1689,10 +1706,23 @@ impl WeftView {
             }
             match res {
                 Ok(()) => {
-                    self.status_toast = Some(match lang {
-                        Lang::Ko => format!("{pack_id} 설치 및 SHA-256 검증 완료"),
-                        Lang::En => format!("Installed and SHA-256 verified {pack_id}"),
-                    });
+                    if pack_id == LLAMA_RUNTIME_ID {
+                        self.local_runtimes = detect_local_runtimes();
+                        self.whisper_cli_path = whisper_cli_path();
+                        self.status_toast = Some(match lang {
+                            Lang::Ko => format!(
+                                "llama.cpp b13678 런타임({pack_id}) 설치 및 SHA-256 검증 완료"
+                            ),
+                            Lang::En => format!(
+                                "Installed and SHA-256 verified llama.cpp b13678 runtime ({pack_id})"
+                            ),
+                        });
+                    } else {
+                        self.status_toast = Some(match lang {
+                            Lang::Ko => format!("{pack_id} 설치 및 SHA-256 검증 완료"),
+                            Lang::En => format!("Installed and SHA-256 verified {pack_id}"),
+                        });
+                    }
                 }
                 Err(err) => {
                     self.status_toast = Some(match lang {
@@ -2171,7 +2201,11 @@ impl WeftView {
             self.llm_backend = s.llm;
             self.stt_fallbacks = s.stt_fallbacks;
             self.llm_fallbacks = s.llm_fallbacks;
+            self.on_device_stt_model = s.on_device_stt_model;
+            self.on_device_llm_model = s.on_device_llm_model;
             self.tinyasr_threads = s.tinyasr_threads;
+            self.local_runtimes = detect_local_runtimes();
+            self.whisper_cli_path = whisper_cli_path();
             self.button_single_tap = s.button_single_tap;
             self.button_double_tap = s.button_double_tap;
             self.llm_disabled = s.llm == Backend::Disabled;
@@ -4423,6 +4457,7 @@ impl WeftView {
             let sc = *shortcut;
             let icon = match sc {
                 ChatShortcut::Processing => "icons/sliders-horizontal.svg",
+                ChatShortcut::Models => "icons/box.svg",
                 ChatShortcut::CloudModels => "icons/cloud.svg",
                 ChatShortcut::Acp => "icons/plug.svg",
                 ChatShortcut::Servers => "icons/server.svg",
@@ -5251,6 +5286,7 @@ impl WeftView {
             self.egress_policy,
             has_active_server,
             acp_ready,
+            self.on_device_llm_readiness(),
             self.cloud_llm,
             &self.custom_llm_url,
             &self.custom_llm_model,
@@ -6218,9 +6254,143 @@ impl WeftView {
         cx.notify();
     }
 
-    fn has_any_on_device_stt_model(&self) -> bool {
+    fn save_on_device_stt_model(&mut self, model_id: &str, cx: &mut Context<Self>) {
+        let model_id = model_id.trim().to_owned();
+        if model_id.is_empty() {
+            return;
+        }
+        self.on_device_stt_model = model_id.clone();
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.on_device_stt_model = model_id.clone();
+            let _ = engine.save_settings(&s);
+        }
+        let label = prefs::on_device_stt_model_label(&model_id, self.lang);
+        let readiness = self.on_device_stt_readiness();
+        self.status_toast = Some(if readiness.is_ready() {
+            match self.lang {
+                Lang::Ko => format!("온디바이스 전사 모델: {label}"),
+                Lang::En => format!("On-device STT model: {label}"),
+            }
+        } else {
+            let hint = on_device_readiness_hint(readiness, self.lang);
+            match self.lang {
+                Lang::Ko => format!("온디바이스 전사 모델: {label} ({hint})"),
+                Lang::En => format!("On-device STT model: {label} ({hint})"),
+            }
+        });
+        cx.notify();
+    }
+
+    fn save_on_device_llm_model(&mut self, model_id: &str, cx: &mut Context<Self>) {
+        let model_id = model_id.trim().to_owned();
+        if model_id.is_empty() {
+            return;
+        }
+        self.on_device_llm_model = model_id.clone();
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.on_device_llm_model = model_id.clone();
+            let _ = engine.save_settings(&s);
+        }
+        let label = prefs::on_device_llm_model_label(&model_id, self.lang);
+        let readiness = self.on_device_llm_readiness();
+        self.status_toast = Some(if readiness.is_ready() {
+            match self.lang {
+                Lang::Ko => format!("온디바이스 요약 모델: {label}"),
+                Lang::En => format!("On-device LLM model: {label}"),
+            }
+        } else {
+            let hint = on_device_readiness_hint(readiness, self.lang);
+            match self.lang {
+                Lang::Ko => format!("온디바이스 요약 모델: {label} ({hint})"),
+                Lang::En => format!("On-device LLM model: {label} ({hint})"),
+            }
+        });
+        cx.notify();
+    }
+
+    fn start_llama_runtime_download(&mut self, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        if self.downloading_pack.is_some() {
+            return;
+        }
+        let app_data = state::app_data_dir();
+        let tx = self.download_tx.clone();
+        let policy = self.egress_policy;
+        let pack_id = LLAMA_RUNTIME_ID.to_owned();
+        let total = LLAMA_RUNTIME_MACOS_ARM64.size;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0u64, total)));
+        self.download_cancel = cancel.clone();
+        self.download_progress = progress.clone();
+        self.downloading_pack = Some(pack_id.clone());
+        let size_text = format!("{:.1} MB", total as f64 / 1e6);
+        self.status_toast = Some(if policy == EgressPolicy::DeviceOnly {
+            match lang {
+                Lang::Ko => format!(
+                    "llama.cpp b13678 런타임 ({size_text}) 다운로드 시작 (음성 전송 없이 공개 런타임만 SHA-256 검증)…"
+                ),
+                Lang::En => format!(
+                    "Downloading llama.cpp b13678 runtime ({size_text}, public runtime only, SHA-256 verified, no audio sent)…"
+                ),
+            }
+        } else {
+            match lang {
+                Lang::Ko => format!(
+                    "llama.cpp b13678 런타임 ({size_text}) 다운로드 시작 (이어받기 · SHA-256 검증)…"
+                ),
+                Lang::En => format!(
+                    "Downloading llama.cpp b13678 runtime ({size_text}, resumable, SHA-256 verified)…"
+                ),
+            }
+        });
+        std::thread::spawn(move || {
+            let res =
+                download_llama_runtime_verified(&app_data, policy, true, &cancel, Some(&progress))
+                    .map(|_| ());
+            let _ = tx.send((pack_id, res));
+        });
+        cx.notify();
+    }
+
+    fn refresh_local_runtimes(&mut self, cx: &mut Context<Self>) {
+        self.local_runtimes = detect_local_runtimes();
+        self.whisper_cli_path = whisper_cli_path();
+        self.status_toast = Some(
+            i18n::tr(
+                self.lang,
+                "로컬 추론 런타임 상태를 새로고침했습니다.",
+                "Refreshed local inference runtime status.",
+            )
+            .into(),
+        );
+        cx.notify();
+    }
+
+    fn on_device_stt_readiness(&self) -> state::OnDeviceReadiness {
         let root = state::shared_models_dir();
-        transcribe::tinyasr_installed(&root)
+        state::on_device_stt_readiness(
+            &self.on_device_stt_model,
+            &root,
+            self.local_runtimes.llama_server.is_some(),
+            self.whisper_cli_path.is_some(),
+        )
+    }
+
+    fn on_device_llm_readiness(&self) -> state::OnDeviceReadiness {
+        let root = state::shared_models_dir();
+        state::on_device_llm_readiness(
+            &self.on_device_llm_model,
+            &root,
+            self.local_runtimes.llama_server.is_some(),
+        )
+    }
+
+    fn has_any_on_device_stt_model(&self) -> bool {
+        self.on_device_stt_readiness().is_ready()
     }
 
     fn render_live(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -6267,9 +6437,20 @@ impl WeftView {
             .filter(|s| s.contains("MiB") || s.contains("MB") || s.contains("GB"))
             .unwrap_or("35 MiB");
         let target_pack_file = target_pack.map(|pk| pk.final_file).unwrap_or("en.tzf");
+        let stt_readiness = self.on_device_stt_readiness();
+        let active_stt_label = prefs::on_device_stt_model_label(&self.on_device_stt_model, lang);
+        let live_banner = live_on_device_banner_state(&self.on_device_stt_model, stt_readiness);
         let missing_model =
             self.stt_backend == Backend::OnDevice && !self.has_any_on_device_stt_model();
-        let target_downloading = self.downloading_pack.as_deref() == Some(target_pack_id);
+        let target_downloading = match live_banner {
+            LiveOnDeviceBanner::TinyAsrModelMissing => {
+                self.downloading_pack.as_deref() == Some(target_pack_id)
+            }
+            LiveOnDeviceBanner::CohereRuntimeMissing => {
+                self.downloading_pack.as_deref() == Some(LLAMA_RUNTIME_ID)
+            }
+            _ => false,
+        };
         let level_opt = self
             .live_audio_stats
             .lock()
@@ -6472,6 +6653,203 @@ impl WeftView {
                 )
             })
             .when(missing_model, |d| {
+                let (banner_title, banner_desc) = match live_banner {
+                    LiveOnDeviceBanner::TinyAsrModelMissing => (
+                        match lang {
+                            Lang::Ko => format!(
+                                "온디바이스 전사 모델({target_pack_label})이 설치되지 않았습니다"
+                            ),
+                            Lang::En => format!(
+                                "On-device transcription model ({target_pack_label}) is not installed"
+                            ),
+                        },
+                        if target_downloading {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "공개 모델({target_pack_file})을 SHA-256 검증하며 내려받는 중입니다…"
+                                ),
+                                Lang::En => format!(
+                                    "Downloading public model ({target_pack_file}) with SHA-256 verification…"
+                                ),
+                            }
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "모델을 받지 않고 녹음하면 전사가 대기 상태로 남습니다. 음성 전송 없이 공개 모델만 받습니다.",
+                                "Recordings remain queued without a model. Only the public model is downloaded; no audio is uploaded.",
+                            )
+                            .into()
+                        },
+                    ),
+                    LiveOnDeviceBanner::CohereRuntimeMissing => (
+                        i18n::tr(
+                            lang,
+                            "Cohere Transcribe 2 실행을 위한 llama.cpp 런타임이 필요합니다",
+                            "llama.cpp runtime is required for Cohere Transcribe 2",
+                        )
+                        .into(),
+                        if target_downloading {
+                            i18n::tr(
+                                lang,
+                                "llama.cpp b13678 런타임을 SHA-256 검증하며 내려받는 중입니다…",
+                                "Downloading llama.cpp b13678 runtime with SHA-256 verification…",
+                            )
+                            .into()
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "모델 파일은 준비됐습니다. llama.cpp b13678 런타임(17.9 MB)을 설치하세요.",
+                                "Model files are ready. Install the llama.cpp b13678 runtime (17.9 MB).",
+                            )
+                            .into()
+                        },
+                    ),
+                    LiveOnDeviceBanner::CohereModelMissing => (
+                        i18n::tr(
+                            lang,
+                            "온디바이스 전사 모델(Cohere Transcribe 2 2B Q8)이 설치되지 않았습니다",
+                            "On-device STT model (Cohere Transcribe 2 2B Q8) is not installed",
+                        )
+                        .into(),
+                        i18n::tr(
+                            lang,
+                            "'온디바이스 모델' 탭에서 Cohere Transcribe 2 2B Q8 모델을 내려받으세요.",
+                            "Download Cohere Transcribe 2 2B Q8 in the On-Device Models tab.",
+                        )
+                        .into(),
+                    ),
+                    LiveOnDeviceBanner::WhisperRuntimeMissing => (
+                        i18n::tr(
+                            lang,
+                            "Whisper 실행을 위한 whisper-cli 런타임이 필요합니다",
+                            "whisper-cli runtime is required for Whisper large-v3-turbo Q8",
+                        )
+                        .into(),
+                        match lang {
+                            Lang::Ko => {
+                                format!("터미널에서 `{WHISPER_INSTALL_HINT}` 명령으로 설치하세요.")
+                            }
+                            Lang::En => {
+                                format!("Install it in Terminal with `{WHISPER_INSTALL_HINT}`.")
+                            }
+                        },
+                    ),
+                    LiveOnDeviceBanner::WhisperModelMissing => (
+                        i18n::tr(
+                            lang,
+                            "온디바이스 전사 모델(Whisper large-v3-turbo Q8)이 설치되지 않았습니다",
+                            "On-device STT model (Whisper large-v3-turbo Q8) is not installed",
+                        )
+                        .into(),
+                        i18n::tr(
+                            lang,
+                            "'온디바이스 모델' 탭에서 Whisper large-v3-turbo Q8 모델을 내려받으세요.",
+                            "Download Whisper large-v3-turbo Q8 in the On-Device Models tab.",
+                        )
+                        .into(),
+                    ),
+                    LiveOnDeviceBanner::Unsupported | LiveOnDeviceBanner::None => (
+                        i18n::tr(
+                            lang,
+                            "선택된 온디바이스 전사 모델을 사용할 수 없습니다",
+                            "Selected on-device STT model is unavailable",
+                        )
+                        .into(),
+                        i18n::tr(
+                            lang,
+                            "'온디바이스 모델' 탭에서 TinyASR, Cohere 2B 또는 Whisper turbo를 선택하세요.",
+                            "Select TinyASR, Cohere 2B, or Whisper turbo in the On-Device Models tab.",
+                        )
+                        .into(),
+                    ),
+                };
+                let mut actions = div().flex().items_center().gap(px(6.)).flex_shrink_0();
+                match live_banner {
+                    LiveOnDeviceBanner::TinyAsrModelMissing => {
+                        actions = actions.child(
+                            ui::components::soft_button(
+                                if target_downloading {
+                                    i18n::tr(lang, "받는 중…", "Downloading…").into()
+                                } else {
+                                    match lang {
+                                        Lang::Ko => format!("모델 받기 ({target_pack_size})"),
+                                        Lang::En => format!("Download ({target_pack_size})"),
+                                    }
+                                },
+                                Some("icons/download.svg"),
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(pack) = TINYASR_LANGUAGE_PACKS
+                                        .iter()
+                                        .find(|pk| pk.id == target_pack_id)
+                                    {
+                                        this.start_pack_download(pack, cx);
+                                    }
+                                }),
+                            )
+                            .bg(p.thumb),
+                        );
+                    }
+                    LiveOnDeviceBanner::CohereRuntimeMissing => {
+                        actions = actions.child(
+                            ui::components::soft_button(
+                                if target_downloading {
+                                    i18n::tr(lang, "받는 중…", "Downloading…")
+                                } else {
+                                    i18n::tr(lang, "런타임 설치", "Install Runtime")
+                                },
+                                Some("icons/download.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.start_llama_runtime_download(cx);
+                                }),
+                            )
+                            .bg(p.thumb),
+                        );
+                    }
+                    LiveOnDeviceBanner::WhisperRuntimeMissing => {
+                        actions = actions.child(
+                            ui::components::soft_button(
+                                i18n::tr(lang, "명령 복사", "Copy Command"),
+                                Some("icons/copy.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        WHISPER_INSTALL_HINT.to_owned(),
+                                    ));
+                                    this.status_toast = Some(match this.lang {
+                                        Lang::Ko => format!("복사됨: {WHISPER_INSTALL_HINT}"),
+                                        Lang::En => format!("Copied: {WHISPER_INSTALL_HINT}"),
+                                    });
+                                    cx.notify();
+                                }),
+                            )
+                            .bg(p.thumb),
+                        );
+                    }
+                    LiveOnDeviceBanner::CohereModelMissing
+                    | LiveOnDeviceBanner::WhisperModelMissing
+                    | LiveOnDeviceBanner::Unsupported
+                    | LiveOnDeviceBanner::None => {}
+                }
+                actions = actions.child(
+                    ui::components::soft_button(
+                        i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.page = Page::Settings;
+                            this.settings_tab = SettingsTab::Models;
+                            this.refresh_local_runtimes(cx);
+                            cx.notify();
+                        }),
+                    )
+                    .bg(p.thumb),
+                );
                 d.child(
                     div()
                         .flex()
@@ -6493,73 +6871,11 @@ impl WeftView {
                                     div()
                                         .text_xs()
                                         .text_color(p.on_accent_soft)
-                                        .child(match lang {
-                                            Lang::Ko => format!(
-                                                "온디바이스 전사 모델({target_pack_label})이 설치되지 않았습니다"
-                                            ),
-                                            Lang::En => format!(
-                                                "On-device transcription model ({target_pack_label}) is not installed"
-                                            ),
-                                        }),
+                                        .child(banner_title),
                                 )
-                                .child(div().text_xs().text_color(p.muted).child(if target_downloading {
-                                    match lang {
-                                        Lang::Ko => format!(
-                                            "공개 모델({target_pack_file})을 SHA-256 검증하며 내려받는 중입니다…"
-                                        ),
-                                        Lang::En => format!(
-                                            "Downloading public model ({target_pack_file}) with SHA-256 verification…"
-                                        ),
-                                    }
-                                } else {
-                                    i18n::tr(lang, "모델을 받지 않고 녹음하면 전사가 대기 상태로 남습니다. 음성 전송 없이 공개 모델만 받습니다.", "Recordings remain queued without a model. Only the public model is downloaded; no audio is uploaded.").into()
-                                })),
+                                .child(div().text_xs().text_color(p.muted).child(banner_desc)),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .flex_shrink_0()
-                                .child(
-                                    ui::components::soft_button(
-                                        if target_downloading {
-                                            i18n::tr(lang, "받는 중…", "Downloading…").into()
-                                        } else {
-                                            match lang {
-                                                Lang::Ko => format!("모델 받기 ({target_pack_size})"),
-                                                Lang::En => format!("Download ({target_pack_size})"),
-                                            }
-                                        },
-                                        Some("icons/download.svg"),
-                                        false,
-                                        p,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(pack) = TINYASR_LANGUAGE_PACKS
-                                                .iter()
-                                                .find(|pk| pk.id == target_pack_id)
-                                            {
-                                                this.start_pack_download(pack, cx);
-                                            }
-                                        }),
-                                    )
-                                    .bg(p.thumb),
-                                )
-                                .child(
-                                    ui::components::soft_button(
-                                        i18n::tr(lang, "모델 관리", "Manage Models"),
-                                        None,
-                                        false,
-                                        p,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.page = Page::Settings;
-                                            this.settings_tab = SettingsTab::Models;
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .bg(p.thumb),
-                                ),
-                        ),
+                        .child(actions),
                 )
             })
             // 녹음 주 동작 히어로 카드
@@ -6601,6 +6917,30 @@ impl WeftView {
                                     } else {
                                         i18n::tr(lang, "준비됨 · 소스와 마이크를 확인하고 시작하세요", "Ready · Check input source and microphone to begin")
                                     }))
+                                    .when(self.stt_backend == Backend::OnDevice, |d| {
+                                        let status_suffix = if stt_readiness.is_ready() {
+                                            i18n::tr(lang, "준비됨", "Ready")
+                                        } else {
+                                            on_device_readiness_hint(stt_readiness, lang)
+                                        };
+                                        d.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if stt_readiness.is_ready() {
+                                                    p.subtle
+                                                } else {
+                                                    p.warn
+                                                })
+                                                .child(match lang {
+                                                    Lang::Ko => format!(
+                                                        "온디바이스 전사: {active_stt_label} · {status_suffix}"
+                                                    ),
+                                                    Lang::En => format!(
+                                                        "On-device STT: {active_stt_label} · {status_suffix}"
+                                                    ),
+                                                }),
+                                        )
+                                    })
                                     .when(self.recording && self.active_recording_started_at_ms > 0, |d| {
                                         let started = format_datetime(
                                             self.active_recording_started_at_ms,
@@ -11384,6 +11724,137 @@ impl WeftView {
                         Lang::En => format!("Shared store: {}", models_root.display()),
                     }))
                     .child(ui::components::section_label(
+                        i18n::tr(lang, "활성 온디바이스 모델", "Active On-Device Models"),
+                        p,
+                    ))
+                    .child({
+                        let stt_readiness = self.on_device_stt_readiness();
+                        let llm_readiness = self.on_device_llm_readiness();
+                        let tinyasr_selected = prefs::is_on_device_stt_selected(
+                            &self.on_device_stt_model,
+                            weft_core::backend::tinyasr::MODEL_ID,
+                        );
+                        ui::components::inset_group(p)
+                            .child(ui::components::setting_row(
+                                i18n::tr(lang, "온디바이스 전사 (STT)", "On-Device STT"),
+                                match lang {
+                                    Lang::Ko => format!(
+                                        "{} · {}",
+                                        prefs::on_device_stt_model_label(
+                                            &self.on_device_stt_model,
+                                            lang
+                                        ),
+                                        on_device_readiness_hint(stt_readiness, lang)
+                                    ),
+                                    Lang::En => format!(
+                                        "{} · {}",
+                                        prefs::on_device_stt_model_label(
+                                            &self.on_device_stt_model,
+                                            lang
+                                        ),
+                                        on_device_readiness_hint(stt_readiness, lang)
+                                    ),
+                                },
+                                {
+                                    let mut track = ui::components::segmented_track(p).flex_wrap();
+                                    for id in prefs::ON_DEVICE_STT_MODELS {
+                                        let selected = prefs::is_on_device_stt_selected(
+                                            &self.on_device_stt_model,
+                                            id,
+                                        );
+                                        track = track.child(ui::components::segmented_item(
+                                            prefs::on_device_stt_model_label(id, lang),
+                                            None,
+                                            selected,
+                                            p,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.save_on_device_stt_model(id, cx);
+                                            }),
+                                        ));
+                                    }
+                                    track
+                                },
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                i18n::tr(lang, "온디바이스 요약 (LLM)", "On-Device LLM"),
+                                match lang {
+                                    Lang::Ko => format!(
+                                        "{} · {}",
+                                        prefs::on_device_llm_model_label(
+                                            &self.on_device_llm_model,
+                                            lang
+                                        ),
+                                        on_device_readiness_hint(llm_readiness, lang)
+                                    ),
+                                    Lang::En => format!(
+                                        "{} · {}",
+                                        prefs::on_device_llm_model_label(
+                                            &self.on_device_llm_model,
+                                            lang
+                                        ),
+                                        on_device_readiness_hint(llm_readiness, lang)
+                                    ),
+                                },
+                                {
+                                    let mut track = ui::components::segmented_track(p).flex_wrap();
+                                    for id in prefs::ON_DEVICE_LLM_MODELS {
+                                        let selected = prefs::is_on_device_llm_selected(
+                                            &self.on_device_llm_model,
+                                            id,
+                                        );
+                                        track = track.child(ui::components::segmented_item(
+                                            prefs::on_device_llm_model_label(id, lang),
+                                            None,
+                                            selected,
+                                            p,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.save_on_device_llm_model(id, cx);
+                                            }),
+                                        ));
+                                    }
+                                    track
+                                },
+                                p,
+                            ))
+                            .child(ui::components::hairline(p))
+                            .child(ui::components::setting_row(
+                                i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
+                                match lang {
+                                    Lang::Ko => format!(
+                                        "설치된 언어팩 {installed_lang_count}개 · 초경량 실시간 전사"
+                                    ),
+                                    Lang::En => format!(
+                                        "{installed_lang_count} language pack(s) installed · Lightweight live STT"
+                                    ),
+                                },
+                                if tinyasr_selected {
+                                    status_chip(
+                                        i18n::tr(lang, "사용 중", "In Use"),
+                                        p.on_accent_soft,
+                                        p.accent_soft,
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    ui::components::soft_button(
+                                        i18n::tr(lang, "선택", "Select"),
+                                        Some("icons/check.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.save_on_device_stt_model(
+                                                weft_core::backend::tinyasr::MODEL_ID,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                    .into_any_element()
+                                },
+                                p,
+                            ))
+                    })
+                    .child(ui::components::section_label(
                         i18n::tr(lang, "전사 언어", "Transcription Language"),
                         p,
                     ))
@@ -11507,26 +11978,61 @@ impl WeftView {
                     } else {
                         spec.localized_description(lang).into()
                     };
-                    let control = if is_downloading {
+                    let is_selected = match spec.role {
+                        OfflineRole::Stt => {
+                            prefs::is_on_device_stt_selected(&self.on_device_stt_model, spec.id)
+                        }
+                        OfflineRole::Llm => {
+                            prefs::is_on_device_llm_selected(&self.on_device_llm_model, spec.id)
+                        }
+                    };
+                    let select_action = if is_selected {
+                        status_chip(
+                            i18n::tr(lang, "사용 중", "In Use"),
+                            p.on_accent_soft,
+                            p.accent_soft,
+                        )
+                        .into_any_element()
+                    } else {
+                        let role = spec.role;
+                        let model_id = spec.id;
                         ui::components::soft_button(
-                            i18n::tr(lang, "취소", "Cancel"),
-                            Some("icons/x.svg"),
-                            true,
+                            i18n::tr(lang, "선택", "Select"),
+                            Some("icons/check.svg"),
+                            false,
                             p,
-                            cx.listener(|this, _, _, cx| {
-                                this.download_cancel.store(true, Ordering::Relaxed);
-                                this.status_toast = Some(
-                                    i18n::tr(
-                                        this.lang,
-                                        "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
-                                        "Cancellation requested (partial progress is kept for resume)",
-                                    )
-                                    .into(),
-                                );
-                                cx.notify();
+                            cx.listener(move |this, _, _, cx| match role {
+                                OfflineRole::Stt => this.save_on_device_stt_model(model_id, cx),
+                                OfflineRole::Llm => this.save_on_device_llm_model(model_id, cx),
                             }),
                         )
                         .into_any_element()
+                    };
+                    let control = if is_downloading {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(select_action)
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "취소", "Cancel"),
+                                Some("icons/x.svg"),
+                                true,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.download_cancel.store(true, Ordering::Relaxed);
+                                    this.status_toast = Some(
+                                        i18n::tr(
+                                            this.lang,
+                                            "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
+                                            "Cancellation requested (partial progress is kept for resume)",
+                                        )
+                                        .into(),
+                                    );
+                                    cx.notify();
+                                }),
+                            ))
+                            .into_any_element()
                     } else if is_confirming {
                         div()
                             .flex()
@@ -11556,6 +12062,7 @@ impl WeftView {
                             .flex()
                             .items_center()
                             .gap(px(6.))
+                            .child(select_action)
                             .child(
                                 div()
                                     .px(px(8.))
@@ -11577,25 +12084,30 @@ impl WeftView {
                             ))
                             .into_any_element()
                     } else {
-                        ui::components::soft_button(
-                            if partial {
-                                i18n::tr(lang, "이어받기", "Resume")
-                            } else {
-                                i18n::tr(lang, "설치", "Install")
-                            },
-                            Some("icons/download.svg"),
-                            false,
-                            p,
-                            cx.listener(move |this, _, _, cx| {
-                                if needs_confirm {
-                                    this.confirm_offline_download = Some(spec.id);
-                                    cx.notify();
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(select_action)
+                            .child(ui::components::soft_button(
+                                if partial {
+                                    i18n::tr(lang, "이어받기", "Resume")
                                 } else {
-                                    this.start_offline_model_download(spec, cx);
-                                }
-                            }),
-                        )
-                        .into_any_element()
+                                    i18n::tr(lang, "설치", "Install")
+                                },
+                                Some("icons/download.svg"),
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    if needs_confirm {
+                                        this.confirm_offline_download = Some(spec.id);
+                                        cx.notify();
+                                    } else {
+                                        this.start_offline_model_download(spec, cx);
+                                    }
+                                }),
+                            ))
+                            .into_any_element()
                     };
                     offline_card = offline_card.child(
                         div()
@@ -11688,52 +12200,276 @@ impl WeftView {
                     s
                 };
                 let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
+                let whisper_status = self.whisper_cli_path.as_deref().map(short_path);
                 let server_status = self.local_runtimes.weft_server.as_deref().map(short_path);
-                let runtime_desc = match (&llama_status, &server_status) {
-                    (Some(ll), Some(ws)) => match lang {
-                        Lang::Ko => format!("llama-server: {ll}\nweft-server: {ws}"),
-                        Lang::En => format!("llama-server: {ll}\nweft-server: {ws}"),
-                    },
-                    (Some(ll), None) => match lang {
-                        Lang::Ko => format!("llama-server: {ll} · weft-server: 미감지"),
-                        Lang::En => format!("llama-server: {ll} · weft-server: not detected"),
-                    },
-                    (None, Some(ws)) => match lang {
-                        Lang::Ko => format!("llama-server: 미감지 · weft-server: {ws}"),
-                        Lang::En => format!("llama-server: not detected · weft-server: {ws}"),
-                    },
-                    (None, None) => i18n::tr(
-                        lang,
-                        "llama-server · weft-server 미감지 (설치 시 공용 모델 자동 공유)",
-                        "llama-server & weft-server not detected (install either to share models)",
-                    )
-                    .into(),
+                let llama_downloading = self.downloading_pack.as_deref() == Some(LLAMA_RUNTIME_ID);
+                let (llama_done, llama_total) = self
+                    .download_progress
+                    .lock()
+                    .ok()
+                    .map(|g| *g)
+                    .unwrap_or((0, LLAMA_RUNTIME_MACOS_ARM64.size));
+                let llama_total = llama_total.max(LLAMA_RUNTIME_MACOS_ARM64.size);
+                let llama_pct_u8 = (llama_done.min(llama_total) * 100)
+                    .checked_div(llama_total)
+                    .unwrap_or(0) as u8;
+                let llama_pct_f = if llama_total > 0 {
+                    (llama_done as f32 / llama_total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
                 };
-                offline_card = offline_card.child(ui::components::hairline(p)).child(
-                    ui::components::setting_row(
-                        i18n::tr(lang, "로컬 추론 런타임 감지", "Local Inference Runtime Detection"),
-                        runtime_desc,
+                let llama_desc = if llama_downloading {
+                    match lang {
+                        Lang::Ko => format!(
+                            "다운로드 중: {:.1} MB / {:.1} MB ({llama_pct_u8}%) · SHA-256 검증",
+                            llama_done as f64 / 1e6,
+                            llama_total as f64 / 1e6,
+                        ),
+                        Lang::En => format!(
+                            "Downloading: {:.1} MB / {:.1} MB ({llama_pct_u8}%) · SHA-256 verified",
+                            llama_done as f64 / 1e6,
+                            llama_total as f64 / 1e6,
+                        ),
+                    }
+                } else if let Some(path) = &llama_status {
+                    match lang {
+                        Lang::Ko => format!("감지됨: {path} (Cohere Transcribe 2 · Gemma 4 공용)"),
+                        Lang::En => format!("Detected: {path} (shared by Cohere Transcribe 2 & Gemma 4)"),
+                    }
+                } else {
+                    i18n::tr(
+                        lang,
+                        "미설치 · Cohere Transcribe 2 및 Gemma 4 실행에 필요합니다 (17.9 MB, SHA-256 검증).",
+                        "Not installed · Required for Cohere Transcribe 2 and Gemma 4 (17.9 MB, SHA-256 verified).",
+                    )
+                    .into()
+                };
+                let runtime_card = ui::components::inset_group(p)
+                    .child(
                         div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(999.))
-                            .bg(p.elevated)
-                            .text_xs()
-                            .text_color(if llama_status.is_some() || server_status.is_some() {
-                                p.ok
-                            } else {
-                                p.subtle
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(16.))
+                            .px(px(18.))
+                            .py(px(14.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(p.text)
+                                                    .child("llama.cpp b13678 (llama-server)"),
+                                            )
+                                            .child(status_chip(
+                                                if llama_status.is_some() {
+                                                    i18n::tr(lang, "설치됨", "Installed")
+                                                } else {
+                                                    i18n::tr(lang, "미설치", "Not Installed")
+                                                },
+                                                if llama_status.is_some() {
+                                                    p.on_ok
+                                                } else {
+                                                    p.muted
+                                                },
+                                                if llama_status.is_some() {
+                                                    p.ok
+                                                } else {
+                                                    p.elevated
+                                                },
+                                            )),
+                                    )
+                                    .child(div().text_xs().text_color(p.muted).child(llama_desc))
+                                    .when(llama_downloading, |d| {
+                                        d.child(
+                                            div()
+                                                .w_full()
+                                                .h(px(4.))
+                                                .rounded(px(999.))
+                                                .bg(p.elevated)
+                                                .child(
+                                                    div()
+                                                        .h(px(4.))
+                                                        .w(gpui::relative(llama_pct_f))
+                                                        .rounded(px(999.))
+                                                        .bg(p.accent),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .flex_shrink_0()
+                                    .child(if llama_downloading {
+                                        ui::components::soft_button(
+                                            i18n::tr(lang, "취소", "Cancel"),
+                                            Some("icons/x.svg"),
+                                            true,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.download_cancel.store(true, Ordering::Relaxed);
+                                                this.status_toast = Some(
+                                                    i18n::tr(
+                                                        this.lang,
+                                                        "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
+                                                        "Cancellation requested (partial progress is kept for resume)",
+                                                    )
+                                                    .into(),
+                                                );
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .into_any_element()
+                                    } else if llama_status.is_some() {
+                                        ui::components::soft_button(
+                                            i18n::tr(lang, "새로고침", "Refresh"),
+                                            Some("icons/refresh-cw.svg"),
+                                            false,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.refresh_local_runtimes(cx);
+                                            }),
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        ui::components::primary_button(
+                                            i18n::tr(lang, "런타임 설치", "Install Runtime"),
+                                            Some("icons/download.svg"),
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_llama_runtime_download(cx);
+                                            }),
+                                        )
+                                        .into_any_element()
+                                    }),
+                            ),
+                    )
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "Whisper (whisper-cli)",
+                        if let Some(path) = &whisper_status {
+                            match lang {
+                                Lang::Ko => format!("감지됨: {path} (Whisper large-v3-turbo Q8)"),
+                                Lang::En => format!("Detected: {path} (Whisper large-v3-turbo Q8)"),
+                            }
+                        } else {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "미설치 · 터미널에서 `{WHISPER_INSTALL_HINT}` 실행 후 새로고침하세요."
+                                ),
+                                Lang::En => format!(
+                                    "Not installed · Run `{WHISPER_INSTALL_HINT}` in Terminal, then click Refresh."
+                                ),
+                            }
+                        },
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(status_chip(
+                                if whisper_status.is_some() {
+                                    i18n::tr(lang, "설치됨", "Installed")
+                                } else {
+                                    i18n::tr(lang, "미설치", "Not Installed")
+                                },
+                                if whisper_status.is_some() {
+                                    p.on_ok
+                                } else {
+                                    p.muted
+                                },
+                                if whisper_status.is_some() {
+                                    p.ok
+                                } else {
+                                    p.elevated
+                                },
+                            ))
+                            .when(whisper_status.is_none(), |d| {
+                                d.child(ui::components::soft_button(
+                                    i18n::tr(lang, "명령 복사", "Copy Command"),
+                                    Some("icons/copy.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            WHISPER_INSTALL_HINT.to_owned(),
+                                        ));
+                                        this.status_toast = Some(match this.lang {
+                                            Lang::Ko => format!("복사됨: {WHISPER_INSTALL_HINT}"),
+                                            Lang::En => format!("Copied: {WHISPER_INSTALL_HINT}"),
+                                        });
+                                        cx.notify();
+                                    }),
+                                ))
                             })
-                            .child(if llama_status.is_some() || server_status.is_some() {
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "새로고침", "Refresh"),
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh_local_runtimes(cx);
+                                }),
+                            )),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        "weft-server",
+                        if let Some(path) = &server_status {
+                            match lang {
+                                Lang::Ko => format!("감지됨: {path} (공용 모델 자동 공유)"),
+                                Lang::En => format!("Detected: {path} (shares models automatically)"),
+                            }
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "미감지 (선택 사항 · 설치 시 공용 모델 저장소를 공유합니다)",
+                                "Not detected (optional · shares the model store when installed)",
+                            )
+                            .into()
+                        },
+                        status_chip(
+                            if server_status.is_some() {
                                 i18n::tr(lang, "감지됨", "Detected")
                             } else {
                                 i18n::tr(lang, "미감지", "Not Detected")
-                            }),
+                            },
+                            if server_status.is_some() {
+                                p.on_ok
+                            } else {
+                                p.subtle
+                            },
+                            if server_status.is_some() {
+                                p.ok
+                            } else {
+                                p.elevated
+                            },
+                        ),
                         p,
-                    ),
-                );
+                    ));
                 col = col
                     .child(offline_card)
+                    .child(ui::components::section_label(
+                        i18n::tr(lang, "로컬 추론 런타임", "Local Inference Runtimes"),
+                        p,
+                    ))
+                    .child(runtime_card)
                     .child(ui::components::section_label(
                         i18n::tr(
                             lang,
@@ -13499,6 +14235,52 @@ impl WeftView {
                 },
                 p,
             ))
+            .when(self.stt_backend == Backend::OnDevice, |d| {
+                let stt_readiness = self.on_device_stt_readiness();
+                d.child(ui::components::hairline(p)).child(ui::components::setting_row(
+                    i18n::tr(lang, "활성 온디바이스 전사 모델", "Active On-Device STT Model"),
+                    match stt_readiness {
+                        state::OnDeviceReadiness::Ready => i18n::tr(
+                            lang,
+                            "선택한 모델과 런타임이 준비됐습니다.",
+                            "Selected model and runtime are ready.",
+                        ),
+                        state::OnDeviceReadiness::ModelMissing => i18n::tr(
+                            lang,
+                            "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
+                            "Model file is missing. Download it in On-Device Models.",
+                        ),
+                        state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+                            lang,
+                            "추론 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
+                            "Inference runtime is missing. Install it in On-Device Models.",
+                        ),
+                        state::OnDeviceReadiness::Unsupported => i18n::tr(
+                            lang,
+                            "지원되는 온디바이스 전사 모델을 선택하세요.",
+                            "Select a supported on-device STT model.",
+                        ),
+                    },
+                    {
+                        let mut track = ui::components::segmented_track(p).flex_wrap();
+                        for id in prefs::ON_DEVICE_STT_MODELS {
+                            let selected =
+                                prefs::is_on_device_stt_selected(&self.on_device_stt_model, id);
+                            track = track.child(ui::components::segmented_item(
+                                prefs::on_device_stt_model_short_label(id),
+                                None,
+                                selected,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.save_on_device_stt_model(id, cx);
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                    p,
+                ))
+            })
             .child(ui::components::hairline(p))
             .child(ui::components::setting_row(
                 i18n::tr(lang, "대화 자동 요약", "Automatic Summaries"),
@@ -13584,6 +14366,52 @@ impl WeftView {
                 },
                 p,
             ))
+            .when(self.llm_backend == Backend::OnDevice, |d| {
+                let llm_readiness = self.on_device_llm_readiness();
+                d.child(ui::components::hairline(p)).child(ui::components::setting_row(
+                    i18n::tr(lang, "활성 온디바이스 요약 모델", "Active On-Device LLM Model"),
+                    match llm_readiness {
+                        state::OnDeviceReadiness::Ready => i18n::tr(
+                            lang,
+                            "선택한 Gemma 4 모델과 llama-server 런타임이 준비됐습니다.",
+                            "Selected Gemma 4 model and llama-server runtime are ready.",
+                        ),
+                        state::OnDeviceReadiness::ModelMissing => i18n::tr(
+                            lang,
+                            "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
+                            "Model file is missing. Download it in On-Device Models.",
+                        ),
+                        state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+                            lang,
+                            "llama.cpp 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
+                            "llama.cpp runtime is missing. Install it in On-Device Models.",
+                        ),
+                        state::OnDeviceReadiness::Unsupported => i18n::tr(
+                            lang,
+                            "Gemma 4 12B 또는 26B-A4B 모델을 선택하세요.",
+                            "Select Gemma 4 12B or 26B-A4B.",
+                        ),
+                    },
+                    {
+                        let mut track = ui::components::segmented_track(p).flex_wrap();
+                        for id in prefs::ON_DEVICE_LLM_MODELS {
+                            let selected =
+                                prefs::is_on_device_llm_selected(&self.on_device_llm_model, id);
+                            track = track.child(ui::components::segmented_item(
+                                prefs::on_device_llm_model_short_label(id),
+                                None,
+                                selected,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.save_on_device_llm_model(id, cx);
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                    p,
+                ))
+            })
             .child(ui::components::hairline(p))
             .child(ui::components::setting_row(
                 i18n::tr(lang, "전사 언어", "Transcription Language"),
@@ -13644,7 +14472,8 @@ impl WeftView {
             self.cloud_llm,
             &self.custom_llm_url,
             &self.cloud_secret_status,
-            self.has_any_on_device_stt_model(),
+            self.on_device_stt_readiness(),
+            self.on_device_llm_readiness(),
         );
 
         let nav_card = ui::components::inset_group(p).child(ui::components::setting_row(
@@ -16192,6 +17021,12 @@ impl WeftView {
     }
 }
 
+impl Drop for WeftView {
+    fn drop(&mut self) {
+        shared_llama_supervisor().shutdown();
+    }
+}
+
 impl Render for WeftView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(window.appearance());
@@ -16906,7 +17741,10 @@ fn main() {
     app.run(|cx: &mut App| {
         menus::bind_keys(cx);
         menus::install_menus(cx, Lang::from_system());
-        cx.on_app_quit(|_| async {}).detach();
+        cx.on_app_quit(|_| async {
+            shared_llama_supervisor().shutdown();
+        })
+        .detach();
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -17442,8 +18280,58 @@ struct ProcessingGap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiveOnDeviceBanner {
+    None,
+    TinyAsrModelMissing,
+    CohereModelMissing,
+    CohereRuntimeMissing,
+    WhisperModelMissing,
+    WhisperRuntimeMissing,
+    Unsupported,
+}
+
+fn live_on_device_banner_state(
+    model_id: &str,
+    readiness: state::OnDeviceReadiness,
+) -> LiveOnDeviceBanner {
+    if readiness == state::OnDeviceReadiness::Ready {
+        return LiveOnDeviceBanner::None;
+    }
+    let trimmed = model_id.trim();
+    if weft_core::backend::tinyasr::is_tinyasr_model(trimmed) {
+        LiveOnDeviceBanner::TinyAsrModelMissing
+    } else if trimmed == COHERE_STT_MODEL_ID {
+        match readiness {
+            state::OnDeviceReadiness::RuntimeMissing => LiveOnDeviceBanner::CohereRuntimeMissing,
+            _ => LiveOnDeviceBanner::CohereModelMissing,
+        }
+    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+        match readiness {
+            state::OnDeviceReadiness::RuntimeMissing => LiveOnDeviceBanner::WhisperRuntimeMissing,
+            _ => LiveOnDeviceBanner::WhisperModelMissing,
+        }
+    } else {
+        LiveOnDeviceBanner::Unsupported
+    }
+}
+
+fn on_device_readiness_hint(readiness: state::OnDeviceReadiness, lang: Lang) -> &'static str {
+    match readiness {
+        state::OnDeviceReadiness::Ready => i18n::tr(lang, "준비됨", "Ready"),
+        state::OnDeviceReadiness::ModelMissing => i18n::tr(lang, "모델 미설치", "Model Missing"),
+        state::OnDeviceReadiness::RuntimeMissing => {
+            i18n::tr(lang, "런타임 미설치", "Runtime Missing")
+        }
+        state::OnDeviceReadiness::Unsupported => i18n::tr(lang, "모델 선택 필요", "Model Required"),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProcessingGapKind {
     OnDeviceSttModelMissing,
+    OnDeviceSttRuntimeMissing,
+    OnDeviceLlmModelMissing,
+    OnDeviceLlmRuntimeMissing,
     ServerMissing,
     CloudSttKeyMissing,
     CloudLlmKeyMissing,
@@ -17464,8 +18352,43 @@ impl ProcessingGap {
                 ),
                 i18n::tr(
                     lang,
-                    "온디바이스 전사를 쓰려면 언어팩이나 오프라인 모델을 내려받으세요.",
-                    "Download a language pack or offline model to transcribe on-device.",
+                    "선택한 온디바이스 전사 모델을 내려받으세요.",
+                    "Download the selected on-device transcription model.",
+                ),
+                i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+            ),
+            ProcessingGapKind::OnDeviceSttRuntimeMissing => (
+                i18n::tr(
+                    lang,
+                    "온디바이스 STT 런타임 미설치",
+                    "On-device STT runtime missing",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택한 전사 모델에 필요한 로컬 런타임(llama.cpp 또는 whisper-cli)을 설치하세요.",
+                    "Install the local runtime (llama.cpp or whisper-cli) required by the selected STT model.",
+                ),
+                i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+            ),
+            ProcessingGapKind::OnDeviceLlmModelMissing => (
+                i18n::tr(
+                    lang,
+                    "온디바이스 LLM 모델 미설치",
+                    "On-device LLM model missing",
+                ),
+                i18n::tr(
+                    lang,
+                    "요약·질문에 사용할 Gemma 4 모델을 선택하고 내려받으세요.",
+                    "Select and download a Gemma 4 model for summaries and chat.",
+                ),
+                i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
+            ),
+            ProcessingGapKind::OnDeviceLlmRuntimeMissing => (
+                i18n::tr(lang, "llama.cpp 런타임 미설치", "llama.cpp runtime missing"),
+                i18n::tr(
+                    lang,
+                    "Gemma 4 온디바이스 LLM을 실행하려면 llama.cpp b13678 런타임을 설치하세요.",
+                    "Install the llama.cpp b13678 runtime to run Gemma 4 on-device.",
                 ),
                 i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
             ),
@@ -17567,7 +18490,8 @@ fn processing_backend_gaps(
     cloud_llm: CloudLlm,
     custom_llm_url: &str,
     secrets: &BTreeMap<&'static str, bool>,
-    on_device_stt_installed: bool,
+    on_device_stt_readiness: state::OnDeviceReadiness,
+    on_device_llm_readiness: state::OnDeviceReadiness,
 ) -> Vec<ProcessingGap> {
     let mut out = Vec::new();
     let uses_remote = matches!(stt, Backend::Cloud | Backend::Server)
@@ -17584,11 +18508,35 @@ fn processing_backend_gaps(
             target_tab: SettingsTab::Processing,
         });
     }
-    if stt == Backend::OnDevice && !on_device_stt_installed {
-        out.push(ProcessingGap {
-            kind: ProcessingGapKind::OnDeviceSttModelMissing,
-            target_tab: SettingsTab::Models,
-        });
+    if stt == Backend::OnDevice {
+        match on_device_stt_readiness {
+            state::OnDeviceReadiness::Ready => {}
+            state::OnDeviceReadiness::RuntimeMissing => out.push(ProcessingGap {
+                kind: ProcessingGapKind::OnDeviceSttRuntimeMissing,
+                target_tab: SettingsTab::Models,
+            }),
+            state::OnDeviceReadiness::ModelMissing | state::OnDeviceReadiness::Unsupported => {
+                out.push(ProcessingGap {
+                    kind: ProcessingGapKind::OnDeviceSttModelMissing,
+                    target_tab: SettingsTab::Models,
+                });
+            }
+        }
+    }
+    if llm == Backend::OnDevice {
+        match on_device_llm_readiness {
+            state::OnDeviceReadiness::Ready => {}
+            state::OnDeviceReadiness::RuntimeMissing => out.push(ProcessingGap {
+                kind: ProcessingGapKind::OnDeviceLlmRuntimeMissing,
+                target_tab: SettingsTab::Models,
+            }),
+            state::OnDeviceReadiness::ModelMissing | state::OnDeviceReadiness::Unsupported => {
+                out.push(ProcessingGap {
+                    kind: ProcessingGapKind::OnDeviceLlmModelMissing,
+                    target_tab: SettingsTab::Models,
+                });
+            }
+        }
     }
     if (stt == Backend::Server || llm == Backend::Server) && !has_active_server {
         out.push(ProcessingGap {
@@ -17975,6 +18923,7 @@ fn is_task_overdue(task: &Task, now_ms: i64) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChatShortcut {
     Processing,
+    Models,
     CloudModels,
     Acp,
     Servers,
@@ -17984,6 +18933,7 @@ impl ChatShortcut {
     fn settings_tab(self) -> SettingsTab {
         match self {
             Self::Processing => SettingsTab::Processing,
+            Self::Models => SettingsTab::Models,
             Self::CloudModels => SettingsTab::CloudModels,
             Self::Acp => SettingsTab::Acp,
             Self::Servers => SettingsTab::Servers,
@@ -17993,6 +18943,7 @@ impl ChatShortcut {
     fn label(self, lang: Lang) -> &'static str {
         match self {
             Self::Processing => i18n::tr(lang, "처리 구성", "Processing"),
+            Self::Models => i18n::tr(lang, "온디바이스 모델", "On-Device Models"),
             Self::CloudModels => i18n::tr(lang, "클라우드 모델", "Cloud Models"),
             Self::Acp => i18n::tr(lang, "로컬 ACP 에이전트", "Local ACP Agents"),
             Self::Servers => i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
@@ -18058,6 +19009,7 @@ fn chat_llm_blocker(
     policy: EgressPolicy,
     has_active_server: bool,
     acp_ready: bool,
+    on_device_llm_readiness: state::OnDeviceReadiness,
     cloud_llm: CloudLlm,
     custom_llm_url: &str,
     custom_llm_model: &str,
@@ -18099,11 +19051,13 @@ fn chat_llm_blocker(
         .collect();
 
     let cloud_ready = cloud_llm_test_ready(cloud_llm, custom_llm_url, custom_llm_model, secrets);
+    let on_device_ready = on_device_llm_readiness.is_ready();
     let any_usable = allowed.iter().any(|b| match b {
         Backend::Cloud => cloud_ready,
         Backend::Server => has_active_server,
         Backend::Acp => acp_ready,
-        Backend::OnDevice | Backend::Disabled => false,
+        Backend::OnDevice => on_device_ready,
+        Backend::Disabled => false,
     });
     if any_usable {
         return None;
@@ -18208,17 +19162,41 @@ fn chat_llm_blocker(
         )),
         (_, Backend::OnDevice) => Some(chat_notice(
             ChatNoticeKind::OnDeviceNotConfigured,
-            i18n::tr(
-                lang,
-                "온디바이스 LLM이 연결되지 않았습니다",
-                "On-device LLM is not configured",
-            ),
-            i18n::tr(
-                lang,
-                "macOS에서는 아직 온디바이스 요약·질문 모델이 연결되지 않았습니다. '처리 구성'에서 자체 서버 또는 '클라우드 모델'을 선택하세요.",
-                "On-device LLM is not wired on macOS yet. Choose a self-hosted server or Cloud Models under Processing.",
-            ),
-            vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+            match on_device_llm_readiness {
+                state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+                    lang,
+                    "llama.cpp 런타임 설치가 필요합니다",
+                    "llama.cpp runtime installation required",
+                ),
+                state::OnDeviceReadiness::ModelMissing => i18n::tr(
+                    lang,
+                    "온디바이스 LLM 모델 설치가 필요합니다",
+                    "On-device LLM model installation required",
+                ),
+                _ => i18n::tr(
+                    lang,
+                    "온디바이스 LLM 모델을 선택하세요",
+                    "Select an on-device LLM model",
+                ),
+            },
+            match on_device_llm_readiness {
+                state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+                    lang,
+                    "Gemma 4 모델 파일은 준비됐지만 llama.cpp b13678 런타임이 없습니다. '온디바이스 모델' 탭에서 런타임을 설치하세요.",
+                    "Gemma 4 model files are present, but llama.cpp b13678 runtime is missing. Install it under On-Device Models.",
+                ),
+                state::OnDeviceReadiness::ModelMissing => i18n::tr(
+                    lang,
+                    "선택한 Gemma 4 모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받거나 다른 경로를 선택하세요.",
+                    "The selected Gemma 4 model file is missing. Download it under On-Device Models or choose another route.",
+                ),
+                _ => i18n::tr(
+                    lang,
+                    "'온디바이스 모델' 탭에서 Gemma 4 12B 또는 26B-A4B 모델을 선택·설치하세요.",
+                    "Select and install Gemma 4 12B or 26B-A4B under On-Device Models.",
+                ),
+            },
+            vec![ChatShortcut::Models, ChatShortcut::Processing],
         )),
         (_, Backend::Disabled) => None,
     }
@@ -18245,19 +19223,33 @@ fn classify_chat_backend_error(
                 ),
                 vec![ChatShortcut::Processing],
             ),
+            "llama-server runtime" => chat_notice(
+                ChatNoticeKind::OnDeviceNotConfigured,
+                i18n::tr(
+                    lang,
+                    "llama.cpp 런타임 설치가 필요합니다",
+                    "llama.cpp runtime installation required",
+                ),
+                i18n::tr(
+                    lang,
+                    "Gemma 4 온디바이스 LLM을 실행할 llama.cpp b13678 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
+                    "The llama.cpp b13678 runtime is missing for Gemma 4 on-device LLM. Install it under On-Device Models.",
+                ),
+                vec![ChatShortcut::Models, ChatShortcut::Processing],
+            ),
             "macOS LLM model" => chat_notice(
                 ChatNoticeKind::OnDeviceNotConfigured,
                 i18n::tr(
                     lang,
-                    "온디바이스 LLM이 연결되지 않았습니다",
-                    "On-device LLM is not configured",
+                    "온디바이스 LLM 모델 설정이 필요합니다",
+                    "On-device LLM model setup required",
                 ),
                 i18n::tr(
                     lang,
-                    "macOS 온디바이스 LLM이 아직 연결되지 않았습니다. '처리 구성'이나 '클라우드 모델'에서 다른 경로를 설정하세요.",
-                    "On-device LLM is not wired on macOS yet. Configure another route under Processing or Cloud Models.",
+                    "선택한 Gemma 4 모델 파일이 없거나 지원되지 않습니다. '온디바이스 모델' 탭에서 모델을 선택·설치하세요.",
+                    "The selected Gemma 4 model is missing or unsupported. Select and install it under On-Device Models.",
                 ),
-                vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+                vec![ChatShortcut::Models, ChatShortcut::Processing],
             ),
             "acp" | "acp agent" | "acp command" => chat_notice(
                 ChatNoticeKind::AcpNotConfigured,
@@ -18470,6 +19462,8 @@ mod tests {
 
     #[test]
     fn processing_backend_gaps_links_to_dedicated_tabs() {
+        use state::OnDeviceReadiness;
+
         let mut secrets = BTreeMap::new();
         let gaps = processing_backend_gaps(
             Backend::Cloud,
@@ -18481,7 +19475,8 @@ mod tests {
             CloudLlm::Custom,
             "",
             &secrets,
-            false,
+            OnDeviceReadiness::ModelMissing,
+            OnDeviceReadiness::ModelMissing,
         );
         assert_eq!(gaps.len(), 3);
         assert_eq!(gaps[0].kind, ProcessingGapKind::DeviceOnlyBlocksRemote);
@@ -18501,7 +19496,8 @@ mod tests {
             CloudLlm::Gemini,
             "",
             &secrets,
-            true,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
         );
         assert_eq!(server_gaps.len(), 1);
         assert_eq!(server_gaps[0].target_tab, SettingsTab::Servers);
@@ -18516,9 +19512,73 @@ mod tests {
             CloudLlm::Custom,
             "http://localhost:11434/v1",
             &secrets,
-            true,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
         );
         assert!(none.is_empty());
+
+        let on_device_rt_missing = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::OnDevice,
+            EgressPolicy::DeviceOnly,
+            false,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            OnDeviceReadiness::RuntimeMissing,
+            OnDeviceReadiness::RuntimeMissing,
+        );
+        assert_eq!(on_device_rt_missing.len(), 2);
+        assert_eq!(
+            on_device_rt_missing[0].kind,
+            ProcessingGapKind::OnDeviceSttRuntimeMissing
+        );
+        assert_eq!(on_device_rt_missing[0].target_tab, SettingsTab::Models);
+        assert_eq!(
+            on_device_rt_missing[1].kind,
+            ProcessingGapKind::OnDeviceLlmRuntimeMissing
+        );
+        assert_eq!(on_device_rt_missing[1].target_tab, SettingsTab::Models);
+
+        let on_device_model_missing = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::OnDevice,
+            EgressPolicy::DeviceOnly,
+            false,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            OnDeviceReadiness::ModelMissing,
+            OnDeviceReadiness::ModelMissing,
+        );
+        assert_eq!(on_device_model_missing.len(), 2);
+        assert_eq!(
+            on_device_model_missing[0].kind,
+            ProcessingGapKind::OnDeviceSttModelMissing
+        );
+        assert_eq!(
+            on_device_model_missing[1].kind,
+            ProcessingGapKind::OnDeviceLlmModelMissing
+        );
+
+        let on_device_ready = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::OnDevice,
+            EgressPolicy::DeviceOnly,
+            false,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
+        );
+        assert!(on_device_ready.is_empty());
 
         let acp_missing = processing_backend_gaps(
             Backend::OnDevice,
@@ -18530,7 +19590,8 @@ mod tests {
             CloudLlm::Gemini,
             "",
             &secrets,
-            true,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
         );
         assert_eq!(acp_missing.len(), 1);
         assert_eq!(acp_missing[0].kind, ProcessingGapKind::AcpNotReady);
@@ -18546,7 +19607,8 @@ mod tests {
             CloudLlm::Gemini,
             "",
             &secrets,
-            true,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
         );
         assert_eq!(acp_priv.len(), 1);
         assert_eq!(acp_priv[0].kind, ProcessingGapKind::PolicyBlocksAcp);
@@ -18562,7 +19624,8 @@ mod tests {
             CloudLlm::Gemini,
             "",
             &secrets,
-            true,
+            OnDeviceReadiness::Ready,
+            OnDeviceReadiness::Ready,
         );
         assert!(acp_ok.is_empty());
     }
@@ -18812,6 +19875,8 @@ mod tests {
 
     #[test]
     fn chat_llm_blocker_detects_disabled_policy_and_missing_config() {
+        use state::OnDeviceReadiness;
+
         let secrets = BTreeMap::new();
         let disabled = chat_llm_blocker(
             Backend::Disabled,
@@ -18820,6 +19885,7 @@ mod tests {
             EgressPolicy::Standard,
             false,
             false,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18837,6 +19903,7 @@ mod tests {
             EgressPolicy::DeviceOnly,
             false,
             false,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18854,6 +19921,7 @@ mod tests {
             EgressPolicy::PrivateOnly,
             false,
             false,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18873,6 +19941,7 @@ mod tests {
                 EgressPolicy::PrivateOnly,
                 true,
                 false,
+                OnDeviceReadiness::Unsupported,
                 CloudLlm::OpenAi,
                 "",
                 "",
@@ -18889,6 +19958,7 @@ mod tests {
             EgressPolicy::Standard,
             false,
             false,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18909,6 +19979,7 @@ mod tests {
                 EgressPolicy::Standard,
                 false,
                 false,
+                OnDeviceReadiness::Unsupported,
                 CloudLlm::OpenAi,
                 "",
                 "",
@@ -18926,6 +19997,7 @@ mod tests {
             EgressPolicy::Standard,
             false,
             false,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18944,6 +20016,7 @@ mod tests {
                 EgressPolicy::Standard,
                 false,
                 true,
+                OnDeviceReadiness::Unsupported,
                 CloudLlm::OpenAi,
                 "",
                 "",
@@ -18960,6 +20033,7 @@ mod tests {
             EgressPolicy::PrivateOnly,
             false,
             true,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18977,6 +20051,7 @@ mod tests {
             EgressPolicy::DeviceOnly,
             false,
             true,
+            OnDeviceReadiness::Unsupported,
             CloudLlm::OpenAi,
             "",
             "",
@@ -18986,21 +20061,110 @@ mod tests {
         .unwrap();
         assert_eq!(acp_dev.kind, ChatNoticeKind::BlockedByDeviceOnly);
 
-        let on_device = chat_llm_blocker(
-            Backend::OnDevice,
-            &[],
-            false,
+        // OnDevice LLM은 모델+런타임이 준비됐으면 DeviceOnly 포함 모든 정책에서 차단 없음.
+        for policy in [
+            EgressPolicy::Standard,
+            EgressPolicy::PrivateOnly,
             EgressPolicy::DeviceOnly,
-            false,
-            false,
-            CloudLlm::OpenAi,
-            "",
-            "",
-            &secrets,
+        ] {
+            assert!(
+                chat_llm_blocker(
+                    Backend::OnDevice,
+                    &[],
+                    false,
+                    policy,
+                    false,
+                    false,
+                    OnDeviceReadiness::Ready,
+                    CloudLlm::OpenAi,
+                    "",
+                    "",
+                    &secrets,
+                    Lang::En,
+                )
+                .is_none()
+            );
+        }
+
+        for unready in [
+            OnDeviceReadiness::ModelMissing,
+            OnDeviceReadiness::RuntimeMissing,
+            OnDeviceReadiness::Unsupported,
+        ] {
+            let notice = chat_llm_blocker(
+                Backend::OnDevice,
+                &[],
+                false,
+                EgressPolicy::DeviceOnly,
+                false,
+                false,
+                unready,
+                CloudLlm::OpenAi,
+                "",
+                "",
+                &secrets,
+                Lang::En,
+            )
+            .unwrap();
+            assert_eq!(notice.kind, ChatNoticeKind::OnDeviceNotConfigured);
+            assert_eq!(notice.shortcuts[0], ChatShortcut::Models);
+            if unready == OnDeviceReadiness::RuntimeMissing {
+                assert!(notice.title.contains("llama.cpp"));
+            }
+        }
+
+        let rt_err = classify_chat_backend_error(
+            &weft_core::backend::BackendError::NotConfigured("llama-server runtime"),
             Lang::En,
-        )
-        .unwrap();
-        assert_eq!(on_device.kind, ChatNoticeKind::OnDeviceNotConfigured);
+        );
+        assert_eq!(rt_err.kind, ChatNoticeKind::OnDeviceNotConfigured);
+        assert_eq!(rt_err.shortcuts[0], ChatShortcut::Models);
+        let model_err = classify_chat_backend_error(
+            &weft_core::backend::BackendError::NotConfigured("macOS LLM model"),
+            Lang::Ko,
+        );
+        assert_eq!(model_err.kind, ChatNoticeKind::OnDeviceNotConfigured);
+        assert_eq!(model_err.shortcuts[0], ChatShortcut::Models);
+    }
+
+    #[test]
+    fn live_on_device_banner_state_branches_accurately() {
+        use state::OnDeviceReadiness;
+
+        assert_eq!(
+            live_on_device_banner_state(
+                weft_core::backend::tinyasr::MODEL_ID,
+                OnDeviceReadiness::Ready
+            ),
+            LiveOnDeviceBanner::None
+        );
+        assert_eq!(
+            live_on_device_banner_state(
+                weft_core::backend::tinyasr::MODEL_ID,
+                OnDeviceReadiness::ModelMissing
+            ),
+            LiveOnDeviceBanner::TinyAsrModelMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(COHERE_STT_MODEL_ID, OnDeviceReadiness::ModelMissing),
+            LiveOnDeviceBanner::CohereModelMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(COHERE_STT_MODEL_ID, OnDeviceReadiness::RuntimeMissing),
+            LiveOnDeviceBanner::CohereRuntimeMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(WHISPER_TURBO_MODEL_ID, OnDeviceReadiness::ModelMissing),
+            LiveOnDeviceBanner::WhisperModelMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(WHISPER_TURBO_MODEL_ID, OnDeviceReadiness::RuntimeMissing),
+            LiveOnDeviceBanner::WhisperRuntimeMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state("", OnDeviceReadiness::Unsupported),
+            LiveOnDeviceBanner::Unsupported
+        );
     }
 
     #[test]
