@@ -426,7 +426,7 @@ private fun StatusBadge(status: PermissionStatus) {
 
 @DrawableRes
 private fun PermissionItemId.icon(): Int = when (this) {
-    PermissionItemId.NOTIFICATIONS -> R.drawable.ic_info
+    PermissionItemId.NOTIFICATIONS -> R.drawable.ic_bell
     PermissionItemId.BLUETOOTH -> R.drawable.ic_bluetooth
     PermissionItemId.MICROPHONE -> R.drawable.ic_mic
     PermissionItemId.CALENDAR -> R.drawable.ic_calendar

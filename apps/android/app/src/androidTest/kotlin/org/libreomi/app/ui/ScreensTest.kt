@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -904,7 +906,13 @@ class ScreensTest {
     fun buttonSettingsCanBeOpenedFromDeviceScreen() {
         DemoDevice.connect("00:11:22:33:44:55", "Omi Demo")
         open()
-        tap("Device settings")
+        waitFor(hasText("Start listening"))
+        val deviceSettings = hasText("Device settings")
+        if (compose.onAllNodes(deviceSettings).fetchSemanticsNodes().isEmpty()) {
+            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(deviceSettings)
+        }
+        waitFor(deviceSettings)
+        compose.onNode(deviceSettings).performScrollTo().performClick()
         waitFor(hasText("Adjust"))
         compose.onNodeWithText("Omi button").performScrollTo().performClick()
         waitFor(hasText("Press actions"))

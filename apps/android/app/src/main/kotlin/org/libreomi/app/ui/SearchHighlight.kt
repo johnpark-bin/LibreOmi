@@ -3,7 +3,6 @@ package org.libreomi.app.ui
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import java.net.URLDecoder
 import java.net.URLEncoder
 import uniffi.weft.Conversation
 import uniffi.weft.ConversationSummary
@@ -66,14 +65,6 @@ data class ConversationSearchIndex(
 /** Navigation 라우트 인자를 JVM 테스트 안전 UTF-8 퍼센트 인코딩으로 감싼다(공백은 `%20`, `+`는 `%2B`). */
 internal fun encodeRouteQueryArg(value: String): String =
     URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-
-/** 퍼센트 인코딩된 라우트 인자를 복원한다. 잘못된 시퀀스는 원문을 그대로 돌려준다. */
-internal fun decodeRouteQueryArg(value: String): String =
-    try {
-        URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
-    } catch (_: IllegalArgumentException) {
-        value
-    }
 
 /**
  * 코어 FFI `SearchMatchRange`(UTF-16 오프셋)를 Kotlin `String.length` 범위로 클램프하고
