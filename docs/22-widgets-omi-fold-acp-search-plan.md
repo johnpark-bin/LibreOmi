@@ -380,23 +380,23 @@ flowchart TD
 
 #### WF-12 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `WF-11`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: 증거 수집 → 독립 검수 → §8.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `8060948` 기준 독립 검수(`research`) → 치명 0건, 높음 2건(macOS 토스트 `Permissions` 버튼 가림, Android `LiveScreen` 대기 `Device settings` 밀림/`ScreensTest` 실패)·중간 4건(`ChoiceLine` 위계, `SourceChip` 낱말 개행, `acp.rs` `tool_call_update`/상한 & macOS 인자 마스킹, `build.sh` TOCTOU `pkill`/`codesign` & `MediumStatusWidgetView` 중복) 반영 → `fb75341`, `d9c925a`, `7563174` `--no-ff` 병합(`ScreensTest#buttonSettingsCanBeOpenedFromDeviceScreen` 2.0x 통과).
 - **남은 쟁점**: 없음.
 
 #### WF-13 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `WF-12`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 1 병합본 재투입 → 독립 검수 → §8.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `7563174` 기준 재검수(`research`) → 치명 0건, 높음 2건(macOS 토스트 `History` `List | Calendar` 가림·`Permissions` 자동 토스트, Android `ConversationScreen` 검색 `imePadding` 누락)·중간 1건(`acp.rs` `messageId` 회전 상한 우회·`stdout` 줄 크기 제한)·추가 2건(`HistoryCalendar` 색 스와치 범례, `SourceChip` `maxLines=2`·`ScreensTest#recordingWithADeviceShowsSegmentsAndStops` 스크롤) 반영 → `31545ff`, `47ea196`, `42ff352` `--no-ff` 병합(ACP 13/13, `ScreensTest` 2/2 통과).
 - **남은 쟁점**: 없음.
 
 #### WF-14 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 구현·검증·병합
 - **선행**: `WF-13`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 2 병합본 재투입 → 치명 결함 0건 판정(잔존 시 `Cycle 4` 추가) → §8.2·§8.3 갱신 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `42ff352` 기준 재검수(`research`) → **치명 결함 0건, `Cycle 3 통과 (WF-15 진행 가능)`**. 권장 마무리 패치(macOS `Refresh` 요약 토스트 덮어쓰기 방지·`settings-detail-scroll` `pb(64px)`) 반영 및 `LiveScreen` 200% 캡처 확인 후 임시 증거 삭제.
 - **남은 쟁점**: 없음.
 
 #### WF-15 — 최종 전체 검증·앱 설치·서버 재배포 및 소유자 플레이 준비
@@ -423,8 +423,8 @@ flowchart TD
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
 | Cycle 1 (`WF-12`) | `8060948` (Android 에뮬레이터·macOS 합성 HOME 스크린샷 + 코드 교차 검수) | **치명 0건**. Top 3: (1) [높음] macOS 토스트가 `Permissions` 하단 우측 `"Open System Settings"` 가림, (2) [높음] Android `LiveScreen` 대기 `OmiCard`/`Device settings`가 뷰포트 밖으로 밀림(`ScreensTest` 실패), (3) [중간] Android `ChoiceLine` 현재 값·설명 뭉침. 추가 3건: `SourceChip` 낱말 중간 개행, `acp.rs` `tool_call_update`/응답 상한 & macOS 인자 과다 마스킹, `build.sh` TOCTOU `pkill`/`codesign` & `MediumStatusWidgetView` 중복 | `SearchHighlight.kt` 미사용 `decodeRouteQueryArg`, `PermissionsScreen` `NOTIFICATIONS` 아이콘 `ic_bell` | `fb75341`, `d9c925a`, `7563174` (`ScreensTest#buttonSettingsCanBeOpenedFromDeviceScreen` 2.0x 통과, `--no-ff` 병합) |
-| Cycle 2 (`WF-13`) | `7563174` (Android 에뮬레이터 `100%`/`200%`·검색·캘린더·버튼·권한, macOS `Permissions`/`ACP`/`History` 재캡처 + 코드 검수) | **치명 0건**. Top 3: (1) [높음] macOS 토스트가 `History` `List \| Calendar` 가림 & `Permissions` 탭 진입 자동 토스트, (2) [높음] Android `ConversationScreen` 검색 `imePadding` 누락, (3) [중간] `acp.rs` `messageId` 회전 상한 우회·`stdout` 줄 크기 무제한. 추가 2건: `HistoryCalendar` 색 스와치 범례, `SourceChip` `maxLines=2` & `ScreensTest#recordingWithADeviceShowsSegmentsAndStops` 스크롤 | `build.sh` `macos_other_pids` 제거, `scripts/build_test.sh` `$bin/kill` 제거, `prefs.rs` 비밀 플래그/임계값, `ConversationScreen` `↑`/`↓` 활성 상태 | 진행 중 (`fix/2027-01-01-wf13-c2-*`) |
-| Cycle 3 (`WF-14`) | 대기 | — | — | — |
+| Cycle 2 (`WF-13`) | `7563174` (Android 에뮬레이터 `100%`/`200%`·검색·캘린더·버튼·권한, macOS `Permissions`/`ACP`/`History` 재캡처 + 코드 검수) | **치명 0건**. Top 3: (1) [높음] macOS 토스트가 `History` `List \| Calendar` 가림 & `Permissions` 탭 진입 자동 토스트, (2) [높음] Android `ConversationScreen` 검색 `imePadding` 누락, (3) [중간] `acp.rs` `messageId` 회전 상한 우회·`stdout` 줄 크기 무제한. 추가 2건: `HistoryCalendar` 색 스와치 범례, `SourceChip` `maxLines=2` & `ScreensTest#recordingWithADeviceShowsSegmentsAndStops` 스크롤 | `build.sh` `macos_other_pids` 제거, `scripts/build_test.sh` `$bin/kill` 제거, `prefs.rs` 비밀 플래그/임계값, `ConversationScreen` `↑`/`↓` 활성 상태 | `31545ff`, `47ea196`, `42ff352` (`--no-ff` 병합·`ScreensTest` 2/2 통과) |
+| Cycle 3 (`WF-14`) | `42ff352` (Android 캘린더 범례·검색 IME·권한 FlowRow, macOS 무음 권한·하단 중앙 토스트·빈 목록 재캡처 + 코드 검수) | **치명 0건, 통과 (`WF-15` 진행 가능)**. 마무리: macOS `Refresh` 요약 토스트 덮어쓰기 방지, `settings-detail-scroll` `.pb(px(64.))` | `LiveScreen` 200% 캡처 확인(오캡처 보완) | `fix/2027-01-01-wf14-c3-polish` (`--no-ff` 병합) |
 
 ### 8.3 진행 기록
 
