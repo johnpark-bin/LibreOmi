@@ -8,7 +8,9 @@ import WidgetKit
 private enum WeftWidgetConstants {
     static let appGroupID = "group.org.weft.app"
     static let stateFileName = "widget_state.json"
-    static let widgetKind = "org.weft.app.widget.status"
+    static let statusWidgetKind = "org.weft.app.widget.status"
+    static let queueWidgetKind = "org.weft.app.widget.queue"
+    static let quickRecordWidgetKind = "org.weft.app.widget.quick-record"
 
     static let toggleRecordingURL = URL(string: "weft://action/toggle-recording")!
     static let openQueueURL = URL(string: "weft://open/queue")!
@@ -97,10 +99,46 @@ struct WeftWidgetState: Codable, Equatable {
         let active: Int
         let queued: Int
         let held: Int
+        let progressPct: Int?
+        let etaSeconds: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case active
+            case queued
+            case held
+            case progressPct = "progress_pct"
+            case etaSeconds = "eta_seconds"
+        }
+
+        init(
+            active: Int,
+            queued: Int,
+            held: Int,
+            progressPct: Int? = nil,
+            etaSeconds: Int? = nil
+        ) {
+            self.active = max(0, active)
+            self.queued = max(0, queued)
+            self.held = max(0, held)
+            self.progressPct = progressPct.map { min(max($0, 0), 100) }
+            self.etaSeconds = etaSeconds.flatMap { $0 > 0 ? $0 : nil }
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            active = max(0, try c.decode(Int.self, forKey: .active))
+            queued = max(0, try c.decode(Int.self, forKey: .queued))
+            held = max(0, try c.decode(Int.self, forKey: .held))
+            let rawPct = try c.decodeIfPresent(Int.self, forKey: .progressPct)
+            progressPct = rawPct.map { min(max($0, 0), 100) }
+            let rawEta = try c.decodeIfPresent(Int.self, forKey: .etaSeconds)
+            etaSeconds = rawEta.flatMap { $0 > 0 ? $0 : nil }
+        }
 
         static let empty = QueueCounts(active: 0, queued: 0, held: 0)
 
         var total: Int { active + queued + held }
+        var hasPendingWork: Bool { active > 0 || queued > 0 }
     }
 
     let recording: Bool
@@ -165,7 +203,16 @@ struct WeftWidgetState: Codable, Equatable {
         elapsedSeconds: 125,
         egressPolicy: "device_only",
         inputSource: "mic_and_system",
-        queue: QueueCounts(active: 1, queued: 2, held: 0)
+        queue: QueueCounts(active: 1, queued: 2, held: 0, progressPct: 42, etaSeconds: 185)
+    )
+
+    static let previewQueue = WeftWidgetState(
+        recording: false,
+        paused: false,
+        elapsedSeconds: 0,
+        egressPolicy: "private_only",
+        inputSource: "mic",
+        queue: QueueCounts(active: 1, queued: 3, held: 1, progressPct: 58, etaSeconds: 240)
     )
 }
 
@@ -218,14 +265,36 @@ private enum WeftWidgetText {
         isKorean(for: appLanguage) ? ko : en
     }
 
-    static var widgetDisplayName: String {
+    static var statusDisplayName: String {
         localized(ko: "Weft 녹음 상태", en: "Weft Recording Status")
     }
 
-    static var widgetDescription: String {
+    static var statusDescription: String {
         localized(
-            ko: "녹음 상태, 전송 정책, 처리 대기열 건수를 표시합니다. 전사·제목·요약·일정은 노출하지 않습니다.",
-            en: "Shows recording state, egress policy, and queue counts without exposing transcripts, titles, summaries, or calendar events."
+            ko: "녹음 상태, 입력 소스, 전송 정책, 대기열 요약을 표시합니다. 전사·제목·요약·일정은 노출하지 않습니다.",
+            en: "Shows recording state, input source, egress policy, and queue summary without exposing transcripts, titles, summaries, or calendar events."
+        )
+    }
+
+    static var queueDisplayName: String {
+        localized(ko: "Weft 처리 대기열", en: "Weft Processing Queue")
+    }
+
+    static var queueDescription: String {
+        localized(
+            ko: "진행·대기·보류 건수, 진행률, 예상 남은 시간을 표시합니다. 전사·제목·요약·일정은 노출하지 않습니다.",
+            en: "Shows active, queued, and held counts with progress and ETA without exposing transcripts, titles, summaries, or calendar events."
+        )
+    }
+
+    static var quickRecordDisplayName: String {
+        localized(ko: "Weft 빠른 녹음", en: "Weft Quick Record")
+    }
+
+    static var quickRecordDescription: String {
+        localized(
+            ko: "한 번 탭해 현재 선택 소스로 녹음을 시작하거나 중지합니다. 전사·제목·요약·일정은 노출하지 않습니다.",
+            en: "One-tap start or stop recording with the selected source without exposing transcripts, titles, summaries, or calendar events."
         )
     }
 
@@ -297,6 +366,51 @@ private enum WeftWidgetText {
         )
     }
 
+    static func etaSummary(_ queue: WeftWidgetState.QueueCounts, appLanguage: String? = nil) -> String {
+        if let seconds = queue.etaSeconds, seconds > 0 {
+            if seconds < 60 {
+                return localized(ko: "약 1분 미만", en: "< 1 min", appLanguage: appLanguage)
+            }
+            let totalMinutes = max(1, (seconds + 30) / 60)
+            let hours = totalMinutes / 60
+            let minutes = totalMinutes % 60
+            if hours > 0 && minutes > 0 {
+                return localized(
+                    ko: "약 \(hours)시간 \(minutes)분",
+                    en: "~\(hours)h \(minutes)m",
+                    appLanguage: appLanguage
+                )
+            }
+            if hours > 0 {
+                return localized(ko: "약 \(hours)시간", en: "~\(hours)h", appLanguage: appLanguage)
+            }
+            return localized(ko: "약 \(totalMinutes)분", en: "~\(totalMinutes) min", appLanguage: appLanguage)
+        }
+        if queue.hasPendingWork {
+            return localized(ko: "남은 시간 계산 중", en: "Calculating ETA", appLanguage: appLanguage)
+        }
+        if queue.held > 0 {
+            return localized(
+                ko: "보류 \(queue.held)건 확인 필요",
+                en: "\(queue.held) held · Needs review",
+                appLanguage: appLanguage
+            )
+        }
+        return localized(ko: "처리할 작업 없음", en: "Queue is empty", appLanguage: appLanguage)
+    }
+
+    static func heldAlertLabel(_ held: Int, appLanguage: String? = nil) -> String {
+        localized(
+            ko: "보류 \(held)건 · 확인 필요",
+            en: "\(held) held · Review",
+            appLanguage: appLanguage
+        )
+    }
+
+    static func openQueueLabel(appLanguage: String? = nil) -> String {
+        localized(ko: "대기열 열기", en: "Open Queue", appLanguage: appLanguage)
+    }
+
     static func startWithSourceHint(appLanguage: String? = nil) -> String {
         localized(ko: "이 소스로 녹음 시작", en: "Start recording", appLanguage: appLanguage)
     }
@@ -360,12 +474,18 @@ struct WeftWidgetEntry: TimelineEntry {
 }
 
 struct WeftWidgetTimelineProvider: TimelineProvider {
+    let previewState: WeftWidgetState
+
+    init(previewState: WeftWidgetState = .previewRecording) {
+        self.previewState = previewState
+    }
+
     func placeholder(in context: Context) -> WeftWidgetEntry {
         WeftWidgetEntry(date: .now, state: .idle)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WeftWidgetEntry) -> Void) {
-        let state = context.isPreview ? WeftWidgetState.previewRecording : WeftWidgetStateLoader.load()
+        let state = context.isPreview ? previewState : WeftWidgetStateLoader.load()
         completion(WeftWidgetEntry(date: .now, state: state))
     }
 
@@ -373,7 +493,7 @@ struct WeftWidgetTimelineProvider: TimelineProvider {
         let now = Date()
         let state = WeftWidgetStateLoader.load()
         let entry = WeftWidgetEntry(date: now, state: state)
-        let interval = state.recording
+        let interval = (state.recording || state.queue.hasPendingWork)
             ? WeftWidgetConstants.recordingRefreshIntervalSeconds
             : WeftWidgetConstants.idleRefreshIntervalSeconds
         let nextRefresh = now.addingTimeInterval(interval)
@@ -381,9 +501,9 @@ struct WeftWidgetTimelineProvider: TimelineProvider {
     }
 }
 
-// MARK: - 위젯 뷰
+// MARK: - 1) 녹음·상태 위젯 뷰 (WeftStatusWidget)
 
-struct WeftWidgetEntryView: View {
+struct WeftStatusWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var colorScheme
     let entry: WeftWidgetEntry
@@ -392,40 +512,53 @@ struct WeftWidgetEntryView: View {
         let p = WidgetPalette.forScheme(colorScheme)
         switch family {
         case .systemMedium:
-            MediumWidgetView(state: entry.state, p: p)
+            MediumStatusWidgetView(state: entry.state, p: p)
         default:
-            SmallWidgetView(state: entry.state, p: p)
+            SmallStatusWidgetView(state: entry.state, p: p)
         }
     }
 }
 
-private struct SmallWidgetView: View {
+private struct SmallStatusWidgetView: View {
     let state: WeftWidgetState
     let p: WidgetPalette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: state.statusSymbolName)
-                    .font(.title3)
+                    .font(.headline)
                     .foregroundStyle(state.statusColor(in: p))
                 Text(WeftWidgetText.recordingLabel(for: state))
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(p.text)
                     .lineLimit(1)
+                Spacer(minLength: 0)
             }
 
-            Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
-                .font(.caption)
-                .foregroundStyle(p.subtext)
-                .lineLimit(1)
-
-            if state.recording {
-                Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
-                    .font(.system(.callout, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(p.text)
+            HStack(spacing: 4) {
+                Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
+                    .font(.caption2)
+                    .foregroundStyle(p.subtext)
                     .lineLimit(1)
+                if state.recording {
+                    Spacer(minLength: 4)
+                    Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
+                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(p.text)
+                        .lineLimit(1)
+                }
             }
+
+            Link(destination: WeftWidgetConstants.openQueueURL) {
+                Text(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(state.queue.held > 0 ? p.warn : p.subtext)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(WeftWidgetText.queueTitle(appLanguage: state.appLanguage)), \(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))")
 
             Spacer(minLength: 0)
 
@@ -451,7 +584,7 @@ private struct SmallWidgetView: View {
     }
 }
 
-private struct MediumWidgetView: View {
+private struct MediumStatusWidgetView: View {
     let state: WeftWidgetState
     let p: WidgetPalette
 
@@ -504,7 +637,7 @@ private struct MediumWidgetView: View {
                     EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
 
                     Link(destination: WeftWidgetConstants.openQueueURL) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
                                     .font(.caption.weight(.semibold))
@@ -514,6 +647,11 @@ private struct MediumWidgetView: View {
                                     .font(.caption2)
                                     .foregroundStyle(p.subtext)
                             }
+                            Text(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(state.queue.held > 0 ? p.warn : p.subtext)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             HStack(spacing: 6) {
                                 QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
                                 QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
@@ -552,6 +690,238 @@ private struct MediumWidgetView: View {
                 }
             }
         }
+        .containerBackground(p.base, for: .widget)
+    }
+}
+
+// MARK: - 2) 처리 대기열 전용 위젯 뷰 (WeftQueueWidget)
+
+struct WeftQueueWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var colorScheme
+    let entry: WeftWidgetEntry
+
+    var body: some View {
+        let p = WidgetPalette.forScheme(colorScheme)
+        switch family {
+        case .systemMedium:
+            MediumQueueWidgetView(state: entry.state, p: p)
+        default:
+            SmallQueueWidgetView(state: entry.state, p: p)
+        }
+    }
+}
+
+private struct SmallQueueWidgetView: View {
+    let state: WeftWidgetState
+    let p: WidgetPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "tray.full.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(state.queue.held > 0 ? p.warn : p.mauve)
+                Text(WeftWidgetText.queueTitle(appLanguage: state.appLanguage))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(p.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let pct = state.queue.progressPct {
+                    Text("\(pct)%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(p.text)
+                }
+            }
+
+            HStack(spacing: 4) {
+                QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
+                QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.text, sub: p.subtext)
+                QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
+            }
+            .padding(.vertical, 5)
+            .padding(.horizontal, 4)
+            .background(p.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+
+            if let pct = state.queue.progressPct {
+                ProgressView(value: Double(pct), total: 100.0)
+                    .progressViewStyle(.linear)
+                    .tint(state.queue.held > 0 ? p.warn : p.mauve)
+            }
+
+            Text(WeftWidgetText.etaSummary(state.queue, appLanguage: state.appLanguage))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(state.queue.hasPendingWork ? p.text : p.subtext)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Spacer(minLength: 0)
+
+            if state.queue.held > 0 {
+                Label(WeftWidgetText.heldAlertLabel(state.queue.held, appLanguage: state.appLanguage), systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(p.warn)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            } else {
+                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
+            }
+        }
+        .widgetURL(WeftWidgetConstants.openQueueURL)
+        .containerBackground(p.base, for: .widget)
+    }
+}
+
+private struct MediumQueueWidgetView: View {
+    let state: WeftWidgetState
+    let p: WidgetPalette
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "tray.full.fill")
+                        .font(.title3)
+                        .foregroundStyle(state.queue.held > 0 ? p.warn : p.mauve)
+                    Text(WeftWidgetText.localized(ko: "처리 대기열", en: "Processing Queue", appLanguage: state.appLanguage))
+                        .font(.headline)
+                        .foregroundStyle(p.text)
+                        .lineLimit(1)
+                }
+
+                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
+
+                if let pct = state.queue.progressPct {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(WeftWidgetText.localized(ko: "진행률", en: "Progress", appLanguage: state.appLanguage))
+                                .font(.caption2)
+                                .foregroundStyle(p.subtext)
+                            Spacer()
+                            Text("\(pct)%")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(p.text)
+                        }
+                        ProgressView(value: Double(pct), total: 100.0)
+                            .progressViewStyle(.linear)
+                            .tint(state.queue.held > 0 ? p.warn : p.mauve)
+                    }
+                } else {
+                    ProgressView(value: 0, total: 100.0)
+                        .progressViewStyle(.linear)
+                        .tint(p.subtext.opacity(0.4))
+                        .accessibilityHidden(true)
+                }
+
+                Text(WeftWidgetText.etaSummary(state.queue, appLanguage: state.appLanguage))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(state.queue.hasPendingWork ? p.text : p.subtext)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Spacer(minLength: 0)
+
+                if state.queue.held > 0 {
+                    Label(WeftWidgetText.heldAlertLabel(state.queue.held, appLanguage: state.appLanguage), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(p.warn)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Divider()
+
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Active", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
+                    QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Queued", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.text, sub: p.subtext)
+                    QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Held", appLanguage: state.appLanguage), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
+                .background(p.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+
+                Spacer(minLength: 0)
+
+                Link(destination: WeftWidgetConstants.openQueueURL) {
+                    HStack(spacing: 4) {
+                        Text(WeftWidgetText.openQueueLabel(appLanguage: state.appLanguage))
+                        Image(systemName: "arrow.right")
+                            .font(.caption2)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(p.mauve)
+                    .foregroundStyle(p.onMauve)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(width: 126)
+        }
+        .widgetURL(WeftWidgetConstants.openQueueURL)
+        .containerBackground(p.base, for: .widget)
+    }
+}
+
+// MARK: - 3) 빠른 녹음 컴팩트 위젯 뷰 (WeftQuickRecordWidget)
+
+struct WeftQuickRecordWidgetEntryView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let entry: WeftWidgetEntry
+
+    var body: some View {
+        let p = WidgetPalette.forScheme(colorScheme)
+        let state = entry.state
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: state.statusSymbolName)
+                    .font(.caption)
+                    .foregroundStyle(state.statusColor(in: p))
+                Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(p.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+
+            EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
+
+            Spacer(minLength: 0)
+
+            Link(destination: WeftWidgetConstants.toggleRecordingURL) {
+                VStack(spacing: 4) {
+                    Image(systemName: state.recording ? "stop.fill" : "record.circle.fill")
+                        .font(.title2)
+                    Text(WeftWidgetText.toggleActionLabel(for: state))
+                        .font(.caption.weight(.bold))
+                        .lineLimit(1)
+                    if state.recording {
+                        Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, state.recording ? 8 : 12)
+                .background(state.recording ? p.recording : p.mauve)
+                .foregroundStyle(state.recording ? Color.white : p.onMauve)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage)), \(WeftWidgetText.egressLabel(for: state.egressPolicy, appLanguage: state.appLanguage)), \(WeftWidgetText.toggleActionLabel(for: state))")
+        }
+        .widgetURL(WeftWidgetConstants.toggleRecordingURL)
         .containerBackground(p.base, for: .widget)
     }
 }
@@ -595,22 +965,59 @@ private struct QueuePill: View {
 
 // MARK: - Widget & Bundle
 
-struct WeftWidget: Widget {
-    let kind: String = WeftWidgetConstants.widgetKind
+struct WeftStatusWidget: Widget {
+    let kind: String = WeftWidgetConstants.statusWidgetKind
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: WeftWidgetTimelineProvider()) { entry in
-            WeftWidgetEntryView(entry: entry)
+        StaticConfiguration(
+            kind: kind,
+            provider: WeftWidgetTimelineProvider(previewState: .previewRecording)
+        ) { entry in
+            WeftStatusWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName(WeftWidgetText.widgetDisplayName)
-        .description(WeftWidgetText.widgetDescription)
+        .configurationDisplayName(WeftWidgetText.statusDisplayName)
+        .description(WeftWidgetText.statusDescription)
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct WeftQueueWidget: Widget {
+    let kind: String = WeftWidgetConstants.queueWidgetKind
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(
+            kind: kind,
+            provider: WeftWidgetTimelineProvider(previewState: .previewQueue)
+        ) { entry in
+            WeftQueueWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(WeftWidgetText.queueDisplayName)
+        .description(WeftWidgetText.queueDescription)
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct WeftQuickRecordWidget: Widget {
+    let kind: String = WeftWidgetConstants.quickRecordWidgetKind
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(
+            kind: kind,
+            provider: WeftWidgetTimelineProvider(previewState: .previewRecording)
+        ) { entry in
+            WeftQuickRecordWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(WeftWidgetText.quickRecordDisplayName)
+        .description(WeftWidgetText.quickRecordDescription)
+        .supportedFamilies([.systemSmall])
     }
 }
 
 @main
 struct WeftWidgetBundle: WidgetBundle {
     var body: some Widget {
-        WeftWidget()
+        WeftStatusWidget()
+        WeftQueueWidget()
+        WeftQuickRecordWidget()
     }
 }
