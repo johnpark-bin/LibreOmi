@@ -1180,6 +1180,7 @@ class ScreenLogicTest {
                 SettingsEntryKey.OMI_BUTTON,
                 SettingsEntryKey.AUDIO_TEST,
                 SettingsEntryKey.BATTERY,
+                SettingsEntryKey.WIDGET_SOURCE,
                 SettingsEntryKey.CALENDAR_SETTINGS,
             ),
             SETTINGS_GROUP_ENTRIES[SettingsGroup.AUDIO_DEVICE],

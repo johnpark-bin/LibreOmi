@@ -28,6 +28,7 @@ import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.Notifications
+import org.libreomi.app.widget.parseWidgetInputSource
 import uniffi.weft.Core
 import uniffi.weft.CoreException
 import uniffi.weft.Event
@@ -108,11 +109,11 @@ class Recorder(
     override fun stop() = post { turnOff() }
     override fun leave() = post { end() }
 
-    override suspend fun switch(on: Boolean) {
+    override suspend fun switch(on: Boolean, source: Source?) {
         val done = CompletableDeferred<Unit>()
         post {
             try {
-                if (on) turnOn() else turnOff()
+                if (on) turnOn(source) else turnOff()
             } finally {
                 done.complete(Unit)
             }
@@ -146,9 +147,14 @@ class Recorder(
         end()
     }
 
-    private suspend fun turnOn() {
+    private suspend fun turnOn(source: Source? = null) {
         setPaused(false)
         if (running != null) return
+        val target = source ?: parseWidgetInputSource(data.settings.value.widgetInputSource)
+        if (target == Source.PHONE_MIC) {
+            if (!microphoneAllowed()) return fail(SessionProblem.MicrophonePermission)
+            return begin(Source.PHONE_MIC)
+        }
         if (device.state.value.link == DeviceLink.CONNECTED || data.settings.value.savedDeviceId.isEmpty()) return begin(Source.OMI)
         // 앱이 뒤에 있으면 서비스가 있어야 기기를 기다릴 수 있다. 막히면 앱이 열릴 때 기다린다.
         currentProblem.value = null

@@ -1176,4 +1176,11 @@
     <string name="calendar_summary_context_title">요약 시 로컬 캘린더 일정 제목 참고</string>
     <string name="calendar_summary_context_hint">대화 요약 시 선택한 캘린더의 겹치는 일정 제목을 맥락으로 참고합니다. 제목은 설정된 요약 백엔드로만 전달됩니다.</string>
     <string name="calendar_visible_section">표시할 캘린더</string>
+
+    <!-- 위젯 입력 소스 선택·전환 (PF-10) -->
+    <string name="widget_source_toggle_cd">입력 소스: %1$s. 눌러서 전환</string>
+    <string name="widget_source_locked_cd">입력 소스: %1$s (녹음 중에는 변경할 수 없음)</string>
+    <string name="widget_source_phone_ready">휴대폰 마이크 준비됨</string>
+    <string name="widget_source_phone_permission">앱을 열어 마이크 권한을 허용하세요</string>
+    <string name="settings_widget_source">위젯 기본 입력 소스</string>
 </resources>

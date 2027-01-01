@@ -73,4 +73,68 @@ class WidgetStateTest {
         val storage = DeviceStorage(0uL, 754u, null, null, null)
         assertEquals(754, state(overview = DeviceOverview(DeviceLink.CONNECTED, storage = storage)).backlogSeconds)
     }
+
+    @Test
+    fun inputSourceParsesTogglesAndAllowsPhoneMicWithoutSavedOmi() {
+        assertEquals(Source.OMI, parseWidgetInputSource(""))
+        assertEquals(Source.OMI, parseWidgetInputSource("unknown"))
+        assertEquals(Source.PHONE_MIC, parseWidgetInputSource("phone_mic"))
+        assertEquals(Source.PHONE_MIC, parseWidgetInputSource(" PHONE_MIC "))
+        assertEquals(WIDGET_SOURCE_PHONE_MIC, widgetInputSourceValue(Source.PHONE_MIC))
+        assertEquals(WIDGET_SOURCE_OMI, widgetInputSourceValue(Source.OMI))
+        assertEquals(Source.PHONE_MIC, nextWidgetInputSource(Source.OMI))
+        assertEquals(Source.OMI, nextWidgetInputSource(Source.PHONE_MIC))
+
+        val noDeviceMicAllowed = widgetState(
+            session = null,
+            source = null,
+            problem = null,
+            paused = false,
+            overview = DeviceOverview(DeviceLink.DISCONNECTED),
+            held = 0,
+            hasDevice = false,
+            allowed = false,
+            inputSource = Source.PHONE_MIC,
+            micAllowed = true,
+        )
+        assertEquals(Phase.IDLE to Button.TURN_ON, shown(noDeviceMicAllowed))
+        assertEquals(Source.PHONE_MIC, noDeviceMicAllowed.displayedSource)
+        assertEquals(true, noDeviceMicAllowed.canToggleSource)
+
+        val noDeviceMicDenied = noDeviceMicAllowed.copy(
+            button = widgetState(
+                session = null,
+                source = null,
+                problem = null,
+                paused = false,
+                overview = DeviceOverview(DeviceLink.DISCONNECTED),
+                held = 0,
+                hasDevice = false,
+                allowed = false,
+                inputSource = Source.PHONE_MIC,
+                micAllowed = false,
+            ).button,
+            micAllowed = false,
+        )
+        assertEquals(Phase.IDLE to Button.OPEN_APP, shown(noDeviceMicDenied))
+    }
+
+    @Test
+    fun sourceToggleIsBlockedWhileRecordingOrWaiting() {
+        for (phase in listOf(Phase.LISTENING, Phase.STARTING, Phase.STOPPING, Phase.WAITING)) {
+            assertEquals(phase.name, false, canToggleWidgetSource(phase))
+        }
+        for (phase in listOf(Phase.IDLE, Phase.OFF, Phase.PROBLEM)) {
+            assertEquals(phase.name, true, canToggleWidgetSource(phase))
+        }
+    }
+
+    @Test
+    fun widgetStateExcludesSensitiveFields() {
+        val fieldNames = WidgetState::class.java.declaredFields.map { it.name.lowercase() }.toSet()
+        val forbidden = listOf("transcript", "segment", "title", "summary", "calendar", "devicename", "deviceid", "address")
+        for (name in forbidden) {
+            assertEquals("forbidden field $name found", false, fieldNames.any { it.contains(name) })
+        }
+    }
 }

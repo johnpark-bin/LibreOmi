@@ -34,6 +34,10 @@ import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.platform.hasCalendarPermission
 import org.libreomi.app.platform.isBatteryUnrestricted
+import org.libreomi.app.widget.WIDGET_SOURCE_OMI
+import org.libreomi.app.widget.WIDGET_SOURCE_PHONE_MIC
+import org.libreomi.app.widget.parseWidgetInputSource
+import org.libreomi.app.widget.widgetInputSourceValue
 import uniffi.weft.CoreException
 import uniffi.weft.Settings
 
@@ -57,6 +61,7 @@ enum class SettingsEntryKey {
     OMI_BUTTON,
     AUDIO_TEST,
     BATTERY,
+    WIDGET_SOURCE,
     CALENDAR_SETTINGS,
     NOTES,
     REPLACEMENTS,
@@ -85,6 +90,7 @@ val SETTINGS_GROUP_ENTRIES: Map<SettingsGroup, List<SettingsEntryKey>> = linkedM
         SettingsEntryKey.OMI_BUTTON,
         SettingsEntryKey.AUDIO_TEST,
         SettingsEntryKey.BATTERY,
+        SettingsEntryKey.WIDGET_SOURCE,
         SettingsEntryKey.CALENDAR_SETTINGS,
     ),
     SettingsGroup.EDITING_AUTOMATION to listOf(
@@ -306,7 +312,7 @@ private fun SettingsListPane(
         }
 
         // 2. 오디오 · 기기
-        DeviceAudioSection(settings, selectedBaseRoute, openDetail)
+        DeviceAudioSection(settings, selectedBaseRoute, openDetail, ::save)
 
         // 3. 편집 · 자동화
         EditingAutomationSection(settings, selectedBaseRoute, openDetail, ::save)
@@ -391,6 +397,7 @@ private fun DeviceAudioSection(
     settings: Settings,
     selectedBaseRoute: String?,
     openDetail: (String) -> Unit,
+    save: (Settings.() -> Settings) -> Unit,
 ) {
     val ui = LocalUi.current
     val controller = ui.services.device
@@ -434,6 +441,16 @@ private fun DeviceAudioSection(
             onClick = { openDetail(Routes.AUDIO_TEST) },
         )
         BatteryLine(selected = selectedBaseRoute == Routes.BATTERY, openDetail = openDetail)
+        val widgetSourceValue = widgetInputSourceValue(parseWidgetInputSource(settings.widgetInputSource))
+        ChoiceLine(
+            stringResource(R.string.settings_widget_source),
+            widgetSourceValue,
+            listOf(
+                WIDGET_SOURCE_OMI to stringResource(R.string.source_omi),
+                WIDGET_SOURCE_PHONE_MIC to stringResource(R.string.source_phone),
+            ),
+            R.drawable.ic_mic,
+        ) { next -> save { copy(widgetInputSource = next) } }
         val context = LocalContext.current
         val calendarGranted = rememberOnResume { hasCalendarPermission(context) }
         Line(
