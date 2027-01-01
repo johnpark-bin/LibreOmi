@@ -319,10 +319,31 @@ build_ios() {
     echo "apps/ios/build/$configuration-$sdk/Weft.app"
 }
 
+ensure_macos_metal_toolchain() {
+    command -v xcrun >/dev/null 2>&1 ||
+        die "Xcode Command Line Tools(xcrun)가 필요합니다. 해결: xcode-select --install 또는 Xcode 설치" 1
+    if xcrun --sdk macosx --find metal >/dev/null 2>&1 &&
+        xcrun --sdk macosx --find metallib >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! command -v xcodebuild >/dev/null 2>&1; then
+        die "Xcode Metal Toolchain(metal, metallib)이 없습니다. Xcode를 설치하고 'sudo xcode-select -s /Applications/Xcode.app/Contents/Developer' 후 'xcodebuild -downloadComponent MetalToolchain'을 실행하세요." 1
+    fi
+    echo "==> Xcode Metal Toolchain(metal, metallib)이 없어 설치를 시도합니다..."
+    if ! xcodebuild -downloadComponent MetalToolchain; then
+        die "Xcode Metal Toolchain 자동 설치에 실패했습니다. 해결: 'xcodebuild -downloadComponent MetalToolchain' 또는 Xcode > Settings > Components에서 Metal Toolchain을 설치하세요." 1
+    fi
+    if ! xcrun --sdk macosx --find metal >/dev/null 2>&1 ||
+        ! xcrun --sdk macosx --find metallib >/dev/null 2>&1; then
+        die "Xcode Metal Toolchain 설치 후에도 metal/metallib을 찾지 못했습니다. 'sudo xcode-select -s /Applications/Xcode.app/Contents/Developer'로 활성 Xcode 경로를 확인하세요." 1
+    fi
+}
+
 build_macos() {
     local profile=debug flag="" bundle="target/macos/Weft.app" contents version build_code bundle_id
     [ "$(uname -s)" = Darwin ] || die "macos 빌드는 macOS에서만 됩니다. 감지: $(uname -s)"
     require_rust
+    ensure_macos_metal_toolchain
     if [ "$mode" = release ]; then profile=release; flag=--release; fi
     # shellcheck disable=SC2086
     with_tools cargo build --locked $flag -p weft-macos
@@ -399,6 +420,7 @@ do_build() {
 test_app() {
     if [ "$platform" = macos ]; then
         [ "$(uname -s)" = Darwin ] || die "macos 검사는 macOS에서만 됩니다. 감지: $(uname -s)"
+        ensure_macos_metal_toolchain
         test_rust -p weft-macos
         return
     fi

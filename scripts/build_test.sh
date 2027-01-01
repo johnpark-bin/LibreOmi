@@ -193,7 +193,32 @@ exit 1
 EOF
 cat >"$bin/xcrun" <<'EOF'
 #!/bin/sh
+if [ "${1:-}" = "--sdk" ] && [ "${2:-}" = "macosx" ] && [ "${3:-}" = "--find" ]; then
+    case "${4:-}" in
+        metal|metallib)
+            if [ "${METAL_MISSING:-0}" = "1" ] && [ ! -f "${METAL_INSTALLED_MARKER:-/nonexistent}" ]; then
+                exit 1
+            fi
+            echo "/usr/bin/${4}"
+            exit 0
+            ;;
+    esac
+fi
 exit 1
+EOF
+cat >"$bin/xcodebuild" <<'EOF'
+#!/bin/sh
+echo "xcodebuild $*" >>"$CALLS"
+if [ "${1:-}" = "-downloadComponent" ] && [ "${2:-}" = "MetalToolchain" ]; then
+    if [ "${METAL_INSTALL_FAIL:-0}" = "1" ]; then
+        exit 1
+    fi
+    if [ -n "${METAL_INSTALLED_MARKER:-}" ]; then
+        touch "$METAL_INSTALLED_MARKER"
+    fi
+    exit 0
+fi
+exit 0
 EOF
 cat >"$bin/pgrep" <<'EOF'
 #!/bin/sh
@@ -233,7 +258,7 @@ if [ "${1:-}" = "--verify" ] && [ "${CODESIGN_VERIFY_FAIL:-0}" = "1" ]; then
 fi
 exit 0
 EOF
-chmod +x "$bin/uname" "$bin/cargo" "$bin/security" "$bin/xcrun" "$bin/pgrep" "$bin/osascript" "$bin/pkill" "$bin/ditto" "$bin/codesign"
+chmod +x "$bin/uname" "$bin/cargo" "$bin/security" "$bin/xcrun" "$bin/xcodebuild" "$bin/pgrep" "$bin/osascript" "$bin/pkill" "$bin/ditto" "$bin/codesign"
 
 order_lt() {
     local l1 l2
@@ -245,6 +270,22 @@ order_lt() {
 
 # 1) 존재하지 않는 설치 폴더는 빌드 전에 거부한다.
 WEFT_MACOS_INSTALL_DIR="$work/missing-apps" expect 1 "설치 폴더가 없습니다" install --platform macos
+not_called "cargo"
+
+# 1-b) Metal Toolchain(metal/metallib) 미설치 시 자동 설치 후 빌드를 진행한다.
+metal_marker="$work/metal_installed"
+rm -f "$metal_marker"
+METAL_MISSING=1 METAL_INSTALLED_MARKER="$metal_marker" \
+    expect 0 "Metal Toolchain(metal, metallib)이 없어 설치를 시도합니다" build --platform macos --mode dev
+called "xcodebuild -downloadComponent MetalToolchain"
+called "cargo build --locked -p weft-macos"
+order_lt "xcodebuild -downloadComponent MetalToolchain" "cargo build --locked -p weft-macos"
+
+# 1-c) Metal Toolchain 자동 설치 실패 시 cargo 빌드 전에 중단한다.
+rm -f "$metal_marker"
+METAL_MISSING=1 METAL_INSTALL_FAIL=1 METAL_INSTALLED_MARKER="$metal_marker" \
+    expect 1 "Metal Toolchain 자동 설치에 실패했습니다" build --platform macos --mode dev
+called "xcodebuild -downloadComponent MetalToolchain"
 not_called "cargo"
 
 # 2) dev 설치: 기존 앱 교체, 정상 종료(osascript), 빌드→스테이징→종료→서명 재검증 순서 확인.
