@@ -1,6 +1,7 @@
 package org.libreomi.app.inference
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,9 +13,24 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.weft.AudioRetention
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CloudLlm
+import uniffi.weft.CloudStt
+import uniffi.weft.CohereOptions
+import uniffi.weft.EgressPolicy
 import uniffi.weft.InferenceFailure
 import uniffi.weft.LocalLlmMessage
+import uniffi.weft.LocalLlmOptions
 import uniffi.weft.LocalLlmRequest
+import uniffi.weft.NemotronOptions
+import uniffi.weft.OnDeviceModelOptions
+import uniffi.weft.QwenAsrOptions
+import uniffi.weft.SenseVoiceOptions
+import uniffi.weft.Settings
+import uniffi.weft.TinyAsrOptions
+import uniffi.weft.WhisperOptions
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LlamaLlmTest {
@@ -32,6 +48,7 @@ class LlamaLlmTest {
         var lastSystem = ""
         var lastUser = ""
         var lastContextSize = 0
+        var lastThreads = 0
         var lastDisableThinking = false
         var reply: String = "응답"
         var errorToThrow: Throwable? = null
@@ -52,6 +69,7 @@ class LlamaLlmTest {
             lastSystem = system
             lastUser = user
             lastContextSize = contextSize
+            lastThreads = threads
             lastDisableThinking = disableThinking
             if (checkCancelDuringCall && cancelled()) {
                 throw CancellationException("__WEFT_CANCELLED__")
@@ -228,5 +246,139 @@ class LlamaLlmTest {
         assertFalse(text.contains("java.net."))
         assertFalse(text.contains("okhttp"))
         assertFalse(text.contains("HttpURLConnection"))
+    }
+
+    @Test
+    fun localInferenceRoutesGgufLlmAndAppliesSettings() = runTest {
+        val fake = FakeRuntime().apply { reply = "gguf-ok" }
+        val qwen = llamaModelSpec(QWEN_3_5_2B_GGUF_MODEL_ID)!!
+        val installedDir = tempDir.resolve(qwen.id).apply { mkdirs() }
+        val sparseFile = installedDir.resolve(qwen.fileName)
+        RandomAccessFile(sparseFile, "rw").use { it.setLength(qwen.bytes) }
+
+        val gemmaLiteRt = CATALOG.first { it.id == "gemma-4-e2b" }
+        val gemmaDir = tempDir.resolve(gemmaLiteRt.id).apply { mkdirs() }
+        RandomAccessFile(gemmaDir.resolve(gemmaLiteRt.installs.keys.single()), "rw").use {
+            it.setLength(gemmaLiteRt.installs.values.single())
+        }
+
+        val customSettings = Settings(
+            stt = Backend.ON_DEVICE,
+            llm = Backend.ON_DEVICE,
+            egressPolicy = EgressPolicy.DEVICE_ONLY,
+            allowModelDownloadInDeviceOnly = false,
+            allowLoopbackMcpInDeviceOnly = false,
+            visibleCalendarIds = emptyList(),
+            useCalendarContextForSummary = false,
+            sessionIdleReminderMs = 0L,
+            audioRetention = AudioRetention.DELETE_AFTER_TRANSCRIBE,
+            sttFallbacks = emptyList(),
+            llmFallbacks = emptyList(),
+            speechLanguage = "",
+            terms = emptyList(),
+            replacements = emptyList(),
+            cloudStt = CloudStt.GEMINI,
+            cloudLlm = CloudLlm.GEMINI,
+            cloudSttModel = "",
+            cloudLlmModel = "",
+            cloudSttModels = emptyMap(),
+            cloudLlmModels = emptyMap(),
+            customLlmUrl = "",
+            customLlmModel = "",
+            customLlmHeaders = emptyList(),
+            widgetInputSource = "",
+            buttonToggleSource = "omi",
+            acpAgentId = "",
+            acpCustomCommand = "",
+            acpCustomArgs = emptyList(),
+            serverUrl = "",
+            servers = emptyList(),
+            onDeviceSttModel = "",
+            tinyasrThreads = 0u,
+            onDeviceLlmModel = QWEN_3_5_2B_GGUF_MODEL_ID,
+            modelOptions = OnDeviceModelOptions(
+                tinyasr = TinyAsrOptions(language = "", threads = 0u),
+                cohere = CohereOptions(language = "", usePunct = true, useItn = true, threads = 0u),
+                senseVoice = SenseVoiceOptions(language = "", useItn = true, threads = 0u),
+                whisper = WhisperOptions(language = "", threads = 0u),
+                qwenAsr = QwenAsrOptions(language = "", chunkSeconds = 25u, threads = 0u, hotwords = ""),
+                nemotron = NemotronOptions(latencyMs = 560u, threads = 0u),
+                llm = LocalLlmOptions(threads = 6u, disableThinking = false, useGpu = false, contextSize = 2_048u),
+            ),
+            diarizationEnabled = true,
+            diarizationEmbeddingModel = "campplus",
+            diarizationThreshold = 0.5f,
+            diarizationMaxSpeakers = 0u,
+            diarizationThreads = 0u,
+            vaultFolder = "",
+            notePathRule = "",
+            dailyPathRule = "",
+            dailyNotes = true,
+            savedDeviceId = "",
+            savedDeviceName = "",
+            recordingPaused = false,
+            buttonSingleTap = ButtonAction.ASK,
+            buttonDoubleTap = ButtonAction.SAVE_CONVERSATION,
+            mcpEnabled = false,
+            appLanguage = "",
+            notifyBattery = true,
+            notifyTaskReminders = true,
+            notifyProcessing = true,
+            exactTaskReminders = false,
+            captureBleSession = false,
+            rationaleShown = false,
+            batteryPromptShown = false,
+            llmPrices = emptyMap(),
+        )
+        val llama = LlamaLlm(this, { Long.MAX_VALUE }, fake)
+        var liteRtReleased = 0
+        var liteRtCalls = 0
+        var lastLiteRtGpu = true
+        var lastLiteRtCtx = 0
+
+        assertTrue(hasLocalLlm(tempDir, QWEN_3_5_2B_GGUF_MODEL_ID))
+        assertTrue(hasLocalLlm(tempDir, "gemma-4-e2b"))
+        assertFalse(hasLocalLlm(tempDir, HY_MT3_1_8B_GGUF_MODEL_ID))
+        assertEquals(1_024, localLlmMaxInputChars(tempDir, QWEN_3_5_2B_GGUF_MODEL_ID, customSettings))
+        assertEquals(3_072, maxInputCharsForContext(4_096))
+        assertEquals(6_000, maxInputCharsForContext(8_192))
+
+        val ggufOut = routeLocalLlmComplete(
+            root = tempDir,
+            modelId = QWEN_3_5_2B_GGUF_MODEL_ID,
+            request = request(),
+            settings = customSettings,
+            llamaLlm = llama,
+            releaseLiteRt = { liteRtReleased++ },
+            runLiteRt = { _, _, _ -> error("GGUF must route to LlamaLlm") },
+            cancelled = { false },
+        )
+        assertEquals("gguf-ok", ggufOut)
+        assertEquals(1, liteRtReleased)
+        assertEquals(1, fake.callCount)
+        assertEquals(2_048, fake.lastContextSize)
+        assertEquals(6, fake.lastThreads)
+        assertFalse(fake.lastDisableThinking)
+
+        val liteRtOut = routeLocalLlmComplete(
+            root = tempDir,
+            modelId = "gemma-4-e2b",
+            request = request(),
+            settings = customSettings,
+            llamaLlm = llama,
+            releaseLiteRt = { liteRtReleased++ },
+            runLiteRt = { chosen, preferGpu, contextTokens ->
+                liteRtCalls++
+                lastLiteRtGpu = preferGpu
+                lastLiteRtCtx = contextTokens
+                "litert:${chosen.id}"
+            },
+            cancelled = { false },
+        )
+        assertEquals("litert:gemma-4-e2b", liteRtOut)
+        assertEquals(1, fake.unloadCount)
+        assertEquals(1, liteRtCalls)
+        assertFalse(lastLiteRtGpu)
+        assertEquals(2_048, lastLiteRtCtx)
     }
 }

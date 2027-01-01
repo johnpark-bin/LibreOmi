@@ -129,9 +129,14 @@ impl SttSinkHandle {
 
     /// 시각은 유닉스 밀리초.
     pub fn segment(&self, text: String, start_at: i64, end_at: i64) {
+        self.segment_with_speaker(text, start_at, end_at, 0);
+    }
+
+    /// 화자 ID를 포함해 전사 조각을 전달한다. 시각은 유닉스 밀리초.
+    pub fn segment_with_speaker(&self, text: String, start_at: i64, end_at: i64, speaker_id: i64) {
         (self.0)(SttEvent::Segment(Segment {
             text,
-            speaker_id: 0,
+            speaker_id: speaker_id.max(0),
             start: 0.0,
             end: 0.0,
             is_user: false,
@@ -516,5 +521,30 @@ mod tests {
         let (result, chunks, aborted) = transcribe(Ending::Finishes, &cancel);
         assert_eq!((result, chunks), (Err(BackendError::Cancelled), 0));
         assert_eq!(aborted, 1);
+    }
+
+    #[test]
+    fn segment_with_speaker_preserves_speaker_id_and_clamps_negative() {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let out = received.clone();
+        let sink = SttSinkHandle(Box::new(move |event| {
+            if let SttEvent::Segment(seg) = event {
+                out.lock()
+                    .unwrap()
+                    .push((seg.text, seg.speaker_id, seg.start_at, seg.end_at));
+            }
+        }));
+        sink.segment("기본".into(), 100, 200);
+        sink.segment_with_speaker("화자2".into(), 300, 400, 2);
+        sink.segment_with_speaker("음수보정".into(), 500, 600, -3);
+        let items = received.lock().unwrap().clone();
+        assert_eq!(
+            items,
+            vec![
+                ("기본".into(), 0, Some(100), Some(200)),
+                ("화자2".into(), 2, Some(300), Some(400)),
+                ("음수보정".into(), 0, Some(500), Some(600)),
+            ]
+        );
     }
 }

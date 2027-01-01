@@ -47,6 +47,9 @@ class NativeInferenceTest {
             override fun segment(text: String, startAt: Long, endAt: Long) {
                 lines += "$startAt-$endAt $text"
             }
+            override fun segmentWithSpeaker(text: String, startAt: Long, endAt: Long, speakerId: Long) {
+                segment(text, startAt, endAt)
+            }
             override fun finished() = done.countDown()
             override fun failed(reason: String) {
                 lines += "실패 $reason"

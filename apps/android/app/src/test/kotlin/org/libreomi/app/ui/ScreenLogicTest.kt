@@ -27,12 +27,20 @@ import org.libreomi.app.session.parseButtonToggleSource
 import org.libreomi.app.session.resolveToggleOutcome
 import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
+import org.libreomi.app.inference.DIARIZATION_CAMPPLUS_ID
 import org.libreomi.app.inference.DIARIZATION_CATALOG
+import org.libreomi.app.inference.DIARIZATION_PYANNOTE_ID
+import org.libreomi.app.inference.DIARIZATION_TITANET_ID
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
+import org.libreomi.app.inference.GEMMA_4_E2B_GGUF_MODEL_ID
+import org.libreomi.app.inference.HY_MT3_1_8B_GGUF_MODEL_ID
+import org.libreomi.app.inference.LLAMA_CATALOG
 import org.libreomi.app.inference.NEMOTRON_1120MS_MODEL_ID
 import org.libreomi.app.inference.NEMOTRON_160MS_MODEL_ID
 import org.libreomi.app.inference.NEMOTRON_320MS_MODEL_ID
 import org.libreomi.app.inference.QWEN3_ASR_06B_MODEL_ID
+import org.libreomi.app.inference.QWEN_3_5_2B_GGUF_MODEL_ID
+import org.libreomi.app.inference.QWEN_3_5_4B_GGUF_MODEL_ID
 import org.libreomi.app.inference.WHISPER_SMALL_MODEL_ID
 import org.libreomi.app.inference.WHISPER_TURBO_MODEL_ID
 import org.libreomi.app.inference.ModelInfo
@@ -1193,13 +1201,17 @@ class ScreenLogicTest {
         assertEquals(ModelFilter.ALL, ModelFilter.fromRouteArg("unknown"))
         assertEquals(ModelFilter.STT, ModelFilter.fromRouteArg("stt"))
         assertEquals(ModelFilter.LLM, ModelFilter.fromRouteArg("LLM"))
+        assertEquals(ModelFilter.DIARIZATION, ModelFilter.fromRouteArg("diarization"))
+        assertEquals(ModelFilter.DIARIZATION, ModelFilter.fromRouteArg("DIARIZATION"))
         assertEquals("models", Routes.models(ModelFilter.ALL))
         assertEquals("models/stt", Routes.models(ModelFilter.STT))
         assertEquals("models/llm", Routes.models(ModelFilter.LLM))
+        assertEquals("models/diarization", Routes.models(ModelFilter.DIARIZATION))
 
         val catalogModels = CATALOG.map { it.info }
         val sttOnly = filterPlatformModels(catalogModels, ModelFilter.STT)
         val llmOnly = filterPlatformModels(catalogModels, ModelFilter.LLM)
+        val diarOnly = filterPlatformModels(DIARIZATION_CATALOG.map { it.info }, ModelFilter.DIARIZATION)
         val allFiltered = filterPlatformModels(catalogModels, ModelFilter.ALL)
         assertEquals(
             listOf(
@@ -1215,11 +1227,72 @@ class ScreenLogicTest {
             ),
             sttOnly.map { it.id },
         )
-        assertEquals(listOf("gemma-4-e2b", "gemma-4-e4b"), llmOnly.map { it.id })
+        // Nemotron 4종 변종은 UI 카드 목록에서 활성 latency 1장으로 묶인다.
+        assertEquals(
+            listOf(
+                COHERE_NANO_MODEL_ID,
+                SENSE_VOICE_MODEL_ID,
+                QWEN3_ASR_06B_MODEL_ID,
+                WHISPER_SMALL_MODEL_ID,
+                WHISPER_TURBO_MODEL_ID,
+                NEMOTRON_160MS_MODEL_ID,
+            ),
+            sttCardsForDisplay(sttOnly, TINYASR_MODEL_ID, 160).map { it.id },
+        )
+        assertEquals(
+            NEMOTRON_1120MS_MODEL_ID,
+            sttCardsForDisplay(sttOnly, NEMOTRON_1120MS_MODEL_ID, 160).last().id,
+        )
+        // LLAMA_CATALOG(GGUF 4종)가 CATALOG·DOWNLOAD_CATALOG·LLM 필터에 모두 포함된다.
+        assertEquals(
+            listOf(
+                "gemma-4-e2b",
+                "gemma-4-e4b",
+                GEMMA_4_E2B_GGUF_MODEL_ID,
+                QWEN_3_5_2B_GGUF_MODEL_ID,
+                QWEN_3_5_4B_GGUF_MODEL_ID,
+                HY_MT3_1_8B_GGUF_MODEL_ID,
+            ),
+            llmOnly.map { it.id },
+        )
+        assertEquals(true, LLAMA_CATALOG.all { llama -> CATALOG.any { it.id == llama.id } })
+        assertEquals(true, LLAMA_CATALOG.all { llama -> DOWNLOAD_CATALOG.any { it.id == llama.id } })
+        assertEquals(
+            listOf(DIARIZATION_PYANNOTE_ID, DIARIZATION_CAMPPLUS_ID, DIARIZATION_TITANET_ID),
+            diarOnly.map { it.id },
+        )
         assertEquals("gemma-4-e2b", allFiltered.first().id)
         assertEquals("gemma-4-e2b", featuredLlmModel(catalogModels)?.id)
         assertEquals("gemma-4-e2b", effectiveOnDeviceLlmId(catalogModels, ""))
         assertEquals("gemma-4-e4b", effectiveOnDeviceLlmId(catalogModels, "gemma-4-e4b"))
+        assertEquals(QWEN_3_5_2B_GGUF_MODEL_ID, effectiveOnDeviceLlmId(catalogModels, QWEN_3_5_2B_GGUF_MODEL_ID))
+        assertEquals(true, llmOnly.first { it.id == GEMMA_4_E2B_GGUF_MODEL_ID }.highMemoryWarning)
+        assertEquals(true, llmOnly.first { it.id == QWEN_3_5_4B_GGUF_MODEL_ID }.highMemoryWarning)
+        assertEquals(false, llmOnly.first { it.id == QWEN_3_5_2B_GGUF_MODEL_ID }.highMemoryWarning)
+
+        // 공용 화자 구분 준비 판정(pyannote + 선택 임베딩)
+        assertEquals(false, isDiarizationReady("campplus", mapOf(DIARIZATION_PYANNOTE_ID to ModelState.Ready)))
+        assertEquals(
+            true,
+            isDiarizationReady(
+                "campplus",
+                mapOf(DIARIZATION_PYANNOTE_ID to ModelState.Ready, DIARIZATION_CAMPPLUS_ID to ModelState.Ready),
+            ),
+        )
+        assertEquals(
+            false,
+            isDiarizationReady(
+                "titanet",
+                mapOf(DIARIZATION_PYANNOTE_ID to ModelState.Ready, DIARIZATION_CAMPPLUS_ID to ModelState.Ready),
+            ),
+        )
+        assertEquals(
+            true,
+            isDiarizationReady(
+                "TITANET",
+                mapOf(DIARIZATION_PYANNOTE_ID to ModelState.Ready, DIARIZATION_TITANET_ID to ModelState.Ready),
+            ),
+        )
 
         // 카탈로그의 GPU/CPU 메모리 정보가 ModelInfo에 그대로 노출된다.
         val e2b = llmOnly.first { it.id == "gemma-4-e2b" }
@@ -1296,6 +1369,67 @@ class ScreenLogicTest {
         assertEquals(false, shouldExpandTinyAsrPacksByDefault(COHERE_NANO_MODEL_ID, 0))
         assertEquals(true, shouldExpandTinyAsrPacksByDefault(COHERE_NANO_MODEL_ID, 1))
         assertEquals(false, shouldExpandTinyAsrPacksByDefault(SENSE_VOICE_MODEL_ID, 0))
+
+        // 모델 하위 설정 업데이트가 각 모델군 필드를 독립 유지·클램핑한다.
+        var s = settings
+        s = updateTinyAsrLanguage(s, "ko")
+        s = updateTinyAsrThreads(s, 12u)
+        assertEquals("ko", s.speechLanguage)
+        assertEquals("ko", s.modelOptions.tinyasr.language)
+        assertEquals(8.toUByte(), s.tinyasrThreads)
+        assertEquals(8.toUByte(), s.modelOptions.tinyasr.threads)
+
+        s = updateCohereOptions(s, language = " en ", usePunct = false, useItn = false, threads = 4u)
+        assertEquals("en", s.modelOptions.cohere.language)
+        assertEquals(false, s.modelOptions.cohere.usePunct)
+        assertEquals(false, s.modelOptions.cohere.useItn)
+        assertEquals(4.toUByte(), s.modelOptions.cohere.threads)
+
+        s = updateSenseVoiceOptions(s, language = "yue", useItn = false, threads = 6u)
+        assertEquals("yue", s.modelOptions.senseVoice.language)
+        assertEquals(false, s.modelOptions.senseVoice.useItn)
+        assertEquals(6.toUByte(), s.modelOptions.senseVoice.threads)
+
+        s = updateWhisperOptions(s, language = "ja", threads = 3u)
+        assertEquals("ja", s.modelOptions.whisper.language)
+        assertEquals(3.toUByte(), s.modelOptions.whisper.threads)
+
+        s = updateQwenAsrOptions(s, language = "zh", chunkSeconds = 99u, threads = 4u, hotwords = " Weft, Omi ")
+        assertEquals("zh", s.modelOptions.qwenAsr.language)
+        assertEquals(30.toUByte(), s.modelOptions.qwenAsr.chunkSeconds)
+        assertEquals("Weft, Omi", s.modelOptions.qwenAsr.hotwords)
+
+        s = s.copy(onDeviceSttModel = NEMOTRON_MODEL_ID)
+        s = updateNemotronOptions(s, latencyMs = 160u, threads = 2u)
+        assertEquals(160.toUShort(), s.modelOptions.nemotron.latencyMs)
+        assertEquals(NEMOTRON_160MS_MODEL_ID, s.onDeviceSttModel)
+        s = updateNemotronOptions(s, latencyMs = 999u)
+        assertEquals(560.toUShort(), s.modelOptions.nemotron.latencyMs)
+        assertEquals(NEMOTRON_MODEL_ID, s.onDeviceSttModel)
+
+        s = updateLocalLlmOptions(s, threads = 4u, disableThinking = false, useGpu = false, contextSize = 32_768u)
+        assertEquals(4.toUByte(), s.modelOptions.llm.threads)
+        assertEquals(false, s.modelOptions.llm.disableThinking)
+        assertEquals(false, s.modelOptions.llm.useGpu)
+        assertEquals(8_192u, s.modelOptions.llm.contextSize)
+        assertEquals(4_096u, updateLocalLlmOptions(s, contextSize = 0u).modelOptions.llm.contextSize)
+
+        s = updateDiarizationSettings(
+            s,
+            enabled = false,
+            embeddingModel = " TITANET ",
+            threshold = Float.NaN,
+            maxSpeakers = 99u,
+            threads = 12u,
+        )
+        assertEquals(false, s.diarizationEnabled)
+        assertEquals("titanet", s.diarizationEmbeddingModel)
+        assertEquals(0.5f, s.diarizationThreshold)
+        assertEquals(20.toUByte(), s.diarizationMaxSpeakers)
+        assertEquals(8.toUByte(), s.diarizationThreads)
+        // 타 모델 옵션 변경이 다른 모델군 옵션을 덮어쓰지 않는다.
+        assertEquals("Weft, Omi", s.modelOptions.qwenAsr.hotwords)
+        assertEquals("en", s.modelOptions.cohere.language)
     }
 
     @Test

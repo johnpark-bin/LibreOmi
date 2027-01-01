@@ -15,7 +15,11 @@ import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.NEMOTRON_1120MS_MODEL_ID
+import org.libreomi.app.inference.NEMOTRON_160MS_MODEL_ID
+import org.libreomi.app.inference.NEMOTRON_320MS_MODEL_ID
 import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.QWEN3_ASR_06B_MODEL_ID
 import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_EN_ID
 import org.libreomi.app.inference.TINYASR_JA_ID
@@ -26,6 +30,8 @@ import org.libreomi.app.inference.TINYASR_MODEL_ID
 import org.libreomi.app.inference.TINYASR_VAD_ID
 import org.libreomi.app.inference.TINYASR_ZH_ID
 import org.libreomi.app.inference.TinyAsrStatus
+import org.libreomi.app.inference.WHISPER_SMALL_MODEL_ID
+import org.libreomi.app.inference.WHISPER_TURBO_MODEL_ID
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.weft.Backend
@@ -87,9 +93,15 @@ val SPOKEN_LANGUAGE_CHOICES: List<Pair<String, Int>> = listOf(
 )
 
 val KNOWN_PLATFORM_STT_IDS: Set<String> = setOf(
+    NEMOTRON_160MS_MODEL_ID,
+    NEMOTRON_320MS_MODEL_ID,
     NEMOTRON_MODEL_ID,
+    NEMOTRON_1120MS_MODEL_ID,
     COHERE_NANO_MODEL_ID,
     SENSE_VOICE_MODEL_ID,
+    QWEN3_ASR_06B_MODEL_ID,
+    WHISPER_SMALL_MODEL_ID,
+    WHISPER_TURBO_MODEL_ID,
 )
 
 /**
@@ -120,7 +132,13 @@ fun onDeviceSttDisplayName(
         isTinyAsrModelId(effectiveId) -> "TinyASR"
         effectiveId == COHERE_NANO_MODEL_ID -> "Cohere Transcribe 2.0 Nano"
         effectiveId == SENSE_VOICE_MODEL_ID -> "SenseVoice Small"
-        effectiveId == NEMOTRON_MODEL_ID -> "Nemotron 3.5"
+        effectiveId == QWEN3_ASR_06B_MODEL_ID -> "Qwen3-ASR 0.6B"
+        effectiveId == WHISPER_SMALL_MODEL_ID -> "Whisper small"
+        effectiveId == WHISPER_TURBO_MODEL_ID -> "Whisper large-v3-turbo"
+        effectiveId == NEMOTRON_160MS_MODEL_ID ||
+            effectiveId == NEMOTRON_320MS_MODEL_ID ||
+            effectiveId == NEMOTRON_MODEL_ID ||
+            effectiveId == NEMOTRON_1120MS_MODEL_ID -> "Nemotron 3.5"
         else -> platformModels.find { it.kind == ModelKind.STT && it.id == effectiveId }?.name
             ?.trim()
             ?.takeIf { it.isNotEmpty() }

@@ -38,9 +38,13 @@ import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelState
 import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.QWEN3_ASR_06B_MODEL_ID
 import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_MODEL_ID
 import org.libreomi.app.inference.TinyAsrStatus
+import org.libreomi.app.inference.WHISPER_SMALL_MODEL_ID
+import org.libreomi.app.inference.WHISPER_TURBO_MODEL_ID
+import org.libreomi.app.inference.isLlamaModelId
 import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.resolveCohereLanguage
 import org.libreomi.app.inference.tinyAsrStatus
@@ -51,6 +55,7 @@ import uniffi.weft.CoreException
 import uniffi.weft.EgressPolicy
 import uniffi.weft.SecretKey
 import uniffi.weft.Settings
+import uniffi.weft.normalizeDiarizationEmbedding
 
 @Composable
 fun ProcessingScreen() {
@@ -405,6 +410,9 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                     val displayName = when (model.id) {
                         COHERE_NANO_MODEL_ID -> stringResource(R.string.models_cohere_nano_choice, model.name)
                         SENSE_VOICE_MODEL_ID -> stringResource(R.string.models_sense_voice_choice, model.name)
+                        QWEN3_ASR_06B_MODEL_ID -> stringResource(R.string.models_qwen3_asr_choice, model.name)
+                        WHISPER_SMALL_MODEL_ID -> stringResource(R.string.models_whisper_small_choice, model.name)
+                        WHISPER_TURBO_MODEL_ID -> stringResource(R.string.models_whisper_turbo_choice, model.name)
                         NEMOTRON_MODEL_ID -> stringResource(R.string.models_nemotron_choice_legacy, model.name)
                         else -> model.name
                     }
@@ -416,6 +424,9 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                 put(TINYASR_MODEL_ID, stringResource(R.string.models_tinyasr_badge))
                 put(COHERE_NANO_MODEL_ID, stringResource(R.string.models_cohere_nano_badge))
                 put(SENSE_VOICE_MODEL_ID, stringResource(R.string.models_sense_voice_badge))
+                put(QWEN3_ASR_06B_MODEL_ID, stringResource(R.string.models_qwen3_asr_badge))
+                put(WHISPER_SMALL_MODEL_ID, stringResource(R.string.models_whisper_small_badge))
+                put(WHISPER_TURBO_MODEL_ID, stringResource(R.string.models_whisper_turbo_badge))
                 put(NEMOTRON_MODEL_ID, stringResource(R.string.models_nemotron_badge))
             }
             val selectedStt = effectiveOnDeviceSttId(models.models, settings.onDeviceSttModel, states)
@@ -471,7 +482,18 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                         Hint(stringResource(R.string.models_sense_voice_specs))
                         Hint(stringResource(R.string.models_sense_voice_note))
                     }
-                    selectedStt == NEMOTRON_MODEL_ID -> {
+                    selectedStt == QWEN3_ASR_06B_MODEL_ID -> {
+                        Hint(stringResource(R.string.models_qwen3_asr_specs))
+                        Hint(stringResource(R.string.models_qwen3_asr_badge), color = MaterialTheme.colorScheme.warn)
+                    }
+                    selectedStt == WHISPER_SMALL_MODEL_ID -> {
+                        Hint(stringResource(R.string.models_whisper_small_specs))
+                    }
+                    selectedStt == WHISPER_TURBO_MODEL_ID -> {
+                        Hint(stringResource(R.string.models_whisper_turbo_specs))
+                        Hint(stringResource(R.string.models_whisper_turbo_badge), color = MaterialTheme.colorScheme.warn)
+                    }
+                    isNemotronModelId(selectedStt) -> {
                         Hint(stringResource(R.string.models_nemotron_specs))
                         Hint(stringResource(R.string.models_nemotron_legacy_note))
                     }
@@ -486,7 +508,31 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                 )
             }
             if (isTinyAsrModelId(selectedStt)) {
-                TinyAsrAdvancedSection(settings, save)
+                Line(
+                    stringResource(R.string.models_tinyasr_manage_shortcut),
+                    stringResource(R.string.models_tinyasr_manage_shortcut_hint),
+                    icon = R.drawable.ic_sliders_horizontal,
+                    onClick = { ui.go(Routes.models(ModelFilter.STT)) },
+                )
+            }
+            if (models.diarizationModels.isNotEmpty()) {
+                val embLabel = if (normalizeDiarizationEmbedding(settings.diarizationEmbeddingModel) == "titanet") {
+                    "TitaNet"
+                } else {
+                    "CAM++"
+                }
+                val diarReady = isDiarizationReady(settings.diarizationEmbeddingModel, states)
+                val diarSubtitle = when {
+                    !settings.diarizationEnabled -> stringResource(R.string.models_diarization_shortcut_off)
+                    diarReady -> stringResource(R.string.models_diarization_shortcut_ready, embLabel)
+                    else -> stringResource(R.string.models_diarization_shortcut_missing, embLabel)
+                }
+                Line(
+                    stringResource(R.string.models_diarization_shortcut_title),
+                    diarSubtitle,
+                    icon = R.drawable.ic_users,
+                    onClick = { ui.go(Routes.models(ModelFilter.DIARIZATION)) },
+                )
             }
         }
         if (Backend.ON_DEVICE in settings.llmCandidates()) {
@@ -500,6 +546,12 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                     }
                 }
             }
+            if (selectedLlm != null) {
+                val runtimeHint = stringResource(
+                    if (isLlamaModelId(selectedLlm.id)) R.string.models_llm_purpose_gguf else R.string.models_llm_purpose,
+                )
+                Hint(runtimeHint, Modifier.padding(horizontal = Space.l, vertical = Space.xs))
+            }
             if (selectedLlm != null && states[selectedLlm.id] != ModelState.Ready) {
                 Line(
                     stringResource(R.string.models_open_llm_download),
@@ -510,60 +562,6 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
             }
         }
         Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), onClick = { ui.go(Routes.MODELS) })
-    }
-}
-
-@Composable
-private fun TinyAsrAdvancedSection(
-    settings: Settings,
-    save: (Settings.() -> Settings) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val options = listOf(
-        0.toUByte() to stringResource(R.string.models_tinyasr_threads_auto),
-        1.toUByte() to stringResource(R.string.models_tinyasr_threads_1),
-        2.toUByte() to "2",
-        4.toUByte() to "4",
-        6.toUByte() to "6",
-        8.toUByte() to stringResource(R.string.models_tinyasr_threads_8),
-    )
-    val langOptions = listOf(
-        "" to stringResource(R.string.models_tinyasr_lang_auto),
-        "ko" to "한국어 (ko)",
-        "en" to "English (en)",
-        "ja" to "日本語 (ja)",
-        "zh" to "中文 (zh)",
-    )
-    ChoiceLine(
-        stringResource(R.string.models_tinyasr_fixed_lang),
-        settings.speechLanguage,
-        langOptions,
-    ) { lang ->
-        save { copy(speechLanguage = lang) }
-    }
-    Hint(
-        stringResource(R.string.models_tinyasr_fixed_lang_hint),
-        Modifier.padding(horizontal = Space.l, vertical = Space.xs),
-    )
-    Line(
-        stringResource(R.string.models_tinyasr_advanced),
-        stringResource(
-            if (expanded) R.string.server_hide_details else R.string.models_tinyasr_advanced_hint,
-        ),
-        onClick = { expanded = !expanded },
-    )
-    if (expanded) {
-        ChoiceLine(
-            stringResource(R.string.models_tinyasr_threads),
-            settings.tinyasrThreads,
-            options,
-        ) { threads ->
-            save { copy(tinyasrThreads = threads) }
-        }
-        Hint(
-            stringResource(R.string.models_tinyasr_threads_hint),
-            Modifier.padding(horizontal = Space.l, vertical = Space.s),
-        )
     }
 }
 

@@ -5,6 +5,12 @@ import kotlin.concurrent.thread
 import uniffi.weft.SttSinkHandleInterface
 import uniffi.weft.SttStream
 
+/** 발화 확정 결과(텍스트와 공용 화자 구분으로 배정된 화자 ID). */
+internal data class UtteranceResult(
+    val text: String,
+    val speakerId: Long = 0L,
+)
+
 /** 스트림 하나가 쓰는 네이티브 객체. 한 스레드에서만 부른다. */
 internal interface SpeechEngine : AutoCloseable {
     /** 창 하나(`SpeechStream.WINDOW`)를 듣고 지금 말하는 중인지 답한다. */
@@ -15,6 +21,9 @@ internal interface SpeechEngine : AutoCloseable {
 
     /** 발화를 끝내고 확정된 자막을 돌려준다. 다음 `accept`는 새 발화다. */
     fun endUtterance(): String
+
+    /** 화자 ID를 함께 돌려준다. 기본 구현은 화자 구분이 없는 기존 엔진 호환(`0L`). */
+    fun endUtteranceWithSpeaker(): UtteranceResult = UtteranceResult(endUtterance())
 
     /** 앞뒤가 이어지지 않는 오디오가 온다. */
     fun resetSpeech()
@@ -180,11 +189,17 @@ internal class SpeechStream(
 
     private fun endUtterance(end: Long) {
         if (start < 0) return
-        val text = engine.endUtterance().trim()
+        val result = engine.endUtteranceWithSpeaker()
+        val text = result.text.trim()
         if (text.isEmpty()) {
             show("")
         } else {
-            sink.segment(text, clock.timeOf(start), clock.endOf(maxOf(end, start + 1)))
+            sink.segmentWithSpeaker(
+                text,
+                clock.timeOf(start),
+                clock.endOf(maxOf(end, start + 1)),
+                result.speakerId.coerceAtLeast(0L),
+            )
         }
         start = -1
         partial = ""

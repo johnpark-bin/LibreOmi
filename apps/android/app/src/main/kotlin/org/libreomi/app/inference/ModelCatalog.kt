@@ -51,7 +51,7 @@ class CatalogModel(
     /** 고RAM 모델(예: Qwen3-ASR 0.6B ~1.9GB, Whisper turbo ~1.7GB) 안내 플래그. */
     val highMemoryWarning: Boolean = false,
 ) {
-    val info get() = ModelInfo(id, kind, name, downloadBytes, recommended, memoryBytes, cpuMemoryBytes)
+    val info get() = ModelInfo(id, kind, name, downloadBytes, recommended, memoryBytes, cpuMemoryBytes, highMemoryWarning)
     val downloadBytes get() = files.sumOf { it.bytes }
     val installs get() = files.flatMap { it.installs.entries }.associate { it.toPair() }
 
@@ -1068,7 +1068,7 @@ val CATALOG = listOf(
         memoryBytes = 900_000_000,
         sttEngine = SttEngine.ONLINE_NEMOTRON,
     ),
-)
+) + LLAMA_CATALOG
 
 /**
  * 공용 화자 구분(`pyannote-segmentation-3.0` + 임베딩 2종) 모델 카탈로그(docs/13-model-selection.md §13.4).

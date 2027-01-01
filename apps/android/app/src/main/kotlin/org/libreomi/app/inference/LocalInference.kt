@@ -32,6 +32,13 @@ private sealed interface PooledRecognizer : AutoCloseable {
     }
 }
 
+/** LiteRT-LM 유휴 풀 캐시 키. GPU 사용 여부·컨텍스트 크기가 바뀌면 즉시 재적재한다. */
+internal data class LlmPoolKey(
+    val modelId: String,
+    val preferGpu: Boolean,
+    val contextTokens: Int,
+)
+
 /**
  * 발화 종료 시 공용 화자 구분을 자동 호출하기 위한 경량 `SpeechEngine` 래퍼.
  * 화자 구분이 비활성이거나 모델 미설치면 래퍼를 씌우지 않아 추가 버퍼를 할당하지 않는다.
@@ -39,7 +46,7 @@ private sealed interface PooledRecognizer : AutoCloseable {
 internal class DiarizingSpeechEngine(
     private val delegate: SpeechEngine,
     private val maxBufferSamples: Int = UtteranceBuffer.MAX_BUFFER_SAMPLES,
-    private val onDiarize: (audio: FloatArray, text: String) -> Unit,
+    private val onDiarize: (audio: FloatArray, text: String) -> Long,
 ) : SpeechEngine {
     private val buffer = UtteranceBuffer(maxBufferSamples)
 
@@ -50,13 +57,17 @@ internal class DiarizingSpeechEngine(
         return delegate.accept(samples)
     }
 
-    override fun endUtterance(): String {
+    override fun endUtterance(): String = endUtteranceWithSpeaker().text
+
+    override fun endUtteranceWithSpeaker(): UtteranceResult {
         val text = delegate.endUtterance()
         val audio = buffer.drain()
-        if (text.isNotBlank() && audio.isNotEmpty()) {
-            onDiarize(audio, text)
+        val speakerId = if (text.isNotBlank() && audio.isNotEmpty()) {
+            onDiarize(audio, text).coerceAtLeast(0L)
+        } else {
+            0L
         }
-        return text
+        return UtteranceResult(text, speakerId)
     }
 
     override fun resetSpeech() {
@@ -70,13 +81,14 @@ internal class DiarizingSpeechEngine(
     }
 }
 
-/** 전사는 sherpa-onnx(온라인·오프라인), 화자 구분은 pyannote+임베딩, LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
+/** 전사는 sherpa-onnx(온라인·오프라인), 화자 구분은 pyannote+임베딩, LLM은 LiteRT-LM/libweft_llama 공존. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
 class LocalInference internal constructor(
     private val root: File,
     private val freeMemory: () -> Long,
     scope: CoroutineScope,
     settingsProvider: () -> Settings? = { null },
     private val diarizer: SherpaDiarizer = SherpaDiarizer(root, freeMemory, scope),
+    private val llamaLlm: LlamaLlm = LlamaLlm(scope, freeMemory),
 ) : OnDevice {
     constructor(context: Context, scope: CoroutineScope) : this(
         modelRoot(context),
@@ -88,7 +100,7 @@ class LocalInference internal constructor(
     internal var runtimeSettings: () -> Settings? = settingsProvider
 
     private val recognizers = KeyedIdlePool<SttPoolKey, PooledRecognizer>(scope, IDLE_MS, PooledRecognizer::close)
-    private val engines = IdlePool(scope, IDLE_MS, ::loadLlm, Engine::close)
+    private val engines = KeyedIdlePool<LlmPoolKey, Engine>(scope, IDLE_MS, Engine::close)
 
     /** 엔진 하나는 한 번에 한 대화만 처리한다. */
     private val llmTurn = ReentrantLock()
@@ -143,12 +155,12 @@ class LocalInference internal constructor(
                         rawText = null,
                         userEdited = false,
                     )
-                    diarizer.diarize(audio, listOf(seg), chosen.id, settings)
+                    diarizer.diarize(audio, listOf(seg), chosen.id, settings).firstOrNull()?.speakerId ?: 0L
                 }.onFailure { err ->
                     if (err is OutOfMemoryError || "out of memory" in err.message.orEmpty()) {
                         releaseAllPools()
                     }
-                }
+                }.getOrDefault(0L)
             }
         } else {
             baseEngine
@@ -184,23 +196,39 @@ class LocalInference internal constructor(
 
     /** 취소되면 빈 답을 돌려준다. 코어는 답을 받은 뒤 취소를 다시 본다. */
     internal fun complete(model: String, request: LocalLlmRequest, cancelled: () -> Boolean): String = guarded("llm") {
-        val chosen = pick(ModelKind.LLM, model)
+        val settings = runtimeSettings()
         while (!llmTurn.tryLock(50, TimeUnit.MILLISECONDS)) if (cancelled()) return ""
         try {
-            engines.acquire(chosen).use { generate(it.value, request, cancelled) }.orEmpty()
+            routeLocalLlmComplete(
+                root = root,
+                modelId = model,
+                request = request,
+                settings = settings,
+                llamaLlm = llamaLlm,
+                releaseLiteRt = engines::clear,
+                runLiteRt = { chosen, preferGpu, contextTokens ->
+                    val key = LlmPoolKey(chosen.id, preferGpu, contextTokens)
+                    engines.acquire(key) { loadLlm(chosen, preferGpu, contextTokens) }
+                        .use { generate(it.value, request, cancelled) }
+                        .orEmpty()
+                },
+                cancelled = cancelled,
+            )
         } finally {
             llmTurn.unlock()
         }
     }
 
-    override fun maxInputChars(model: String) = MAX_INPUT_CHARS.toUInt()
+    override fun maxInputChars(model: String): UInt =
+        localLlmMaxInputChars(root, model, runtimeSettings()).toUInt()
 
-    override fun hasLlm(model: String) = find(ModelKind.LLM, model) != null
+    override fun hasLlm(model: String): Boolean = hasLocalLlm(root, model)
 
     /** OOM 등 메모리 압박 시 유휴 풀을 즉시 모두 비워 앱 강제 종료를 방지한다. */
     internal fun releaseAllPools() {
         recognizers.clear()
         engines.clear()
+        llamaLlm.unloadNow()
         diarizer.clear()
     }
 
@@ -216,12 +244,8 @@ class LocalInference internal constructor(
     }
 
     /** 고른 모델. 고르지 않았거나 모르는 이름이면 기본 모델, 그것도 없으면 받아 둔 모델이다. */
-    private fun find(kind: ModelKind, id: String): CatalogModel? {
-        val known = CATALOG.filter { it.kind == kind }
-        val chosen = known.find { it.id == id }
-        val candidates = if (chosen != null) listOf(chosen) else known.sortedByDescending { it.recommended }
-        return candidates.find { it.installedIn(root) != null }
-    }
+    private fun find(kind: ModelKind, id: String): CatalogModel? =
+        findInstalledCatalogModel(root, kind, id)
 
     private fun pick(kind: ModelKind, id: String) = find(kind, id) ?: throw InferenceFailure.ModelMissing()
     private fun dirOf(model: CatalogModel) = model.installedIn(root) ?: throw InferenceFailure.ModelMissing()
@@ -237,7 +261,8 @@ class LocalInference internal constructor(
         }
     }
 
-    private fun loadLlm(model: CatalogModel) = openLlm(model, dirOf(model), ::needMemory)
+    private fun loadLlm(model: CatalogModel, preferGpu: Boolean, contextTokens: Int) =
+        openLlm(model, dirOf(model), ::needMemory, preferGpu = preferGpu, contextTokens = contextTokens)
 
     private fun needMemory(bytes: Long) {
         if (freeMemory() < bytes) throw InferenceFailure.Retryable("not enough memory")
