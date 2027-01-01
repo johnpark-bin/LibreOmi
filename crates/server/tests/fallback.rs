@@ -861,6 +861,7 @@ fn llm_fallback_and_openai_adapter_over_real_http() {
         anthropic_model: None,
         custom_url: Some(custom.url.clone()),
         custom_model: Some("custom-v1".into()),
+        custom_headers: None,
         acp_model: None,
     });
     let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}});
@@ -910,6 +911,7 @@ fn llm_fallback_and_openai_adapter_over_real_http() {
         anthropic_model: None,
         custom_url: None,
         custom_model: None,
+        custom_headers: None,
         acp_model: None,
     });
     let req = json!({"messages": [{"role": "user", "content": "질문"}]});
@@ -930,6 +932,7 @@ fn llm_fallback_and_openai_adapter_over_real_http() {
         anthropic_model: None,
         custom_url: Some(overflow.url.clone()),
         custom_model: Some("custom-v1".into()),
+        custom_headers: None,
         acp_model: None,
     });
     let (status, err) = h.call("POST", "/v1/chat/completions", req.to_string().as_bytes());
@@ -1047,6 +1050,7 @@ fn info_reports_egress_flags_for_cloud_and_acp() {
         anthropic_model: None,
         custom_url: None,
         custom_model: None,
+        custom_headers: None,
         acp_model: Some("claude-haiku".into()),
     });
     let (_, info) = h.call("GET", "/v1/info", b"");
@@ -1069,6 +1073,7 @@ fn info_reports_egress_flags_for_cloud_and_acp() {
         anthropic_model: None,
         custom_url: None,
         custom_model: None,
+        custom_headers: None,
         acp_model: None,
     });
     h.service
@@ -1306,6 +1311,7 @@ fn local_only_blocks_cloud_llm_and_acp() {
         anthropic_model: None,
         custom_url: Some(custom.url.clone()),
         custom_model: Some("custom-v1".into()),
+        custom_headers: None,
         acp_model: Some("claude-haiku".into()),
     });
     for (header, value) in [
@@ -1340,6 +1346,7 @@ fn local_only_blocks_cloud_llm_and_acp() {
         anthropic_model: None,
         custom_url: None,
         custom_model: None,
+        custom_headers: None,
         acp_model: Some("claude-haiku".into()),
     });
     let (status, reply) = h.call_with_headers(
@@ -1368,6 +1375,7 @@ fn local_only_blocks_cloud_llm_and_acp() {
         anthropic_model: None,
         custom_url: Some(custom.url.clone()),
         custom_model: Some("custom-v1".into()),
+        custom_headers: None,
         acp_model: Some("claude-haiku".into()),
     });
     let (status, err) = h.call_with_headers(
@@ -1409,6 +1417,7 @@ fn local_only_blocks_cloud_llm_and_acp() {
         anthropic_model: None,
         custom_url: Some(custom.url.clone()),
         custom_model: Some("custom-v1".into()),
+        custom_headers: None,
         acp_model: Some("claude-haiku".into()),
     });
     let (status, err) = h.call_with_headers(
@@ -1433,6 +1442,7 @@ fn local_only_blocks_cloud_llm_and_acp() {
         anthropic_model: None,
         custom_url: None,
         custom_model: None,
+        custom_headers: None,
         acp_model: None,
     });
     h.service

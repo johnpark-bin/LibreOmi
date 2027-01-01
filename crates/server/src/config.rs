@@ -363,6 +363,20 @@ pub fn dedup_chain<T: Copy + Eq>(primary: T, fallbacks: &[T]) -> Vec<T> {
     chain
 }
 
+pub(crate) fn custom_header_error_message(reason: &'static str) -> &'static str {
+    match reason {
+        "header name is empty" => "헤더 이름을 입력해야 합니다",
+        "header name contains invalid characters" => "헤더 이름에 사용할 수 없는 문자가 있습니다",
+        "header name is reserved" => {
+            "Authorization, Host, Content-Length, Transfer-Encoding 예약 헤더는 사용할 수 없습니다"
+        }
+        "header value contains invalid characters" => {
+            "헤더 값에 줄바꿈이나 허용되지 않는 문자가 있습니다"
+        }
+        _ => "커스텀 헤더 형식이 올바르지 않습니다",
+    }
+}
+
 pub fn normalize_optional(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
@@ -410,10 +424,7 @@ impl Store {
         let mut next = config.clone();
         change(&mut next);
         validate_custom_headers(&next.custom_llm_headers).map_err(|reason| {
-            io::Error::new(
-                ErrorKind::InvalidInput,
-                format!("invalid custom header: {reason}"),
-            )
+            io::Error::new(ErrorKind::InvalidInput, custom_header_error_message(reason))
         })?;
         write_atomic(
             &self.dir.join("config.json"),
