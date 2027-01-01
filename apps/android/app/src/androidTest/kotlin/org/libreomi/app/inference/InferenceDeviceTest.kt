@@ -122,4 +122,36 @@ class InferenceDeviceTest {
         assertEquals("", stopped)
         assertTrue(asked > 0 && since(began) - asked < 5_000)
     }
+
+    /**
+     * 이미 설치된 공용 화자 구분 모델(`pyannote-segmentation-3.0` + `3dspeaker-campplus`)로
+     * `-e wav <경로>`의 16 kHz 모노 PCM16 WAV를 실기기 ARM64에서 실행 검증한다(전사 텍스트 미출력, DB 무변경).
+     */
+    @Test
+    fun diarizesRealWavOnDevice() {
+        val args = InstrumentationRegistry.getArguments()
+        val wavPath = requireNotNull(args.getString("wav")) { "-e wav가 필요하다" }
+        val wavFile = File(wavPath)
+        assertTrue("wav file missing: $wavPath", wavFile.isFile)
+        val settings = app.graph.data.settings.value.copy(
+            diarizationEnabled = true,
+            diarizationEmbeddingModel = "campplus",
+            diarizationThreshold = 0.5f,
+            diarizationMaxSpeakers = 0u,
+            diarizationThreads = 0u,
+        )
+        val readRes = readWav16kMonoPcm16(wavFile)
+        assertTrue("expected valid 16kHz mono PCM16 WAV", readRes is WavFloatReadResult.Audio)
+        val durSec = (readRes as WavFloatReadResult.Audio).samples.size / 16_000.0
+        val began = System.nanoTime()
+        val result = inference.diarizeWavTurns(wavFile, SENSE_VOICE_MODEL_ID, settings)
+        val elapsedMs = since(began)
+        assertTrue("expected Turns, got $result", result is DiarizeWavResult.Turns)
+        val turns = (result as DiarizeWavResult.Turns).turns
+        val uniq = turns.map { it.speakerId }.distinct().sorted()
+        val rtf = (elapsedMs / 1_000.0) / durSec.coerceAtLeast(0.01)
+        report("diarize.real dur_s=${"%.1f".format(durSec)} ms=$elapsedMs rtf=${"%.3f".format(rtf)} turns=${turns.size} uniq=$uniq")
+        assertTrue("turns must not be empty", turns.isNotEmpty())
+        assertEquals("speaker IDs must be compacted 0..N-1", (0L until uniq.size.toLong()).toList(), uniq)
+    }
 }

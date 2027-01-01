@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, RecvTimeoutError},
     },
     thread,
@@ -15,10 +15,14 @@ use weft_core::{
         AudioFormat, BackendError, BackendResult, Cancel, LiveTranscriber, LlmBackend, LlmReply,
         LlmRequest, SttBackend, SttEvent, SttOptions, SttSink,
     },
+    diarization::SpeakerTurn,
+    engine::PostDiarizer as CorePostDiarizer,
     model::Segment,
     platform as core,
     recording::{RecordingFile, frame_ms},
 };
+
+pub(crate) type PostDiarizerSlot = Arc<Mutex<Option<CorePostDiarizer>>>;
 
 /// 파일을 전사할 때 인식기에 미리 넣어 두는 양. 파일 전체를 메모리에 올리지 않는다.
 const MAX_BACKLOG_MS: u32 = 30_000;
@@ -58,11 +62,13 @@ impl InferenceFailure {
 #[uniffi::export(with_foreign)]
 pub trait OnDevice: Send + Sync {
     /// 모델을 읽고 스트림을 연다. 오디오를 받을 수 있으면 `sink.ready()`를 부른다.
+    /// `diarize_live`가 `false`(배치 파일 전사)면 발화별 실시간 화자 구분을 건너뛰고 완료 후 `PostDiarizer` 1회만 실행한다.
     fn open_stt(
         &self,
         model: String,
         language: String,
         sink: Arc<SttSinkHandle>,
+        diarize_live: bool,
     ) -> Result<Arc<dyn SttStream>, InferenceFailure>;
 
     /// 취소되면 되도록 빨리 돌아온다.
@@ -170,12 +176,119 @@ impl CancelHandle {
     }
 }
 
-pub(crate) struct OnDeviceAdapter(pub Arc<dyn OnDevice>);
+/// 배치 파일 전사(`TinyASR`, `SD 카드`, 스풀 폴백) 종료 후 실행하는 공용 화자 구분 콜백.
+/// `wav_path`는 16 kHz 모노 PCM16 WAV이며 반환 시각은 파일 시작 기준 상대 ms(`0..duration_ms`)다.
+#[uniffi::export(with_foreign)]
+pub trait PostDiarizer: Send + Sync {
+    /// 임시 WAV 생성·디코딩 전에 현재 설정과 모델 설치 상태로 실행 가능한지 반환한다.
+    fn is_ready(&self, model_id: String) -> bool;
+
+    fn diarize(
+        &self,
+        wav_path: String,
+        model_id: String,
+        segments: Vec<Segment>,
+        cancel: Arc<CancelHandle>,
+    ) -> Vec<SpeakerTurn>;
+}
+
+/// 화자 구분 콜백을 위한 `Cancel` 핸들 생성 도우미.
+pub(crate) fn wrap_post_diarizer(cb: Arc<dyn PostDiarizer>) -> CorePostDiarizer {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TempWavGuard(std::path::PathBuf);
+    impl Drop for TempWavGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    Arc::new(move |recording, model_id, segments, cancel| {
+        if segments.is_empty() || cancel.is_cancelled() || !cb.is_ready(model_id.to_owned()) {
+            return Vec::new();
+        }
+        let is_ready_wav = recording
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+            && weft_core::audio::read_wav_info(&recording.path).is_some_and(|info| {
+                info.sample_rate == 16_000
+                    && info.channels == 1
+                    && info.bits_per_sample == 16
+                    && info.data_len >= 2
+            });
+        let mut _temp_guard = None;
+        let wav_path = if is_ready_wav {
+            recording.path.clone()
+        } else {
+            let Some(parent) = recording.path.parent() else {
+                return Vec::new();
+            };
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp_path = parent.join(format!(".diarize-ffi-{}-{seq}.wav", std::process::id()));
+            let guard = TempWavGuard(tmp_path.clone());
+            let Ok(mut file) = std::fs::File::create(&tmp_path) else {
+                return Vec::new();
+            };
+            if file.write_all(&weft_core::audio::wav_header(0)).is_err() {
+                return Vec::new();
+            }
+            let Ok(iter) = recording.pcm() else {
+                return Vec::new();
+            };
+            let mut data_len: u64 = 0;
+            for chunk in iter {
+                if cancel.is_cancelled() {
+                    return Vec::new();
+                }
+                let Ok(samples) = chunk else {
+                    return Vec::new();
+                };
+                if samples.is_empty() {
+                    continue;
+                }
+                let bytes = pcm_to_bytes(&samples);
+                data_len = data_len.saturating_add(bytes.len() as u64);
+                if data_len > u64::from(u32::MAX - 36) || file.write_all(&bytes).is_err() {
+                    return Vec::new();
+                }
+            }
+            if data_len < 2
+                || file.seek(SeekFrom::Start(0)).is_err()
+                || file
+                    .write_all(&weft_core::audio::wav_header(data_len as u32))
+                    .is_err()
+                || file.flush().is_err()
+            {
+                return Vec::new();
+            }
+            drop(file);
+            _temp_guard = Some(guard);
+            tmp_path
+        };
+        if cancel.is_cancelled() {
+            return Vec::new();
+        }
+        cb.diarize(
+            wav_path.to_string_lossy().into_owned(),
+            model_id.to_owned(),
+            segments.to_vec(),
+            Arc::new(CancelHandle(cancel.clone())),
+        )
+    })
+}
+
+pub(crate) struct OnDeviceAdapter(pub Arc<dyn OnDevice>, pub PostDiarizerSlot);
 
 impl core::OnDevice for OnDeviceAdapter {
     fn stt(&self, model: &str) -> BackendResult<Box<dyn SttBackend>> {
         Ok(Box::new(LocalStt {
             platform: self.0.clone(),
+            post_diarizer: self.1.clone(),
             model: model.into(),
             stall: STALL,
         }))
@@ -194,6 +307,7 @@ impl core::OnDevice for OnDeviceAdapter {
 
 struct LocalStt {
     platform: Arc<dyn OnDevice>,
+    post_diarizer: PostDiarizerSlot,
     model: String,
     stall: Duration,
 }
@@ -221,12 +335,13 @@ impl LiveTranscriber for Live {
 }
 
 impl LocalStt {
-    fn open(&self, options: &SttOptions, sink: SttSink) -> BackendResult<Live> {
+    fn open(&self, options: &SttOptions, sink: SttSink, diarize_live: bool) -> BackendResult<Live> {
         self.platform
             .open_stt(
                 self.model.clone(),
                 options.language.clone(),
                 Arc::new(SttSinkHandle(sink)),
+                diarize_live,
             )
             .map(Live)
             .map_err(|e| e.into_backend("stt model"))
@@ -239,7 +354,7 @@ impl SttBackend for LocalStt {
         options: &SttOptions,
         sink: SttSink,
     ) -> BackendResult<Box<dyn LiveTranscriber>> {
-        Ok(Box::new(self.open(options, sink)?))
+        Ok(Box::new(self.open(options, sink, true)?))
     }
 
     fn transcribe(
@@ -250,7 +365,7 @@ impl SttBackend for LocalStt {
     ) -> BackendResult<Vec<Segment>> {
         let io = |e: std::io::Error| BackendError::Retryable(format!("recording: {}", e.kind()));
         let (tx, events) = mpsc::channel();
-        let stream = self.open(options, Box::new(move |e| drop(tx.send(e))))?;
+        let stream = self.open(options, Box::new(move |e| drop(tx.send(e))), false)?;
         let mut at = recording.started_at;
         let mut samples = Vec::new();
         for pcm in recording.pcm().map_err(io)? {
@@ -269,7 +384,26 @@ impl SttBackend for LocalStt {
         loop {
             match events.recv_timeout(POLL) {
                 Ok(SttEvent::Segment(segment)) => segments.push(segment),
-                Ok(SttEvent::Finished) => return Ok(segments),
+                Ok(SttEvent::Finished) => {
+                    cancel.check()?;
+                    let diarizer = self
+                        .post_diarizer
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    if let Some(diarizer) = diarizer
+                        && !segments.is_empty()
+                    {
+                        let turns = diarizer(recording, &self.model, &segments, cancel);
+                        cancel.check()?;
+                        weft_core::diarization::apply_relative_turns_preserving_user(
+                            &mut segments,
+                            &turns,
+                            recording.started_at,
+                        );
+                    }
+                    return Ok(segments);
+                }
                 Ok(SttEvent::Failed(e)) => return Err(e),
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => {
@@ -395,7 +529,9 @@ mod tests {
             _: String,
             _: String,
             sink: Arc<SttSinkHandle>,
+            diarize_live: bool,
         ) -> Result<Arc<dyn SttStream>, InferenceFailure> {
+            let _ = diarize_live;
             if self.0.ending == Ending::NoModel {
                 return Err(InferenceFailure::ModelMissing);
             }
@@ -461,6 +597,7 @@ mod tests {
         });
         let stt = LocalStt {
             platform: Arc::new(Platform(recognizer.clone())),
+            post_diarizer: Arc::new(Mutex::new(None)),
             model: String::new(),
             stall: Duration::from_millis(250),
         };
@@ -545,6 +682,93 @@ mod tests {
                 ("화자2".into(), 2, Some(300), Some(400)),
                 ("음수보정".into(), 0, Some(500), Some(600)),
             ]
+        );
+    }
+
+    #[test]
+    fn wrap_post_diarizer_writes_cleans_temp_wav_and_respects_cancel() {
+        struct FakeDiarizer {
+            ready: std::sync::atomic::AtomicBool,
+            seen_paths: Mutex<Vec<String>>,
+            seen_valid_header: Mutex<Vec<bool>>,
+        }
+        impl PostDiarizer for FakeDiarizer {
+            fn is_ready(&self, _model_id: String) -> bool {
+                self.ready.load(std::sync::atomic::Ordering::SeqCst)
+            }
+            fn diarize(
+                &self,
+                wav_path: String,
+                _model_id: String,
+                _segments: Vec<Segment>,
+                _cancel: Arc<CancelHandle>,
+            ) -> Vec<SpeakerTurn> {
+                let valid = weft_core::audio::read_wav_info(std::path::Path::new(&wav_path))
+                    .is_some_and(|info| {
+                        info.sample_rate == 16_000
+                            && info.channels == 1
+                            && info.bits_per_sample == 16
+                            && info.data_len == 32_000
+                    });
+                self.seen_paths.lock().unwrap().push(wav_path);
+                self.seen_valid_header.lock().unwrap().push(valid);
+                vec![SpeakerTurn {
+                    start_ms: 0,
+                    end_ms: 1_000,
+                    speaker_id: 5,
+                }]
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let rec_path = dir.path().join("batch.rec");
+        let mut writer = RecordingWriter::create(&rec_path).unwrap();
+        for _ in 0..100 {
+            writer.write(&[0; 320]).unwrap();
+        }
+        writer.finish().unwrap();
+        let rec = RecordingFile {
+            path: rec_path,
+            format: AudioFormat::Pcm16,
+            started_at: 5_000,
+        };
+        let segs = vec![Segment {
+            text: "hi".into(),
+            speaker_id: 0,
+            start: 0.0,
+            end: 1.0,
+            is_user: false,
+            start_at: Some(5_000),
+            end_at: Some(6_000),
+            raw_text: None,
+            user_edited: false,
+        }];
+        let fake = Arc::new(FakeDiarizer {
+            ready: std::sync::atomic::AtomicBool::new(false),
+            seen_paths: Mutex::new(Vec::new()),
+            seen_valid_header: Mutex::new(Vec::new()),
+        });
+        let wrapped = wrap_post_diarizer(fake.clone());
+
+        // 비활성/미설치(is_ready=false) 시 임시 WAV 변환 없이 즉시 건너뛴다.
+        assert!(wrapped(&rec, "sense-voice-small-int8", &segs, &Cancel::default()).is_empty());
+        assert!(fake.seen_paths.lock().unwrap().is_empty());
+
+        // 취소 상태에서는 임시 파일을 만들거나 콜백을 부르지 않는다.
+        fake.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        let cancelled = Cancel::default();
+        cancelled.cancel();
+        assert!(wrapped(&rec, "sense-voice-small-int8", &segs, &cancelled).is_empty());
+        assert!(fake.seen_paths.lock().unwrap().is_empty());
+
+        // 비-WAV(.rec)은 임시 16kHz 모노 PCM16 WAV로 변환 후 콜백 종료 시 즉시 삭제한다.
+        let turns = wrapped(&rec, "sense-voice-small-int8", &segs, &Cancel::default());
+        assert_eq!(turns.len(), 1);
+        assert_eq!(*fake.seen_valid_header.lock().unwrap(), vec![true]);
+        let used_path = fake.seen_paths.lock().unwrap()[0].clone();
+        assert!(
+            !std::path::Path::new(&used_path).exists(),
+            "temp wav must be removed"
         );
     }
 }

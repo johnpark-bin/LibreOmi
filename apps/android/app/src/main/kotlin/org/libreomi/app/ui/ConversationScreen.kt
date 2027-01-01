@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -69,18 +70,21 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
+import org.libreomi.app.inference.RediarizeOutcome
 import org.libreomi.app.platform.AndroidLog
 import uniffi.weft.Backend
 import uniffi.weft.Conversation
@@ -773,6 +777,10 @@ private fun Details(
             item("corrections") { CorrectionSuggestionsCard(conversation.id, suggestions) }
         }
         item("transcript_heading") {
+            val diarizingId by ui.services.diarizingConversationId.collectAsStateWithLifecycle()
+            val canRediarize = ui.services.rediarizeConversation != null &&
+                audioPath?.endsWith(".wav", ignoreCase = true) == true &&
+                conversation.segments.any { !it.isUser && it.startAt != null && it.endAt != null }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -780,6 +788,67 @@ private fun Details(
             ) {
                 Heading(R.string.conversation_transcript)
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canRediarize) {
+                        val isThisRunning = diarizingId == conversation.id
+                        if (isThisRunning) {
+                            val loadingLabel = stringResource(R.string.speakers_rediarize_running)
+                            Box(
+                                Modifier
+                                    .size(Sizes.touch)
+                                    .semantics { contentDescription = loadingLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(Modifier.size(Sizes.iconSmall), strokeWidth = 2.dp)
+                            }
+                        } else {
+                            IconAction(R.drawable.ic_refresh_cw, R.string.speakers_rediarize) {
+                                val runner = ui.services.rediarizeConversation
+                                if (diarizingId != null) {
+                                    ui.act.show(
+                                        if (diarizingId == conversation.id) {
+                                            R.string.speakers_rediarize_busy_self
+                                        } else {
+                                            R.string.speakers_rediarize_busy_other
+                                        },
+                                    )
+                                    return@IconAction
+                                }
+                                val targetId = conversation.id
+                                // 화면을 벗어나도 결과 스낵바가 유실되지 않도록 Act(ViewModel) 범위에서 실행한다.
+                                ui.act.run {
+                                    when (val outcome = runner(targetId)) {
+                                        is RediarizeOutcome.Done -> ui.act.show(
+                                            text(
+                                                R.string.speakers_rediarize_done,
+                                                outcome.speakerCount,
+                                                outcome.changedSegments,
+                                            ),
+                                        )
+                                        RediarizeOutcome.Disabled -> ui.act.show(R.string.speakers_rediarize_disabled)
+                                        RediarizeOutcome.NotInstalled -> ui.act.show(R.string.speakers_rediarize_missing)
+                                        is RediarizeOutcome.UnsupportedAudio -> ui.act.show(
+                                            when (outcome.reason) {
+                                                "audio file too large" -> text(R.string.speakers_rediarize_too_large)
+                                                "no absolute timestamps" -> text(R.string.speakers_rediarize_no_timestamps)
+                                                else -> text(R.string.speakers_rediarize_unsupported)
+                                            },
+                                        )
+                                        RediarizeOutcome.EmptyAudio -> ui.act.show(R.string.speakers_rediarize_empty)
+                                        RediarizeOutcome.Busy -> ui.act.show(
+                                            if (ui.services.diarizingConversationId.value == targetId) {
+                                                R.string.speakers_rediarize_busy_self
+                                            } else {
+                                                R.string.speakers_rediarize_busy_other
+                                            },
+                                        )
+                                        is RediarizeOutcome.Failed -> ui.act.show(
+                                            text(R.string.speakers_rediarize_failed, outcome.reason),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (hasSpeakers) {
                         IconAction(R.drawable.ic_users, R.string.speakers_manage, onClick = onOpenSpeakers)
                     }

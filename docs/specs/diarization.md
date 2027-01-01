@@ -11,7 +11,7 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
   `merge_speakers`, 세그먼트–화자 구간 겹침 정렬(`assign_speakers_by_overlap`)
 - `crates/ffi`: 화자 이름 변경·병합 API 노출
 - `apps/macos`: `DT-50` 선정 로컬 화자 분리 모델 내려받기(SHA-256)·추론 워커 및 UI
-- `apps/android`: 클라우드/서버/백업의 `speaker_id`·`speaker_names` 표시 및 수동 이름 변경·병합(로컬 신경망 화자 분리는 생략, DD-10)
+- `apps/android`: 클라우드/서버/백업의 `speaker_id`·`speaker_names` 표시 및 수동 이름 변경·병합 + `UM-04`–`UM-05` 공용 온디바이스 화자 구분(`SherpaDiarizer`·`DiarizationCoordinator`·`화자 다시 구분`)
 - 2차(`DT-52`): 로컬 `speaker_profiles` 저장·코사인 유사도 매칭·즉시 삭제
 
 ## 후보 모델 비교 (2026-12-31 확인, `DT-50`)
@@ -80,14 +80,14 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 | 화자 분할 (Segmentation) | `pyannote-segmentation-3.0` (`model.int8.onnx`, MIT) | 정본 해시 [`../13-model-selection.md`](../13-model-selection.md) §13.4 |
 | 임베딩 (기본) | `3D-Speaker CAM++` (`zh_en_16k-common_advanced`, Apache-2.0, ~28 MB) | 경량·다국어 기본 |
 | 임베딩 (고정밀 대안) | `NVIDIA NeMo TitaNet Large` (CC-BY-4.0, ~101 MB) | 고정밀 선택 |
-| Android 실행 | `sherpa-onnx 2.0.4` 내장 `OfflineSpeakerDiarization` (`SherpaDiarizer.kt`) | 60초 유휴 해제 `KeyedIdlePool`, `SttSinkHandle.segment_with_speaker`로 SQLite 영속화 |
+| Android 실행 | `sherpa-onnx 2.0.4` 내장 `OfflineSpeakerDiarization` (`SherpaDiarizer.kt`) | 60초 유휴 해제 `KeyedIdlePool`, `SttSinkHandle.segment_with_speaker` 영속화, 종료 시 보관 WAV 전체 재화자구분(`apply_speaker_turns`·앵커 분할), 배치/`TinyASR`/SD 카드(`PostDiarizer`), 대화 상세 `화자 다시 구분` 버튼 |
 | macOS · Server 실행 | `sherpa-onnx v2.0.4` CLI(`sherpa-onnx-offline-speaker-diarization`) | `unsafe_code` 미사용 외부 서브프로세스, `ChildGuard`·임시 WAV 정리 |
 
 - **정책·공용 API (`crates/core/src/diarization.rs`, `crates/ffi`)**:
-  - `SpeakerTurn`(`SpeakerSegment` 별칭, serde 지원), `assign_speakers_by_overlap`(절대 시각), `assign_speakers_by_relative_overlap`(오디오 파일 상대 초 `start`/`end` 기반), `compact_speaker_turns`/`compact_segment_speakers`(비연속 ID를 시간순 `0, 1, 2, …`로 압축), `apply_turns_preserving_user`, `remap_speaker_names_by_segments`(재구분 시 수동 이름 스왑·고아 방지), `stt_model_has_native_diarization`, `should_run_on_device_diarization`.
-  - `Engine::apply_speaker_turns`, `Engine::set_post_diarizer`(코어 내장 `TinyASR` 파일 전사/가져오기 자동 배선, 상대 ms 계약).
-  - macOS 기록 상세 툴바의 `화자 다시 구분` 버튼은 저장된 16kHz 모노 PCM16 `.wav` 원음에 수동 재화자구분을 실행하며, 오류 원인(미설치/미지원 오디오/무음/실행 실패)을 구분 안내한다.
-  - FFI는 `map_speakers_by_overlap`, `map_speakers_by_relative_overlap`, `should_run_on_device_diarization`, `normalize_diarization_embedding`, `SttSinkHandle.segment_with_speaker`를 노출한다.
+  - `SpeakerTurn`(`SpeakerSegment` 별칭, serde 지원), `assign_speakers_by_overlap`(절대 시각), `assign_speakers_by_relative_overlap`(오디오 파일 상대 초 `start`/`end` 기반), `compact_speaker_turns`/`compact_segment_speakers`(비연속 ID를 시간순 `0, 1, 2, …`로 압축), `map_turns_to_wall_ms`(타임라인 앵커 기반 일시중지 공백 분할 및 압축), `apply_turns_preserving_user`, `remap_speaker_names_by_segments`(재구분 시 수동 이름 스왑·고아 방지), `stt_model_has_native_diarization`, `should_run_on_device_diarization`.
+  - `Engine::apply_speaker_turns`, `Engine::set_post_diarizer`(코어 내장 `TinyASR` 파일 전사/가져오기 및 Android FFI `LocalStt::transcribe` SD 카드/스풀 배치 전사 자동 배선, 상대 ms 계약).
+  - macOS·Android 기록 상세의 `화자 다시 구분` 버튼은 저장된 16kHz 모노 PCM16 `.wav` 원음에 노출되며(비-WAV 보관 원음에서는 숨김), 설정이 꺼져 있어도 수동 1회 실행을 허용하고 오류 원인(미설치/미지원 오디오/무음/실행 중/실행 실패)을 구분 안내한다.
+  - FFI는 `map_speakers_by_overlap`, `map_speakers_by_relative_overlap`, `compact_speaker_turns`, `compact_segment_speakers`, `map_turns_to_wall_ms`, `should_run_on_device_diarization`, `normalize_diarization_embedding`, `Core::apply_speaker_turns`, `Core::set_post_diarizer`, `PostDiarizer`, `SttSinkHandle.segment_with_speaker`를 노출한다.
 - **미설치·보안 동작**: 모델 파일이나 CLI 런타임이 미설치이면 오류 없이 화자 구분만 건너뛴다. `DeviceOnly` 모드에서 추론 중 외부 네트워크 요청은 **0회**다.
 
 ## 미결 사항

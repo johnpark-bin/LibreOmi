@@ -114,7 +114,7 @@ class AudioRetentionTest {
                 override fun delete(path: String) = Unit
             },
             object : OnDevice {
-                override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream =
+                override fun openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Boolean): SttStream =
                     throw UnsupportedOperationException()
                 override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle) =
                     LocalLlmReply("{}")

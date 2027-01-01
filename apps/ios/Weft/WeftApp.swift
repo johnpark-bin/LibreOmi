@@ -39,7 +39,7 @@ private final class Unavailable: SecretStore, VaultFolder, OnDevice, EventListen
     func write(path: String, bytes: Data) throws { throw PlatformFailure.AccessLost(reason: "not implemented") }
     func delete(path: String) throws {}
 
-    func openStt(model: String, language: String, sink: SttSinkHandle) throws -> SttStream {
+    func openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Bool) throws -> SttStream {
         throw InferenceFailure.ModelMissing
     }
     func complete(model: String, request: LocalLlmRequest, cancel: CancelHandle) throws -> LocalLlmReply {

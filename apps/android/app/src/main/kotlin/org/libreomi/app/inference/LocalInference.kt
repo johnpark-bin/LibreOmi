@@ -2,6 +2,8 @@ package org.libreomi.app.inference
 
 import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
+import org.libreomi.app.platform.AndroidLog
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.LiteRtLmJniException
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -163,10 +165,15 @@ class LocalInference internal constructor(
     /** 엔진 하나는 한 번에 한 대화만 처리한다. */
     private val llmTurn = ReentrantLock()
 
-    override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream =
-        openStt(model, language, sink as SttSinkHandleInterface)
+    override fun openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Boolean): SttStream =
+        openStt(model, language, sink as SttSinkHandleInterface, diarizeLive)
 
-    internal fun openStt(model: String, language: String, sink: SttSinkHandleInterface): SttStream = guarded("stt") {
+    internal fun openStt(
+        model: String,
+        language: String,
+        sink: SttSinkHandleInterface,
+        diarizeLive: Boolean = true,
+    ): SttStream = guarded("stt") {
         val settings = runtimeSettings()
         val chosen = resolveSttModel(model, settings)
         val dir = dirOf(chosen)
@@ -192,7 +199,8 @@ class LocalInference internal constructor(
             lease.close()
             throw e
         }
-        val shouldAutoDiarize = shouldDiarizeOnDevice(settings, chosen.id) &&
+        val shouldAutoDiarize = diarizeLive &&
+            shouldDiarizeOnDevice(settings, chosen.id) &&
             settings != null &&
             resolveDiarizationModelPaths(root, settings.diarizationEmbeddingModel) != null
         val engine: SpeechEngine = if (shouldAutoDiarize) {
@@ -204,6 +212,7 @@ class LocalInference internal constructor(
                 runCatching {
                     diarizer.diarize(contextAudio, listOf(seg), chosen.id, settings).firstOrNull()?.speakerId ?: 0L
                 }.onFailure { err ->
+                    Log.w(AndroidLog.TAG, "task=diarize.live result=failed err=${err.javaClass.simpleName}")
                     if (err is OutOfMemoryError || "out of memory" in err.message.orEmpty()) {
                         releaseAllPools()
                     }
@@ -237,6 +246,17 @@ class LocalInference internal constructor(
         settings = settings,
         startedAtMs = startedAtMs,
     )
+
+    /** 공용 화자 구분 모델(`pyannote` + 설정 임베딩)이 로컬에 설치돼 있는지 확인한다. */
+    internal fun hasDiarizationModels(settings: Settings? = runtimeSettings()): Boolean =
+        settings != null && resolveDiarizationModelPaths(root, settings.diarizationEmbeddingModel) != null
+
+    /** 16 kHz 모노 PCM16 WAV 파일 전체에 공용 화자 구분을 실행하고 압축된 상대 ms `SpeakerTurn`을 돌려준다. */
+    internal fun diarizeWavTurns(
+        wavFile: File,
+        modelId: String,
+        settings: Settings? = runtimeSettings(),
+    ): DiarizeWavResult = diarizer.diarizeWavTurns(wavFile, modelId, settings)
 
     override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =
         LocalLlmReply(complete(model, request, cancel::isCancelled))
