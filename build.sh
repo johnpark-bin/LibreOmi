@@ -22,7 +22,7 @@ usage() {
 명령
   build     빌드한다
   run       Android 기기에 설치하고 바로 실행한다 (macos는 빌드 후 바로 실행)
-  install   Android 기기 또는 macOS(/Applications/Weft.app)에 설치만 한다
+  install   Android 기기 또는 macOS(~/Applications/Weft.app)에 설치만 한다
   test      테스트와 정적 검사를 실행한다
 
 옵션
@@ -49,7 +49,7 @@ SDK와 시스템 도구는 설치하지 않는다.
   app android   apps/android/app/build/outputs/apk/{debug,release}/ (arm64)
                 (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
   app ios       apps/ios/build/{Debug,Release}-iphoneos/Weft.app (서명 없음, 설치 불가)
-  app macos     target/macos/Weft.app (로컬 서명, Weft.icns 포함. install 시 /Applications/Weft.app)
+  app macos     target/macos/Weft.app (로컬 서명, Weft.icns 포함. install 시 ~/Applications/Weft.app)
   core          target/jniLibs/arm64-v8a/{libweft,libweft_llama,libweft_llama_jni,libc++_shared}.so
   server        target/{debug,release}/weft-server
 정리는 cargo clean과 apps/android의 ./gradlew clean을 쓴다.
@@ -511,9 +511,9 @@ stop_macos_app() {
     die "기존 Weft.app($dest)을 종료하지 못했습니다. 실행 중인 녹음이나 확인 창을 닫고 직접 종료한 뒤 다시 실행하세요."
 }
 
-# WEFT_MACOS_INSTALL_DIR로 설치 폴더를 바꿀 수 있다(기본 /Applications, 계약 테스트용).
+# WEFT_MACOS_INSTALL_DIR로 설치 폴더를 바꿀 수 있다(기본 ~/Applications, 계약 테스트용).
 install_macos() {
-    local install_dir="${WEFT_MACOS_INSTALL_DIR:-/Applications}" src="target/macos/Weft.app"
+    local install_dir="${WEFT_MACOS_INSTALL_DIR:-$HOME/Applications}" src="target/macos/Weft.app"
     local stage_app="" verify_out=""
     [ "$(uname -s)" = Darwin ] || die "macos 설치는 macOS에서만 됩니다. 감지: $(uname -s)"
     command -v ditto >/dev/null 2>&1 || die "ditto가 필요합니다."

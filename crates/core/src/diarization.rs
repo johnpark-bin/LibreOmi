@@ -59,6 +59,54 @@ pub fn display_speaker_name(names: &HashMap<i64, String>, speaker_id: i64, korea
     }
 }
 
+/// 화자 구간의 `speaker_id`를 시간순(`start_ms`, `end_ms`) 첫 등장 순서에 따라 `0, 1, 2, …`로 압축 재정렬한다.
+/// `sherpa-onnx`가 `speaker_02`, `speaker_01` 같은 비연속/역순 ID를 돌려줘도 `화자 1, 화자 2, …`로 일관 표시된다.
+pub fn compact_speaker_turns(turns: &mut [SpeakerTurn]) {
+    if turns.is_empty() {
+        return;
+    }
+    let mut order: Vec<usize> = (0..turns.len()).collect();
+    order.sort_by_key(|&i| (turns[i].start_ms, turns[i].end_ms, turns[i].speaker_id));
+    let mut remap: HashMap<i64, i64> = HashMap::new();
+    let mut next_id: i64 = 0;
+    for idx in order {
+        let raw = turns[idx].speaker_id;
+        remap.entry(raw).or_insert_with(|| {
+            let assigned = next_id;
+            next_id = next_id.saturating_add(1);
+            assigned
+        });
+    }
+    for turn in turns {
+        if let Some(&mapped) = remap.get(&turn.speaker_id) {
+            turn.speaker_id = mapped;
+        }
+    }
+}
+
+/// 전사 조각의 `speaker_id`를 첫 등장 순서에 따라 `0, 1, 2, …`로 압축 재정렬한다.
+/// `is_user == true` 조각이 하나라도 있으면 `is_user`는 `0`("나")으로 보존하고 나머지 화자는 `1, 2, …`로 매핑한다.
+pub fn compact_segment_speakers(segments: &mut [Segment]) {
+    if segments.is_empty() {
+        return;
+    }
+    let has_user = segments.iter().any(|s| s.is_user);
+    let mut remap: HashMap<i64, i64> = HashMap::new();
+    let mut next_id: i64 = if has_user { 1 } else { 0 };
+    for seg in segments.iter_mut() {
+        if seg.is_user {
+            seg.speaker_id = 0;
+            continue;
+        }
+        let assigned = *remap.entry(seg.speaker_id).or_insert_with(|| {
+            let id = next_id;
+            next_id = next_id.saturating_add(1);
+            id
+        });
+        seg.speaker_id = assigned;
+    }
+}
+
 /// `MicAndSystem` 모드에서 시스템 채널의 화자 ID에 오프셋(+1)을 적용해 본인(0)과 충돌하지 않게 한다.
 pub fn apply_channel_offset(turns: &mut [SpeakerTurn], offset: i64) {
     for turn in turns {
@@ -290,6 +338,49 @@ mod tests {
         assert!(should_run_on_device_diarization(&settings, "nemotron"));
         settings.diarization_enabled = false;
         assert!(!should_run_on_device_diarization(&settings, "cohere-nano"));
+    }
+
+    #[test]
+    fn compacts_non_contiguous_speaker_turns_and_segments_by_first_appearance() {
+        let mut turns = vec![
+            SpeakerTurn {
+                start_ms: 4_000,
+                end_ms: 7_000,
+                speaker_id: 1,
+            },
+            SpeakerTurn {
+                start_ms: 100,
+                end_ms: 3_500,
+                speaker_id: 2,
+            },
+            SpeakerTurn {
+                start_ms: 8_000,
+                end_ms: 10_000,
+                speaker_id: 2,
+            },
+        ];
+        compact_speaker_turns(&mut turns);
+        // 시간순 첫 등장: raw 2 -> 0, raw 1 -> 1.
+        assert_eq!(turns[0].speaker_id, 1);
+        assert_eq!(turns[1].speaker_id, 0);
+        assert_eq!(turns[2].speaker_id, 0);
+
+        let mut segs = vec![seg(0, 1_000, 5), seg(1_000, 2_000, 2), seg(2_000, 3_000, 5)];
+        compact_segment_speakers(&mut segs);
+        assert_eq!(
+            segs.iter().map(|s| s.speaker_id).collect::<Vec<_>>(),
+            vec![0, 1, 0]
+        );
+        // is_user 조각이 섞여 있으면 본인(0)을 보존하고 나머지는 1, 2, ...로 매핑한다.
+        segs[0].is_user = true;
+        segs[0].speaker_id = 0;
+        segs[1].speaker_id = 9;
+        segs[2].speaker_id = 3;
+        compact_segment_speakers(&mut segs);
+        assert_eq!(
+            segs.iter().map(|s| s.speaker_id).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
     }
 }
 

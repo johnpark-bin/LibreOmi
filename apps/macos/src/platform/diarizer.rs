@@ -19,7 +19,7 @@ use weft_core::{
     backend::{BackendError, BackendResult, Cancel},
     diarization::{
         SpeakerTurn, assign_speakers_by_overlap, assign_speakers_by_relative_overlap,
-        should_run_on_device_diarization,
+        compact_speaker_turns, should_run_on_device_diarization,
     },
     model::Segment,
     settings::{
@@ -155,7 +155,96 @@ pub fn parse_diarization_output(stdout: &str) -> Vec<SpeakerTurn> {
             speaker_id,
         });
     }
+    compact_speaker_turns(&mut turns);
     turns
+}
+
+/// 녹음 오디오 타임라인 앵커(`AudioTimelineSync`)로 `stream_ms`를 실제 `wall_ms`로 변환한다.
+/// 앵커가 없으면 `origin_ms + stream_ms`로 폴백한다.
+pub fn stream_ms_to_wall_ms(
+    sync: Option<&crate::platform::retention::AudioTimelineSync>,
+    origin_ms: i64,
+    stream_ms: i64,
+) -> i64 {
+    let clamped = stream_ms.max(0);
+    if let Some(sync) = sync
+        && !sync.anchors.is_empty()
+    {
+        let idx = sync.anchors.partition_point(|&(s, _)| s <= clamped);
+        let (anchor_s, anchor_w) = if idx == 0 {
+            sync.anchors[0]
+        } else {
+            sync.anchors[idx - 1]
+        };
+        return anchor_w.saturating_add(clamped.saturating_sub(anchor_s));
+    }
+    origin_ms.saturating_add(clamped)
+}
+
+/// 파일로 저장된 실시간 녹음(`.pcm` 원본 i16 LE 또는 `.wav`)에 공용 화자 구분을 실행하고
+/// `wall_ms` 기준으로 정렬·압축(`0, 1, 2, …`)된 화자 구간을 돌려준다.
+#[allow(clippy::too_many_arguments)]
+pub fn diarize_live_session_file(
+    models_root: &Path,
+    runtime_override: Option<PathBuf>,
+    settings: &Settings,
+    model_id: &str,
+    audio_path: &Path,
+    is_wav: bool,
+    sync: Option<&crate::platform::retention::AudioTimelineSync>,
+    origin_ms: i64,
+    cancel: &Cancel,
+) -> BackendResult<Vec<SpeakerTurn>> {
+    if !should_run_on_device_diarization(settings, model_id) || !audio_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let bytes = std::fs::read(audio_path)
+        .map_err(|_| BackendError::Retryable("live diarization audio read failed".into()))?;
+    let pcm: Vec<i16> = if is_wav {
+        match weft_core::audio::parse_wav(&bytes) {
+            Ok(wav) => wav
+                .pcm
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c))
+                .collect(),
+            Err(_) => return Ok(Vec::new()),
+        }
+    } else {
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
+            .collect()
+    };
+    if pcm.is_empty() {
+        return Ok(Vec::new());
+    }
+    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), runtime_override);
+    let raw_turns = diarizer.diarize_pcm(
+        &pcm,
+        &settings.diarization_embedding_model,
+        settings.diarization_threshold,
+        settings.diarization_max_speakers,
+        settings.diarization_threads,
+        cancel,
+    )?;
+    let mut mapped: Vec<SpeakerTurn> = raw_turns
+        .into_iter()
+        .filter_map(|t| {
+            let start_ms = stream_ms_to_wall_ms(sync, origin_ms, t.start_ms);
+            let end_ms = stream_ms_to_wall_ms(sync, origin_ms, t.end_ms);
+            (end_ms > start_ms).then_some(SpeakerTurn {
+                start_ms,
+                end_ms,
+                speaker_id: t.speaker_id,
+            })
+        })
+        .collect();
+    compact_speaker_turns(&mut mapped);
+    Ok(mapped)
 }
 
 /// 화자 구간(`turns`, 상대 ms 기준)을 전사 조각에 시간 겹침으로 배정한다.
@@ -359,6 +448,23 @@ mod tests {
                 .iter()
                 .any(|s| s.starts_with("--clustering.num-clusters="))
         );
+        // 역순/비연속 ID(speaker_02 -> speaker_01)는 첫 등장 순으로 0, 1로 압축된다.
+        let turns = parse_diarization_output(
+            "0.031 -- 3.777 speaker_02\n3.946 -- 7.220 speaker_01\n7.400 --> 9.100 speaker_02\n",
+        );
+        assert_eq!(turns.len(), 3);
+        assert_eq!(
+            turns.iter().map(|t| t.speaker_id).collect::<Vec<_>>(),
+            vec![0, 1, 0]
+        );
+
+        let sync = crate::platform::retention::AudioTimelineSync {
+            anchors: vec![(0, 10_000), (5_000, 20_000)],
+            total_samples: 0,
+        };
+        assert_eq!(stream_ms_to_wall_ms(Some(&sync), 0, 2_000), 12_000);
+        assert_eq!(stream_ms_to_wall_ms(Some(&sync), 0, 6_000), 21_000);
+        assert_eq!(stream_ms_to_wall_ms(None, 50_000, 1_200), 51_200);
         assert!(
             auto_args
                 .iter()
@@ -535,7 +641,10 @@ bad line
         )
         .unwrap();
         assert_eq!(turns.len(), 2);
-        assert_eq!(segs[0].speaker_id, 2);
+        // 비연속 ID(speaker_02 -> speaker_01 등)는 첫 등장 순으로 0, 1로 압축된다.
+        assert_eq!(turns[0].speaker_id, 0);
+        assert_eq!(turns[1].speaker_id, 1);
+        assert_eq!(segs[0].speaker_id, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

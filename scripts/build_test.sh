@@ -181,7 +181,7 @@ expect 1 "macOS에서만" install --platform macos
 not_called "cargo"
 rm "$bin/uname"
 
-# macOS install 계약: 실제 /Applications/Weft.app을 건드리지 않고 WEFT_MACOS_INSTALL_DIR과 대역 도구로 검증한다.
+# macOS install 계약: 실제 ~/Applications/Weft.app을 건드리지 않고 WEFT_MACOS_INSTALL_DIR과 대역 도구로 검증한다.
 macos_apps="$work/Applications"
 macos_running="$work/macos_running"
 mkdir -p "$macos_apps"
