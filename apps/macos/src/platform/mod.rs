@@ -7,6 +7,7 @@ pub mod audio_player;
 pub mod ble;
 pub mod calendar;
 pub mod keychain;
+pub mod local_runtime;
 pub mod menubar;
 pub mod model_download;
 pub mod offline_models;

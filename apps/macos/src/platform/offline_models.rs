@@ -6,14 +6,16 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
@@ -76,10 +78,25 @@ impl OfflineModelSpec {
     }
 }
 
+/// 온디바이스 고정확도 STT/LLM 모델 ID 정본(`docs/13-model-selection.md` §3 · §7.2).
+pub const COHERE_STT_MODEL_ID: &str = "cohere-transcribe-2.0-q8";
+pub const WHISPER_TURBO_MODEL_ID: &str = "whisper-large-v3-turbo-q8";
+pub const GEMMA_12B_MODEL_ID: &str = "gemma-4-12b-qat-q4";
+pub const GEMMA_26B_MODEL_ID: &str = "gemma-4-26b-a4b-qat-q4";
+
+/// macOS arm64 `llama.cpp b13678` 런타임 정본(`crates/server/src/models.rs` 동일).
+pub const LLAMA_RUNTIME_ID: &str = "llama.cpp-b13678";
+pub const LLAMA_RUNTIME_MACOS_ARM64: OfflineFileSpec = OfflineFileSpec {
+    name: "llama-b13678-bin-macos-arm64.tar.gz",
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-macos-arm64.tar.gz",
+    size: 17_906_539,
+    sha256: "5c14ab308d839fd1ae14aa9a81704d376faac7eb34a2a1b7e2a4e79b928332c0",
+};
+
 /// docs/13-model-selection.md §3 · §7.2 정본(SHA-256 검증 가능 공개 가중치만 수록).
 pub const HIGH_ACCURACY_OFFLINE_MODELS: &[OfflineModelSpec] = &[
     OfflineModelSpec {
-        id: "cohere-transcribe-2.0-q8",
+        id: COHERE_STT_MODEL_ID,
         role: OfflineRole::Stt,
         label: "Cohere Transcribe 2 (2B, Q8 GGUF)",
         label_en: "Cohere Transcribe 2 (2B, Q8 GGUF)",
@@ -104,7 +121,7 @@ pub const HIGH_ACCURACY_OFFLINE_MODELS: &[OfflineModelSpec] = &[
         ],
     },
     OfflineModelSpec {
-        id: "whisper-large-v3-turbo-q8",
+        id: WHISPER_TURBO_MODEL_ID,
         role: OfflineRole::Stt,
         label: "Whisper large-v3-turbo (Q8)",
         label_en: "Whisper large-v3-turbo (Q8)",
@@ -121,7 +138,7 @@ pub const HIGH_ACCURACY_OFFLINE_MODELS: &[OfflineModelSpec] = &[
         }],
     },
     OfflineModelSpec {
-        id: "gemma-4-12b-qat-q4",
+        id: GEMMA_12B_MODEL_ID,
         role: OfflineRole::Llm,
         label: "Gemma 4 12B (QAT Q4 GGUF)",
         label_en: "Gemma 4 12B (QAT Q4 GGUF)",
@@ -138,7 +155,7 @@ pub const HIGH_ACCURACY_OFFLINE_MODELS: &[OfflineModelSpec] = &[
         }],
     },
     OfflineModelSpec {
-        id: "gemma-4-26b-a4b-qat-q4",
+        id: GEMMA_26B_MODEL_ID,
         role: OfflineRole::Llm,
         label: "Gemma 4 26B-A4B (QAT Q4 GGUF)",
         label_en: "Gemma 4 26B-A4B (QAT Q4 GGUF)",
@@ -215,29 +232,98 @@ pub struct LocalRuntimeStatus {
     pub weft_server: Option<PathBuf>,
 }
 
-pub fn detect_local_runtimes() -> LocalRuntimeStatus {
-    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
-        .map(|p| env::split_paths(&p).collect())
-        .unwrap_or_default();
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
-        dirs.push(home.join(".local/bin"));
-        let runtime_root = home.join("Library/Application Support/weft-server/runtime");
-        if let Ok(entries) = fs::read_dir(&runtime_root) {
-            let mut runtime_dirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect();
-            runtime_dirs.sort();
-            dirs.extend(runtime_dirs);
+pub fn find_offline_model(id: &str) -> Option<&'static OfflineModelSpec> {
+    HIGH_ACCURACY_OFFLINE_MODELS.iter().find(|m| m.id == id)
+}
+
+/// 카탈로그 순서(`-m`, `--mmproj` 등)에 맞춰 설치된 모델 파일 절대 경로를 반환한다.
+/// 파일이 하나라도 없으면 `None`.
+pub fn offline_model_paths(models_root: &Path, id: &str) -> Option<Vec<PathBuf>> {
+    let spec = find_offline_model(id)?;
+    if spec.files.is_empty() {
+        return None;
+    }
+    let mut paths = Vec::with_capacity(spec.files.len());
+    for file in spec.files {
+        let found = candidate_file_paths(models_root, spec.id, file.name)
+            .into_iter()
+            .find(|p| p.is_file())?;
+        paths.push(found);
+    }
+    Some(paths)
+}
+
+/// macOS 앱 전용 `llama.cpp b13678` 기본 설치 폴더(`~/Library/Application Support/Weft/runtime/llama.cpp-b13678`).
+pub fn llama_runtime_install_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("runtime").join(LLAMA_RUNTIME_ID)
+}
+
+/// 탐색 순서: `WEFT_LLAMA_SERVER` → `Weft/runtime/llama.cpp-b13678` → `weft-server/runtime/llama.cpp-b13678` → `PATH`(Homebrew 포함).
+pub fn find_llama_server() -> Option<PathBuf> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    find_llama_server_with(
+        env::var_os("WEFT_LLAMA_SERVER").as_deref(),
+        home.as_deref(),
+        env::var_os("PATH").as_deref(),
+    )
+}
+
+pub(crate) fn find_llama_server_with(
+    env_override: Option<&OsStr>,
+    home: Option<&Path>,
+    path_var: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if let Some(raw) = env_override.filter(|v| !v.is_empty()) {
+        let candidate = PathBuf::from(raw);
+        if candidate.is_file() {
+            return Some(candidate);
         }
+    }
+    if let Some(home) = home {
+        for candidate in [
+            home.join("Library/Application Support/Weft/runtime")
+                .join(LLAMA_RUNTIME_ID)
+                .join("llama-server"),
+            home.join("Library/Application Support/weft-server/runtime")
+                .join(LLAMA_RUNTIME_ID)
+                .join("llama-server"),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut dirs: Vec<PathBuf> = path_var
+        .map(|p| env::split_paths(p).collect())
+        .unwrap_or_default();
+    if let Some(home) = home {
+        dirs.push(home.join(".local/bin"));
     }
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
         PathBuf::from("/usr/bin"),
     ]);
-    detect_runtimes_in_dirs(&dirs)
+    dirs.into_iter()
+        .map(|d| d.join("llama-server"))
+        .find(|p| p.is_file())
+}
+
+pub fn detect_local_runtimes() -> LocalRuntimeStatus {
+    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join(".local/bin"));
+    }
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+    ]);
+    let mut status = detect_runtimes_in_dirs(&dirs);
+    status.llama_server = find_llama_server();
+    status
 }
 
 pub(crate) fn detect_runtimes_in_dirs(dirs: &[PathBuf]) -> LocalRuntimeStatus {
@@ -380,6 +466,286 @@ fn fetch_file_resumable(
     }
     drop(out);
     fs::rename(&part, &final_path).map_err(|e| format!("rename: {e}"))
+}
+
+/// 사용자 명시 요청으로 `llama.cpp b13678` macOS arm64 런타임을 내려받아 SHA-256 검증·안전 압축 해제 후 원자 배치한다.
+/// 공개 런타임이므로 `DeviceOnly` 모드에서도 `allow_in_device_only = true`일 때 허용한다.
+pub fn download_llama_runtime_verified(
+    app_data_dir: &Path,
+    policy: EgressPolicy,
+    allow_in_device_only: bool,
+    cancel: &AtomicBool,
+    progress: Option<&DownloadProgress>,
+) -> Result<PathBuf, String> {
+    let runtime_root = app_data_dir.join("runtime");
+    download_llama_runtime_from_spec(
+        &LLAMA_RUNTIME_MACOS_ARM64,
+        &runtime_root,
+        LLAMA_RUNTIME_ID,
+        policy,
+        allow_in_device_only,
+        cancel,
+        progress,
+    )
+}
+
+pub(crate) fn download_llama_runtime_from_spec(
+    file: &OfflineFileSpec,
+    runtime_root: &Path,
+    runtime_id: &str,
+    policy: EgressPolicy,
+    allow_in_device_only: bool,
+    cancel: &AtomicBool,
+    progress: Option<&DownloadProgress>,
+) -> Result<PathBuf, String> {
+    if !can_download_tinyasr(policy, allow_in_device_only) {
+        return Err("blocked by device-only egress policy".into());
+    }
+    if runtime_id.is_empty()
+        || runtime_id.contains('/')
+        || runtime_id.contains('\\')
+        || runtime_id.contains("..")
+    {
+        return Err("invalid runtime id".into());
+    }
+    fs::create_dir_all(runtime_root).map_err(|e| format!("mkdir runtime: {e}"))?;
+    let archive_path = runtime_root.join(file.name);
+    if archive_path.is_file() {
+        let mut existing = File::open(&archive_path).map_err(|e| format!("open archive: {e}"))?;
+        let valid = verify_file_sha256(&mut existing, file.sha256, cancel)?;
+        drop(existing);
+        if !valid {
+            let _ = fs::remove_file(&archive_path);
+        }
+    }
+    if !archive_path.is_file() {
+        fetch_file_resumable(file, runtime_root, cancel, 0, file.size, progress)?;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    let result = extract_runtime_archive_safe(&archive_path, runtime_root, runtime_id);
+    if result.is_ok() {
+        let _ = fs::remove_file(&archive_path);
+    }
+    result
+}
+
+fn tar_program() -> &'static str {
+    if Path::new("/usr/bin/tar").is_file() {
+        "/usr/bin/tar"
+    } else {
+        "tar"
+    }
+}
+
+fn is_safe_archive_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.starts_with('/') || raw.contains('\\') || raw.contains('\0') {
+        return false;
+    }
+    Path::new(raw).components().all(|c| match c {
+        Component::Normal(_) | Component::CurDir => true,
+        Component::ParentDir | Component::RootDir | Component::Prefix(_) => false,
+    })
+}
+
+fn is_safe_dylib_symlink_target(target: &str) -> bool {
+    !target.is_empty()
+        && target != "."
+        && !target.starts_with('/')
+        && !target.contains('/')
+        && !target.contains('\\')
+        && !target.contains('\0')
+        && !target.contains("..")
+        && target.ends_with(".dylib")
+}
+
+/// `tar -tzvf` 출력에서 경로 순회·절대경로·하드링크·특수 파일·탈출 심볼릭 링크를 사전 차단한다.
+/// `llama.cpp` 번들의 `@rpath/lib*.1.dylib -> lib*.1.3.0.dylib` 같은 동일 디렉터리 `.dylib` 별칭만 허용한다.
+pub(crate) fn validate_tar_listing(listing: &str) -> Result<Option<String>, String> {
+    let mut entry_count = 0usize;
+    let mut top_dir: Option<String> = None;
+    let mut all_under_single_top_dir = true;
+
+    for raw_line in listing.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        entry_count += 1;
+        let kind = line
+            .chars()
+            .next()
+            .ok_or_else(|| "invalid tar listing entry".to_owned())?;
+        if !matches!(kind, '-' | 'd' | 'l') {
+            return Err(format!("unsafe archive entry type: {kind}"));
+        }
+        // BSD/GNU `tar -tzvf` 형식: 앞 8개 메타데이터 필드 뒤가 경로(심볼릭 링크는 ` -> 대상` 포함).
+        let mut rest = line;
+        for _ in 0..8 {
+            rest = rest.trim_start();
+            let Some(pos) = rest.find(char::is_whitespace) else {
+                return Err("malformed tar listing line".into());
+            };
+            rest = &rest[pos..];
+        }
+        let path_part = rest.trim_start();
+        if path_part.is_empty() {
+            return Err("empty archive entry path".into());
+        }
+        let (entry_path, link_target) = if kind == 'l' {
+            let Some((lhs, rhs)) = path_part.split_once(" -> ") else {
+                return Err("malformed symlink entry".into());
+            };
+            (lhs, Some(rhs))
+        } else {
+            (path_part, None)
+        };
+        if !is_safe_archive_path(entry_path) {
+            return Err(format!("unsafe archive path: {entry_path}"));
+        }
+        if let Some(target) = link_target
+            && !is_safe_dylib_symlink_target(target)
+        {
+            return Err(format!("unsafe symlink target: {entry_path}"));
+        }
+        let normalized = entry_path.strip_prefix("./").unwrap_or(entry_path);
+        let first_comp = normalized.split('/').next().unwrap_or_default();
+        if first_comp.is_empty() || first_comp == "." {
+            all_under_single_top_dir = false;
+        } else {
+            match &top_dir {
+                None => top_dir = Some(first_comp.to_owned()),
+                Some(prev) if prev != first_comp => all_under_single_top_dir = false,
+                Some(_) => {}
+            }
+        }
+    }
+
+    if entry_count == 0 {
+        return Err("empty runtime archive".into());
+    }
+    Ok(if all_under_single_top_dir {
+        top_dir
+    } else {
+        None
+    })
+}
+
+fn verify_extracted_dir_safe(root: &Path) -> Result<(), String> {
+    let canonical_root = fs::canonicalize(root).map_err(|e| format!("canonicalize root: {e}"))?;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| format!("read extracted dir: {e}"))? {
+            let entry = entry.map_err(|e| format!("dir entry: {e}"))?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).map_err(|e| format!("metadata: {e}"))?;
+            let file_type = meta.file_type();
+            if file_type.is_symlink() {
+                let target = fs::read_link(&path).map_err(|e| format!("read_link: {e}"))?;
+                let target_str = target.to_string_lossy();
+                if !is_safe_dylib_symlink_target(&target_str) {
+                    return Err("unsafe symlink in extracted runtime".into());
+                }
+                let resolved = fs::canonicalize(&path)
+                    .map_err(|_| "broken symlink in extracted runtime".to_owned())?;
+                if !resolved.starts_with(&canonical_root) {
+                    return Err("symlink escapes runtime directory".into());
+                }
+            } else if file_type.is_dir() {
+                stack.push(path);
+            } else if !file_type.is_file() {
+                return Err("unsafe non-regular file in extracted runtime".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn make_staging_dir(runtime_root: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = runtime_root.join(format!(".{prefix}-{}-{nonce}", std::process::id()));
+    fs::create_dir(&path).map_err(|e| format!("create staging dir: {e}"))?;
+    Ok(path)
+}
+
+pub(crate) fn extract_runtime_archive_safe(
+    archive: &Path,
+    runtime_root: &Path,
+    runtime_id: &str,
+) -> Result<PathBuf, String> {
+    let tar = tar_program();
+    let list_output = Command::new(tar)
+        .arg("-tzvf")
+        .arg(archive)
+        .output()
+        .map_err(|e| format!("tar list failed: {e}"))?;
+    if !list_output.status.success() {
+        return Err("failed to inspect runtime archive".into());
+    }
+    let listing = String::from_utf8_lossy(&list_output.stdout);
+    let single_top_dir = validate_tar_listing(&listing)?;
+
+    fs::create_dir_all(runtime_root).map_err(|e| format!("mkdir runtime: {e}"))?;
+    let staging = make_staging_dir(runtime_root, "staging")?;
+    let extract_result = (|| -> Result<PathBuf, String> {
+        let mut cmd = Command::new(tar);
+        cmd.arg("-xzf").arg(archive);
+        if single_top_dir.is_some() {
+            cmd.args(["--strip-components", "1"]);
+        }
+        cmd.arg("-C").arg(&staging);
+        let status = cmd
+            .status()
+            .map_err(|e| format!("tar extract failed: {e}"))?;
+        if !status.success() {
+            return Err("failed to extract runtime archive".into());
+        }
+        verify_extracted_dir_safe(&staging)?;
+        let binary = staging.join("llama-server");
+        let meta = fs::symlink_metadata(&binary)
+            .map_err(|_| "runtime archive missing llama-server binary".to_owned())?;
+        if !meta.file_type().is_file() {
+            return Err("llama-server entry must be a regular file".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = meta.permissions();
+            let mode = perms.mode();
+            if mode & 0o111 == 0 {
+                perms.set_mode(mode | 0o755);
+                fs::set_permissions(&binary, perms)
+                    .map_err(|e| format!("chmod llama-server: {e}"))?;
+            }
+        }
+        let target = runtime_root.join(runtime_id);
+        let backup = if target.exists() {
+            let bak = make_staging_dir(runtime_root, "backup")?;
+            let _ = fs::remove_dir(&bak);
+            fs::rename(&target, &bak).map_err(|e| format!("backup old runtime: {e}"))?;
+            Some(bak)
+        } else {
+            None
+        };
+        if let Err(err) = fs::rename(&staging, &target) {
+            if let Some(bak) = backup {
+                let _ = fs::rename(&bak, &target);
+            }
+            return Err(format!("activate runtime: {err}"));
+        }
+        if let Some(bak) = backup {
+            let _ = fs::remove_dir_all(&bak);
+        }
+        Ok(target.join("llama-server"))
+    })();
+    if extract_result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    extract_result
 }
 
 fn verify_file_sha256(
@@ -603,6 +969,232 @@ mod tests {
         assert!(err.contains("sha256"));
         assert!(!dir.join("bad.gguf").exists());
         assert!(!dir.join("bad.gguf.part").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_model_paths_and_llama_server_search_order() {
+        let dir = std::env::temp_dir().join(format!("weft-runtime-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let models = dir.join("models");
+        let home = dir.join("home");
+        let env_bin = dir.join("env/llama-server");
+        let weft_bin = home
+            .join("Library/Application Support/Weft/runtime")
+            .join(LLAMA_RUNTIME_ID)
+            .join("llama-server");
+        let server_bin = home
+            .join("Library/Application Support/weft-server/runtime")
+            .join(LLAMA_RUNTIME_ID)
+            .join("llama-server");
+        let path_dir = dir.join("path-bin");
+        let path_bin = path_dir.join("llama-server");
+        for p in [&env_bin, &weft_bin, &server_bin, &path_bin] {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"bin").unwrap();
+        }
+
+        // 탐색 순서: WEFT_LLAMA_SERVER → Weft/runtime → weft-server/runtime → PATH
+        assert_eq!(
+            find_llama_server_with(
+                Some(env_bin.as_os_str()),
+                Some(&home),
+                Some(path_dir.as_os_str())
+            ),
+            Some(env_bin.clone())
+        );
+        assert_eq!(
+            find_llama_server_with(None, Some(&home), Some(path_dir.as_os_str())),
+            Some(weft_bin.clone())
+        );
+        fs::remove_file(&weft_bin).unwrap();
+        assert_eq!(
+            find_llama_server_with(None, Some(&home), Some(path_dir.as_os_str())),
+            Some(server_bin.clone())
+        );
+        fs::remove_file(&server_bin).unwrap();
+        assert_eq!(
+            find_llama_server_with(None, Some(&home), Some(path_dir.as_os_str())),
+            Some(path_bin.clone())
+        );
+
+        // 모델 파일 경로 해석은 카탈로그 순서(-m, --mmproj)를 유지한다.
+        fs::create_dir_all(&models).unwrap();
+        let cohere = find_offline_model(COHERE_STT_MODEL_ID).unwrap();
+        assert_eq!(offline_model_paths(&models, COHERE_STT_MODEL_ID), None);
+        fs::write(models.join(cohere.files[0].name), b"m").unwrap();
+        assert_eq!(offline_model_paths(&models, COHERE_STT_MODEL_ID), None);
+        fs::write(models.join(cohere.files[1].name), b"mm").unwrap();
+        assert_eq!(
+            offline_model_paths(&models, COHERE_STT_MODEL_ID),
+            Some(vec![
+                models.join(cohere.files[0].name),
+                models.join(cohere.files[1].name),
+            ])
+        );
+        assert_eq!(offline_model_paths(&models, "unknown-model"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_tar_listing_and_blocks_traversal_and_unsafe_symlinks() {
+        let valid = "\
+drwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/\n\
+-rwxr-xr-x  0 root wheel 49984 Dec 24 08:35 llama-b13678/llama-server\n\
+-rw-r--r--  0 root wheel   100 Dec 24 08:35 llama-b13678/libggml-base.1.3.0.dylib\n\
+lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib -> libggml-base.1.3.0.dylib\n";
+        assert_eq!(
+            validate_tar_listing(valid).unwrap(),
+            Some("llama-b13678".to_owned())
+        );
+
+        let traversal = "-rw-r--r--  0 root wheel 10 Dec 24 08:35 llama-b13678/../../escape.txt\n";
+        assert!(
+            validate_tar_listing(traversal)
+                .unwrap_err()
+                .contains("path")
+        );
+
+        let absolute = "-rw-r--r--  0 root wheel 10 Dec 24 08:35 /etc/evil\n";
+        assert!(validate_tar_listing(absolute).unwrap_err().contains("path"));
+
+        let abs_symlink =
+            "lrwxr-xr-x  0 root wheel 0 Dec 24 08:35 llama-b13678/libfoo.dylib -> /etc/passwd\n";
+        assert!(
+            validate_tar_listing(abs_symlink)
+                .unwrap_err()
+                .contains("symlink")
+        );
+
+        let rel_escape_symlink = "lrwxr-xr-x  0 root wheel 0 Dec 24 08:35 llama-b13678/libfoo.dylib -> ../secret.dylib\n";
+        assert!(
+            validate_tar_listing(rel_escape_symlink)
+                .unwrap_err()
+                .contains("symlink")
+        );
+
+        let non_dylib_symlink =
+            "lrwxr-xr-x  0 root wheel 0 Dec 24 08:35 llama-b13678/llama-server -> other\n";
+        assert!(
+            validate_tar_listing(non_dylib_symlink)
+                .unwrap_err()
+                .contains("symlink")
+        );
+
+        let hardlink =
+            "hrw-r--r--  0 root wheel 0 Dec 24 08:35 llama-b13678/a link to llama-b13678/b\n";
+        assert!(
+            validate_tar_listing(hardlink)
+                .unwrap_err()
+                .contains("entry type")
+        );
+    }
+
+    #[test]
+    fn downloads_verifies_sha256_and_extracts_runtime_archive_atomically() {
+        let dir = std::env::temp_dir().join(format!("weft-runtime-dl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("src/llama-b13678");
+        let runtime_root = dir.join("runtime");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("llama-server"), b"#!/bin/sh\necho ok\n").unwrap();
+        fs::write(src.join("libdemo.1.0.dylib"), b"dylib").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("libdemo.1.0.dylib", src.join("libdemo.1.dylib")).unwrap();
+        let archive = dir.join("llama-test.tar.gz");
+        assert!(
+            Command::new(tar_program())
+                .args(["-czf"])
+                .arg(&archive)
+                .args(["-C"])
+                .arg(dir.join("src"))
+                .arg("llama-b13678")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let payload = fs::read(&archive).unwrap();
+        let sha = hex_sha256(&payload);
+        let url = serve_once(payload.clone());
+        let file = OfflineFileSpec {
+            name: "llama-test.tar.gz",
+            url: Box::leak(url.into_boxed_str()),
+            size: payload.len() as u64,
+            sha256: Box::leak(sha.into_boxed_str()),
+        };
+        let cancel = AtomicBool::new(false);
+
+        // DeviceOnly에서 자동(false)은 차단, 명시(true)는 허용.
+        assert!(
+            download_llama_runtime_from_spec(
+                &file,
+                &runtime_root,
+                LLAMA_RUNTIME_ID,
+                EgressPolicy::DeviceOnly,
+                false,
+                &cancel,
+                None,
+            )
+            .unwrap_err()
+            .contains("blocked")
+        );
+
+        let progress = Arc::new(Mutex::new((0u64, 0u64)));
+        // .part 이어받기 경로를 런타임 아카이브에서도 직접 검증한다.
+        fs::create_dir_all(&runtime_root).unwrap();
+        let split_at = payload.len() / 2;
+        fs::write(
+            runtime_root.join("llama-test.tar.gz.part"),
+            &payload[..split_at],
+        )
+        .unwrap();
+        let installed_bin = download_llama_runtime_from_spec(
+            &file,
+            &runtime_root,
+            LLAMA_RUNTIME_ID,
+            EgressPolicy::DeviceOnly,
+            true,
+            &cancel,
+            Some(&progress),
+        )
+        .unwrap();
+        assert_eq!(
+            installed_bin,
+            runtime_root.join(LLAMA_RUNTIME_ID).join("llama-server")
+        );
+        assert!(installed_bin.is_file());
+        assert!(!runtime_root.join("llama-test.tar.gz").exists());
+        assert!(!runtime_root.join("llama-test.tar.gz.part").exists());
+        assert_eq!(
+            *progress.lock().unwrap(),
+            (payload.len() as u64, payload.len() as u64)
+        );
+
+        // 실제 아카이브 내 탈출 심볼릭 링크는 압축 해제 전 차단된다.
+        let evil_src = dir.join("evil-src/llama-b13678");
+        fs::create_dir_all(&evil_src).unwrap();
+        fs::write(evil_src.join("llama-server"), b"bin").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../escape.dylib", evil_src.join("libevil.dylib")).unwrap();
+        let evil_archive = dir.join("evil.tar.gz");
+        assert!(
+            Command::new(tar_program())
+                .args(["-czf"])
+                .arg(&evil_archive)
+                .args(["-C"])
+                .arg(dir.join("evil-src"))
+                .arg("llama-b13678")
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            extract_runtime_archive_safe(&evil_archive, &runtime_root, "evil-runtime")
+                .unwrap_err()
+                .contains("symlink")
+        );
+        assert!(!runtime_root.join("evil-runtime").exists());
 
         let _ = fs::remove_dir_all(&dir);
     }
