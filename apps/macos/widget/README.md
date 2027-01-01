@@ -5,12 +5,18 @@ Android 위젯과 동일한 개인정보 원칙을 따르며, 전사 원문·제
 
 ## 파일 구성
 
-- `WeftWidget.swift`: `WeftWidgetBundle` **3종 위젯**(`WeftStatusWidget` · `WeftQueueWidget` · `WeftQuickRecordWidget`), App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`)
-  - ① `WeftStatusWidget` (`org.weft.app.widget.status`, `.systemSmall`·`.systemMedium`): 녹음 상태·경과 시간·선택 소스·전송 정책 배지·녹음 토글 + 대기열 요약(Small 1줄 · Medium `QueuePill` 3종 및 선택 진행률/ETA 1줄·4개 입력 소스 칩 유지)
-  - ② `WeftQueueWidget` (`org.weft.app.widget.queue`, `.systemSmall`·`.systemMedium`): 진행/대기/보류 건수, 진행률 막대(`ProgressView`), ETA(`약 N분`), 보류 안내, `weft://open/queue`
+- `WeftWidget.swift`: `WeftWidgetBundle` **3종 위젯**(`WeftStatusWidget` · `WeftQueueWidget` · `WeftQuickRecordWidget`), App Group JSON 로더, 렌더링 모드 적응형 스타일(`.fullColor` / `.vibrant` / `.accented`), URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`, `weft://open/main`)
+  - ① `WeftStatusWidget` (`org.weft.app.widget.status`, `.systemSmall`·`.systemMedium`): 녹음 상태·(녹음 중)경과 시간·선택 소스·전송 정책 배지·녹음 토글 + 대기열 요약(Small 1줄 · Medium `QueueCountsRow` 및 선택 진행률/ETA 1줄·4개 `set-source` 선택 칩, 녹음 중 변경 잠금)
+  - ② `WeftQueueWidget` (`org.weft.app.widget.queue`, `.systemSmall`·`.systemMedium`): 진행/대기/보류 건수(`QueueCountsRow`), 캡슐 진행률 막대(`WidgetProgressBar`, 진행률 없으면 숨김), ETA(`약 N분`), 보류 안내, `weft://open/queue`
   - ③ `WeftQuickRecordWidget` (`org.weft.app.widget.quick-record`, `.systemSmall`): 원탭 녹음 시작/중지 + 현재 선택 소스 + 전송 정책 배지
 - `Info.plist`: `org.weft.app.widget` (`com.apple.widgetkit-extension`, 최소 macOS 14.4)
 - `WeftWidget.entitlements`: 샌드박스 및 App Group `group.org.weft.app`
+- `WeftWidget.local.entitlements`: 로컬 Ad-hoc 개발 서명용 최소 권한(`~/Library/Application Support/Weft/widget_state.json` 단일 파일 읽기 전용)
+
+## 렌더링 모드 대응 (바탕화면 비활성/색조)
+
+- **`.fullColor`**: Catppuccin Latte/Mocha·Mauve 및 `card`/`hairline` 불투명 표면 토큰을 사용한다.
+- **`.vibrant` / `.accented`**: `containerBackground`는 선언적 `palette.base`를 유지해 시스템 유리 전환(깜빡임 방지)에 맡기고, 내부 카드·배지·비선택 칩은 테두리 중첩 없이 저투명 톤 판(`opacity 0.06–0.10`)만 쓴다. 윤곽선(`>= 1.0pt`)은 주 동작 버튼·선택 칩에만 두며, `.widgetAccentable()`은 실시간/긴급 요소(활성 녹음·경과 시간·보류 경고·진행률 수치/막대·선택 칩 표시)에만 부여해 `.accented` 모드에서도 계층이 분명하다.
 
 ## 공유 상태 스냅샷
 

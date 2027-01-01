@@ -14,6 +14,7 @@ private enum WeftWidgetConstants {
 
     static let toggleRecordingURL = URL(string: "weft://action/toggle-recording")!
     static let openQueueURL = URL(string: "weft://open/queue")!
+    static let openMainURL = URL(string: "weft://open/main")!
 
     /// 앱 갱신이 실패했을 때의 안전망 재조회 주기(녹음 중 1분, 대기 중 15분)
     static let idleRefreshIntervalSeconds: TimeInterval = 15 * 60
@@ -28,8 +29,8 @@ private enum WeftWidgetInputSource: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var startURL: URL {
-        URL(string: "weft://action/start-recording?source=\(rawValue)")!
+    var setSourceURL: URL {
+        URL(string: "weft://action/set-source/\(rawValue)")!
     }
 
     func chipLabel(appLanguage: String?) -> String {
@@ -50,7 +51,9 @@ private enum WeftWidgetInputSource: String, CaseIterable, Identifiable {
 
 private struct WidgetPalette {
     let base: Color
+    let card: Color
     let surface: Color
+    let hairline: Color
     let text: Color
     let subtext: Color
     let mauve: Color
@@ -58,34 +61,35 @@ private struct WidgetPalette {
     let recording: Color
     let ok: Color
     let warn: Color
-    let error: Color
 
     static func forScheme(_ scheme: ColorScheme) -> WidgetPalette {
         if scheme == .dark {
             return WidgetPalette(
                 base: Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x2E / 255),
+                card: Color(red: 0x25 / 255, green: 0x26 / 255, blue: 0x36 / 255),
                 surface: Color(red: 0x31 / 255, green: 0x32 / 255, blue: 0x44 / 255),
+                hairline: Color(red: 0x45 / 255, green: 0x47 / 255, blue: 0x5A / 255),
                 text: Color(red: 0xCD / 255, green: 0xD6 / 255, blue: 0xF4 / 255),
                 subtext: Color(red: 0xBA / 255, green: 0xC2 / 255, blue: 0xDE / 255),
                 mauve: Color(red: 0xCB / 255, green: 0xA6 / 255, blue: 0xF7 / 255),
                 onMauve: Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x1B / 255),
                 recording: Color(red: 0xD2 / 255, green: 0x0F / 255, blue: 0x39 / 255),
                 ok: Color(red: 0xA6 / 255, green: 0xE3 / 255, blue: 0xA1 / 255),
-                warn: Color(red: 0xF9 / 255, green: 0xE2 / 255, blue: 0xAF / 255),
-                error: Color(red: 0xF3 / 255, green: 0x8B / 255, blue: 0xA8 / 255)
+                warn: Color(red: 0xF9 / 255, green: 0xE2 / 255, blue: 0xAF / 255)
             )
         }
         return WidgetPalette(
             base: Color(red: 0xEF / 255, green: 0xF1 / 255, blue: 0xF5 / 255),
+            card: .white,
             surface: Color(red: 0xE6 / 255, green: 0xE9 / 255, blue: 0xEF / 255),
+            hairline: Color(red: 0xCC / 255, green: 0xD0 / 255, blue: 0xDA / 255),
             text: Color(red: 0x4C / 255, green: 0x4F / 255, blue: 0x69 / 255),
             subtext: Color(red: 0x5C / 255, green: 0x5F / 255, blue: 0x77 / 255),
             mauve: Color(red: 0x72 / 255, green: 0x27 / 255, blue: 0xD6 / 255),
             onMauve: .white,
             recording: Color(red: 0xD2 / 255, green: 0x0F / 255, blue: 0x39 / 255),
             ok: Color(red: 0x26 / 255, green: 0x6B / 255, blue: 0x1A / 255),
-            warn: Color(red: 0x80 / 255, green: 0x50 / 255, blue: 0x00 / 255),
-            error: Color(red: 0xB8 / 255, green: 0x0D / 255, blue: 0x32 / 255)
+            warn: Color(red: 0x80 / 255, green: 0x50 / 255, blue: 0x00 / 255)
         )
     }
 }
@@ -422,8 +426,27 @@ private enum WeftWidgetText {
         localized(ko: "대기열 열기", en: "Open Queue", appLanguage: appLanguage)
     }
 
-    static func startWithSourceHint(appLanguage: String? = nil) -> String {
-        localized(ko: "이 소스로 녹음 시작", en: "Start recording", appLanguage: appLanguage)
+    static func selectSourceHint(isRecording: Bool, isSelected: Bool, appLanguage: String? = nil) -> String {
+        if isRecording {
+            return isSelected
+                ? localized(ko: "현재 녹음 소스", en: "Current recording source", appLanguage: appLanguage)
+                : localized(ko: "녹음 중 변경 불가", en: "Locked while recording", appLanguage: appLanguage)
+        }
+        return isSelected
+            ? localized(ko: "선택된 입력 소스", en: "Selected input source", appLanguage: appLanguage)
+            : localized(ko: "이 소스로 선택", en: "Select input source", appLanguage: appLanguage)
+    }
+
+    static func egressTitle(appLanguage: String? = nil) -> String {
+        localized(ko: "전송 정책", en: "Egress policy", appLanguage: appLanguage)
+    }
+
+    static func progressTitle(appLanguage: String? = nil) -> String {
+        localized(ko: "진행률", en: "Progress", appLanguage: appLanguage)
+    }
+
+    static func readyToRecordLabel(appLanguage: String? = nil) -> String {
+        localized(ko: "녹음 준비됨", en: "Ready", appLanguage: appLanguage)
     }
 }
 
@@ -519,16 +542,13 @@ private struct WidgetAppearance {
     let renderingMode: WidgetRenderingMode
 
     /// `.fullColor`가 아닌 바탕화면 비활성(`.vibrant`)·색조(`.accented`) 모드 여부.
-    /// 이 모드에서는 불투명 채움 배경이 단색 밝은 판으로 납작해져 글자를 가리므로 투명 바탕+윤곽선만 쓴다.
+    /// 불투명 채움 배경(`alpha=1.0`)이 단색 밝은 판으로 납작해져 글자를 가리는 것을 막기 위해
+    /// 저투명 톤 판(0.06–0.12)과 핵심 조작부 윤곽선(>= 1.0pt)만 사용한다.
     var isFullColor: Bool { renderingMode == .fullColor }
-    var containerBackground: Color { isFullColor ? palette.base : .clear }
     var text: Color { isFullColor ? palette.text : .primary }
     var subtext: Color { isFullColor ? palette.subtext : .secondary }
-    var dividerColor: Color { isFullColor ? palette.text.opacity(0.14) : Color.primary.opacity(0.22) }
-    var primaryFillTint: Color { isFullColor ? palette.mauve : .primary }
-    var recordingFillTint: Color { isFullColor ? palette.recording : .primary }
+    var dividerColor: Color { isFullColor ? palette.hairline : Color.primary.opacity(0.22) }
     var warnText: Color { isFullColor ? palette.warn : .primary }
-    var queueActiveText: Color { isFullColor ? palette.mauve : .primary }
 
     func buttonForeground(isRecording: Bool) -> Color {
         guard isFullColor else { return .primary }
@@ -542,7 +562,7 @@ private struct WidgetAppearance {
 
     func statusColor(for state: WeftWidgetState) -> Color {
         guard isFullColor else {
-            return state.recording ? .primary : .secondary
+            return (state.recording && !state.paused) ? .primary : .secondary
         }
         return state.statusColor(in: palette)
     }
@@ -560,87 +580,99 @@ private struct WidgetAppearance {
         }
         return fullColorTint
     }
+
+    func isActiveRecording(_ state: WeftWidgetState) -> Bool {
+        state.recording && !state.paused
+    }
 }
 
-/// 카드·박스 배경. 모노크롬 모드에서는 채움 없이 헤어라인 윤곽선만 그려 텍스트 대비를 유지한다.
+/// 카드·박스 배경.
+/// - `.fullColor`: `card`(#FFFFFF Dark `#252636`) + 미세 `hairline`으로 Light 모드 대비를 확보한다.
+/// - `.vibrant`/`.accented`: Border Soup를 피하기 위해 윤곽선 없이 저투명 톤 판만 쓴다.
 private struct WidgetCardSurface: View {
     let cornerRadius: CGFloat
-    let isFullColor: Bool
-    let fillColor: Color
+    let appearance: WidgetAppearance
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if isFullColor {
-            shape.fill(fillColor)
-        } else {
+        if appearance.isFullColor {
             shape
-                .fill(Color.clear)
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.8))
+                .fill(appearance.palette.card)
+                .overlay(shape.strokeBorder(appearance.palette.hairline.opacity(0.75), lineWidth: 0.75))
+        } else {
+            shape.fill(Color.primary.opacity(0.09))
         }
     }
 }
 
-/// 주 동작 버튼 배경. 모노크롬 모드에서는 채움 없이 굵은 윤곽선만 그리며 전경 텍스트는 분리해 선명히 유지한다.
+/// 주 동작 버튼 배경. 모노크롬 모드에서는 채움 없이 핵심 조작부 윤곽선(>= 1.0pt)만 두며,
+/// `paused`는 활성 녹음보다 낮은 두께/강도로 구분한다.
 private struct WidgetActionButtonSurface: View {
     let cornerRadius: CGFloat
     let isFullColor: Bool
     let fillColor: Color
-    let isRecording: Bool
+    let isActiveRecording: Bool
+    let isPaused: Bool
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if isFullColor {
             shape.fill(fillColor)
         } else {
+            let lineWidth: CGFloat = isActiveRecording ? 1.6 : (isPaused ? 1.0 : 1.25)
+            let opacity: Double = isActiveRecording ? 0.92 : (isPaused ? 0.55 : 0.72)
             shape
-                .fill(Color.clear)
+                .fill(Color.primary.opacity(0.06))
                 .overlay(
                     shape
-                        .strokeBorder(
-                            Color.primary.opacity(isRecording ? 0.95 : 0.78),
-                            lineWidth: isRecording ? 1.6 : 1.25
-                        )
-                        .widgetAccentable()
+                        .strokeBorder(Color.primary.opacity(opacity), lineWidth: lineWidth)
+                        .widgetAccentable(isActiveRecording)
                 )
         }
     }
 }
 
-/// 입력 소스 칩 배경. 모노크롬 모드에서는 선택 상태를 테두리 두께+글자 굵기+앞 점 표시로 구분한다.
+/// 입력 소스 선택 칩 배경. 모노크롬에서는 비선택 칩에 테두리를 두지 않아 선 중첩을 없앤다.
 private struct WidgetSourceChipSurface: View {
     let cornerRadius: CGFloat
-    let isFullColor: Bool
+    let appearance: WidgetAppearance
     let isSelected: Bool
-    let palette: WidgetPalette
+    let isLocked: Bool
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if isFullColor {
-            shape.fill(isSelected ? palette.mauve : palette.surface)
-        } else {
+        if appearance.isFullColor {
+            if isSelected {
+                shape.fill(appearance.palette.mauve)
+            } else {
+                shape
+                    .fill(appearance.palette.card)
+                    .overlay(shape.strokeBorder(appearance.palette.hairline.opacity(isLocked ? 0.35 : 0.65), lineWidth: 0.75))
+            }
+        } else if isSelected {
             shape
-                .fill(Color.clear)
+                .fill(Color.primary.opacity(0.10))
                 .overlay(
                     shape
-                        .strokeBorder(
-                            Color.primary.opacity(isSelected ? 0.90 : 0.26),
-                            lineWidth: isSelected ? 1.4 : 0.75
-                        )
-                        .widgetAccentable(isSelected)
+                        .strokeBorder(Color.primary.opacity(isLocked ? 0.65 : 0.88), lineWidth: 1.25)
+                        .widgetAccentable(!isLocked)
                 )
+        } else {
+            shape.fill(Color.primary.opacity(isLocked ? 0.03 : 0.07))
         }
     }
 }
 
-/// `ProgressView`의 모노크롬 트랙 소실을 막기 위한 캡슐 진행률 막대.
+/// `ProgressView`의 모노크롬 트랙 소실을 막고 VoiceOver `accessibilityValue`를 제공하는 캡슐 진행 막대.
 private struct WidgetProgressBar: View {
-    let value: Double
+    let pct: Int
     let isFullColor: Bool
     let trackColor: Color
     let fillColor: Color
+    let label: String
 
     var body: some View {
-        let clamped = min(max(value, 0.0), 1.0)
+        let clamped = Double(min(max(pct, 0), 100)) / 100.0
         GeometryReader { proxy in
             let width = proxy.size.width
             let height = proxy.size.height
@@ -657,6 +689,9 @@ private struct WidgetProgressBar: View {
             }
         }
         .frame(height: 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(min(max(pct, 0), 100))%")
     }
 }
 
@@ -668,6 +703,54 @@ private struct WidgetVerticalDivider: View {
             .fill(color)
             .frame(width: 1)
             .padding(.vertical, 2)
+    }
+}
+
+/// 3개 위젯 뷰가 공유하는 진행/대기/보류 건수 행 (영문 축약어 및 틴트 일관화).
+private struct QueueCountsRow: View {
+    let queue: WeftWidgetState.QueueCounts
+    let appearance: WidgetAppearance
+    let appLanguage: String?
+    var spacing: CGFloat = 6
+
+    var body: some View {
+        let p = appearance.palette
+        HStack(spacing: spacing) {
+            QueuePill(
+                label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: appLanguage),
+                count: queue.active,
+                tint: appearance.queueCountColor(count: queue.active, fullColorTint: p.mauve),
+                sub: appearance.subtext,
+                accentCount: queue.active > 0
+            )
+            QueuePill(
+                label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: appLanguage),
+                count: queue.queued,
+                tint: appearance.queueCountColor(count: queue.queued, fullColorTint: queue.queued > 0 ? p.text : p.subtext),
+                sub: appearance.subtext,
+                accentCount: false
+            )
+            QueuePill(
+                label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: appLanguage),
+                count: queue.held,
+                tint: appearance.queueCountColor(count: queue.held, fullColorTint: queue.held > 0 ? p.warn : p.subtext),
+                sub: appearance.subtext,
+                accentCount: queue.held > 0
+            )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(WeftWidgetText.queueSummary(queue, appLanguage: appLanguage))
+    }
+}
+
+private extension WeftWidgetState {
+    func toggleButtonAccessibilityLabel() -> String {
+        [
+            WeftWidgetText.recordingLabel(for: self),
+            WeftWidgetText.inputSourceLabel(for: inputSource, appLanguage: appLanguage),
+            WeftWidgetText.egressLabel(for: egressPolicy, appLanguage: appLanguage),
+            WeftWidgetText.toggleActionLabel(for: self),
+        ].joined(separator: ", ")
     }
 }
 
@@ -698,16 +781,24 @@ private struct SmallStatusWidgetView: View {
     let appearance: WidgetAppearance
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let p = appearance.palette
+        let isActiveRec = appearance.isActiveRecording(state)
+        let toggleFill = state.recording ? (state.paused ? p.warn : p.recording) : p.mauve
+        let toggleFg: Color = appearance.isFullColor
+            ? (state.recording ? (state.paused ? p.onMauve : .white) : p.onMauve)
+            : .primary
+
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: state.statusSymbolName)
                     .font(.headline)
                     .foregroundStyle(appearance.statusColor(for: state))
-                    .widgetAccentable(state.recording)
+                    .widgetAccentable(isActiveRec)
                 Text(WeftWidgetText.recordingLabel(for: state))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(appearance.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
 
@@ -716,12 +807,15 @@ private struct SmallStatusWidgetView: View {
                     .font(.caption2)
                     .foregroundStyle(appearance.subtext)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                 if state.recording {
                     Spacer(minLength: 4)
                     Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
                         .foregroundStyle(appearance.text)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .widgetAccentable(isActiveRec)
                 }
             }
 
@@ -730,7 +824,8 @@ private struct SmallStatusWidgetView: View {
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(state.queue.held > 0 ? appearance.warnText : appearance.subtext)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
+                    .widgetAccentable(state.queue.held > 0)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(WeftWidgetText.queueTitle(appLanguage: state.appLanguage)), \(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))")
@@ -748,27 +843,29 @@ private struct SmallStatusWidgetView: View {
             Link(destination: WeftWidgetConstants.toggleRecordingURL) {
                 HStack(spacing: 4) {
                     Image(systemName: state.recording ? "stop.fill" : "record.circle")
-                        .widgetAccentable()
+                        .widgetAccentable(isActiveRec)
                     Text(WeftWidgetText.toggleActionLabel(for: state))
                 }
                 .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .foregroundStyle(appearance.buttonForeground(isRecording: state.recording))
+                .foregroundStyle(toggleFg)
                 .background(
                     WidgetActionButtonSurface(
                         cornerRadius: 8,
                         isFullColor: appearance.isFullColor,
-                        fillColor: state.recording ? appearance.palette.recording : appearance.palette.mauve,
-                        isRecording: state.recording
+                        fillColor: toggleFill,
+                        isActiveRecording: isActiveRec,
+                        isPaused: state.recording && state.paused
                     )
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage)), \(WeftWidgetText.toggleActionLabel(for: state))")
+            .accessibilityLabel(state.toggleButtonAccessibilityLabel())
         }
-        .widgetURL(WeftWidgetConstants.toggleRecordingURL)
-        .containerBackground(appearance.containerBackground, for: .widget)
+        // 빈 영역·배지 오터치로 녹음이 시작/종료되지 않도록 기본 탭은 메인 앱 열기로 둔다.
+        .widgetURL(WeftWidgetConstants.openMainURL)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
@@ -778,6 +875,12 @@ private struct MediumStatusWidgetView: View {
 
     var body: some View {
         let p = appearance.palette
+        let isActiveRec = appearance.isActiveRecording(state)
+        let toggleFill = state.recording ? (state.paused ? p.warn : p.recording) : p.mauve
+        let toggleFg: Color = appearance.isFullColor
+            ? (state.recording ? (state.paused ? p.onMauve : .white) : p.onMauve)
+            : .primary
+
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -785,47 +888,58 @@ private struct MediumStatusWidgetView: View {
                         Image(systemName: state.statusSymbolName)
                             .font(.title3)
                             .foregroundStyle(appearance.statusColor(for: state))
-                            .widgetAccentable(state.recording)
+                            .widgetAccentable(isActiveRec)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(WeftWidgetText.recordingLabel(for: state))
                                 .font(.headline)
                                 .foregroundStyle(appearance.text)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
                                 .font(.caption2)
                                 .foregroundStyle(appearance.subtext)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                     }
 
-                    Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
-                        .font(.system(.title3, design: .monospaced).weight(.semibold))
-                        .foregroundStyle(state.recording ? appearance.text : appearance.subtext)
-                        .lineLimit(1)
+                    if state.recording {
+                        Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
+                            .font(.system(.title3, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(appearance.text)
+                            .lineLimit(1)
+                            .widgetAccentable(isActiveRec)
+                    } else {
+                        Text(WeftWidgetText.readyToRecordLabel(appLanguage: state.appLanguage))
+                            .font(.caption)
+                            .foregroundStyle(appearance.subtext)
+                            .lineLimit(1)
+                    }
 
                     Spacer(minLength: 0)
 
                     Link(destination: WeftWidgetConstants.toggleRecordingURL) {
                         HStack(spacing: 5) {
                             Image(systemName: state.recording ? "stop.fill" : "record.circle")
-                                .widgetAccentable()
+                                .widgetAccentable(isActiveRec)
                             Text(WeftWidgetText.toggleActionLabel(for: state))
                         }
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(appearance.buttonForeground(isRecording: state.recording))
+                        .padding(.vertical, 6)
+                        .foregroundStyle(toggleFg)
                         .background(
                             WidgetActionButtonSurface(
                                 cornerRadius: 8,
                                 isFullColor: appearance.isFullColor,
-                                fillColor: state.recording ? p.recording : p.mauve,
-                                isRecording: state.recording
+                                fillColor: toggleFill,
+                                isActiveRecording: isActiveRec,
+                                isPaused: state.recording && state.paused
                             )
                         )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.toggleActionLabel(for: state))")
+                    .accessibilityLabel(state.toggleButtonAccessibilityLabel())
                 }
 
                 WidgetVerticalDivider(color: appearance.dividerColor)
@@ -840,7 +954,7 @@ private struct MediumStatusWidgetView: View {
                     )
 
                     Link(destination: WeftWidgetConstants.openQueueURL) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
                                     .font(.caption.weight(.semibold))
@@ -849,49 +963,26 @@ private struct MediumStatusWidgetView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.caption2)
                                     .foregroundStyle(appearance.subtext)
+                                    .accessibilityHidden(true)
                             }
-                            HStack(spacing: 6) {
-                                QueuePill(
-                                    label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage),
-                                    count: state.queue.active,
-                                    tint: appearance.queueCountColor(count: state.queue.active, fullColorTint: p.mauve),
-                                    sub: appearance.subtext,
-                                    accentCount: state.queue.active > 0
-                                )
-                                QueuePill(
-                                    label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage),
-                                    count: state.queue.queued,
-                                    tint: appearance.queueCountColor(count: state.queue.queued, fullColorTint: p.subtext),
-                                    sub: appearance.subtext,
-                                    accentCount: false
-                                )
-                                QueuePill(
-                                    label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage),
-                                    count: state.queue.held,
-                                    tint: appearance.queueCountColor(count: state.queue.held, fullColorTint: state.queue.held > 0 ? p.warn : p.subtext),
-                                    sub: appearance.subtext,
-                                    accentCount: state.queue.held > 0
-                                )
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                            QueueCountsRow(
+                                queue: state.queue,
+                                appearance: appearance,
+                                appLanguage: state.appLanguage,
+                                spacing: 6
+                            )
                             if let progressEta = WeftWidgetText.progressEtaLine(state.queue, appLanguage: state.appLanguage) {
                                 Text(progressEta)
                                     .font(.system(size: 10).monospacedDigit())
                                     .foregroundStyle(state.queue.held > 0 ? appearance.warnText : appearance.subtext)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
+                                    .widgetAccentable(state.queue.held > 0)
                             }
                         }
-                        .padding(7)
+                        .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            WidgetCardSurface(
-                                cornerRadius: 10,
-                                isFullColor: appearance.isFullColor,
-                                fillColor: p.surface
-                            )
-                        )
+                        .background(WidgetCardSurface(cornerRadius: 10, appearance: appearance))
                     }
                     .buttonStyle(.plain)
 
@@ -902,37 +993,49 @@ private struct MediumStatusWidgetView: View {
             HStack(spacing: 6) {
                 ForEach(WeftWidgetInputSource.allCases) { option in
                     let isSelected = option.rawValue == state.inputSource
-                    Link(destination: option.startURL) {
-                        HStack(spacing: 3) {
-                            if isSelected && !appearance.isFullColor {
-                                Circle()
-                                    .fill(Color.primary)
-                                    .frame(width: 4, height: 4)
-                                    .widgetAccentable()
-                            }
-                            Text(option.chipLabel(appLanguage: state.appLanguage))
+                    let isLocked = state.recording
+                    let chipView = HStack(spacing: 3) {
+                        if isSelected && !appearance.isFullColor {
+                            Circle()
+                                .fill(Color.primary)
+                                .frame(width: 4, height: 4)
+                                .widgetAccentable(!isLocked)
                         }
-                        .font(.caption2.weight(isSelected ? .bold : .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(appearance.chipForeground(isSelected: isSelected))
-                        .background(
-                            WidgetSourceChipSurface(
-                                cornerRadius: 7,
-                                isFullColor: appearance.isFullColor,
-                                isSelected: isSelected,
-                                palette: p
-                            )
-                        )
+                        Text(option.chipLabel(appLanguage: state.appLanguage))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(option.chipLabel(appLanguage: state.appLanguage)), \(WeftWidgetText.startWithSourceHint(appLanguage: state.appLanguage))")
+                    .font(.caption2.weight(isSelected ? .bold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .foregroundStyle(appearance.chipForeground(isSelected: isSelected))
+                    .opacity(isLocked && !isSelected ? 0.45 : 1.0)
+                    .background(
+                        WidgetSourceChipSurface(
+                            cornerRadius: 7,
+                            appearance: appearance,
+                            isSelected: isSelected,
+                            isLocked: isLocked
+                        )
+                    )
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityLabel(
+                        "\(option.chipLabel(appLanguage: state.appLanguage)), \(WeftWidgetText.selectSourceHint(isRecording: isLocked, isSelected: isSelected, appLanguage: state.appLanguage))"
+                    )
+
+                    if isLocked {
+                        chipView
+                    } else {
+                        Link(destination: option.setSourceURL) {
+                            chipView
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
-        .containerBackground(appearance.containerBackground, for: .widget)
+        .widgetURL(WeftWidgetConstants.openMainURL)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
@@ -974,55 +1077,33 @@ private struct SmallQueueWidgetView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(appearance.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 if let pct = state.queue.progressPct {
                     Text("\(pct)%")
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(appearance.text)
+                        .widgetAccentable()
                 }
             }
 
-            HStack(spacing: 4) {
-                QueuePill(
-                    label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage),
-                    count: state.queue.active,
-                    tint: appearance.queueCountColor(count: state.queue.active, fullColorTint: p.mauve),
-                    sub: appearance.subtext,
-                    accentCount: state.queue.active > 0
-                )
-                QueuePill(
-                    label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage),
-                    count: state.queue.queued,
-                    tint: appearance.queueCountColor(count: state.queue.queued, fullColorTint: p.text),
-                    sub: appearance.subtext,
-                    accentCount: false
-                )
-                QueuePill(
-                    label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage),
-                    count: state.queue.held,
-                    tint: appearance.queueCountColor(count: state.queue.held, fullColorTint: state.queue.held > 0 ? p.warn : p.subtext),
-                    sub: appearance.subtext,
-                    accentCount: state.queue.held > 0
-                )
-            }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 4)
-            .background(
-                WidgetCardSurface(
-                    cornerRadius: 8,
-                    isFullColor: appearance.isFullColor,
-                    fillColor: p.surface
-                )
+            QueueCountsRow(
+                queue: state.queue,
+                appearance: appearance,
+                appLanguage: state.appLanguage,
+                spacing: 4
             )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
+            .background(WidgetCardSurface(cornerRadius: 8, appearance: appearance))
 
             if let pct = state.queue.progressPct {
                 WidgetProgressBar(
-                    value: Double(pct) / 100.0,
+                    pct: pct,
                     isFullColor: appearance.isFullColor,
-                    trackColor: p.surface,
-                    fillColor: state.queue.held > 0 ? p.warn : p.mauve
+                    trackColor: p.hairline,
+                    fillColor: state.queue.held > 0 ? p.warn : p.mauve,
+                    label: WeftWidgetText.progressTitle(appLanguage: state.appLanguage)
                 )
             }
 
@@ -1030,7 +1111,7 @@ private struct SmallQueueWidgetView: View {
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(state.queue.hasPendingWork ? appearance.text : appearance.subtext)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
 
             Spacer(minLength: 0)
 
@@ -1039,7 +1120,8 @@ private struct SmallQueueWidgetView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(appearance.warnText)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
+                    .widgetAccentable()
             } else {
                 EgressBadge(
                     policy: state.egressPolicy,
@@ -1051,7 +1133,7 @@ private struct SmallQueueWidgetView: View {
             }
         }
         .widgetURL(WeftWidgetConstants.openQueueURL)
-        .containerBackground(appearance.containerBackground, for: .widget)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
@@ -1072,6 +1154,7 @@ private struct MediumQueueWidgetView: View {
                         .font(.headline)
                         .foregroundStyle(appearance.text)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
 
                 EgressBadge(
@@ -1085,36 +1168,30 @@ private struct MediumQueueWidgetView: View {
                 if let pct = state.queue.progressPct {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
-                            Text(WeftWidgetText.localized(ko: "진행률", en: "Progress", appLanguage: state.appLanguage))
+                            Text(WeftWidgetText.progressTitle(appLanguage: state.appLanguage))
                                 .font(.caption2)
                                 .foregroundStyle(appearance.subtext)
                             Spacer()
                             Text("\(pct)%")
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(appearance.text)
+                                .widgetAccentable()
                         }
                         WidgetProgressBar(
-                            value: Double(pct) / 100.0,
+                            pct: pct,
                             isFullColor: appearance.isFullColor,
-                            trackColor: p.surface,
-                            fillColor: state.queue.held > 0 ? p.warn : p.mauve
+                            trackColor: p.hairline,
+                            fillColor: state.queue.held > 0 ? p.warn : p.mauve,
+                            label: WeftWidgetText.progressTitle(appLanguage: state.appLanguage)
                         )
                     }
-                } else {
-                    WidgetProgressBar(
-                        value: 0,
-                        isFullColor: appearance.isFullColor,
-                        trackColor: p.surface,
-                        fillColor: p.subtext.opacity(0.4)
-                    )
-                    .accessibilityHidden(true)
                 }
 
                 Text(WeftWidgetText.etaSummary(state.queue, appLanguage: state.appLanguage))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(state.queue.hasPendingWork ? appearance.text : appearance.subtext)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
 
                 Spacer(minLength: 0)
 
@@ -1123,7 +1200,8 @@ private struct MediumQueueWidgetView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(appearance.warnText)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.78)
+                        .widgetAccentable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1131,40 +1209,15 @@ private struct MediumQueueWidgetView: View {
             WidgetVerticalDivider(color: appearance.dividerColor)
 
             VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    QueuePill(
-                        label: WeftWidgetText.localized(ko: "진행", en: "Active", appLanguage: state.appLanguage),
-                        count: state.queue.active,
-                        tint: appearance.queueCountColor(count: state.queue.active, fullColorTint: p.mauve),
-                        sub: appearance.subtext,
-                        accentCount: state.queue.active > 0
-                    )
-                    QueuePill(
-                        label: WeftWidgetText.localized(ko: "대기", en: "Queued", appLanguage: state.appLanguage),
-                        count: state.queue.queued,
-                        tint: appearance.queueCountColor(count: state.queue.queued, fullColorTint: p.text),
-                        sub: appearance.subtext,
-                        accentCount: false
-                    )
-                    QueuePill(
-                        label: WeftWidgetText.localized(ko: "보류", en: "Held", appLanguage: state.appLanguage),
-                        count: state.queue.held,
-                        tint: appearance.queueCountColor(count: state.queue.held, fullColorTint: state.queue.held > 0 ? p.warn : p.subtext),
-                        sub: appearance.subtext,
-                        accentCount: state.queue.held > 0
-                    )
-                }
+                QueueCountsRow(
+                    queue: state.queue,
+                    appearance: appearance,
+                    appLanguage: state.appLanguage,
+                    spacing: 4
+                )
                 .padding(.vertical, 10)
                 .padding(.horizontal, 6)
-                .background(
-                    WidgetCardSurface(
-                        cornerRadius: 10,
-                        isFullColor: appearance.isFullColor,
-                        fillColor: p.surface
-                    )
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                .background(WidgetCardSurface(cornerRadius: 10, appearance: appearance))
 
                 Spacer(minLength: 0)
 
@@ -1173,9 +1226,10 @@ private struct MediumQueueWidgetView: View {
                         Text(WeftWidgetText.openQueueLabel(appLanguage: state.appLanguage))
                         Image(systemName: "arrow.right")
                             .font(.caption2)
-                            .widgetAccentable()
                     }
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .foregroundStyle(appearance.buttonForeground(isRecording: false))
@@ -1184,16 +1238,17 @@ private struct MediumQueueWidgetView: View {
                             cornerRadius: 8,
                             isFullColor: appearance.isFullColor,
                             fillColor: p.mauve,
-                            isRecording: false
+                            isActiveRecording: false,
+                            isPaused: false
                         )
                     )
                 }
                 .buttonStyle(.plain)
             }
-            .frame(width: 126)
+            .frame(width: 132)
         }
         .widgetURL(WeftWidgetConstants.openQueueURL)
-        .containerBackground(appearance.containerBackground, for: .widget)
+        .containerBackground(p.base, for: .widget)
     }
 }
 
@@ -1209,19 +1264,35 @@ struct WeftQuickRecordWidgetEntryView: View {
             palette: WidgetPalette.forScheme(colorScheme),
             renderingMode: renderingMode
         )
+        QuickRecordWidgetView(state: entry.state, appearance: appearance)
+            .widgetURL(WeftWidgetConstants.toggleRecordingURL)
+            .containerBackground(appearance.palette.base, for: .widget)
+    }
+}
+
+private struct QuickRecordWidgetView: View {
+    let state: WeftWidgetState
+    let appearance: WidgetAppearance
+
+    var body: some View {
         let p = appearance.palette
-        let state = entry.state
+        let isActiveRec = appearance.isActiveRecording(state)
+        let toggleFill = state.recording ? (state.paused ? p.warn : p.recording) : p.mauve
+        let toggleFg: Color = appearance.isFullColor
+            ? (state.recording ? (state.paused ? p.onMauve : .white) : p.onMauve)
+            : .primary
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Image(systemName: state.statusSymbolName)
                     .font(.caption)
                     .foregroundStyle(appearance.statusColor(for: state))
-                    .widgetAccentable(state.recording)
+                    .widgetAccentable(isActiveRec)
                 Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(appearance.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                 Spacer(minLength: 0)
             }
 
@@ -1239,7 +1310,7 @@ struct WeftQuickRecordWidgetEntryView: View {
                 VStack(spacing: 4) {
                     Image(systemName: state.recording ? "stop.fill" : "record.circle.fill")
                         .font(.title2)
-                        .widgetAccentable()
+                        .widgetAccentable(isActiveRec)
                     Text(WeftWidgetText.toggleActionLabel(for: state))
                         .font(.caption.weight(.bold))
                         .lineLimit(1)
@@ -1247,25 +1318,25 @@ struct WeftQuickRecordWidgetEntryView: View {
                         Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
                             .font(.system(.caption2, design: .monospaced).weight(.semibold))
                             .lineLimit(1)
+                            .widgetAccentable(isActiveRec)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, state.recording ? 8 : 12)
-                .foregroundStyle(appearance.buttonForeground(isRecording: state.recording))
+                .foregroundStyle(toggleFg)
                 .background(
                     WidgetActionButtonSurface(
                         cornerRadius: 12,
                         isFullColor: appearance.isFullColor,
-                        fillColor: state.recording ? p.recording : p.mauve,
-                        isRecording: state.recording
+                        fillColor: toggleFill,
+                        isActiveRecording: isActiveRec,
+                        isPaused: state.recording && state.paused
                     )
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage)), \(WeftWidgetText.egressLabel(for: state.egressPolicy, appLanguage: state.appLanguage)), \(WeftWidgetText.toggleActionLabel(for: state))")
+            .accessibilityLabel(state.toggleButtonAccessibilityLabel())
         }
-        .widgetURL(WeftWidgetConstants.toggleRecordingURL)
-        .containerBackground(appearance.containerBackground, for: .widget)
     }
 }
 
@@ -1277,11 +1348,12 @@ private struct EgressBadge: View {
     let appLanguage: String?
 
     var body: some View {
-        let shape = Capsule()
+        let labelText = WeftWidgetText.egressLabel(for: policy, appLanguage: appLanguage)
         HStack(spacing: 4) {
             Image(systemName: symbolName)
                 .widgetAccentable(policy != "standard")
-            Text(WeftWidgetText.egressLabel(for: policy, appLanguage: appLanguage))
+            Text(labelText)
+                .minimumScaleFactor(0.75)
         }
         .font(.caption2.weight(.medium))
         .lineLimit(1)
@@ -1289,21 +1361,14 @@ private struct EgressBadge: View {
         .padding(.vertical, 3)
         .foregroundStyle(color)
         .background(
-            Group {
-                if isFullColor {
-                    shape.fill(color.opacity(0.16))
-                } else {
-                    shape
-                        .fill(Color.clear)
-                        .overlay(
-                            shape.strokeBorder(
-                                Color.primary.opacity(policy == "standard" ? 0.30 : 0.55),
-                                lineWidth: 0.75
-                            )
-                        )
-                }
-            }
+            Capsule().fill(
+                isFullColor
+                    ? color.opacity(0.16)
+                    : Color.primary.opacity(policy == "standard" ? 0.06 : 0.11)
+            )
         )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(WeftWidgetText.egressTitle(appLanguage: appLanguage)): \(labelText)")
     }
 }
 
@@ -1323,6 +1388,8 @@ private struct QueuePill: View {
             Text(label)
                 .font(.system(size: 9))
                 .foregroundStyle(sub)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
         }
         .frame(maxWidth: .infinity)
     }
