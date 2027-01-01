@@ -230,11 +230,11 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-10 — 최종 전체 검증·로컬 설치 및 소유자 플레이 준비
 - **선행**: `TLS-09`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: §6 전체 검증, macOS 앱 설치(`./build.sh install --platform macos --mode release` 등 가능 범위), 연결 Android 기기 설치, 소유자 폐쇄망/Zscaler 실기기 플레이 체크리스트 제공(`push`는 별도 요청 시).
 - **완료 조건**: `TLSAC-8` 충족, `git status` 클린, `main` 병합 완료.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-core -p weft-ffi -p weft-server -p weft-macos` 통과, 보안 가드(`disable_verification`/`danger_accept_invalid`/`TrustAll`/`X509TrustManager`) 프로덕션 0건, 직전 `./build.sh test`·`./build.sh test --target app --platform macos` 전부 통과, `./build.sh build`(Android APK)·`./build.sh build --platform ios`(`Weft.app`)·`./build.sh build --target server --mode release`(`target/release/weft-server`)·`./build.sh install --platform macos --mode release`(`~/Applications/Weft.app` 원자적 설치·서명 검증) 통과, 연결 Android 기기 3종(`SM_F966N`, `2412DPC0AG`, `TB322FC`) debug APK 설치 완료(`push` 미수행).
+- **남은 쟁점**: 실제 Zscaler/기업 프록시 실기기 검증과 비차단 낮음·사소 4건은 소유자 확인 및 후속 작업으로 이관.
 
 ---
 
@@ -270,3 +270,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-09` | Cycle 3 독립 검수(높음 1·중간 2·추가 3·사소 5) 전량 수정: `is_tls_permanent_error` Fallback/서버 `tls_error` 분리, `live.rs` `SO_RCVTIMEO` 복원·프록시 경계, `sanitize_error_reason` 잔여 우회 차단, 공용 `Content-Range` 206 검증, `rustix/fs` 단독 빌드 결함 수정. 전 플랫폼 검증 통과(Cycle 4 최종 확인 예정) | `fix/2027-01-02-tls-cycle3` |
 | 2027-01-02 | `TLS-09` (Cycle 4) | Cycle 4 확인 검수(높음 1·중간 2·사소 6) 전량 수정: `SECRET_KEYS` 확장·`err=` 경로 마스킹·<200자 비공허 테스트 분리, `"certificate verification failed"` 추가, `server/queue.rs` `saw_retryable` 우선순위·문구 정합, `gz_tmp` 정리·`Content-Range` ASCII 숫자·`ip_in_cidr` canonical·`AndroidCaCerts` 루프 상한. 전체 테스트 통과 | `fix/2027-01-02-tls-cycle4` |
 | 2027-01-02 | `TLS-09` (Cycle 5) | 최종 확인 검수 **`치명/높음 결함 0건 (통과)`**(중간 0건, 보안 경계 프로덕션 우회 0건). `TLS-09` 완료 | `docs/2027-01-02-tls-09-complete` |
+| 2027-01-02 | `TLS-10` | 최종 fmt·보안 가드·Android APK·iOS `.app`·`weft-server` release 빌드, `~/Applications/Weft.app` release 설치·서명 검증, 연결 Android 기기 3종(`SM_F966N`, `2412DPC0AG`, `TB322FC`) debug APK 설치 완료(`push` 미수행) | `docs/2027-01-02-tls-10-complete` |
