@@ -35,13 +35,14 @@ sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37.2" 
 
 ## 3. 권한
 
-매니페스트가 원본이다. 처음 켤 때 한꺼번에 묻지 않고 쓰는 시점에 요청한다(`ui/Permissions.kt`).
+매니페스트가 원본이다. 처음 켤 때 한꺼번에 묻지 않고 쓰는 시점에 요청하며(`ui/Permissions.kt`), 전체 권한 상태 확인·직접 요청·시스템 설정 이동은 `설정 → 데이터 · 앱 → 권한 관리`(`ui/PermissionsScreen.kt`, `Routes.PERMISSIONS`)에서 한 번에 관리한다.
 
 | 권한 | API | 이유 |
 |------|-----|------|
 | `BLUETOOTH_SCAN`(`neverForLocation`), `BLUETOOTH_CONNECT` | 31 이상 | Omi 찾기와 연결 |
 | `ACCESS_FINE_LOCATION`, `BLUETOOTH`, `BLUETOOTH_ADMIN` | 30 이하 | 이 버전은 BLE 스캔에 위치 권한이 필요하다. 위치는 읽지 않는다 |
 | `RECORD_AUDIO` | 전부 | 휴대폰 마이크 녹음을 고를 때만 |
+| `READ_CALENDAR` | 전부 | 로컬 캘린더 표시를 켤 때만(선택, 거부해도 기록 캘린더 동작) |
 | `POST_NOTIFICATIONS` | 33 이상 | 녹음 알림, 답변, 리마인더 |
 | `FOREGROUND_SERVICE_*` | 34 이상 | 서비스 유형마다 하나씩(§4) |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 전부 | 앱이 뒤에 있을 때 다시 연결돼도 녹음을 시작하려면 필요하다. 사용자가 고른다 |
@@ -63,7 +64,7 @@ sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37.2" 
 
 - Android 12부터 앱이 뒤에 있으면 서비스를 시작할 수 없다. Omi가 뒤에서 다시 연결될 때 녹음하려면 배터리
   최적화에서 빠져 있어야 한다.
-- Android 14부터 `microphone` 유형은 앱이 앞에 있을 때만 시작할 수 있다.
+- Android 14부터 `microphone` 유형은 앱이 앞에 있을 때만 시작할 수 있다. Omi 물리 버튼의 녹음 토글은 위젯 소스와 분리된 `button_toggle_source`(기본 `"omi"` = `connectedDevice`)를 따르며, `"phone_mic"` 선택 시 백그라운드에서 막히면 `SecurityException` 없이 `recording_alerts` 채널의 1탭 포그라운드 알림으로 폴백한다.
 - `specialUse`는 시간 제한이 없고 `BOOT_COMPLETED`에서 시작할 수 있다. wake lock은 배터리 때문에 잡지 않는다.
 
 ## 5. BLE
@@ -79,7 +80,7 @@ sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37.2" 
 
 ## 6. 알림과 리마인더
 
-- 채널은 `platform/Notifications.kt`에 있다. 녹음과 MCP는 조용하고, 답변과 리마인더는 중요도가 높다.
+- 채널은 `platform/Notifications.kt`에 있다. 녹음과 MCP는 조용하고, 답변·리마인더·녹음 알림(`recording_alerts`, 백그라운드 `PHONE_MIC` 차단 시 1탭 포그라운드 시작 유도)은 중요도가 높다(`IMPORTANCE_HIGH`).
 - 리마인더는 기본이 부정확 알람이라 몇 분 늦을 수 있다. 정확한 알람은 설정에서 켜고 권한이 있을 때만 쓰며,
   예약할 때마다 권한을 다시 본다.
 

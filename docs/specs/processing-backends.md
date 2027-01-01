@@ -261,7 +261,7 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
   - `LlmRequest.session_id: Option<String>`이 주어지면 커스텀 헤더 값 안의 `SESSION_ID_PLACEHOLDER`(`{{session_id}}`)를 요청별 안정 세션 ID로 치환한다(요약·청크 합치기: `conv-<conversation_id>`, 채팅 질문: 안정 `chat-<id>`, 연결 테스트: `test-<id>`, 자체 서버 `RealCloud::llm`은 요청 JSON의 `session_id` 직접 전달). **OpenCode Go** 프리셋 상수는 `OPENCODE_GO_BASE_URL`(`https://opencode.ai/inference/go/openai/v1`), `OPENCODE_GO_SESSION_HEADER`(`x-opencode-session`), `OPENCODE_GO_SESSION_VALUE`(`weft-{{session_id}}`)다.
 - **macOS 로컬 ACP 직접 연동 (`Backend::Acp`, `WF-01`·`WF-07`)**:
   - `crates/core/src/backend/acp.rs`(`acp` feature)에서 공용 Agent Client Protocol v1 클라이언트를 제공해 `crates/server`와 `apps/macos`가 중복 없이 공유한다.
-  - 지원 에이전트: `claude-haiku`, `claude-sonnet`(`claude-agent-acp`), `codex`(`codex-acp`), `antigravity`(`agy`), `opencode`(`opencode acp`), 사용자 지정 ACP 커맨드(`acp_custom_command`, `acp_custom_args` — 셸 미사용 `Command::new` 직접 실행).
+  - 코어와 macOS `SettingsTab::Acp` 지원 에이전트(6종): `claude-haiku`, `claude-sonnet`(`claude-agent-acp`), `codex`(`codex-acp`), `antigravity`(`agy`), `opencode`(`opencode acp`), 사용자 지정 ACP 커맨드(`custom`: `acp_custom_command`, `acp_custom_args` — 셸 미사용 `Command::new` 직접 실행, `validate_custom_command` 검증, 비블로킹 `test_acp_llm`). `crates/server/src/acp.rs`는 공용 클라이언트를 재사용(`complete_with_client`)하며 서버 TUI·웹 선택 UI는 현재 기존 4종(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`)만 노출한다.
   - 도구·파일·터미널을 끄고 허락 요청을 모두 거절하며 전사문은 사용자 메시지에만 넣는다.
   - 외부 AI 제공자로 전송하므로 `EgressPolicy::Standard`에서만 허용하고 `PrivateOnly`·`DeviceOnly`에서는 코어 경계에서 `BlockedByPolicy`로 Fail-Closed 차단한다. `Backend::Acp`는 LLM 전용이며 Android UI에는 노출하지 않는다.
 - **요약 끄기(`Backend::Disabled`, 전사 전용).**
