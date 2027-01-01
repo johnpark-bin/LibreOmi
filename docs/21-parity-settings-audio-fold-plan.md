@@ -378,15 +378,15 @@ flowchart TD
 
 #### PF-09 — 플랫폼 기능 동등화 (Android 잔여 갭 해소)
 - **선행**: `PF-07`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - **외부 오디오 파일 가져오기 (SAF)**: `LiveScreen` 및 `HistoryScreen`에서 SAF(`ActivityResultContracts.OpenDocument`)로 `audio/*`(`wav`/`m4a`/`mp3`/`aac`/`flac`/`ogg`/`opus`) 선택 → `AudioImport.kt`에서 `MediaExtractor`+`MediaCodec`으로 16 kHz 모노 PCM16 WAV 변환 → 코어 파일 전사·보관 파이프라인 등록(기존 `docs/11` "의도된 차이" 제거 완료).
   - **대화 중간 분할 & 화자 병합**: `ConversationScreen` 더보기/화자 메뉴에 `대화 분할`(`splitConversation`)과 `화자 병합`(`mergeSpeakers` 확인 다이얼로그) 추가.
   - **전역 `화자 이름 사전` (`SpeakersScreen.kt`)**: `설정 > 처리 · AI`에 추가해 전역 화자 이름 등록·변경·삭제를 macOS와 동등 제공.
   - **`로컬 캘린더` 전용 설정 (`CalendarSettingsScreen.kt`)**: `설정 > 오디오 · 기기`에 추가해 권한 상태, 표시 캘린더 체크, **`요약 시 로컬 캘린더 일정 제목 참고`(`use_calendar_context_for_summary`)** 토글을 macOS와 동등 제공.
 - **완료 조건**: `PFAC-9` Android 항목 충족, 한/영 문자열·단위 테스트·dev APK 빌드 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: 코어 `Engine::import_audio_wav`(`.rec` 스트리밍 등록·`TRANSCRIBE` 큐잉, 진행 세션 무충돌·헤더 검증) 및 UniFFI 래퍼(`import_audio_wav`/`split_conversation`/`merge_conversations`/`speaker_profiles`/`save_speaker_profile`/`delete_speaker_profile`/`delete_all_speaker_profiles`/`SpeakerProfile`), `AudioImport.kt`(`MediaExtractor`+`MediaCodec` 스트리밍 16 kHz 모노 PCM16 WAV 변환·임시 파일 정리·비디오/손상/지원 불가 오류), `LiveScreen`/`HistoryScreen` SAF 진입점, `ConversationScreen` 분할 경계 선택 다이얼로그 및 화자 병합 확인 다이얼로그, `SpeakersScreen`·`CalendarSettingsScreen` 및 `Settings` 2패인 임베드 연결, `AudioImportTest`·`ScreenLogicTest` 추가. `cargo fmt --check -p weft-core -p weft-ffi`, `cargo clippy --locked --all-targets -p weft-core -p weft-ffi -- -D warnings`, `cargo test --locked -p weft-core --lib import_audio_wav`, `cargo test --locked -p weft-ffi`(5 passed), `cargo check --locked -p weft-macos`, `cargo build --locked -p weft-ffi --lib`, `:app:generateBindings --rerun-tasks :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(145건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과.
+- **남은 쟁점**: 실기기 SAF 다양한 컨테이너(`m4a`/`flac`/`ogg`/`opus`), 분할/화자 병합 후 목록·상세 UI 및 로컬 캘린더 권한 실확인 필요.
 
 #### PF-10 — 데스크탑·Android 위젯 입력 소스 선택·녹음 시작 및 동등화
 - **선행**: `PF-08`, `PF-09`
@@ -489,3 +489,4 @@ flowchart TD
 | 2027-01-01 | `PF-03` (Android) | `ConversationScreen` 제목 공란·`Backend::DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 꺼짐 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 및 `ScreenLogicTest` 추가. `weft-ffi` 빌드 및 `:app:testDebugUnitTest`(133건 통과, 0 실패, 2 건너뜀) 통과 | `feat/2027-01-01-pf03-07-android` |
 | 2027-01-01 | `PF-07` | Android Galaxy Fold·태블릿·가로/세로 대응: `AndroidManifest.xml` 연속성(`configChanges`, `locale`/`layoutDirection`/`uiMode` 제외), `androidx.window:window:1.5.1`, `WindowAdaptiveInfo`·`FoldingFeature`·`AdaptiveTwoPane`(힌지 양측 정렬·단일 `SnackbarHost`), 3단계 내비게이션(`ShortNavigationBar`/축소·확장 `WideNavigationRail`), `History`·`Settings` 2패인·`Live` 적응형 2열·접힘/펼침 선택 연속성, `AdaptiveLayoutTest` 및 한/영 문자열 추가. `:app:generateBindings :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(138건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf03-07-android` |
 | 2027-01-01 | `PF-10` (macOS) | macOS 메뉴 막대 `입력 소스` 서브메뉴(체크 표시·소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url` 검증 강화(`set-source`/`start-recording?source=`, 기존 URL 호환), `widget_bridge` 정규화·개인정보 금지 필드 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시, `MediumWidgetView` 4개 소스 칩 링크), `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·스냅샷/메뉴 막대 동기화. `fmt --check`·`cargo test -p weft-macos`(45 passed)·`clippy -D warnings`·`swiftc`·`WeftWidget.appex` `codesign --verify --deep --strict` 통과(Android 병합 전 `진행` 유지) | `feat/2027-01-01-pf10-macos-widget-source` |
+| 2027-01-01 | `PF-09` | Android 기능 동등화: 코어 `import_audio_wav`·UniFFI 래퍼(분할·병합·화자 프로필·WAV 가져오기), `AudioImport.kt`(SAF `MediaExtractor`+`MediaCodec`→16 kHz 모노 PCM16 WAV)·`Live`/`History` 진입점, `ConversationScreen` 경계 선택 분할·화자 병합 확인 다이얼로그, `SpeakersScreen`·`CalendarSettingsScreen`(권한·표시 체크박스 공유·`useCalendarContextForSummary` 토글)·2패인 임베드, `AudioImportTest`·`ScreenLogicTest`·한/영 문자열 추가. `weft-core`/`weft-ffi` fmt·clippy·test, `weft-macos` check, `:app:generateBindings :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(145건 통과, 0 실패, 2 건너뜀) 통과 | `feat/2027-01-01-pf09-10-android` |

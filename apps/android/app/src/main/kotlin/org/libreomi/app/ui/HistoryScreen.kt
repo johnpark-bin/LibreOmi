@@ -57,6 +57,7 @@ import org.libreomi.app.R
 import org.libreomi.app.platform.LocalCalendarInfo
 import org.libreomi.app.platform.hasCalendarPermission
 import org.libreomi.app.platform.queryLocalCalendars
+import org.libreomi.app.platform.rememberAudioImporter
 import uniffi.weft.ConversationSummary
 import uniffi.weft.Topic
 
@@ -153,6 +154,7 @@ fun HistoryScreen(
                 ConversationScreen(
                     id = selectedConversationId,
                     onDeleted = { onSelectConversation(null) },
+                    onSplitCreated = { newId -> onSelectConversation(newId) },
                 )
             } else {
                 Screen(stringResource(R.string.conversation_title), canGoBack = false) { padding ->
@@ -202,6 +204,7 @@ private fun HistoryListPane(
     val requestCalendarPermission = rememberPermission(Need.CALENDAR) {
         showCalendarFilter = true
     }
+    val importAudio = rememberAudioImporter()
 
     fun stopSearching() {
         searching = false
@@ -225,11 +228,13 @@ private fun HistoryListPane(
                     deleting = true
                 }
             } else if (viewMode == HistoryViewMode.CALENDAR) {
+                IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
                 IconAction(R.drawable.ic_sliders_horizontal, R.string.calendar_filter) {
                     showCalendarFilter = true
                 }
                 IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
             } else {
+                IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
                 IconAction(R.drawable.ic_search, R.string.common_search) {
                     if (searching) stopSearching() else searching = true
                 }

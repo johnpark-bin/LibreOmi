@@ -93,9 +93,28 @@ private data class ConversationDetail(
 internal fun shouldShowTitlePromptCta(conversation: Conversation, llmBackend: Backend): Boolean =
     conversation.title.isBlank() || llmBackend == Backend.DISABLED
 
+/** 대화 분할이 가능한 경계 조각 인덱스 목록(두 번째 대화의 첫 조각). */
+internal fun conversationSplitIndices(conversation: Conversation): List<Int> =
+    if (conversation.segments.size >= 2) (1 until conversation.segments.size).toList() else emptyList()
+
+/** 선택한 조각 인덱스 기준의 분할 벽시계 시각(ms). 범위 밖이면 null. */
+internal fun computeConversationSplitAtMs(
+    conversation: Conversation,
+    splitIndex: Int = conversation.segments.size / 2,
+): Long? {
+    if (conversation.segments.size < 2 || splitIndex !in 1 until conversation.segments.size) return null
+    val seg = conversation.segments[splitIndex]
+    return segmentTimestampMs(conversation.createdAt, seg)
+        ?: (conversation.createdAt + (seg.start * 1_000.0).toLong())
+}
+
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
 @Composable
-fun ConversationScreen(id: String, onDeleted: (() -> Unit)? = null) {
+fun ConversationScreen(
+    id: String,
+    onDeleted: (() -> Unit)? = null,
+    onSplitCreated: ((String) -> Unit)? = null,
+) {
     val ui = LocalUi.current
     val model = rememberLoad("conversation:$id") {
         ui.data.watch(Topic.CONVERSATIONS, Topic.JOBS) {
@@ -139,6 +158,15 @@ fun ConversationScreen(id: String, onDeleted: (() -> Unit)? = null) {
                             dialog = "speakers"
                         },
                     )
+                    if (conversation.segments.size >= 2) {
+                        DropdownMenuItem(
+                            { Text(stringResource(R.string.conversation_split)) },
+                            {
+                                menu = false
+                                dialog = "split"
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         { Text(stringResource(R.string.conversation_pin_toggle)) },
                         {
@@ -206,6 +234,26 @@ fun ConversationScreen(id: String, onDeleted: (() -> Unit)? = null) {
         "copy" -> CopyTranscriptDialog(conversation, close)
         "edit" -> EditDialog(conversation, focusTitle = focusTitleOnEdit, onDismiss = close)
         "speakers" -> SpeakersDialog(conversation, close)
+        "split" -> SplitConversationDialog(
+            conversation = conversation,
+            onDismiss = close,
+            onSplit = { atMs ->
+                ui.act.run {
+                    val newId = ui.data.io { splitConversation(id, atMs) }
+                    if (newId != null) {
+                        ui.act.show(text(R.string.conversation_split_done), R.string.common_view) {
+                            if (onSplitCreated != null) {
+                                onSplitCreated(newId)
+                            } else {
+                                ui.go(Routes.conversation(newId))
+                            }
+                        }
+                    } else {
+                        ui.act.show(R.string.conversation_split_failed)
+                    }
+                }
+            },
+        )
         "marker_add" -> MarkerDialog(
             titleRes = R.string.marker_add,
             initialKind = MarkerKind.BOOKMARK,
@@ -910,6 +958,32 @@ private fun SpeakersDialog(conversation: Conversation, onDismiss: () -> Unit) {
         conversationSpeakerIds(conversation)
     }
     var mergingFromId by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmMergeTargetId by rememberSaveable { mutableLongStateOf(-1L) }
+
+    if (mergingFromId >= 0L && confirmMergeTargetId >= 0L) {
+        val fromName = resolveSpeakerName(mergingFromId, conversation.speakerNames) {
+            resources.getString(R.string.speaker, it)
+        }
+        val targetName = resolveSpeakerName(confirmMergeTargetId, conversation.speakerNames) {
+            resources.getString(R.string.speaker, it)
+        }
+        val from = mergingFromId
+        val target = confirmMergeTargetId
+        ConfirmDialog(
+            title = stringResource(R.string.speakers_merge_confirm_title),
+            body = stringResource(R.string.speakers_merge_confirm_body, fromName, targetName),
+            confirm = R.string.speakers_merge_confirm_action,
+            onDismiss = { confirmMergeTargetId = -1L },
+        ) {
+            confirmMergeTargetId = -1L
+            mergingFromId = -1L
+            ui.act.run {
+                val merged = ui.data.io { mergeSpeakers(conversation.id, from, target) }
+                ui.act.show(text(R.string.speakers_merged, merged.toInt()))
+            }
+        }
+        return
+    }
 
     if (mergingFromId >= 0L) {
         val fromName = resolveSpeakerName(mergingFromId, conversation.speakerNames) {
@@ -926,12 +1000,7 @@ private fun SpeakersDialog(conversation: Conversation, onDismiss: () -> Unit) {
                             resources.getString(R.string.speaker, it)
                         }
                         RadioLine(targetName, null, selected = false) {
-                            val from = mergingFromId
-                            mergingFromId = -1L
-                            ui.act.run {
-                                val merged = ui.data.io { mergeSpeakers(conversation.id, from, targetId) }
-                                ui.act.show(text(R.string.speakers_merged, merged.toInt()))
-                            }
+                            confirmMergeTargetId = targetId
                         }
                     }
                 }
@@ -1006,6 +1075,49 @@ private fun SpeakersDialog(conversation: Conversation, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextAction(R.string.common_close, onClick = onDismiss) },
+    )
+}
+
+@Composable
+private fun SplitConversationDialog(
+    conversation: Conversation,
+    onDismiss: () -> Unit,
+    onSplit: (Long) -> Unit,
+) {
+    val indices = remember(conversation.segments) { conversationSplitIndices(conversation) }
+    var splitIndex by rememberSaveable(conversation.id) {
+        mutableIntStateOf(conversation.segments.size / 2)
+    }
+    val safeIndex = splitIndex.coerceIn(1, (conversation.segments.size - 1).coerceAtLeast(1))
+    val targetAtMs = computeConversationSplitAtMs(conversation, safeIndex)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.conversation_split_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
+                Hint(stringResource(R.string.conversation_split_body))
+                for (index in indices) {
+                    val seg = conversation.segments[index]
+                    val timeLabel = segmentTimestampMs(conversation.createdAt, seg)?.let {
+                        TimeFormats.formatSegmentTimestamp(it, conversation.createdAt)
+                    }
+                    val snippet = seg.text.trim().take(60)
+                    RadioLine(
+                        title = listOfNotNull(timeLabel, snippet.ifEmpty { null }).joinToString(" · "),
+                        subtitle = null,
+                        selected = index == safeIndex,
+                    ) { splitIndex = index }
+                }
+            }
+        },
+        dismissButton = { TextAction(R.string.common_cancel, onClick = onDismiss) },
+        confirmButton = {
+            TextAction(R.string.conversation_split_confirm, enabled = targetAtMs != null) {
+                val atMs = targetAtMs ?: return@TextAction
+                onDismiss()
+                onSplit(atMs)
+            }
+        },
     )
 }
 

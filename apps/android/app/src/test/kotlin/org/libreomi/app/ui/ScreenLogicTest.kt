@@ -1170,11 +1170,26 @@ class ScreenLogicTest {
                 SettingsEntryKey.CLOUD_MODELS,
                 SettingsEntryKey.SERVERS,
                 SettingsEntryKey.QUEUE,
+                SettingsEntryKey.SPEAKERS,
             ),
             SETTINGS_GROUP_ENTRIES[SettingsGroup.PROCESSING_AI],
         )
+        assertEquals(
+            listOf(
+                SettingsEntryKey.OMI_DEVICE,
+                SettingsEntryKey.OMI_BUTTON,
+                SettingsEntryKey.AUDIO_TEST,
+                SettingsEntryKey.BATTERY,
+                SettingsEntryKey.CALENDAR_SETTINGS,
+            ),
+            SETTINGS_GROUP_ENTRIES[SettingsGroup.AUDIO_DEVICE],
+        )
         assertEquals("cloud-models", Routes.CLOUD_MODELS)
         assertEquals("servers", Routes.SERVERS)
+        assertEquals("speakers", Routes.SPEAKERS)
+        assertEquals("calendar-settings", Routes.CALENDAR_SETTINGS)
+        assertEquals(true, Routes.SPEAKERS in SETTINGS_DETAIL_ROUTES)
+        assertEquals(true, Routes.CALENDAR_SETTINGS in SETTINGS_DETAIL_ROUTES)
 
         val aboutText = formatAboutDetails("Weft", listOf("Version" to "0.1.0 (1)", "Build" to "abc12345"))
         assertEquals("Weft\nVersion: 0.1.0 (1)\nBuild: abc12345", aboutText)
@@ -1330,5 +1345,41 @@ class ScreenLogicTest {
         assertEquals("Saved summary", conversationListSecondaryText(withSummary))
         assertEquals("First spoken line", conversationListSecondaryText(previewOnly))
         assertNull(conversationListSecondaryText(emptyBoth))
+    }
+
+    @Test
+    fun splitBoundarySpeakersDirectoryAndCalendarToggleHelpersWork() {
+        val segs = listOf(
+            Segment("First", 0, 0.0, 2.0, false, 1_000L, 3_000L, null, false),
+            Segment("Second", 1, 5.0, 8.0, false, 6_000L, 9_000L, null, false),
+            Segment("Third", 0, 12.0, 15.0, false, null, null, null, false),
+        )
+        val conv = Conversation("c1", 1_000L, "T", "S", segs, null, null, null, emptyList(), false, emptyMap())
+        assertEquals(listOf(1, 2), conversationSplitIndices(conv))
+        assertEquals(6_000L, computeConversationSplitAtMs(conv))
+        assertEquals(13_000L, computeConversationSplitAtMs(conv, 2))
+        assertNull(computeConversationSplitAtMs(conv, 0))
+        assertNull(computeConversationSplitAtMs(conv, 3))
+        assertEquals(emptyList<Int>(), conversationSplitIndices(conv.copy(segments = segs.take(1))))
+        assertNull(computeConversationSplitAtMs(conv.copy(segments = segs.take(1))))
+
+        // 화자 이름 사전 검증 및 정렬
+        assertEquals("spk-12345678", newSpeakerProfileId("1234-5678-90ab-cdef"))
+        assertNull(validateSpeakerProfileName("   "))
+        assertEquals("Alice", validateSpeakerProfileName("  Alice  "))
+        assertNull(validateSpeakerProfileName("a".repeat(MAX_SPEAKER_NAME_LENGTH + 1)))
+        val sorted = sortedSpeakerProfiles(
+            listOf(
+                uniffi.weft.SpeakerProfile("spk-2", "charlie", emptyList(), 0u, 2L),
+                uniffi.weft.SpeakerProfile("spk-1", "Alice", emptyList(), 0u, 1L),
+                uniffi.weft.SpeakerProfile("spk-3", "bob", emptyList(), 0u, 3L),
+            ),
+        )
+        assertEquals(listOf("Alice", "bob", "charlie"), sorted.map { it.name })
+
+        // 로컬 캘린더 ID 토글
+        assertEquals(setOf("1"), toggleCalendarId(emptySet(), "1", true))
+        assertEquals(setOf("1", "2"), toggleCalendarId(setOf("1"), "2", true))
+        assertEquals(setOf("2"), toggleCalendarId(setOf("1", "2"), "1", false))
     }
 }

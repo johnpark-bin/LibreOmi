@@ -84,6 +84,8 @@ object Routes {
     const val PROCESSING = "processing"
     const val CLOUD_MODELS = "cloud-models"
     const val SERVERS = "servers"
+    const val SPEAKERS = "speakers"
+    const val CALENDAR_SETTINGS = "calendar-settings"
     const val REPLACEMENTS = "replacements"
     const val MODELS = "models"
     const val MODELS_FILTERED = "models/{filter}"
@@ -273,6 +275,8 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.PROCESSING) { ProcessingScreen() }
                 composable(Routes.CLOUD_MODELS) { CloudModelsScreen() }
                 composable(Routes.SERVERS) { ServersScreen() }
+                composable(Routes.SPEAKERS) { SpeakersScreen() }
+                composable(Routes.CALENDAR_SETTINGS) { CalendarSettingsScreen() }
                 composable(Routes.REPLACEMENTS) { ReplacementsScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }
                 composable(Routes.MODELS_FILTERED) {
