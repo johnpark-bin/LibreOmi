@@ -259,7 +259,7 @@ flowchart TD
 - **선행**: `UM-10` | **상태**: `완료` | **완료 조건**: 증거 수집→독립 검수→§8.2 기록→가이드 선교정→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 독립 검수(치명 0, 높음 3, 추가 3, 사소 3) 수령, `docs/11`·`docs/14` 선교정 후 수정 구현·검증 통과(`weft-server`, `weft-macos` 114, Android 192 passed / 2 skipped / `lintDebug`, dev APK, macOS dev 앱) 및 `main` `--no-ff` 병합. | **남은 쟁점**: Cycle 2에서 macOS `SettingsTab::Models`·Android 실카탈로그 아코디언 캡처 확보 필수.
 
 #### UM-12 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
-- **선행**: `UM-11` | **상태**: `대기` | **완료 조건**: Cycle 1 병합본 재투입→독립 검수→§8.2 기록→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
+- **선행**: `UM-11` | **상태**: `완료` | **완료 조건**: Cycle 1 병합본 재투입→독립 검수→§8.2 기록→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 독립 검수(치명 1, 높음 1, 중간 1, 추가 3, 사소 2) 수령, 전 항목 수정·검증 통과(Server/macOS 114/Android/`lintDebug`/dev APK/macOS dev) 및 `main` `--no-ff` 병합. | **남은 쟁점**: Cycle 3에서 macOS `온디바이스 모델` 크래시 0건·`처리 구성` 캡처·Android LLM/고RAM 캡처 재검수 필수.
 
 #### UM-13 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 구현·검증·병합
 - **선행**: `UM-12` | **상태**: `대기` | **완료 조건**: Cycle 2 병합본 재투입→치명 결함 0건 판정(잔존 시 Cycle 4)→§8.2·§8.3 갱신→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
@@ -280,7 +280,7 @@ flowchart TD
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
 | Cycle 1 (`UM-11`) | `7b1f7ec` + 캡처 6종 | ① Android `DiarizingSpeechEngine` 발화 단위 리셋 → 유계 세션 컨텍스트(45초 이하 전체 / 초과 시 25초 앵커+현재 발화) 전환 ② Server `infer.rs` `--clustering.threshold`→`--clustering.cluster-threshold`, ITN `1`/`0`, `--reasoning off` Qwen 한정 및 미배선 옵션(TUI/Web) 제거 ③ Android `Diarizat...`→`Speakers`·미설치 사전 선택 보조 액션화, `admin_preview.py` ID 정본 동기화, `admin.js` 중복 `[Family]` 접두사 제거·필터 즉시 재렌더 (+ `LlamaLlm` 비-OOM/취소 unload, `diarizer.rs` `-->`, `sherpa_runtime.rs` 죽은 분기 제거, `DemoActivity` `--ez full_models`) | `diarizer.rs` `-->`, `sherpa_runtime.rs` `WhisperSmallOnnx` 제거 | `fix/2027-01-01-um11-c1-fixes` (병합·검증 통과: Server, macOS 114, Android 194/`lintDebug`) |
-| Cycle 2 (`UM-12`) | 대기 | — | — | — |
+| Cycle 2 (`UM-12`) | `863ed96` + 캡처 10종 + 크래시 리포트 | ① [치명] macOS `TextInput::render` 내 `window.handle_input` → `canvas` Paint 단계+실제 bounds 등록(`SIGABRT` 해소) ② [높음] macOS `setting_row_stacked` 신설로 `활성 온디바이스 전사/요약 모델` 1글자 세로 붕괴 해소 ③ [중간] Server Web `diarization` 옵션 `pyannote` 1곳 단일화·필터 전환 시 `dirtyOptionCards.clear()` (+ TUI `model_options_summary_for` 정합, Android `DemoModels` 실 LLM/고RAM 연결·`DiarizationSettingsSection` 힌트 그룹핑) | Server `.check-row label` 44px 터치 영역, Android `TinyASR` 중복 `Recommended` 문구 제거 | `fix/2027-01-01-um12-c2-fixes` (병합·검증 통과: Server, macOS 114, Android/`lintDebug`/dev APK/macOS dev) |
 | Cycle 3 (`UM-13`) | 대기 | — | — | — |
 
 ### 8.3 진행 기록
@@ -296,3 +296,4 @@ flowchart TD
 | 2027-01-01 | `UM-05` 완료 | Android `LLAMA_CATALOG` 통합 연결 및 `LlamaLlm`/`LiteRT-LM` 공존 라우팅(상호 해제·옵션 반영), `SttSinkHandle::segment_with_speaker` FFI 확장 및 `DiarizingSpeechEngine`→`SpeechStream` 화자 ID 배선, `ModelsScreen` 4필터(`전체\|전사\|추론\|화자 구분`)·3대 유형 그룹·`TinyASR` 및 전 모델 하위 설정 아코디언·`ProcessingScreen` 화자 구분 바로가기 개편 완료. `./build.sh test --target core`(`weft-ffi` 6 passed)·`./build.sh test --target app --platform android`(191 passed, 2 skipped, `lintDebug` 통과)·`:app:compileDebugAndroidTestKotlin` 통과 | `feat/2027-01-01-um05-android-models-ui` |
 | 2027-01-01 | `UM-09`·`UM-10` 완료 | `main`(`b93e929`) 전 표면 회귀·빌드(`fmt`, `build_test`, `weft-llama`, `./build.sh test`, macOS 114, Android APK `jniLibs` 5종, iOS 셸, macOS dev) 통과. `docs/14`, 스펙·매뉴얼·`README.md`(145줄)·`SUMMARY.ko.md`·`scripts/admin_preview.py` 정합 및 깨진 링크 0건 확인 | `docs/2027-01-01-um09-um10-sync` |
 | 2027-01-01 | `UM-11` 완료 | Cycle 1 독립 검수(치명 0) Top 3+추가+사소 수정: Android 세션 컨텍스트 화자 구분·`Speakers` 라벨·사전 선택 보조 액션·`LlamaLlm` 전 오류/취소 unload·`DemoActivity` `full_models`, Server `--clustering.cluster-threshold`·ITN `1`/`0`·Qwen 한정 `--reasoning off`·미배선 옵션 제거·`admin_preview.py` 정본 ID·중복 `[Family]` 접두사 제거·필터 즉시 재렌더, macOS `-->` 파싱·죽은 분기 제거. Server/macOS/Android 전체 테스트·빌드 통과 | `fix/2027-01-01-um11-c1-fixes` |
+| 2027-01-01 | `UM-12` 완료 | Cycle 2 독립 검수 치명 1(macOS `TextInput::render` `handle_input` `SIGABRT`→`canvas` Paint 단계 이동)·높음 1(`setting_row_stacked`로 `활성 온디바이스 전사/요약 모델` 1글자 세로 붕괴 해소)·중간 1(Server `diarization` 옵션 `pyannote` 1곳 단일화·필터 클릭 시 `dirtyOptionCards.clear()`)+추가 3+사소 2 수정. 전 플랫폼 테스트·빌드 통과 | `fix/2027-01-01-um12-c2-fixes` |

@@ -239,7 +239,7 @@ object DemoModels : ModelManager {
 
     override val models: List<ModelInfo>
         get() = if (showOfflineStt) {
-            CATALOG.filter { it.kind == ModelKind.STT }.map { it.info } + defaultModels.filter { it.kind == ModelKind.LLM }
+            CATALOG.map { it.info }
         } else {
             defaultModels
         }

@@ -599,6 +599,8 @@ function buildCheckField(id, labelText, checked) {
 function buildModelOptionsPanel(m, config) {
   const key = m.option_key;
   if (!key) return null;
+  // 공용 화자 구분 5개 설정은 pyannote-segmentation-3.0 카드 1곳에만 노출해 형제 카드 중복을 막는다.
+  if (key === "diarization" && m.id !== "pyannote-segmentation-3.0") return null;
   const opts = modelOptionsFor(config);
   const cardKey = m.id;
   const details = make("details", { className: "model-options" });
@@ -892,6 +894,7 @@ for (const [id, value] of [
       ]) {
         $(otherId)?.setAttribute("aria-pressed", String(otherVal === value));
       }
+      dirtyOptionCards.clear();
       drawn.models = null;
       if (snapshot) show();
     };
