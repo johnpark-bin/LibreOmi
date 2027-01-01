@@ -378,7 +378,7 @@ impl Llama {
             })
         });
 
-        let agent = http::agent(Duration::from_secs(2));
+        let agent = http::agent_no_proxy(Duration::from_secs(2));
         let url = format!("http://127.0.0.1:{port}");
         let mut ready = false;
         loop {
@@ -450,7 +450,7 @@ impl Llama {
             .endpoint
             .clone()
             .ok_or(InferError::Unavailable)?;
-        let mut response = http::agent(timeout)
+        let mut response = http::agent_no_proxy(timeout)
             .post(format!("{}{path}", endpoint.url))
             .header("Authorization", format!("Bearer {}", endpoint.key))
             .content_type(content_type)

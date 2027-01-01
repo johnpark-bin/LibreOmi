@@ -1316,6 +1316,79 @@ fn fetch_to(
     dest: &Path,
     reserve: u64,
     cancel: &Cancel,
+    progress: impl FnMut(u64),
+) -> io::Result<()> {
+    let agent = download_agent()?;
+    fetch_with_agent(&agent, file, models_dir, dest, reserve, cancel, progress)
+}
+
+fn download_agent() -> io::Result<ureq::Agent> {
+    weft_core::backend::http::try_agent(REQUEST_LIMIT).map_err(|err| {
+        let reason = sanitize_tls_reason(&err.to_string());
+        log::warn!("event=download_tls_error reason={reason}");
+        io::Error::other(format_tls_error(&reason))
+    })
+}
+
+fn format_tls_error(reason: &str) -> String {
+    format!(
+        "TLS 인증서 검증 실패: OS 시스템 인증서, 보안 프록시 CA, 또는 WEFT_CA_BUNDLE/SSL_CERT_FILE 환경변수를 확인하세요 ({reason})"
+    )
+}
+
+/// 로그와 사용자 메시지에 넣기 전 URL·쿼리·파일 경로·Bearer 토큰을 가리고 길이를 자른다.
+fn sanitize_tls_reason(text: &str) -> String {
+    let mut redact_next = false;
+    let parts: Vec<&str> = text
+        .split_whitespace()
+        .map(|token| {
+            let core = token.trim_matches(|c: char| {
+                matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';')
+            });
+            let lower = core.to_ascii_lowercase();
+            if redact_next {
+                if lower == "bearer" {
+                    return "Bearer";
+                }
+                redact_next = false;
+                return "[redacted]";
+            }
+            if lower == "bearer" || lower == "authorization:" {
+                redact_next = true;
+                return token;
+            }
+            if lower.contains("://") {
+                return "[url]";
+            }
+            if core.contains('?') || core.contains('&') {
+                return "[query]";
+            }
+            if lower.starts_with("token=")
+                || lower.starts_with("api_key=")
+                || lower.starts_with("apikey=")
+            {
+                return "[redacted]";
+            }
+            if core.starts_with('/')
+                || core.starts_with("./")
+                || core.starts_with("../")
+                || core.starts_with("~/")
+            {
+                return "[path]";
+            }
+            token
+        })
+        .collect();
+    parts.join(" ").chars().take(200).collect()
+}
+
+fn fetch_with_agent(
+    agent: &ureq::Agent,
+    file: &RemoteFile,
+    models_dir: &Path,
+    dest: &Path,
+    reserve: u64,
+    cancel: &Cancel,
     mut progress: impl FnMut(u64),
 ) -> io::Result<()> {
     fs::create_dir_all(models_dir)?;
@@ -1343,7 +1416,7 @@ fn fetch_to(
     let mut failures = 0;
     while have < file.size {
         progress(have);
-        match receive(file, &mut out, &mut have, cancel, &mut progress) {
+        match receive_with_agent(agent, file, &mut out, &mut have, cancel, &mut progress) {
             Ok(true) => failures = 0,
             Ok(false) => failures += 1,
             Err(e) => return Err(e),
@@ -1371,21 +1444,30 @@ fn fetch_to(
     fs::rename(&part, dest)
 }
 
-/// 요청 한 번. 받은 것이 있으면 참. 디스크 오류와 다시 해도 소용없는 응답만 오류다.
-fn receive(
+/// 요청 한 번. 받은 것이 있으면 참. 디스크 오류, TLS 인증서 오류, 다시 해도 소용없는 응답만 오류다.
+fn receive_with_agent(
+    agent: &ureq::Agent,
     file: &RemoteFile,
     out: &mut File,
     have: &mut u64,
     cancel: &Cancel,
     progress: &mut impl FnMut(u64),
 ) -> io::Result<bool> {
-    let agent = weft_core::backend::http::agent(REQUEST_LIMIT);
     let request = agent
         .get(file.url)
         .header("Accept-Encoding", "identity")
         .header("Range", format!("bytes={have}-"));
-    let Ok(mut response) = request.call() else {
-        return Ok(false);
+    let mut response = match request.call() {
+        Ok(response) => response,
+        Err(err) => {
+            let message = err.to_string();
+            if weft_core::backend::tls::is_tls_certificate_error(&message) {
+                let reason = sanitize_tls_reason(&message);
+                log::warn!("event=download_tls_error reason={reason}");
+                return Err(io::Error::other(format_tls_error(&reason)));
+            }
+            return Ok(false);
+        }
     };
     match response.status().as_u16() {
         206 => {}
@@ -1950,5 +2032,276 @@ mod tests {
             tinyasr_root_with_shared(other.path(), Some(shared.path())),
             Some(shared_tiny)
         );
+    }
+
+    struct ChildGuard(std::process::Child);
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    struct LocalHttpsServer {
+        _dir: tempfile::TempDir,
+        _child: ChildGuard,
+        ca_cert_pem: PathBuf,
+        url: String,
+    }
+
+    fn spawn_https_model_server(payload: &[u8]) -> LocalHttpsServer {
+        let dir = tempfile::tempdir().unwrap();
+        let srv_dir = dir.path().join("srv");
+        fs::create_dir_all(&srv_dir).unwrap();
+        let ca_key = dir.path().join("ca.key");
+        let ca_cert = dir.path().join("ca.pem");
+        let srv_key = dir.path().join("srv.key");
+        let srv_csr = dir.path().join("srv.csr");
+        let srv_cert = dir.path().join("srv.pem");
+        let ext = dir.path().join("srv.ext");
+
+        let run = |args: &[&str]| {
+            let status = Command::new("openssl")
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("openssl must be installed for TLS tests");
+            assert!(status.success(), "openssl failed: {args:?}");
+        };
+
+        run(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-keyout",
+            ca_key.to_str().unwrap(),
+            "-out",
+            ca_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-subj",
+            "/CN=Weft Server Test CA",
+        ]);
+        run(&[
+            "req",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-keyout",
+            srv_key.to_str().unwrap(),
+            "-out",
+            srv_csr.to_str().unwrap(),
+            "-subj",
+            "/CN=127.0.0.1",
+        ]);
+        fs::write(
+            &ext,
+            "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n",
+        )
+        .unwrap();
+        run(&[
+            "x509",
+            "-req",
+            "-in",
+            srv_csr.to_str().unwrap(),
+            "-CA",
+            ca_cert.to_str().unwrap(),
+            "-CAkey",
+            ca_key.to_str().unwrap(),
+            "-CAcreateserial",
+            "-out",
+            srv_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-extfile",
+            ext.to_str().unwrap(),
+        ]);
+
+        let mut response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(payload);
+        fs::write(srv_dir.join("m"), response).unwrap();
+
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let child = Command::new("openssl")
+            .current_dir(&srv_dir)
+            .args([
+                "s_server",
+                "-accept",
+                &format!("127.0.0.1:{port}"),
+                "-cert",
+                srv_cert.to_str().unwrap(),
+                "-key",
+                srv_key.to_str().unwrap(),
+                "-HTTP",
+                "-quiet",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("openssl s_server must start");
+        let child = ChildGuard(child);
+
+        let addr = format!("127.0.0.1:{port}");
+        let mut ready = false;
+        for _ in 0..50 {
+            if std::net::TcpStream::connect(&addr).is_ok() {
+                ready = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ready, "openssl s_server did not start listening on {addr}");
+
+        LocalHttpsServer {
+            _dir: dir,
+            _child: child,
+            ca_cert_pem: ca_cert,
+            url: format!("https://{addr}/m"),
+        }
+    }
+
+    #[test]
+    fn untrusted_ca_fails_immediately_without_retries_and_bundle_downloads_successfully() {
+        let (dir, data, sha256) = setup();
+        let server = spawn_https_model_server(&data);
+        let file = RemoteFile {
+            name: "m",
+            url: &server.url,
+            size: data.len() as u64,
+            sha256: &sha256,
+        };
+        let models_dir = dir.path().join("models");
+        let dest = file.path(dir.path());
+
+        // 1) 미신뢰 자체 서명 CA -> 4회 재시도 백오프(10초) 없이 즉시 TLS 인증서 오류로 실패한다.
+        let untrusted_agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .tls_config(weft_core::backend::tls::ureq_tls_config_with_bundles(&[]).unwrap())
+            .build()
+            .into();
+        let started = std::time::Instant::now();
+        let err = fetch_with_agent(
+            &untrusted_agent,
+            &file,
+            &models_dir,
+            &dest,
+            0,
+            &Cancel::default(),
+            |_| {},
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "expected immediate failure without retries, took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            msg.contains("TLS 인증서 검증 실패") && msg.contains("WEFT_CA_BUNDLE"),
+            "unexpected TLS error message: {msg}"
+        );
+        assert!(
+            !msg.contains("서버에서 받지 못했습니다"),
+            "unexpected: {msg}"
+        );
+        assert!(!dest.exists());
+
+        // 2) WEFT_CA_BUNDLE로 사설 CA PEM을 주입 -> 정상 다운로드 및 SHA-256 검증 성공.
+        let trusted_tls = weft_core::backend::tls::ureq_tls_config_with_bundles(&[(
+            weft_core::backend::tls::ENV_WEFT_CA_BUNDLE,
+            server.ca_cert_pem.clone(),
+        )])
+        .unwrap();
+        let trusted_agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .tls_config(trusted_tls)
+            .build()
+            .into();
+        fetch_with_agent(
+            &trusted_agent,
+            &file,
+            &models_dir,
+            &dest,
+            0,
+            &Cancel::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), data);
+        assert!(!models_dir.join("m.part").exists());
+    }
+
+    #[test]
+    fn non_tls_network_error_still_returns_retryable_false() {
+        let (dir, data, sha256) = setup();
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let url = format!("http://127.0.0.1:{port}/m");
+        let file = RemoteFile {
+            name: "m",
+            url: &url,
+            size: data.len() as u64,
+            sha256: &sha256,
+        };
+        let part = dir.path().join("models/m.part");
+        let mut out = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(&part)
+            .unwrap();
+        let mut have = 0;
+        let agent = download_agent().unwrap();
+        assert!(
+            !receive_with_agent(
+                &agent,
+                &file,
+                &mut out,
+                &mut have,
+                &Cancel::default(),
+                &mut |_| {}
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn sanitize_tls_reason_redacts_secrets_and_paths_while_keeping_tls_details() {
+        assert_eq!(
+            sanitize_tls_reason("tls: invalid peer certificate: UnknownIssuer"),
+            "tls: invalid peer certificate: UnknownIssuer"
+        );
+        assert_eq!(
+            sanitize_tls_reason(
+                "invalid CA bundle WEFT_CA_BUNDLE: cannot open (No such file or directory (os error 2))"
+            ),
+            "invalid CA bundle WEFT_CA_BUNDLE: cannot open (No such file or directory (os error 2))"
+        );
+        let redacted = sanitize_tls_reason(
+            "failed https://user:pass@proxy.local/m?token=abc open /tmp/ca.pem Authorization: Bearer secret123 token=xyz",
+        );
+        assert!(!redacted.contains("proxy.local"));
+        assert!(!redacted.contains("abc"));
+        assert!(!redacted.contains("/tmp/ca.pem"));
+        assert!(!redacted.contains("secret123"));
+        assert!(!redacted.contains("xyz"));
     }
 }
