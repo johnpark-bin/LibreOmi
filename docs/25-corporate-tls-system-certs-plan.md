@@ -209,10 +209,10 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-07 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 재구현·검증·병합
 - **선행**: `TLS-06`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: 증거 수집 → 독립 검수 → §8.2 기록 → 수정 구현·검증 → `main` `--no-ff` 병합.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: 없음.
+- **검증 근거**: 독립 검수(높음 3·중간 3·사소 5) 전량 반영. `weft-core`·`weft-ffi`·`weft-server` 테스트(`./build.sh test`: Android 201 passed/2 skipped·`lintDebug` 포함), `./build.sh test --target app --platform macos`(116 passed), `./build.sh build --platform ios`, `cargo ndk -t arm64-v8a check -p weft-core -p weft-ffi` 전부 무경고 통과.
+- **남은 쟁점**: Cycle 2 독립 검수(`TLS-08`) 재투입.
 
 #### TLS-08 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 재구현·검증·병합
 - **선행**: `TLS-07`
@@ -249,7 +249,7 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 ### 8.2 사이클별 독립 검수 기록
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`TLS-07`) | (대기) | — | — | — |
+| Cycle 1 (`TLS-07`) | `a46c366..HEAD` (`TLS-01`–`TLS-06` 병합본) | **Top 3(높음)**: (1) Android `ModelStore.isTlsCertificateFailure` 일반 `SSLException` 과분류 → `CertPath*`/`CertificateException`/`SSLPeerUnverifiedException` 및 인증서 검증 실패 `SSLHandshakeException`으로 축소 + 실제 `keytool` `SSLContext`·드롭 재시도 테스트 교체 (2) Android `crates/core` `user:*` CA 미주입 → `weft-ffi` `set_extra_ca_ders` 노출 + `AndroidCaCerts.kt`·`AppGraph.kt` `AndroidCAStore` 주입 (3) `live.rs` `wss://` 프록시 미지원·`RUSTLS_CACHE` 미사용·인증서 오류 무한 재시도 → `HTTPS_PROXY`/`ALL_PROXY`/`HTTP_PROXY`/`NO_PROXY` `CONNECT` 터널(loopback 제외·Basic 인증)·캐시 사용·`Permanent` 즉시 종료 + 회귀 테스트. **추가(중간 3)**: (1) `SharedRustlsConnector`로 HTTP/WSS 단일 `Arc<ClientConfig>` 공유(iOS/macOS `PlatformVerifier` 강등·`Unspecified` 해소, `weft-core` 미사용 `security-framework`/`rustls-native-certs` 제거) (2) `annotate_transport_error_raw`(원본 판별 후 절단)·`is_tls_certificate_error` 축소·`models.rs` `body.read` TLS 오류 감지 (3) `tls::sanitize_error_reason` 공용화·우회 차단 + 환경변수 서브프로세스 E2E 테스트 | `load_pem_certs` 정규 파일·16 MiB 상한·문서 표현 정정, `annotate_transport_error` 중복 힌트 방지, macOS 다운로더 오류 정제 통일, `docs/manual/build.md`·`processing-backends.md` Android 경로·FFI 기재 보강 | `fix/2027-01-02-tls-cycle1` / core·ffi·server·Android(201)·macOS(116)·iOS·NDK 전부 통과 |
 | Cycle 2 (`TLS-08`) | (대기) | — | — | — |
 | Cycle 3 (`TLS-09`) | (대기) | — | — | — |
 
@@ -263,3 +263,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-04` | `crates/server` `models.rs` TLS 오류 무음 삼킴 제거·즉시 실패·로그 정제, `infer.rs` loopback `agent_no_proxy` 전환, 사설 CA 회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-server`(104 passed) 통과 | `feat/2027-01-02-server-tls` |
 | 2027-01-02 | `TLS-05` | Android `network_security_config.xml`(`system`+`user` CA, 평문 차단)·`ModelFailure.TLS`·`isTlsCertificateFailure`·한/영 안내 및 회귀 테스트 추가. Android 테스트(201 passed, 2 skipped)·`lintDebug`·APK 빌드 통과 | `feat/2027-01-02-android-tls` |
 | 2027-01-02 | `TLS-06` | `README.md`(147줄)·`docs/manual/{build,macos,server}.md`·`docs/specs/processing-backends.md` 폐쇄망/Zscaler TLS 안내 반영. 전체 테스트·Android/iOS/macOS 빌드 전부 통과 | `docs/2027-01-02-tls-docs-and-integration` |
+| 2027-01-02 | `TLS-07` | Cycle 1 독립 검수(높음 3·중간 3·사소 5) 전량 수정: Android 인증서 오류 축소·`AndroidCAStore` FFI 주입, `live.rs` `CONNECT` 프록시·캐시·즉시 실패, `SharedRustlsConnector` 단일화, `sanitize_error_reason` 공용·강화, 환경변수 E2E 테스트. 전 플랫폼 검증 통과 | `fix/2027-01-02-tls-cycle1` |

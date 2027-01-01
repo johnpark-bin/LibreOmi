@@ -33,6 +33,7 @@ import org.libreomi.app.platform.McpService
 import org.libreomi.app.platform.Notifications
 import org.libreomi.app.platform.Reminders
 import org.libreomi.app.platform.SafVault
+import org.libreomi.app.platform.loadAndroidCaDers
 import org.libreomi.app.platform.sweepCoreRecordings
 import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
@@ -41,6 +42,7 @@ import org.libreomi.app.widget.StatusWidgets
 import uniffi.weft.Core
 import uniffi.weft.CoreException
 import uniffi.weft.OnDevice
+import uniffi.weft.setExtraCaDers
 
 /** 앱에 하나씩만 있는 것들. 화면과 서비스는 여기서 꺼내 쓴다. */
 class AppGraph(val context: Application) {
@@ -61,7 +63,14 @@ class AppGraph(val context: Application) {
         inference,
         events,
         AndroidLog,
-    ).also { it.setTinyasrDir(modelRoot(context).absolutePath) }
+    ).also {
+        // 코어 HTTP/WSS가 Android MDM/사용자 설치 CA까지 신뢰하도록 엔진 시작 전에 DER을 전달한다.
+        val caDers = loadAndroidCaDers()
+        if (caDers.isNotEmpty()) {
+            setExtraCaDers(caDers)
+        }
+        it.setTinyasrDir(modelRoot(context).absolutePath)
+    }
     val data = AppData(core, events, scope).also { appData ->
         localInference.runtimeSettings = { appData.settings.value }
     }

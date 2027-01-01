@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLServerSocket
-import javax.net.ssl.SSLServerSocketFactory
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -511,10 +510,16 @@ class ModelStoreTest {
 
     @Test
     fun `isTlsCertificateFailure는 TLS 예외와 중첩·순환 cause를 안전하게 판별한다`() {
-        assertTrue(isTlsCertificateFailure(SSLHandshakeException("handshake failed")))
+        assertFalse(isTlsCertificateFailure(SSLHandshakeException("handshake failed")))
+        assertTrue(isTlsCertificateFailure(SSLHandshakeException("PKIX path building failed")))
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathValidatorException("untrusted"))))
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathBuilderException("no path"))))
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertificateException("expired"))))
+        assertTrue(isTlsCertificateFailure(javax.net.ssl.SSLPeerUnverifiedException("Hostname not verified")))
+        assertTrue(isTlsCertificateFailure(javax.net.ssl.SSLHandshakeException("Trust anchor for certification path not found.")))
+        // 일시적 연결 끊김/리셋 SSLException은 재시도를 위해 TLS 영구 오류로 분류하지 않는다.
+        assertFalse(isTlsCertificateFailure(javax.net.ssl.SSLException("Read error: Connection reset by peer")))
+        assertFalse(isTlsCertificateFailure(javax.net.ssl.SSLHandshakeException("Connection closed by peer")))
         assertFalse(isTlsCertificateFailure(IOException("connection reset")))
 
         val first = IOException("loop-a")
@@ -529,17 +534,75 @@ class ModelStoreTest {
     }
 
     @Test
-    fun `TLS 핸드셰이크 오류는 재시도 없이 즉시 TLS 실패로 종료한다`() = runBlocking {
-        val tlsServer = SSLServerSocketFactory.getDefault().createServerSocket(0) as SSLServerSocket
-        val accepted = AtomicInteger(0)
-        val worker = thread(isDaemon = true) {
-            while (!tlsServer.isClosed) {
+    fun `TLS 인증서 미신뢰 서버는 재시도 없이 즉시 TLS 실패하고 단순 연결 종료는 재시도한다`() = runBlocking {
+        // 1) keytool로 임시 자체 서명 X.509 인증서를 만들어 실제 SSLContext 서버를 띄운다.
+        val ksFile = base.resolve("test-server.p12")
+        ksFile.delete()
+        val keytool = ProcessBuilder(
+            "keytool", "-genkeypair",
+            "-alias", "srv",
+            "-keyalg", "EC",
+            "-dname", "CN=127.0.0.1",
+            "-ext", "SAN=ip:127.0.0.1",
+            "-validity", "2",
+            "-storetype", "PKCS12",
+            "-keystore", ksFile.absolutePath,
+            "-storepass", "changeit",
+            "-keypass", "changeit",
+        ).redirectErrorStream(true).start()
+        val ktOut = keytool.inputStream.bufferedReader().readText()
+        assertEquals("keytool failed: $ktOut", 0, keytool.waitFor())
+
+        val ks = java.security.KeyStore.getInstance("PKCS12").apply {
+            ksFile.inputStream().use { load(it, "changeit".toCharArray()) }
+        }
+        val kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(ks, "changeit".toCharArray())
+        }
+        val sslContext = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+            init(kmf.keyManagers, null, null)
+        }
+        val realTlsServer = sslContext.serverSocketFactory.createServerSocket(0) as SSLServerSocket
+        val realAccepted = AtomicInteger(0)
+        val realWorker = thread(isDaemon = true) {
+            while (!realTlsServer.isClosed) {
                 val client = try {
-                    tlsServer.accept()
+                    realTlsServer.accept()
                 } catch (_: IOException) {
                     break
                 }
-                accepted.incrementAndGet()
+                realAccepted.incrementAndGet()
+                try {
+                    (client as javax.net.ssl.SSLSocket).startHandshake()
+                } catch (_: IOException) {
+                } finally {
+                    try {
+                        client.close()
+                    } catch (_: IOException) {
+                    }
+                }
+            }
+        }
+        try {
+            val file = RemoteFile("https://127.0.0.1:${realTlsServer.localPort}/m.bin", content.size.toLong(), sha(content))
+            assertEquals(ModelState.Failed(ModelFailure.TLS), store(model(file)).install("m"))
+            assertEquals(1, realAccepted.get())
+        } finally {
+            realTlsServer.close()
+            realWorker.join(2_000)
+        }
+
+        // 2) 인증서 오류 없이 핸드셰이크 도중 단순 연결 종료된 경우 재시도 후 NETWORK로 분류된다.
+        val dropServer = ServerSocket(0)
+        val dropAccepted = AtomicInteger(0)
+        val dropWorker = thread(isDaemon = true) {
+            while (!dropServer.isClosed) {
+                val client = try {
+                    dropServer.accept()
+                } catch (_: IOException) {
+                    break
+                }
+                dropAccepted.incrementAndGet()
                 try {
                     client.inputStream.read()
                 } catch (_: IOException) {
@@ -552,12 +615,12 @@ class ModelStoreTest {
             }
         }
         try {
-            val file = RemoteFile("https://127.0.0.1:${tlsServer.localPort}/m.bin", content.size.toLong(), sha(content))
-            assertEquals(ModelState.Failed(ModelFailure.TLS), store(model(file)).install("m"))
-            assertEquals(1, accepted.get())
+            val file = RemoteFile("https://127.0.0.1:${dropServer.localPort}/m.bin", content.size.toLong(), sha(content))
+            assertEquals(ModelState.Failed(ModelFailure.NETWORK), store(model(file)).install("m"))
+            assertEquals(4, dropAccepted.get())
         } finally {
-            tlsServer.close()
-            worker.join(2_000)
+            dropServer.close()
+            dropWorker.join(2_000)
         }
     }
 

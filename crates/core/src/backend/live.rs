@@ -543,38 +543,287 @@ fn classify(error: tungstenite::Error) -> BackendError {
         tungstenite::Error::Url(_) | tungstenite::Error::HttpFormat(_) => {
             BackendError::Permanent("invalid address".into())
         }
-        other => BackendError::Retryable(tls::annotate_transport_error(&short(&other.to_string()))),
+        other => {
+            let raw = other.to_string();
+            let msg = tls::annotate_transport_error_raw(&raw, &short(&raw));
+            // 명시적 TLS 인증서 검증 실패는 무한 재연결 대신 즉시 종료해 로컬 스풀링·오류 안내로 전환한다.
+            if tls::is_tls_certificate_error(&raw) {
+                BackendError::Permanent(msg)
+            } else {
+                BackendError::Retryable(msg)
+            }
+        }
     }
 }
 
-fn connect(request: Request) -> BackendResult<Socket> {
-    connect_with_bundles(request, &tls::ca_bundle_paths())
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HttpProxy {
+    host: String,
+    port: u16,
+    basic_auth: Option<String>,
 }
 
-fn connect_with_bundles(
-    request: Request,
-    bundles: &[(&str, std::path::PathBuf)],
-) -> BackendResult<Socket> {
-    let io = |e: std::io::Error| BackendError::Retryable(short(&e.to_string()));
-    let uri = request.uri();
-    let mode = uri_mode(uri).map_err(classify)?;
-    let port = match mode {
-        Mode::Plain => 80,
-        Mode::Tls => 443,
+fn env_var_ci(upper: &str, lower: &str) -> Option<String> {
+    std::env::var(upper)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var(lower).ok().filter(|v| !v.trim().is_empty()))
+}
+
+fn parse_http_proxy(raw: &str) -> BackendResult<HttpProxy> {
+    let trimmed = raw.trim();
+    let rest = if let Some(r) = trimmed.strip_prefix("http://") {
+        r
+    } else if trimmed.contains("://") {
+        return Err(BackendError::Retryable(
+            "unsupported WebSocket proxy scheme (only http:// proxy is supported)".into(),
+        ));
+    } else {
+        trimmed
     };
-    let host = uri.host().unwrap_or_default();
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let mut result = Err(BackendError::Retryable("host has no address".into()));
-    for address in (host, uri.port_u16().unwrap_or(port))
-        .to_socket_addrs()
-        .map_err(io)?
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let (userinfo, hostport) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    let (host, port) = if let Some(bracketed) = hostport.strip_prefix('[') {
+        let (h, tail) = bracketed
+            .split_once(']')
+            .ok_or_else(|| BackendError::Permanent("invalid proxy address".into()))?;
+        let p = match tail.strip_prefix(':') {
+            Some(p) => p
+                .parse::<u16>()
+                .map_err(|_| BackendError::Permanent("invalid proxy port".into()))?,
+            None => 80,
+        };
+        (h.to_owned(), p)
+    } else {
+        match hostport.rsplit_once(':') {
+            Some((h, p)) => (
+                h.to_owned(),
+                p.parse::<u16>()
+                    .map_err(|_| BackendError::Permanent("invalid proxy port".into()))?,
+            ),
+            None => (hostport.to_owned(), 80),
+        }
+    };
+    if host.is_empty() {
+        return Err(BackendError::Permanent("invalid proxy address".into()));
+    }
+    let basic_auth = userinfo.map(|u| {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        let decoded = percent_decode(u);
+        format!("Basic {}", BASE64_STANDARD.encode(decoded))
+    });
+    Ok(HttpProxy {
+        host,
+        port,
+        basic_auth,
+    })
+}
+
+fn percent_decode(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
+}
+
+fn matches_no_proxy(host: &str, port: u16, no_proxy: &str) -> bool {
+    let host_lower = host.to_ascii_lowercase();
+    for entry in no_proxy.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        if entry == "*" {
+            return true;
+        }
+        let (pattern, pat_port) = if let Some(b) = entry.strip_prefix('[') {
+            match b.split_once(']') {
+                Some((h, tail)) => (
+                    h,
+                    tail.strip_prefix(':').and_then(|p| p.parse::<u16>().ok()),
+                ),
+                None => (entry, None),
+            }
+        } else {
+            match entry.rsplit_once(':') {
+                Some((h, p)) if !h.contains(':') => (h, p.parse::<u16>().ok()),
+                _ => (entry, None),
+            }
+        };
+        if pat_port.is_some_and(|p| p != port) {
+            continue;
+        }
+        let pat_lower = pattern.trim_start_matches('.').to_ascii_lowercase();
+        if pat_lower.is_empty() {
+            continue;
+        }
+        if host_lower == pat_lower || host_lower.ends_with(&format!(".{pat_lower}")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn proxy_from_env(
+    mode: Mode,
+    host: &str,
+    port: u16,
+    get: impl Fn(&str, &str) -> Option<String>,
+) -> BackendResult<Option<HttpProxy>> {
+    if is_loopback_host(host) {
+        return Ok(None);
+    }
+    if let Some(no_proxy) = get("NO_PROXY", "no_proxy")
+        && matches_no_proxy(host, port, &no_proxy)
     {
+        return Ok(None);
+    }
+    let raw = match mode {
+        Mode::Tls => get("HTTPS_PROXY", "https_proxy")
+            .or_else(|| get("ALL_PROXY", "all_proxy"))
+            .or_else(|| get("HTTP_PROXY", "http_proxy")),
+        Mode::Plain => get("HTTP_PROXY", "http_proxy").or_else(|| get("ALL_PROXY", "all_proxy")),
+    };
+    match raw {
+        Some(v) => Ok(Some(parse_http_proxy(&v)?)),
+        None => Ok(None),
+    }
+}
+
+fn connect_tcp(host: &str, port: u16) -> BackendResult<TcpStream> {
+    let io = |e: std::io::Error| BackendError::Retryable(short(&e.to_string()));
+    let mut result = Err(BackendError::Retryable("host has no address".into()));
+    for address in (host, port).to_socket_addrs().map_err(io)? {
         result = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(io);
         if result.is_ok() {
             break;
         }
     }
-    let tcp = result?;
+    result
+}
+
+fn tunnel_via_connect(
+    tcp: &mut TcpStream,
+    target_host: &str,
+    target_port: u16,
+    basic_auth: Option<&str>,
+) -> BackendResult<()> {
+    use std::io::{Read, Write};
+
+    let io = |e: std::io::Error| BackendError::Retryable(short(&e.to_string()));
+    let authority = if target_host.contains(':') {
+        format!("[{target_host}]:{target_port}")
+    } else {
+        format!("{target_host}:{target_port}")
+    };
+    let mut req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if let Some(auth) = basic_auth {
+        req.push_str(&format!("Proxy-Authorization: {auth}\r\n"));
+    }
+    req.push_str("\r\n");
+    tcp.write_all(req.as_bytes()).map_err(io)?;
+    tcp.flush().map_err(io)?;
+
+    // 응답 본문(TLS ServerHello)을 미리 읽지 않도록 헤더 끝(\r\n\r\n)까지만 1바이트씩 읽는다.
+    let mut buf = Vec::with_capacity(256);
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n\r\n") {
+        if buf.len() >= 16 * 1024 {
+            return Err(BackendError::Retryable("proxy response too large".into()));
+        }
+        let n = tcp.read(&mut byte).map_err(io)?;
+        if n == 0 {
+            return Err(BackendError::Retryable(
+                "proxy closed connection during CONNECT".into(),
+            ));
+        }
+        buf.push(byte[0]);
+    }
+    let header_text = String::from_utf8_lossy(&buf);
+    let status_line = header_text.lines().next().unwrap_or_default();
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&status_code) {
+        return Err(if status_code == 407 {
+            BackendError::Permanent(format!(
+                "proxy authentication required (HTTP {status_code})"
+            ))
+        } else {
+            BackendError::Retryable(format!("proxy CONNECT failed (HTTP {status_code})"))
+        });
+    }
+    Ok(())
+}
+
+fn connect(request: Request) -> BackendResult<Socket> {
+    let uri = request.uri();
+    let mode = uri_mode(uri).map_err(classify)?;
+    let port = uri.port_u16().unwrap_or(match mode {
+        Mode::Plain => 80,
+        Mode::Tls => 443,
+    });
+    let host = uri
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let proxy = proxy_from_env(mode, host, port, env_var_ci)?;
+    let client_config = match mode {
+        Mode::Plain => None,
+        Mode::Tls => Some(tls::rustls_client_config()?),
+    };
+    connect_with_options(request, proxy.as_ref(), client_config)
+}
+
+fn connect_with_options(
+    request: Request,
+    proxy: Option<&HttpProxy>,
+    client_config: Option<std::sync::Arc<rustls::ClientConfig>>,
+) -> BackendResult<Socket> {
+    let io = |e: std::io::Error| BackendError::Retryable(short(&e.to_string()));
+    let uri = request.uri();
+    let mode = uri_mode(uri).map_err(classify)?;
+    let port = uri.port_u16().unwrap_or(match mode {
+        Mode::Plain => 80,
+        Mode::Tls => 443,
+    });
+    let host = uri
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let mut tcp = match proxy {
+        Some(p) => connect_tcp(&p.host, p.port)?,
+        None => connect_tcp(host, port)?,
+    };
     let control = tcp.try_clone().map_err(io)?;
     control.set_nodelay(true).map_err(io)?;
     control
@@ -583,11 +832,15 @@ fn connect_with_bundles(
     control
         .set_write_timeout(Some(CONNECT_TIMEOUT))
         .map_err(io)?;
+    if let Some(p) = proxy {
+        tunnel_via_connect(&mut tcp, host, port, p.basic_auth.as_deref())?;
+    }
     let connector = match mode {
         Mode::Plain => tungstenite::Connector::Plain,
-        Mode::Tls => {
-            tungstenite::Connector::Rustls(tls::rustls_client_config_with_bundles(bundles)?)
-        }
+        Mode::Tls => tungstenite::Connector::Rustls(match client_config {
+            Some(cfg) => cfg,
+            None => tls::rustls_client_config()?,
+        }),
     };
     let (socket, _) = tungstenite::client_tls_with_config(request, tcp, None, Some(connector))
         .map_err(|e| match e {
@@ -963,19 +1216,33 @@ mod tests {
         });
         let url = format!("wss://127.0.0.1:{}/", addr.port());
 
-        let err = connect_with_bundles(request(&url, &[]).unwrap(), &[]).unwrap_err();
-        assert!(matches!(err, BackendError::Retryable(_)));
+        let err = connect_with_options(
+            request(&url, &[]).unwrap(),
+            None,
+            Some(tls::rustls_client_config_with_bundles(&[]).unwrap()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, BackendError::Permanent(_)),
+            "cert failure must stop infinite retries, got: {err:?}"
+        );
         assert!(
             err.to_string().contains("WEFT_CA_BUNDLE"),
             "expected TLS hint, got: {err}"
         );
 
-        let mut ws = connect_with_bundles(
+        let mut ws = connect_with_options(
             request(&url, &[]).unwrap(),
-            &[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())],
+            None,
+            Some(
+                tls::rustls_client_config_with_bundles(&[(
+                    tls::ENV_WEFT_CA_BUNDLE,
+                    ca.ca_cert_pem.clone(),
+                )])
+                .unwrap(),
+            ),
         )
         .unwrap();
-        // nonblocking 소켓이므로 잠시 기다려 수신 확인.
         let mut got = None;
         for _ in 0..50 {
             match ws.read() {
@@ -990,6 +1257,133 @@ mod tests {
             }
         }
         assert_eq!(got.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn wss_tunnels_through_http_connect_proxy_and_live_open_fails_fast_on_untrusted_ca() {
+        use rustls::{ServerConnection, StreamOwned};
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "127.0.0.1", 443, |_, _| Some(
+                "http://p:8080".into()
+            ))
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "api.internal.corp", 443, |k, _| match k {
+                "NO_PROXY" => Some(".internal.corp".into()),
+                "HTTPS_PROXY" => Some("http://p:8080".into()),
+                _ => None,
+            })
+            .unwrap(),
+            None
+        );
+        let parsed = proxy_from_env(Mode::Tls, "api.example.com", 443, |k, _| match k {
+            "HTTPS_PROXY" => Some("http://alice:p%40ss@proxy.corp:8443".into()),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.host, "proxy.corp");
+        assert_eq!(parsed.port, 8443);
+        assert!(parsed.basic_auth.as_deref().unwrap().starts_with("Basic "));
+
+        let ca = super::tls::test_support::make_test_ca();
+        let server_cfg = ca.server_config();
+        let ws_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws_addr = ws_listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for stream in ws_listener.incoming().take(2) {
+                let Ok(tcp) = stream else { break };
+                let cfg = server_cfg.clone();
+                thread::spawn(move || {
+                    let conn = ServerConnection::new(cfg).unwrap();
+                    let tls = StreamOwned::new(conn, tcp);
+                    if let Ok(mut ws) = tungstenite::accept(tls) {
+                        let _ = ws.send(Message::text("via-proxy"));
+                        let _ = ws.close(None);
+                    }
+                });
+            }
+        });
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let expected_auth = parsed.basic_auth.clone().unwrap();
+        let (auth_tx, auth_rx) = mpsc::channel();
+        thread::spawn(move || {
+            if let Ok((mut client, _)) = proxy_listener.accept() {
+                let mut req = Vec::new();
+                let mut b = [0u8; 1];
+                while !req.ends_with(b"\r\n\r\n") && client.read(&mut b).unwrap_or(0) == 1 {
+                    req.push(b[0]);
+                }
+                let text = String::from_utf8_lossy(&req);
+                let _ = auth_tx.send(text.contains(&expected_auth));
+                let target = text
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap();
+                let mut upstream = TcpStream::connect(target).unwrap();
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .unwrap();
+                let mut c2 = client.try_clone().unwrap();
+                let mut u2 = upstream.try_clone().unwrap();
+                thread::spawn(move || {
+                    let _ = std::io::copy(&mut client, &mut upstream);
+                });
+                let _ = std::io::copy(&mut u2, &mut c2);
+            }
+        });
+
+        let url = format!("wss://127.0.0.1:{}/", ws_addr.port());
+        let proxy = HttpProxy {
+            host: "127.0.0.1".into(),
+            port: proxy_addr.port(),
+            basic_auth: parsed.basic_auth,
+        };
+        let mut ws = connect_with_options(
+            request(&url, &[]).unwrap(),
+            Some(&proxy),
+            Some(
+                tls::rustls_client_config_with_bundles(&[(
+                    tls::ENV_WEFT_CA_BUNDLE,
+                    ca.ca_cert_pem.clone(),
+                )])
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+        assert!(auth_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        let mut got = None;
+        for _ in 0..50 {
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    got = Some(text.to_string());
+                    break;
+                }
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                other => panic!("unexpected proxied ws read: {other:?}"),
+            }
+        }
+        assert_eq!(got.as_deref(), Some("via-proxy"));
+
+        let (_live, rx) = start(&url, fast());
+        match wait(&rx) {
+            SttEvent::Failed(BackendError::Permanent(msg)) => {
+                assert!(msg.contains("WEFT_CA_BUNDLE"), "expected TLS hint: {msg}");
+            }
+            other => panic!("expected Failed(Permanent) for untrusted CA, got: {other:?}"),
+        }
     }
 
     #[test]

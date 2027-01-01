@@ -1,15 +1,20 @@
 //! OS 시스템 인증서 저장소와 선택적 추가 CA 번들(`WEFT_CA_BUNDLE`, `SSL_CERT_FILE`) 기반 공용 TLS 설정.
 //!
 //! 인증서 검증 비활성화(`disable_verification`, TrustAll 등)는 절대 제공하지 않는다.
-//! - 비-Android(macOS, iOS, Linux, Windows): 기본은 `rustls-platform-verifier`로 OS 신뢰 저장소를 사용한다.
+//! - 비-Android(macOS, iOS, Linux, Windows): `rustls-platform-verifier` 단일 `Arc<ClientConfig>`를
+//!   `ureq`(`CustomRustlsConnector`)와 `tungstenite`(`Connector::Rustls`)가 함께 써서 추가 CA 지정 시에도
+//!   OS 검증기(iOS Apple 루트·macOS Keychain·CRL/OCSP)를 유지한다.
 //! - Android: JNI 초기화 없이도 동작하도록 시스템 CA 디렉터리(`/apex/com.android.conscrypt/cacerts`,
-//!   `/system/etc/security/cacerts`)와 플랫폼이 주입한 추가 DER 인증서(`set_platform_extra_ca_ders`)를 읽는다.
-//! - `WEFT_CA_BUNDLE` 또는 `SSL_CERT_FILE`이 지정되면 PEM 인증서를 엄격히 파싱해 OS 신뢰 저장소와 병합한다.
-//!   파일이 없거나 손상됐거나 비어 있으면 조용히 검증을 끄지 않고 오류(`BackendError::Permanent`)를 돌려준다.
+//!   `/system/etc/security/cacerts`, 보조 `/data/misc/user/0/cacerts-added`)와 플랫폼이
+//!   `KeyStore("AndroidCAStore")`로 읽어 FFI(`set_extra_ca_ders`)로 주입한 DER 인증서를 병합한다.
+//! - `WEFT_CA_BUNDLE` 또는 `SSL_CERT_FILE`이 지정되면 정규 파일·크기 상한을 검사하고 PEM 인증서를
+//!   파싱해 OS 신뢰 저장소와 병합한다(비-`CERTIFICATE` 블록은 건너뛰며, 손상된 `CERTIFICATE` 블록·
+//!   누락·비정규 파일·크기 초과·0건은 조용히 검증을 끄지 않고 `BackendError::Permanent`로 실패한다).
 
 use std::{
     collections::HashSet,
-    env,
+    env, fmt,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
@@ -21,11 +26,21 @@ use std::{
 #[cfg(target_os = "android")]
 use rustls::RootCertStore;
 use rustls::{
-    ClientConfig,
+    ClientConfig, ClientConnection, StreamOwned,
     crypto::{CryptoProvider, aws_lc_rs},
 };
-use rustls_pki_types::{CertificateDer, pem::PemObject};
-use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
+use rustls_pki_types::{CertificateDer, ServerName, pem::PemObject};
+use ureq::{
+    Agent, Error as UreqError,
+    config::Config,
+    unversioned::{
+        resolver::DefaultResolver,
+        transport::{
+            Buffers, ConnectProxyConnector, ConnectionDetails, Connector, Either, LazyBuffers,
+            NextTimeout, TcpConnector, Transport, TransportAdapter,
+        },
+    },
+};
 
 use super::{BackendError, BackendResult};
 
@@ -34,10 +49,14 @@ pub const ENV_WEFT_CA_BUNDLE: &str = "WEFT_CA_BUNDLE";
 /// OpenSSL 호환 CA 번들(PEM) 환경변수. 지정 시 OS 신뢰 저장소와 함께 신뢰한다.
 pub const ENV_SSL_CERT_FILE: &str = "SSL_CERT_FILE";
 
+/// CA PEM 파일 크기 상한(16 MiB). FIFO·거대 파일 읽기 DoS를 막는다.
+const MAX_CA_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REASON_CHARS: usize = 200;
+
 /// TLS 인증서 오류 안내에 붙이는 진단 문구.
 pub const TLS_ERROR_HINT: &str = "TLS certificate verification failed; check OS trusted roots, proxy CA, or WEFT_CA_BUNDLE/SSL_CERT_FILE";
 
-/// 안드로이드 등에서 플랫폼이 `KeyStore("AndroidCAStore")` 등으로 읽어 전달한 추가 CA DER 목록.
+/// 안드로이드 등에서 플랫폼이 `KeyStore("AndroidCAStore")`로 읽어 전달한 추가 CA DER 목록.
 static PLATFORM_EXTRA_CAS: RwLock<Vec<CertificateDer<'static>>> = RwLock::new(Vec::new());
 static PLATFORM_EXTRA_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -54,7 +73,6 @@ struct CacheKey {
     platform_gen: u64,
 }
 
-static UREQ_CACHE: Mutex<Option<(CacheKey, TlsConfig)>> = Mutex::new(None);
 static RUSTLS_CACHE: Mutex<Option<(CacheKey, Arc<ClientConfig>)>> = Mutex::new(None);
 
 /// 플랫폼 계층(예: Android `AndroidCAStore`)에서 읽은 추가 루트 CA DER 목록을 등록한다.
@@ -124,17 +142,34 @@ fn cache_key(bundles: &[(&str, PathBuf)]) -> CacheKey {
     }
 }
 
-/// PEM 파일에서 모든 `CERTIFICATE` 블록을 엄격히 읽는다.
-/// 파일이 없거나, 손상된 블록이 있거나, 인증서가 0건이면 실패한다(경로 원문은 메시지에 넣지 않는다).
+/// 정규 파일(심볼릭 링크 대상 포함)의 PEM에서 모든 `CERTIFICATE` 블록을 읽는다.
+/// 비-`CERTIFICATE` 블록은 건너뛰며, 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건은 실패한다.
+/// 오류 메시지에는 파일 경로 원문을 넣지 않는다.
 pub fn load_pem_certs(label: &str, path: &Path) -> BackendResult<Vec<CertificateDer<'static>>> {
-    let iter = CertificateDer::pem_file_iter(path).map_err(|e| {
+    let meta = std::fs::metadata(path).map_err(|e| {
         BackendError::Permanent(format!(
             "invalid CA bundle {label}: cannot open ({})",
             short_reason(&e.to_string())
         ))
     })?;
+    if !meta.is_file() {
+        return Err(BackendError::Permanent(format!(
+            "invalid CA bundle {label}: not a regular file"
+        )));
+    }
+    if meta.len() > MAX_CA_BUNDLE_BYTES {
+        return Err(BackendError::Permanent(format!(
+            "invalid CA bundle {label}: file too large"
+        )));
+    }
+    let bytes = std::fs::read(path).map_err(|e| {
+        BackendError::Permanent(format!(
+            "invalid CA bundle {label}: cannot read ({})",
+            short_reason(&e.to_string())
+        ))
+    })?;
     let mut certs = Vec::new();
-    for item in iter {
+    for item in CertificateDer::pem_slice_iter(&bytes) {
         let cert = item.map_err(|e| {
             BackendError::Permanent(format!(
                 "invalid CA bundle {label}: parse error ({})",
@@ -175,53 +210,6 @@ fn short_reason(text: &str) -> String {
     text.chars().take(120).collect()
 }
 
-/// OS 시스템 신뢰 저장소의 루트 인증서를 읽는다(`SSL_CERT_FILE` 지정 여부와 무관하게 가능한 한 유지).
-#[cfg(not(target_os = "android"))]
-fn load_os_root_certs() -> Vec<CertificateDer<'static>> {
-    #[cfg(target_os = "macos")]
-    {
-        load_macos_keychain_certs()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        load_generic_os_certs()
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn load_macos_keychain_certs() -> Vec<CertificateDer<'static>> {
-    use std::collections::HashMap;
-
-    use security_framework::trust_settings::{Domain, TrustSettings, TrustSettingsForCertificate};
-
-    // 사용자 -> 관리자 -> 시스템 순으로 신뢰 설정을 합치고, 명시 거부된 인증서는 제외한다.
-    let mut trust_by_der: HashMap<Vec<u8>, TrustSettingsForCertificate> = HashMap::new();
-    for domain in [Domain::User, Domain::Admin, Domain::System] {
-        let ts = TrustSettings::new(domain);
-        let Ok(iter) = ts.iter() else {
-            continue;
-        };
-        for cert in iter {
-            let der = cert.to_der();
-            let Ok(setting) = ts.tls_trust_settings_for_certificate(&cert) else {
-                continue;
-            };
-            let effective = setting.unwrap_or(TrustSettingsForCertificate::TrustRoot);
-            trust_by_der.entry(der).or_insert(effective);
-        }
-    }
-    let mut certs = Vec::new();
-    for (der, setting) in trust_by_der {
-        if matches!(
-            setting,
-            TrustSettingsForCertificate::TrustRoot | TrustSettingsForCertificate::TrustAsRoot
-        ) {
-            certs.push(CertificateDer::from(der));
-        }
-    }
-    certs
-}
-
 #[cfg(target_os = "android")]
 fn load_android_system_certs() -> Vec<CertificateDer<'static>> {
     const DIRS: &[&str] = &[
@@ -250,125 +238,7 @@ fn load_android_system_certs() -> Vec<CertificateDer<'static>> {
     dedup_certs(certs)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
-fn load_generic_os_certs() -> Vec<CertificateDer<'static>> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut certs = rustls_native_certs::load_native_certs().certs;
-    // Linux에서 SSL_CERT_FILE이 사내 루트 1개만 가리키면 rustls-native-certs가 기본 번들을 건너뛰므로
-    // 표준 시스템 CA 번들도 함께 읽어 병합한다.
-    #[cfg(target_os = "linux")]
-    {
-        const SYSTEM_BUNDLES: &[&str] = &[
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/ca-bundle.pem",
-            "/etc/ssl/cert.pem",
-        ];
-        for path in SYSTEM_BUNDLES {
-            if let Ok(iter) = CertificateDer::pem_file_iter(path) {
-                for cert in iter.flatten() {
-                    certs.push(cert);
-                }
-            }
-        }
-    }
-    dedup_certs(certs)
-}
-
-/// 현재 환경변수(`WEFT_CA_BUNDLE`, `SSL_CERT_FILE`)를 반영한 `ureq::tls::TlsConfig`를 반환한다.
-pub fn ureq_tls_config() -> BackendResult<TlsConfig> {
-    let bundles = ca_bundle_paths();
-    let key = cache_key(&bundles);
-    if let Ok(guard) = UREQ_CACHE.lock()
-        && let Some((cached_key, cached_cfg)) = guard.as_ref()
-        && *cached_key == key
-    {
-        return Ok(cached_cfg.clone());
-    }
-    let cfg = ureq_tls_config_with_bundles(&bundles)?;
-    if let Ok(mut guard) = UREQ_CACHE.lock() {
-        *guard = Some((key, cfg.clone()));
-    }
-    Ok(cfg)
-}
-
-/// 명시된 추가 CA 번들 경로 목록을 OS 신뢰 저장소와 병합한 `ureq::tls::TlsConfig`를 만든다.
-pub fn ureq_tls_config_with_bundles(bundles: &[(&str, PathBuf)]) -> BackendResult<TlsConfig> {
-    let provider = crypto_provider();
-    let extra = load_extra_certs(bundles)?;
-
-    #[cfg(not(target_os = "android"))]
-    {
-        if extra.is_empty() {
-            return Ok(TlsConfig::builder()
-                .provider(TlsProvider::Rustls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .unversioned_rustls_crypto_provider(provider)
-                .build());
-        }
-        let mut merged = load_os_root_certs();
-        merged.extend(extra);
-        let merged = dedup_certs(merged);
-        let ureq_certs: Vec<Certificate<'static>> = merged
-            .into_iter()
-            .map(|c| Certificate::from_der(c.as_ref()).to_owned())
-            .collect();
-        Ok(TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::Specific(Arc::new(ureq_certs)))
-            .unversioned_rustls_crypto_provider(provider)
-            .build())
-    }
-
-    #[cfg(target_os = "android")]
-    {
-        let mut merged = load_android_system_certs();
-        merged.extend(extra);
-        let merged = dedup_certs(merged);
-        if merged.is_empty() {
-            return Err(BackendError::Retryable(
-                "no native root CA certificates found".into(),
-            ));
-        }
-        let ureq_certs: Vec<Certificate<'static>> = merged
-            .into_iter()
-            .map(|c| Certificate::from_der(c.as_ref()).to_owned())
-            .collect();
-        Ok(TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::Specific(Arc::new(ureq_certs)))
-            .unversioned_rustls_crypto_provider(provider)
-            .build())
-    }
-}
-
-/// `WEFT_CA_BUNDLE` 등 오류로 `ureq_tls_config()`가 실패했을 때 검증을 끄지 않고 사용하는 OS 기본 검증 설정.
-/// 호출자가 `BackendResult`를 반환할 수 없는 레거시 경로에서만 제한적으로 쓴다.
-#[cfg(not(target_os = "android"))]
-pub(crate) fn fallback_os_tls_config() -> TlsConfig {
-    TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(crypto_provider())
-        .build()
-}
-
-#[cfg(target_os = "android")]
-pub(crate) fn fallback_os_tls_config() -> TlsConfig {
-    let certs: Vec<Certificate<'static>> = load_android_system_certs()
-        .into_iter()
-        .map(|c| Certificate::from_der(c.as_ref()).to_owned())
-        .collect();
-    // 빈 RootCerts::Specific도 검증을 끄지 않고 fail-closed 된다.
-    TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::Specific(Arc::new(certs)))
-        .unversioned_rustls_crypto_provider(crypto_provider())
-        .build()
-}
-
-/// 현재 환경변수(`WEFT_CA_BUNDLE`, `SSL_CERT_FILE`)를 반영한 `rustls::ClientConfig`(WebSocket용)를 반환한다.
+/// 현재 환경변수(`WEFT_CA_BUNDLE`, `SSL_CERT_FILE`)를 반영한 `rustls::ClientConfig`(HTTP·WebSocket 공용)를 반환한다.
 pub fn rustls_client_config() -> BackendResult<Arc<ClientConfig>> {
     let bundles = ca_bundle_paths();
     let key = cache_key(&bundles);
@@ -450,7 +320,136 @@ pub fn rustls_client_config_with_bundles(
     }
 }
 
-/// 오류 메시지가 TLS 인증서 검증 실패(사내 프록시 CA 미등록 등)에 해당하는지 판별한다.
+/// `ureq` 커넥터에 공용 `Arc<ClientConfig>`를 직접 주입하는 래퍼.
+/// `RootCerts::Specific` 강등 없이 OS 검증기와 추가 CA 병합 결과를 HTTP에서도 그대로 쓴다.
+struct SharedRustlsConnector(Arc<ClientConfig>);
+
+impl fmt::Debug for SharedRustlsConnector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedRustlsConnector").finish()
+    }
+}
+
+impl<In: Transport> Connector<In> for SharedRustlsConnector {
+    type Out = Either<In, SharedRustlsTransport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, UreqError> {
+        let Some(transport) = chained else {
+            return Err(UreqError::Io(std::io::Error::other(
+                "TLS connector requires a chained transport",
+            )));
+        };
+        if !details.needs_tls() || transport.is_tls() {
+            return Ok(Some(Either::A(transport)));
+        }
+        let host = details
+            .uri
+            .host()
+            .ok_or_else(|| UreqError::BadUri("missing host for TLS".into()))?
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let server_name: ServerName<'_> = ServerName::try_from(host)
+            .map_err(|_| UreqError::Tls("Rustls invalid dns name error"))?
+            .to_owned();
+        let mut conn = ClientConnection::new(self.0.clone(), server_name)?;
+        let mut sock = TransportAdapter::new(transport.boxed(), details.current_time.clone());
+        sock.set_timeout(details.timeout);
+        conn.complete_io(&mut sock)?;
+        let stream = StreamOwned { conn, sock };
+        let buffers = LazyBuffers::new(
+            details.config.input_buffer_size(),
+            details.config.output_buffer_size(),
+        );
+        Ok(Some(Either::B(SharedRustlsTransport { buffers, stream })))
+    }
+}
+
+struct SharedRustlsTransport {
+    buffers: LazyBuffers,
+    stream: StreamOwned<ClientConnection, TransportAdapter>,
+}
+
+impl fmt::Debug for SharedRustlsTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedRustlsTransport").finish()
+    }
+}
+
+impl Transport for SharedRustlsTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), UreqError> {
+        self.stream.get_mut().set_timeout(timeout);
+        let output = &self.buffers.output()[..amount];
+        self.stream.write_all(output)?;
+        Ok(())
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, UreqError> {
+        self.stream.get_mut().set_timeout(timeout);
+        let input = self.buffers.input_append_buf();
+        let amount = self.stream.read(input)?;
+        self.buffers.input_appended(amount);
+        Ok(amount > 0)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.stream.get_mut().get_mut().is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        true
+    }
+}
+
+/// 지정한 `ureq::config::Config`와 공용 `rustls::ClientConfig`로 `ureq::Agent`를 조립한다.
+pub fn build_ureq_agent(config: Config, client_config: Arc<ClientConfig>) -> Agent {
+    let connector = ConnectProxyConnector::default()
+        .chain(TcpConnector::default())
+        .chain(SharedRustlsConnector(client_config));
+    Agent::with_parts(config, connector, DefaultResolver::default())
+}
+
+/// `WEFT_CA_BUNDLE` 오류로 `rustls_client_config()`가 실패했을 때 검증을 끄지 않고 쓰는 OS 기본 설정.
+/// 호출자가 `BackendResult`를 반환할 수 없는 레거시 경로(`http::agent_no_proxy` 등)에서만 쓴다.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn fallback_os_client_config() -> Arc<ClientConfig> {
+    let provider = crypto_provider();
+    let builder = ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .expect("default TLS versions");
+    let config = match rustls_platform_verifier::Verifier::new(provider) {
+        Ok(verifier) => builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth(),
+        Err(_) => builder
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+    };
+    Arc::new(config)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn fallback_os_client_config() -> Arc<ClientConfig> {
+    let mut store = RootCertStore::empty();
+    store.add_parsable_certificates(load_android_system_certs());
+    let config = ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("default TLS versions")
+        .with_root_certificates(store)
+        .with_no_client_auth();
+    Arc::new(config)
+}
+
+/// 오류 메시지가 TLS 인증서 검증 실패(사내 프록시 CA 미등록·호스트 불일치·만료 등)에 해당하는지 판별한다.
+/// 일반 연결 끊김이나 비-TLS 문맥("certificate" 단독 단어 등) 오탐을 줄이기 위해 구체적인 검증 실패 토큰만 본다.
 pub fn is_tls_certificate_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     [
@@ -461,13 +460,26 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
         "notvalidyet",
         "invalidcertificate",
         "invalid certificate",
-        "certificate",
+        "certificate verify failed",
+        "certificate has expired",
+        "certificate expired",
+        "certificate is not valid",
+        "certificate revoked",
+        "certificaterevoked",
+        "certpathvalidator",
+        "certpathbuilder",
+        "trust anchor",
+        "unknown ca",
+        "unknown_ca",
+        "bad_certificate",
+        "certificate_unknown",
         "self-signed",
         "self signed",
         "badsignature",
         "bad signature",
         "invalid dns name",
         "sectrust",
+        "trust evaluation",
         "no native root ca",
         "no valid root ca",
         "invalid ca bundle",
@@ -476,13 +488,140 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// 인증서 검증 오류라면 원인·조치 힌트를 덧붙인다.
-pub fn annotate_transport_error(message: &str) -> String {
-    if is_tls_certificate_error(message) && !message.contains("WEFT_CA_BUNDLE") {
-        format!("{message} ({TLS_ERROR_HINT})")
+/// 원본 오류 문자열(`raw`)로 TLS 인증서 오류 여부를 판별하고, 표시용 문자열(`display`)에 진단 힌트를 덧붙인다.
+/// 앞쪽 URL·래퍼가 길어 200자 절단 뒤에 `UnknownIssuer`가 밀려나는 경우에도 힌트가 누락되지 않게 한다.
+pub fn annotate_transport_error_raw(raw: &str, display: &str) -> String {
+    let lower_raw = raw.to_ascii_lowercase();
+    let already_hinted = lower_raw.contains("weft_ca_bundle")
+        || lower_raw.contains("ssl_cert_file")
+        || lower_raw.contains("invalid ca bundle");
+    if is_tls_certificate_error(raw) && !already_hinted {
+        format!("{display} ({TLS_ERROR_HINT})")
     } else {
-        message.to_owned()
+        display.to_owned()
     }
+}
+
+/// 단일 문자열을 검사해 인증서 검증 오류라면 원인·조치 힌트를 덧붙인다.
+pub fn annotate_transport_error(message: &str) -> String {
+    annotate_transport_error_raw(message, message)
+}
+
+/// 로그와 UI 오류 메시지에 넣기 전 URL·인증 정보·비밀 파라미터·헤더 값·로컬 파일 경로를 가리고 200자로 자른다.
+pub fn sanitize_error_reason(text: &str) -> String {
+    let mut redact_next = false;
+    let mut out = Vec::new();
+    for raw_token in text.split_whitespace() {
+        let lower = raw_token.to_ascii_lowercase();
+        if redact_next {
+            redact_next = false;
+            if lower == "bearer" || lower == "basic" {
+                out.push(raw_token.to_owned());
+                redact_next = true;
+            } else {
+                out.push("[redacted]".to_owned());
+            }
+            continue;
+        }
+        if matches!(
+            lower.as_str(),
+            "bearer" | "basic" | "authorization:" | "proxy-authorization:" | "x-api-key:"
+        ) {
+            out.push(raw_token.to_owned());
+            redact_next = true;
+            continue;
+        }
+        if let Some(redacted) = redact_inline_token(raw_token, &lower) {
+            out.push(redacted);
+        } else {
+            out.push(raw_token.to_owned());
+        }
+    }
+    out.join(" ").chars().take(MAX_REASON_CHARS).collect()
+}
+
+fn redact_inline_token(token: &str, lower: &str) -> Option<String> {
+    let core =
+        token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';'));
+    let core_lower = core.to_ascii_lowercase();
+
+    for header in ["authorization:", "proxy-authorization:", "x-api-key:"] {
+        if core_lower.starts_with(header) && core.len() > header.len() {
+            return Some(format!("{header}[redacted]"));
+        }
+    }
+    if lower.contains("://") {
+        return Some("[url]".to_owned());
+    }
+    if looks_like_userinfo_host(&core_lower) {
+        return Some("[redacted-host]".to_owned());
+    }
+    if core.contains('?') || core.contains('&') {
+        return Some("[query]".to_owned());
+    }
+    if looks_like_secret_assignment(&core_lower) {
+        return Some("[redacted]".to_owned());
+    }
+    if core_lower.starts_with("path=")
+        || looks_like_path_wrapped(&core_lower)
+        || core_lower.starts_with('/')
+        || core_lower.starts_with("./")
+        || core_lower.starts_with("../")
+        || core_lower.starts_with("~/")
+        || is_windows_abs_path(core)
+    {
+        return Some("[path]".to_owned());
+    }
+    None
+}
+
+fn looks_like_userinfo_host(s: &str) -> bool {
+    if let Some((before_at, after_at)) = s.split_once('@') {
+        return before_at.contains(':') && !after_at.is_empty();
+    }
+    false
+}
+
+fn looks_like_secret_assignment(s: &str) -> bool {
+    const SECRET_KEYS: &[&str] = &[
+        "token",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "api_key",
+        "apikey",
+        "password",
+        "passwd",
+        "secret",
+        "client_secret",
+        "key",
+        "auth",
+    ];
+    let Some((lhs, _)) = s.split_once('=') else {
+        return false;
+    };
+    let lhs_key = lhs.rsplit(['/', '.', ':', '(']).next().unwrap_or(lhs);
+    SECRET_KEYS.contains(&lhs_key)
+}
+
+fn looks_like_path_wrapped(s: &str) -> bool {
+    if let Some((_, inside)) = s.split_once('(') {
+        let trimmed = inside.trim_start_matches(['"', '\'']);
+        return trimmed.starts_with('/')
+            || trimmed.starts_with("./")
+            || trimmed.starts_with("../")
+            || trimmed.starts_with("~/")
+            || is_windows_abs_path(trimmed);
+    }
+    false
+}
+
+fn is_windows_abs_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 #[cfg(test)]
@@ -610,7 +749,9 @@ mod tests {
     use std::{
         io::{Read, Write},
         net::TcpListener,
+        process::Command,
         thread,
+        time::Duration,
     };
 
     use rustls::{ServerConnection, StreamOwned};
@@ -662,12 +803,16 @@ mod tests {
     }
 
     #[test]
-    fn invalid_missing_or_empty_ca_bundles_fail_closed() {
+    fn invalid_missing_empty_or_non_file_ca_bundles_fail_closed() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("nope.pem");
         let err = load_pem_certs(ENV_WEFT_CA_BUNDLE, &missing).unwrap_err();
         assert!(matches!(err, BackendError::Permanent(_)));
         assert!(!err.to_string().contains(missing.to_str().unwrap()));
+
+        let err_dir = load_pem_certs(ENV_SSL_CERT_FILE, dir.path()).unwrap_err();
+        assert!(matches!(err_dir, BackendError::Permanent(_)));
+        assert!(err_dir.to_string().contains("not a regular file"));
 
         let empty = dir.path().join("empty.pem");
         std::fs::write(&empty, "# no certs here\n").unwrap();
@@ -689,31 +834,33 @@ mod tests {
     }
 
     #[test]
-    fn ureq_rejects_untrusted_ca_and_accepts_explicit_bundle() {
+    fn ureq_shared_connector_rejects_untrusted_ca_and_accepts_explicit_bundle() {
         let ca = make_test_ca();
+        let config = Config::builder()
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build();
 
         // 1) 미신뢰 자체 서명 CA -> 반드시 실패해야 한다(검증 우회 없음).
         let url1 = spawn_https_once(&ca, "secret-ok");
-        let untrusted_agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(ureq_tls_config_with_bundles(&[]).unwrap())
-            .build()
-            .into();
-        let err = untrusted_agent.get(&url1).call().unwrap_err();
+        let untrusted = build_ureq_agent(
+            config.clone(),
+            rustls_client_config_with_bundles(&[]).unwrap(),
+        );
+        let err = untrusted.get(&url1).call().unwrap_err();
         assert!(
             is_tls_certificate_error(&err.to_string()),
             "expected TLS certificate error, got: {err}"
         );
 
-        // 2) WEFT_CA_BUNDLE로 사설 CA PEM을 주입 -> 성공해야 한다.
+        // 2) WEFT_CA_BUNDLE로 사설 CA PEM을 주입 -> 공용 커넥터로 성공해야 한다.
         let url2 = spawn_https_once(&ca, "corp-ok");
-        let trusted_agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(
-                ureq_tls_config_with_bundles(&[(ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
-                    .unwrap(),
-            )
-            .build()
-            .into();
-        let mut resp = trusted_agent.get(&url2).call().unwrap();
+        let trusted = build_ureq_agent(
+            config,
+            rustls_client_config_with_bundles(&[(ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
+                .unwrap(),
+        );
+        let mut resp = trusted.get(&url2).call().unwrap();
         assert_eq!(resp.body_mut().read_to_string().unwrap(), "corp-ok");
     }
 
@@ -729,8 +876,8 @@ mod tests {
                 let Ok(tcp) = stream else { break };
                 let cfg = server_cfg_clone.clone();
                 thread::spawn(move || {
-                    let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                    let _ = tcp.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+                    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
                     let conn = ServerConnection::new(cfg).unwrap();
                     let mut stream = StreamOwned::new(conn, tcp);
                     let mut buf = [0u8; 64];
@@ -744,11 +891,9 @@ mod tests {
 
         let server_name = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap();
 
-        // 1) 미신뢰 CA 거부
         let untrusted = rustls_client_config_with_bundles(&[]).unwrap();
         let tcp1 = std::net::TcpStream::connect(addr).unwrap();
-        tcp1.set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
+        tcp1.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let conn1 = rustls::ClientConnection::new(untrusted, server_name.clone()).unwrap();
         let mut s1 = StreamOwned::new(conn1, tcp1);
         let err = s1.write_all(b"ping").and_then(|_| s1.flush()).unwrap_err();
@@ -758,13 +903,11 @@ mod tests {
             "expected TLS certificate error, got: {err}"
         );
 
-        // 2) 사설 CA 주입 시 성공
         let trusted =
             rustls_client_config_with_bundles(&[(ENV_SSL_CERT_FILE, ca.ca_cert_pem.clone())])
                 .unwrap();
         let tcp2 = std::net::TcpStream::connect(addr).unwrap();
-        tcp2.set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
+        tcp2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let conn2 = rustls::ClientConnection::new(trusted, server_name).unwrap();
         let mut s2 = StreamOwned::new(conn2, tcp2);
         s2.write_all(b"ping").unwrap();
@@ -775,7 +918,37 @@ mod tests {
     }
 
     #[test]
-    fn tls_error_detection_avoids_false_positives() {
+    fn env_var_subprocess_loads_weft_ca_bundle_and_ssl_cert_file() {
+        if let Ok(url) = env::var("WEFT_TEST_TLS_CHILD_URL") {
+            let config = Config::builder()
+                .timeout_connect(Some(Duration::from_secs(5)))
+                .timeout_global(Some(Duration::from_secs(5)))
+                .build();
+            let agent = build_ureq_agent(config, rustls_client_config().unwrap());
+            let mut resp = agent.get(&url).call().unwrap();
+            assert_eq!(resp.body_mut().read_to_string().unwrap(), "env-ok");
+            return;
+        }
+        let ca = make_test_ca();
+        let exe = env::current_exe().unwrap();
+        for env_key in [ENV_WEFT_CA_BUNDLE, ENV_SSL_CERT_FILE] {
+            let url = spawn_https_once(&ca, "env-ok");
+            let status = Command::new(&exe)
+                .args([
+                    "--exact",
+                    "backend::tls::tests::env_var_subprocess_loads_weft_ca_bundle_and_ssl_cert_file",
+                    "--nocapture",
+                ])
+                .env("WEFT_TEST_TLS_CHILD_URL", &url)
+                .env(env_key, &ca.ca_cert_pem)
+                .status()
+                .unwrap();
+            assert!(status.success(), "env E2E failed for {env_key}");
+        }
+    }
+
+    #[test]
+    fn tls_error_detection_annotation_and_sanitization() {
         assert!(is_tls_certificate_error(
             "tls: invalid peer certificate: UnknownIssuer"
         ));
@@ -785,12 +958,41 @@ mod tests {
         assert!(is_tls_certificate_error(
             "invalid CA bundle WEFT_CA_BUNDLE: cannot open"
         ));
+        // 일반 단어 "certificate" 단독 포함은 오탐하지 않는다.
+        assert!(!is_tls_certificate_error("gift certificate service 503"));
         assert!(!is_tls_certificate_error("connection refused"));
         assert!(!is_tls_certificate_error("operation timed out"));
-        assert!(!is_tls_certificate_error("uncertain response"));
 
-        let annotated = annotate_transport_error("invalid peer certificate: UnknownIssuer");
+        // 원본이 200자를 넘어도 앞쪽 절단본에 힌트가 붙는다.
+        let long_raw = format!(
+            "{} invalid peer certificate: UnknownIssuer",
+            "x".repeat(250)
+        );
+        let display: String = long_raw.chars().take(200).collect();
+        let annotated = annotate_transport_error_raw(&long_raw, &display);
         assert!(annotated.contains("WEFT_CA_BUNDLE"));
-        assert_eq!(annotate_transport_error("timed out"), "timed out");
+
+        // 이미 SSL_CERT_FILE / invalid CA bundle 안내가 있으면 중복 부착하지 않는다.
+        let already = "invalid CA bundle SSL_CERT_FILE: no CERTIFICATE entries found";
+        assert_eq!(annotate_transport_error(already), already);
+
+        // 민감 값 정제 검증.
+        let raw = "failed https://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 X-Api-Key: sk-1 Proxy-Authorization: secret alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
+        let scrubbed = sanitize_error_reason(raw);
+        for leak in [
+            "u:p@example.com",
+            "abc",
+            "pw",
+            "cs",
+            "Basic123",
+            "sk-1",
+            "secret",
+            "alice:bob",
+            "/tmp/ca.pem",
+            "/etc/ca.pem",
+            "C:\\certs\\ca.pem",
+        ] {
+            assert!(!scrubbed.contains(leak), "leaked {leak} in: {scrubbed}");
+        }
     }
 }
