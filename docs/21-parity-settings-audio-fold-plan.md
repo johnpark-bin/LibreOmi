@@ -332,15 +332,15 @@ flowchart TD
 
 #### PF-06 — 자체 서버 (`crates/server`) TUI·Web 관리 화면 Custom 조건부 노출 및 OpenCode Go 헤더 정합
 - **선행**: `PF-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `crates/server/web/{admin.html,admin.js}` 및 `crates/server/src/{admin.rs,tui.rs}`:
     - `경로` 화면에서 LLM 1순위 또는 Fallback에 `custom`이 포함된 경우에만 Custom URL·모델·추가 헤더(`OpenCode Go` 프리셋 및 `{{session_id}}` 지원) 설정 영역을 노출한다.
     - TUI·Web 양쪽에서 `custom_llm_headers` 조회·편집을 동등 지원한다(비밀 키 경계 규칙 유지: API 키 입력/삭제는 TUI 전용, 웹은 `설정됨`/`미설정`만).
   - `crates/server/tests/`에 OpenCode Go 헤더 전달 및 조건부 설정 통합 테스트 추가.
 - **완료 조건**: `PFAC-5`·`PFAC-6` 서버 충족, `cargo test -p weft-server` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-server` 통과, `node --check crates/server/web/admin.js` 통과, `admin_preview.snapshot("ready")` 통과, `cargo test -p weft-server`(51+2+3+8+2+23 = 89 passed, 0 failed) 통과, `cargo clippy -p weft-server --all-targets -- -D warnings` 0경고 통과.
+- **남은 쟁점**: 실제 브라우저(360/800/1280px, 라이트·다크·200% 확대) 시각 렌더링 확인은 `PF-12`–`PF-14` 재귀 검수에서 `admin_preview.py`로 점검한다.
 
 #### PF-07 — Android Galaxy Fold·태블릿·가로/세로 폼팩터 대응 및 2패인 적응형 UI
 - **선행**: `PF-05`
@@ -478,3 +478,4 @@ flowchart TD
 | 2027-01-01 | 계획 수립 | `196b13d` 기준 코드·가이드 실측(macOS `edit_conversation` 0건, Android `LiveCapture` 선행 무음 오프셋·`MediaPlayer` 속성/오류 누락·`.rec` 폴백·`others` 원음 누락, 설정 계층 혼재, macOS 서버 편집 부재, macOS 단일 키 입력창·Custom 상시 노출·OpenCode Go `x-opencode-session` 부재, Android `configChanges`/2패인 부재, 플랫폼 Parity 갭, 위젯 입력 소스 고정) 및 소유자 확정(`PFD-1`–`PFD-10`)을 반영해 `PF-01`–`PF-15` 계획 작성, 공통 가이드(`docs/11`·`14`·`18`)·스펙(`processing-backends`·`widget`)·지침(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 선교정 및 충돌 해소 | `docs/2027-01-01-parity-settings-audio-fold-plan` |
 | 2027-01-01 | `PF-02` | `Settings` 제공자별 모델 맵(하위 호환 이행·미러링)·`CustomHeader`·검증·OpenCode Go 프리셋·`widget_input_source`, `LlmRequest.session_id`(`conv-*`/`chat-*`/`test-*`) 및 `OpenAi::with_headers`(`{{session_id}}` 치환, 원문 미노출), `Anthropic::models`·전 제공자 `list_cloud_llm_models`, FFI 래퍼(`HashMap` 변환)·`validate_custom_header`·`opencode_go_preset`, 서버 `Config.custom_llm_headers`·`RealCloud::llm` 헤더/`session_id` 전달 구현. `weft-core`(349+11+3), `weft-ffi`(5), `weft-server`(85), `weft-macos` check, `clippy -D warnings`, `fmt --check` 통과 | `feat/2027-01-01-pf02-core-cloud-headers-models` |
 | 2027-01-01 | `PF-01` | Android 오디오 무음/재생 결함 원인 A/B/C 수정 및 원인 D 진단 로깅 보강: 코어 `AudioTimelineSync`(`retained_audio_anchors:<id>`, macOS JSON 포맷 호환)·`wav_duration_ms`·`slice_pcm16_wav`·`is_playable_audio_path`, `LiveCapture` 앵커 및 Opus 디코드 실패 카운트/경고 로그, `retained_audio_path`/`.rec` 오등록·반환 차단, `transcribed()` `others` 분할 WAV 슬라이스/앵커 연결, FFI `retained_audio_info`, Android `MediaPlayer`(`USAGE_MEDIA`+`CONTENT_TYPE_SPEECH`, `AudioFocus`, `setOnErrorListener`, `prepareAsync`, 실제 WAV 길이, 선행 무음 시크/안내, 앵커 매핑), `Microphone.kt` 진단/무음 경고 로그. 재현 테스트 3건 실패→통과, `weft-core`/`weft-ffi` fmt·clippy·test, Android `:app:testDebugUnitTest :app:lintDebug` 통과(`SM-F966N` 미연결로 원인 D 실측은 소유자 확인 절차로 이관) | `fix/2027-01-01-pf01-android-audio` |
+| 2027-01-01 | `PF-06` | 서버 `SetLlmRouting.custom_headers: Option<Vec<CustomHeader>>`(생략 시 보존·검증 유지·`Debug` 값 마스킹)·한국어 오류 매핑, Web(`admin.html`/`admin.js`)·TUI(`tui.rs` `RoutingRow` 동적 행) `custom` 조건부 노출·`custom_llm_headers` 조회/추가/수정/삭제·`OpenCode Go` 프리셋·`{{session_id}}` 안내(비밀 키 경계 유지, `Popup::Input` 래핑 높이·60×16 라벨 보정), `tests/custom_llm_ui.rs` 및 `tui` 단위 테스트 추가. `weft-server`(89 passed), `clippy -D warnings`, `fmt --check`, `node --check`, `admin_preview` 스냅샷 통과 | `feat/2027-01-01-pf06-server-ui` |
