@@ -19,7 +19,7 @@ removed Flutter implementation (commit `6631a3c`).
 | Battery (SIG) | `180f` | Battery level | `2a19` | read, notify | 0–100 |
 | Device Info (SIG) | `180a` | Model `2a24`, Firmware `2a26`, Hardware `2a27`, Manufacturer `2a29` | | read | UTF-8 strings |
 | Settings | `19b10010-e8f2-537e-4f6c-d104768a1214` | LED dim ratio | `19b10011-…` | read, write | 1 byte 0–100 |
-| | | Mic gain | `19b10012-…` | read, write | 1 byte 0–100 |
+| | | Mic gain | `19b10012-…` | read, write | 1 byte 0–100 (raw spec; CV1 앱 UI 쓰기 범위는 실기기 관찰 기준 `0–8`, 수신 값이 `>8`이면 원시값 표시) |
 | Time sync | `19b10030-e8f2-537e-4f6c-d104768a1214` | Time write | `19b10031-…` | write | unix seconds, uint32 LE (ring firmware) |
 | Speaker / haptic | `cab1ab95-2ea5-4f4d-bb56-874b72cfc984` | Speaker data | `cab1ab96-…` | write | 1 byte haptic level (CV1 firmware 3.0.21 [`haptic.c`](https://github.com/BasedHardware/omi/blob/Omi_CV1_v3.0.21/omi/firmware/omi/src/haptic.c): 1 = 100 ms, 2 = 300 ms, 3 = 500 ms) |
 | Button | `23ba7924-0000-1000-7450-346eac492e92` | Button trigger | `23ba7925-…` | notify | 4+ bytes |

@@ -10,8 +10,8 @@
 ```bash
 mise trust && mise install
 ./build.sh build --target server --mode release
-mkdir -p ~/.local/bin && cp target/release/libreomi-server ~/.local/bin/
-~/.local/bin/libreomi-server
+mkdir -p ~/.local/bin && cp target/release/weft-server ~/.local/bin/
+~/.local/bin/weft-server
 ```
 
 관리 화면이 뜬다. `Tab`이나 숫자로 화면을 옮기고, 쓸 수 있는 키는 맨 아랫줄에 나온다.
@@ -59,17 +59,17 @@ Linux에서는 systemd 사용자 서비스에 맡긴다.
 
 ### macOS (launchd)
 
-`~/Library/LaunchAgents/org.libreomi.server.plist`를 만들고 `사용자`를 자기 계정으로 바꾼다.
+`~/Library/LaunchAgents/org.weft.server.plist`를 만들고 `사용자`를 자기 계정으로 바꾼다.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>org.libreomi.server</string>
+  <key>Label</key><string>org.weft.server</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/사용자/.local/bin/libreomi-server</string>
+    <string>/Users/사용자/.local/bin/weft-server</string>
     <string>serve</string>
   </array>
   <!-- 에이전트에 요약을 맡길 때만. `which claude codex agy node claude-agent-acp`로 나온 폴더를 넣는다. -->
@@ -77,27 +77,27 @@ Linux에서는 systemd 사용자 서비스에 맡긴다.
   <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>/Users/사용자/Library/Logs/libreomi-server.log</string>
+  <key>StandardErrorPath</key><string>/Users/사용자/Library/Logs/weft-server.log</string>
 </dict>
 </plist>
 ```
 
 ```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.libreomi.server.plist   # 시작
-launchctl bootout gui/$(id -u)/org.libreomi.server                                  # 중지
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.weft.server.plist   # 시작
+launchctl bootout gui/$(id -u)/org.weft.server                                  # 중지
 ```
 
 ### Linux (systemd)
 
-`~/.config/systemd/user/libreomi-server.service`를 만든다.
+`~/.config/systemd/user/weft-server.service`를 만든다.
 
 ```ini
 [Unit]
-Description=LibreOmi Server
+Description=Weft Server
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/libreomi-server serve
+ExecStart=%h/.local/bin/weft-server serve
 Restart=always
 RestartSec=3
 
@@ -107,15 +107,15 @@ WantedBy=default.target
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now libreomi-server.service   # 시작 및 자동 실행
-systemctl --user restart libreomi-server.service        # 다시 시작
-journalctl --user -u libreomi-server.service -f         # 로그 보기
+systemctl --user enable --now weft-server.service   # 시작 및 자동 실행
+systemctl --user restart weft-server.service        # 다시 시작
+journalctl --user -u weft-server.service -f         # 로그 보기
 loginctl enable-linger "$USER"                          # 로그아웃 뒤에도 계속 띄워 두기
 ```
 
-관리 화면을 먼저 닫고 시작한다. 그 뒤에 `libreomi-server`를 부르면 떠 있는 서비스에 붙고, 화면을 닫아도
+관리 화면을 먼저 닫고 시작한다. 그 뒤에 `weft-server`를 부르면 떠 있는 서비스에 붙고, 화면을 닫아도
 서비스는 계속 돈다. 상태 화면에서 `i`를 누르면 서버의 버전과 빌드가 나온다. 새 파일로 바꾼 뒤 빌드가 다르다고 나오면
-서비스를 중지했다가 시작한다. `libreomi-server --version`은 파일의 빌드를 보인다. 컴퓨터가 잠들면 폰이 닿지 못하므로 잠자기를 끈다.
+서비스를 중지했다가 시작한다. `weft-server --version`은 파일의 빌드를 보인다. 컴퓨터가 잠들면 폰이 닿지 못하므로 잠자기를 끈다.
 
 ## 폰에서 닿게 하기
 
@@ -205,8 +205,8 @@ tailscale serve --https=8443 off                                    # 끌 때
 
 ## 저장하는 것
 
-macOS는 `~/Library/Application Support/libreomi-server/`, Linux는 `~/.local/share/libreomi-server/`
-(`XDG_DATA_HOME`이 절대 경로면 `$XDG_DATA_HOME/libreomi-server/`)에 설정(`config.json`, `0600`), API 키
+macOS는 `~/Library/Application Support/weft-server/`, Linux는 `~/.local/share/weft-server/`
+(`XDG_DATA_HOME`이 절대 경로면 `$XDG_DATA_HOME/weft-server/`, 구 `libreomi-server/` 경로는 하위 호환 이행)에 설정(`config.json`, `0600`), API 키
 (`secrets.json`, `0600`), 모델, 대기열이 있다. `--dir <폴더>`로 바꾼다.
 오디오는 전사가 끝나면 바로 지우고, 결과는 폰이 가져가거나 7일이 지나면 지운다. 로그에 전사 내용, 토큰,
 API 키 원문은 남지 않는다.

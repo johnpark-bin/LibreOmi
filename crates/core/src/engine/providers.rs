@@ -338,19 +338,44 @@ pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
     stt_for_candidate(shared, settings, &candidate)
 }
 
+/// 지정한 클라우드 LLM 제공자 백엔드를 전송 정책 검증 후 만든다.
+pub(super) fn llm_for_cloud_provider(
+    shared: &Shared,
+    settings: &Settings,
+    provider: CloudLlm,
+) -> BackendResult<Box<dyn LlmBackend>> {
+    check_candidate_policy(settings.egress_policy, &Candidate::Cloud)?;
+    let model = settings.cloud_llm_model_for(provider);
+    Ok(match provider {
+        CloudLlm::Gemini => Box::new(OpenAi::gemini(&secret(shared, SecretKey::Gemini)?, model)),
+        CloudLlm::OpenAi => Box::new(OpenAi::official(&secret(shared, SecretKey::OpenAi)?, model)),
+        CloudLlm::Anthropic => Box::new(Anthropic::new(
+            &secret(shared, SecretKey::Anthropic)?,
+            model,
+        )),
+        CloudLlm::Custom => Box::new(
+            OpenAi::custom(
+                &settings.custom_llm_url,
+                &secret(shared, SecretKey::CustomLlm)?,
+                model,
+            )
+            .with_headers(settings.custom_llm_headers.clone()),
+        ),
+    })
+}
+
 pub(super) fn llm_for_candidate(
     shared: &Shared,
     settings: &Settings,
     candidate: &Candidate,
 ) -> BackendResult<Box<dyn LlmBackend>> {
     check_candidate_policy(settings.egress_policy, candidate)?;
-    let model = settings.cloud_llm_model_for(settings.cloud_llm);
-    Ok(match (candidate, settings.cloud_llm) {
-        (Candidate::OnDevice, _) => shared
+    Ok(match candidate {
+        Candidate::OnDevice => shared
             .platform
             .on_device
             .llm(&settings.on_device_llm_model)?,
-        (Candidate::Server(profile), _) => {
+        Candidate::Server(profile) => {
             let local_only = settings.egress_policy == EgressPolicy::PrivateOnly;
             if local_only {
                 server_for_profile(shared, profile, settings.egress_policy)?
@@ -359,24 +384,7 @@ pub(super) fn llm_for_candidate(
             let token = server_token(shared, &profile.id)?;
             Box::new(OpenAi::server(&profile.url, &token).with_local_only(local_only))
         }
-        (Candidate::Cloud, CloudLlm::Gemini) => {
-            Box::new(OpenAi::gemini(&secret(shared, SecretKey::Gemini)?, model))
-        }
-        (Candidate::Cloud, CloudLlm::OpenAi) => {
-            Box::new(OpenAi::official(&secret(shared, SecretKey::OpenAi)?, model))
-        }
-        (Candidate::Cloud, CloudLlm::Anthropic) => Box::new(Anthropic::new(
-            &secret(shared, SecretKey::Anthropic)?,
-            model,
-        )),
-        (Candidate::Cloud, CloudLlm::Custom) => Box::new(
-            OpenAi::custom(
-                &settings.custom_llm_url,
-                &secret(shared, SecretKey::CustomLlm)?,
-                settings.cloud_llm_model_for(CloudLlm::Custom),
-            )
-            .with_headers(settings.custom_llm_headers.clone()),
-        ),
+        Candidate::Cloud => llm_for_cloud_provider(shared, settings, settings.cloud_llm)?,
     })
 }
 
