@@ -20,6 +20,12 @@ class RemoteFile(
         get() = if (unpack.isEmpty()) mapOf(baseName(url) to bytes) else unpack.mapKeys { baseName(it.key) }
 }
 
+enum class SttEngine {
+    ONLINE_NEMOTRON,
+    OFFLINE_COHERE,
+    OFFLINE_SENSE_VOICE,
+}
+
 class CatalogModel(
     val id: String,
     val kind: ModelKind,
@@ -30,6 +36,10 @@ class CatalogModel(
     val memoryBytes: Long,
     /** LLM을 CPU로 돌릴 때 비어 있어야 하는 메모리. */
     val cpuMemoryBytes: Long = memoryBytes,
+    /** STT 추론 엔진 구분. LLM과 기존 호출부 호환을 위해 기본값은 `ONLINE_NEMOTRON`이다. */
+    val sttEngine: SttEngine = SttEngine.ONLINE_NEMOTRON,
+    /** `true`이면 자동 언어 감지 없이 명시적 전사 언어 코드가 필요하다. */
+    val requiresExplicitLanguage: Boolean = false,
 ) {
     val info get() = ModelInfo(id, kind, name, downloadBytes, recommended, memoryBytes, cpuMemoryBytes)
     val downloadBytes get() = files.sumOf { it.bytes }
@@ -44,6 +54,10 @@ private fun baseName(path: String) = path.substringAfterLast('/')
 
 private const val SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 private const val NEMOTRON = "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
+private const val COHERE_NANO =
+    "https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521"
+private const val SENSE_VOICE =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07"
 private const val LITERT = "https://huggingface.co/litert-community"
 private const val TINYASR =
     "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
@@ -57,6 +71,8 @@ const val TINYASR_ZH_ID = "tinyasr-zh"
 const val TINYASR_LID_ID = "tinyasr-lid"
 const val TINYASR_VAD_ID = "tinyasr-vad"
 const val NEMOTRON_MODEL_ID = "nemotron-3.5-streaming-560ms"
+const val COHERE_NANO_MODEL_ID = "cohere-transcribe-2.0-nano-int8"
+const val SENSE_VOICE_MODEL_ID = "sense-voice-small-int8"
 
 /** 기본 노출되는 주요 4개 TinyASR 언어팩(표시 순서). */
 val TINYASR_PRIMARY_PACK_IDS: List<String> = listOf(
@@ -744,6 +760,67 @@ val CATALOG = listOf(
         ),
         // 폰에서는 재지 않았다. 가중치 크기에 여유를 더한 값이다.
         memoryBytes = 900_000_000,
+    ),
+    CatalogModel(
+        id = COHERE_NANO_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Cohere Transcribe 2.0 Nano (int8)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$COHERE_NANO/encoder.onnx",
+                2_434_985,
+                "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c",
+            ),
+            RemoteFile(
+                "$COHERE_NANO/encoder.onnx.data",
+                371_791_872,
+                "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece",
+            ),
+            RemoteFile(
+                "$COHERE_NANO/decoder.onnx",
+                451_734,
+                "8a06b5a608fefb47ad60c8d7e9371dbae1b4d4fa76b747b5b900e24aac676db6",
+            ),
+            RemoteFile(
+                "$COHERE_NANO/decoder.onnx.data",
+                180_408_320,
+                "c5dbd23efecabbb828ccdedecb9da6d466f8057f4533dbde5c9635010f7deab4",
+            ),
+            RemoteFile(
+                "$COHERE_NANO/tokens.txt",
+                207_432,
+                "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899",
+            ),
+            VAD,
+        ),
+        // 폰에서는 재지 않았다. 가중치 합(약 556 MB)에 ONNX 런타임 여유를 더한 추정치다.
+        memoryBytes = 850_000_000,
+        sttEngine = SttEngine.OFFLINE_COHERE,
+        requiresExplicitLanguage = true,
+    ),
+    CatalogModel(
+        id = SENSE_VOICE_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "SenseVoice Small (int8)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$SENSE_VOICE/model.int8.onnx",
+                239_233_841,
+                "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+            ),
+            RemoteFile(
+                "$SENSE_VOICE/tokens.txt",
+                315_894,
+                "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+            ),
+            VAD,
+        ),
+        // 폰에서는 재지 않았다. 가중치 합(약 240 MB)에 ONNX 런타임 여유를 더한 추정치다.
+        memoryBytes = 450_000_000,
+        sttEngine = SttEngine.OFFLINE_SENSE_VOICE,
+        requiresExplicitLanguage = false,
     ),
     CatalogModel(
         id = "gemma-4-e2b",

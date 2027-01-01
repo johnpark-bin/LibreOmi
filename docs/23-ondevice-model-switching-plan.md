@@ -213,7 +213,7 @@ flowchart TD
 
 #### OM-04 — Android `ModelCatalog.kt` 확장 (`Cohere Transcribe 2.0 Nano` · `SenseVoice Small` SHA-256 정본)
 - **선행**: 없음 (macOS 트랙과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/ModelCatalog.kt`:
     - `CatalogModel`에 추론 엔진 구분(`SttEngine`: `ONLINE_NEMOTRON` | `OFFLINE_COHERE` | `OFFLINE_SENSE_VOICE`) 추가.
@@ -221,8 +221,12 @@ flowchart TD
     - **`sense-voice-small-int8`** 등록: `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 커밋 고정 URL·바이트 크기·소문자 SHA-256(`model.int8.onnx`, `tokens.txt` + 공용 `silero_vad.onnx`), 다국어 자동 감지(한·영·일·중·광둥어) 메타데이터.
     - `ModelStoreTest`에 신규 카탈로그 SHA-256 형식·파일명·압축 검증 단위 테스트 추가.
 - **완료 조건**: `OMAC-4`, `OMAC-5`(카탈로그 부분) 충족, `build.gradle.kts` 미변경 확인.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**:
+  - `cohere-transcribe-2.0-nano-int8`: Hugging Face `MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android` 커밋 `8c220d855c79aeeab664f04d56c0ad803c4d4521` (2026-12-28) — LFS 4개 파일(`encoder.onnx` 2,434,985 B / `encoder.onnx.data` 371,791,872 B / `decoder.onnx` 451,734 B / `decoder.onnx.data` 180,408,320 B) API `lfs.sha256` 및 저장소 `SHA256SUMS` 교차 일치, `tokens.txt` 207,432 B 직접 다운로드 SHA-256(`21ab6cd6…`) 일치 + 공용 `VAD` 643,854 B, 총 555,938,197 B (`requiresExplicitLanguage = true`, `memoryBytes = 850_000_000`).
+  - `sense-voice-small-int8`: Hugging Face `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 커밋 `2365baeacb507f821a0c8120fcee3d484dba7a07` (2024-07-18) — GitHub `tar.bz2`(1.05 GB, `digest: None`) 대신 int8 개별 파일 직접 수신 채택(`model.int8.onnx` 239,233,841 B API `lfs.sha256`, `tokens.txt` 315,894 B 직접 다운로드 SHA-256 `f449eb28…`) + 공용 `VAD` 643,854 B, 총 240,193,589 B (`requiresExplicitLanguage = false`, `memoryBytes = 450_000_000`).
+  - `HEAD`/`Range: bytes=0-15` 실측(HTTP 200/206, `Content-Length` 일치, `Content-Encoding: None`).
+  - `git diff -- apps/android/app/build.gradle.kts` 0줄 확인, `:app:testDebugUnitTest --tests "org.libreomi.app.inference.ModelStoreTest"` 및 `ScreenLogicTest` 통과(커밋 시 재확인).
+- **남은 쟁점**: `docs/13-model-selection.md` §7.1의 기존 `Cohere Nano` GitHub `tar.bz2` 항목과 신규 `SenseVoice` 항목 정합은 `OM-08`에서 갱신한다. `memoryBytes`는 실기기 미측정 추정치로 `OM-07`/`OM-12`에서 점검한다.
 
 #### OM-05 — Android `OfflineRecognizer` + `Silero VAD` 발화 단위 전사 배선 (`sherpa-onnx 2.0.4`)
 - **선행**: `OM-04`
@@ -328,3 +332,4 @@ flowchart TD
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `c7fabd7` 코드 및 `sherpa-onnx-2.0.4.aar` `javap` 실측(`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig` 이미 내장 확인, macOS `MacOnDevice` 스텁·모델 선택 UI 부재 확인) 및 소유자 확정(`OMD-1`–`OMD-4`)을 반영해 `OM-01`–`OM-12` 계획 작성, 가이드(`docs/11`·`18`)·스펙(`processing-backends`)·`docs/16` `OQ-7` 충돌 해소 및 목차(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 연결 | `docs/2027-01-01-ondevice-model-switching-plan` |
+| 2027-01-01 | `OM-04` 완료 | `ModelCatalog.kt`에 `SttEngine`·`requiresExplicitLanguage`·`COHERE_NANO_MODEL_ID`(`MerriWit` 커밋 `8c220d85…`, 6파일 555,938,197 B)·`SENSE_VOICE_MODEL_ID`(`csukuangfj` 커밋 `2365baea…`, 3파일 240,193,589 B) 추가, `ModelStoreTest`·`ScreenLogicTest` 검증 및 `build.gradle.kts` 0줄 diff 확인 | `feat/2027-01-01-om04-android-catalog` |
