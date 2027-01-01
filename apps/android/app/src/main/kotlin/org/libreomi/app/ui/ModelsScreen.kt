@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -88,6 +89,23 @@ private fun sttDisplayRank(id: String): Int = when (id) {
     NEMOTRON_MODEL_ID -> 3
     else -> 2
 }
+
+/** TinyASR 언어팩 표시 순서: 활성(설치·진행 중) → 기본 4팩(`ko → en → ja → zh`) → 나머지 ID 순. */
+internal fun sortTinyAsrLanguagePacks(
+    packs: List<ModelInfo>,
+    states: Map<String, ModelState>,
+): List<ModelInfo> = packs.sortedWith(
+    compareByDescending<ModelInfo> { isPackActive(states[it.id]) }
+        .thenBy {
+            val idx = TINYASR_PRIMARY_PACK_IDS.indexOf(it.id)
+            if (idx >= 0) idx else TINYASR_PRIMARY_PACK_IDS.size
+        }
+        .thenBy { it.id },
+)
+
+/** TinyASR이 선택됐거나 언어팩이 1개 이상 설치돼 있으면 언어팩/보조 파일 영역을 기본 펼침 상태로 둔다. */
+internal fun shouldExpandTinyAsrPacksByDefault(selectedSttId: String, readyPackCount: Int): Boolean =
+    isTinyAsrModelId(selectedSttId) || readyPackCount > 0
 
 /** 필터에 맞춰 플랫폼 모델 목록을 추리고 권장 모델을 먼저 배치한다. */
 fun filterPlatformModels(models: List<ModelInfo>, filter: ModelFilter): List<ModelInfo> = when (filter) {
@@ -178,8 +196,13 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
         return
     }
 
-    val selectedSttId = effectiveOnDeviceSttId(manager.models, settings.onDeviceSttModel)
+    val readyPackCount = remember(states) { readyTinyAsrPackCount(states) }
+    val selectedSttId = effectiveOnDeviceSttId(manager.models, settings.onDeviceSttModel, states)
     val selectedLlmId = effectiveOnDeviceLlmId(manager.models, settings.onDeviceLlmModel)
+    val tinyAsrDefaultExpanded = shouldExpandTinyAsrPacksByDefault(selectedSttId, readyPackCount)
+    var tinyAsrExpanded by rememberSaveable(tinyAsrDefaultExpanded) {
+        mutableStateOf(tinyAsrDefaultExpanded)
+    }
     fun selectStt(id: String) = ui.act.run { ui.data.updateSettings { copy(onDeviceSttModel = id) } }
     fun selectLlm(id: String) = ui.act.run { ui.data.updateSettings { copy(onDeviceLlmModel = id) } }
     val tinyAsrState = remember(settings.speechLanguage, states) {
@@ -234,105 +257,14 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
 
         if (filter != ModelFilter.LLM && (hasTinyAsr || sttModels.isNotEmpty())) {
             Heading(R.string.models_stt)
+            // 4개 STT 선택 카드(TinyASR · Cohere Nano · SenseVoice · Nemotron)를 최상단에 모아 바로 비교·선택하게 한다.
             if (hasTinyAsr) {
                 TinyAsrOverviewCard(
                     status = tinyAsrState,
-                    packCount = readyTinyAsrPackCount(states),
+                    packCount = readyPackCount,
                     selected = isTinyAsrModelId(selectedSttId),
                     onSelect = { selectStt(TINYASR_MODEL_ID) },
                 )
-                if (tinyAsrState == TinyAsrStatus.MISSING_LID) {
-                    NoticeCard(
-                        R.drawable.ic_triangle_exclamation_point,
-                        stringResource(R.string.models_tinyasr_lid_notice),
-                    )
-                }
-                val allLangPacks = remember(manager.tinyAsrPacks, states) {
-                    TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
-                        manager.tinyAsrPacks.find { it.id == id }
-                    }.sortedWith(
-                        compareByDescending<ModelInfo> {
-                            isPackActive(states[it.id])
-                        }.thenByDescending { it.id in TINYASR_PRIMARY_PACK_IDS }
-                            .thenBy { it.id },
-                    )
-                }
-                if (allLangPacks.isNotEmpty()) {
-                    val searching = packQuery.isNotBlank()
-                    val filteredPacks = remember(allLangPacks, packQuery) {
-                        if (searching) {
-                            allLangPacks.filter { tinyAsrPackMatchesQuery(it.id, packQuery) }
-                        } else {
-                            allLangPacks
-                        }
-                    }
-                    OutlinedTextField(
-                        value = packQuery,
-                        onValueChange = { packQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.models_tinyasr_search_hint)) },
-                        leadingIcon = { AppIcon(R.drawable.ic_search, null) },
-                        trailingIcon = if (searching) {
-                            { IconAction(R.drawable.ic_x, R.string.history_search_close) { packQuery = "" } }
-                        } else {
-                            null
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    )
-                    val shownPacks = if (searching || moreExpanded) {
-                        filteredPacks
-                    } else {
-                        filteredPacks.take(8)
-                    }
-                    Section(R.string.models_tinyasr_packs) {
-                        if (filteredPacks.isEmpty()) {
-                            Hint(
-                                stringResource(R.string.models_tinyasr_search_empty, packQuery.trim()),
-                                Modifier.padding(Space.l),
-                            )
-                        } else {
-                            for (pack in shownPacks) {
-                                PackRow(
-                                    model = pack,
-                                    state = states[pack.id] ?: ModelState.Missing,
-                                    onDownload = { downloading = pack.id },
-                                    onDelete = { deleting = pack.id },
-                                )
-                            }
-                            if (!searching && filteredPacks.size > shownPacks.size) {
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable { moreExpanded = true }
-                                        .padding(horizontal = Space.l, vertical = Space.m),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.models_tinyasr_more_packs, filteredPacks.size - shownPacks.size),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    AppIcon(R.drawable.ic_chevron_right, null)
-                                }
-                            }
-                        }
-                    }
-                }
-                val auxPacks = manager.tinyAsrPacks.filter { it.id in TINYASR_AUX_IDS }
-                if (auxPacks.isNotEmpty()) {
-                    Section(R.string.models_tinyasr_aux) {
-                        for (pack in auxPacks) {
-                            PackRow(
-                                model = pack,
-                                state = states[pack.id] ?: ModelState.Missing,
-                                onDownload = { downloading = pack.id },
-                                onDelete = { deleting = pack.id },
-                            )
-                        }
-                    }
-                }
             }
             for (model in sttModels) {
                 ModelCard(
@@ -343,6 +275,109 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
                     onDownload = { downloading = model.id },
                     onDelete = { deleting = model.id },
                 )
+            }
+            if (hasTinyAsr) {
+                if (tinyAsrState == TinyAsrStatus.MISSING_LID) {
+                    NoticeCard(
+                        R.drawable.ic_triangle_exclamation_point,
+                        stringResource(R.string.models_tinyasr_lid_notice),
+                    )
+                }
+                val allLangPacks = remember(manager.tinyAsrPacks, states) {
+                    sortTinyAsrLanguagePacks(
+                        TINYASR_LANGUAGE_PACK_IDS.values.mapNotNull { id ->
+                            manager.tinyAsrPacks.find { it.id == id }
+                        },
+                        states,
+                    )
+                }
+                val auxPacks = remember(manager.tinyAsrPacks) {
+                    manager.tinyAsrPacks.filter { it.id in TINYASR_AUX_IDS }
+                }
+                if (allLangPacks.isNotEmpty() || auxPacks.isNotEmpty()) {
+                    TinyAsrPacksToggleCard(
+                        packCount = readyPackCount,
+                        expanded = tinyAsrExpanded,
+                        onToggle = { tinyAsrExpanded = !tinyAsrExpanded },
+                    )
+                }
+                if (tinyAsrExpanded) {
+                    if (allLangPacks.isNotEmpty()) {
+                        val searching = packQuery.isNotBlank()
+                        val filteredPacks = remember(allLangPacks, packQuery) {
+                            if (searching) {
+                                allLangPacks.filter { tinyAsrPackMatchesQuery(it.id, packQuery) }
+                            } else {
+                                allLangPacks
+                            }
+                        }
+                        OutlinedTextField(
+                            value = packQuery,
+                            onValueChange = { packQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.models_tinyasr_search_hint)) },
+                            leadingIcon = { AppIcon(R.drawable.ic_search, null) },
+                            trailingIcon = if (searching) {
+                                { IconAction(R.drawable.ic_x, R.string.history_search_close) { packQuery = "" } }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        )
+                        val shownPacks = if (searching || moreExpanded) {
+                            filteredPacks
+                        } else {
+                            filteredPacks.take(8)
+                        }
+                        Section(R.string.models_tinyasr_packs) {
+                            if (filteredPacks.isEmpty()) {
+                                Hint(
+                                    stringResource(R.string.models_tinyasr_search_empty, packQuery.trim()),
+                                    Modifier.padding(Space.l),
+                                )
+                            } else {
+                                for (pack in shownPacks) {
+                                    PackRow(
+                                        model = pack,
+                                        state = states[pack.id] ?: ModelState.Missing,
+                                        onDownload = { downloading = pack.id },
+                                        onDelete = { deleting = pack.id },
+                                    )
+                                }
+                                if (!searching && filteredPacks.size > shownPacks.size) {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { moreExpanded = true }
+                                            .padding(horizontal = Space.l, vertical = Space.m),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.models_tinyasr_more_packs, filteredPacks.size - shownPacks.size),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        AppIcon(R.drawable.ic_chevron_right, null)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (auxPacks.isNotEmpty()) {
+                        Section(R.string.models_tinyasr_aux) {
+                            for (pack in auxPacks) {
+                                PackRow(
+                                    model = pack,
+                                    state = states[pack.id] ?: ModelState.Missing,
+                                    onDownload = { downloading = pack.id },
+                                    onDelete = { deleting = pack.id },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -639,6 +674,33 @@ private fun TinyAsrOverviewCard(
     }
 }
 
+@Composable
+private fun TinyAsrPacksToggleCard(
+    packCount: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val subtitle = when {
+        expanded -> stringResource(R.string.server_hide_details)
+        packCount > 0 -> stringResource(R.string.models_tinyasr_packs_collapsed_count, packCount)
+        else -> stringResource(R.string.models_tinyasr_packs_collapsed_hint)
+    }
+    AppCard {
+        Line(
+            title = stringResource(R.string.models_tinyasr_packs_toggle),
+            subtitle = subtitle,
+            onClick = onToggle,
+            trailing = {
+                AppIcon(
+                    R.drawable.ic_chevron_right,
+                    null,
+                    Modifier.rotate(if (expanded) 90f else 0f),
+                )
+            },
+        )
+    }
+}
+
 private fun isPackActive(state: ModelState?): Boolean = when (state) {
     ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
     else -> false
@@ -734,16 +796,26 @@ private fun ModelCard(
                     "gemma-4-e4b" -> Hint(stringResource(R.string.models_gemma_e4b_note))
                 }
             }
+            val showSelectButton = selected == false && onSelect != null
             if (selected == true) {
                 val missing = state != ModelState.Ready
                 Hint(
                     stringResource(if (missing) selectedMissingLabel else selectedLabel),
                     color = if (missing) MaterialTheme.colorScheme.warn else MaterialTheme.colorScheme.ok,
                 )
-            } else if (selected == false && onSelect != null) {
-                SideButton(useLabel, onClick = onSelect)
             }
-            ModelStateControls(model, state, manager, onDownload, onDelete)
+            ModelStateControls(
+                model = model,
+                state = state,
+                manager = manager,
+                onDownload = onDownload,
+                onDelete = onDelete,
+                extraAction = if (showSelectButton) {
+                    { SideButton(useLabel, onClick = onSelect) }
+                } else {
+                    null
+                },
+            )
         }
     }
 }
@@ -755,10 +827,10 @@ private fun ModelStateControls(
     manager: org.libreomi.app.inference.ModelManager,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
+    extraAction: (@Composable () -> Unit)? = null,
 ) {
     val resources = LocalResources.current
     when (state) {
-        ModelState.Missing -> MainButton(R.string.models_download, onClick = onDownload)
         is ModelState.Downloading -> {
             if (state.total > 0) {
                 val done = state.received.toFloat() / state.total
@@ -775,19 +847,34 @@ private fun ModelStateControls(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Hint(resources.megabytes(state.received))
             }
-            SideButton(R.string.common_cancel) { manager.cancel(model.id) }
         }
         ModelState.Installing -> {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Hint(stringResource(R.string.models_installing))
         }
-        ModelState.Ready -> FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Hint(stringResource(R.string.models_ready), Modifier.padding(vertical = Space.m), MaterialTheme.colorScheme.ok)
-            TextAction(R.string.common_delete, danger = true, onClick = onDelete)
+        is ModelState.Failed -> Hint(stringResource(state.reason.text()), color = MaterialTheme.colorScheme.error)
+        ModelState.Missing, ModelState.Ready -> Unit
+    }
+    if (state == ModelState.Installing && extraAction == null) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (state) {
+            ModelState.Missing -> MainButton(R.string.models_download, onClick = onDownload)
+            is ModelState.Downloading -> SideButton(R.string.common_cancel) { manager.cancel(model.id) }
+            ModelState.Installing -> Unit
+            ModelState.Ready -> {
+                Hint(
+                    stringResource(R.string.models_ready),
+                    Modifier.padding(vertical = Space.s),
+                    MaterialTheme.colorScheme.ok,
+                )
+                TextAction(R.string.common_delete, danger = true, onClick = onDelete)
+            }
+            is ModelState.Failed -> MainButton(R.string.common_retry, onClick = onDownload)
         }
-        is ModelState.Failed -> {
-            Hint(stringResource(state.reason.text()), color = MaterialTheme.colorScheme.error)
-            MainButton(R.string.common_retry, onClick = onDownload)
-        }
+        extraAction?.invoke()
     }
 }

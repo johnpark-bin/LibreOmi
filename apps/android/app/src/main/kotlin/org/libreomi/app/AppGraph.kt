@@ -16,9 +16,12 @@ import org.libreomi.app.device.BleController
 import org.libreomi.app.device.DeviceAlerts
 import org.libreomi.app.device.DeviceController
 import org.libreomi.app.device.SilenceAlert
+import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.LocalInference
 import org.libreomi.app.inference.ModelDownloads
 import org.libreomi.app.inference.ModelManager
+import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.NEMOTRON_MODEL_ID
 import org.libreomi.app.inference.modelRoot
 import org.libreomi.app.platform.AndroidLog
 import org.libreomi.app.platform.AppForeground
@@ -32,6 +35,7 @@ import org.libreomi.app.platform.SafVault
 import org.libreomi.app.platform.sweepCoreRecordings
 import org.libreomi.app.session.Recorder
 import org.libreomi.app.session.SessionController
+import org.libreomi.app.ui.effectiveOnDeviceSttId
 import org.libreomi.app.widget.StatusWidgets
 import uniffi.weft.Core
 import uniffi.weft.CoreException
@@ -77,6 +81,22 @@ class AppGraph(val context: Application) {
     /** 화면이 없어도 해야 하는 일을 시작한다. */
     fun start() {
         vault.follow(data.settings, scope)
+        // 빈 onDeviceSttModel은 기존 Nemotron 설치자만 하위 호환으로 유지하고 신규 설치는 TinyASR로 고정해 코어 라우팅과 UI를 맞춘다.
+        scope.launch {
+            if (data.settings.value.onDeviceSttModel.isBlank()) {
+                val hasLegacyNemotron = withContext(Dispatchers.IO) {
+                    CATALOG.find { it.id == NEMOTRON_MODEL_ID }?.installedIn(modelRoot(context)) != null
+                }
+                val defaultStt = effectiveOnDeviceSttId(
+                    platformModels = CATALOG.map { it.info },
+                    id = "",
+                    states = if (hasLegacyNemotron) mapOf(NEMOTRON_MODEL_ID to ModelState.Ready) else emptyMap(),
+                )
+                data.updateSettings {
+                    if (onDeviceSttModel.isBlank()) copy(onDeviceSttModel = defaultStt) else this
+                }
+            }
+        }
         scope.launch { language.follow() }
         scope.launch { notifications.followLanguage() }
         scope.launch { reminders.follow() }

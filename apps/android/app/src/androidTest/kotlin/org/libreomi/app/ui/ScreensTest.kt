@@ -1168,8 +1168,8 @@ class ScreensTest {
             compose.onNodeWithText("Nemotron 3.5 ASR Streaming 0.6B").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Not included in this build yet", substring = true).assertDoesNotExist()
 
-            // 자동 감지 + 언어팩 2개 이상 + VAD/LID 없음 → 일본어 팩 내려받기 확인 창에 보조 파일이 함께 안내된다.
-            compose.onAllNodesWithText("Download").onFirst().performScrollTo().performClick()
+            // 자동 감지 + 언어팩 2개 이상(ko·en 설치됨) + VAD/LID 없음 → 3개 플랫폼 STT(0~2) 뒤 첫 미설치 팩인 일본어(3) 확인 창에 보조 파일이 함께 안내된다.
+            compose.onAllNodesWithText("Download")[3].performScrollTo().performClick()
             waitFor(hasText("Also downloads required helper files:", substring = true))
             compose.onNode(hasText("Silero VAD (TinyASR)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
             compose.onNode(hasText("TinyLID (Language ID)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
