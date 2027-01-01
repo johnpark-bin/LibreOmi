@@ -24,7 +24,6 @@ use crate::{
 pub enum EngineErrorNotice {
     Start(String),
     Transcriber(String),
-    Answer(String),
     Storage,
 }
 
@@ -38,10 +37,6 @@ impl EngineErrorNotice {
             Self::Transcriber(err) => match lang {
                 Lang::Ko => format!("전사 오류(오디오는 계속 녹음됨): {err}"),
                 Lang::En => format!("Transcription error (audio still recording): {err}"),
-            },
-            Self::Answer(err) => match lang {
-                Lang::Ko => format!("질문 응답 실패: {err}"),
-                Lang::En => format!("Failed to answer question: {err}"),
             },
             Self::Storage => i18n::tr(
                 lang,
@@ -63,6 +58,14 @@ pub enum SdBridgeEvent {
     Failed(SdError),
 }
 
+/// 코어 엔진 질문/응답 이벤트(UI 스레드에서 로딩 해제·실시간 갱신·정책/설정 안내로 변환).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatBridgeEvent {
+    Thinking,
+    Answer,
+    Failed(BackendError),
+}
+
 /// 코어 엔진 백그라운드 이벤트를 UI 스레드로 전달하는 공유 피드.
 #[derive(Debug, Default)]
 pub struct EngineEventFeed {
@@ -70,6 +73,53 @@ pub struct EngineEventFeed {
     pub data_changed: bool,
     pub notice: Option<Notice>,
     pub sd_events: Vec<SdBridgeEvent>,
+    pub chat_events: Vec<ChatBridgeEvent>,
+}
+
+pub(crate) fn route_engine_event(feed: &mut EngineEventFeed, event: Event) {
+    match event {
+        Event::StartFailed(err) => {
+            feed.last_error = Some(EngineErrorNotice::Start(err.to_string()));
+        }
+        Event::TranscriberFailed(err) => {
+            feed.last_error = Some(EngineErrorNotice::Transcriber(err.to_string()));
+        }
+        Event::Thinking(_) => {
+            feed.chat_events.push(ChatBridgeEvent::Thinking);
+        }
+        Event::Answer { .. } => {
+            feed.data_changed = true;
+            feed.chat_events.push(ChatBridgeEvent::Answer);
+        }
+        Event::AnswerFailed(err) => {
+            feed.chat_events.push(ChatBridgeEvent::Failed(err));
+        }
+        Event::StorageFailed => {
+            feed.last_error = Some(EngineErrorNotice::Storage);
+        }
+        Event::Changed(_) => {
+            feed.data_changed = true;
+        }
+        Event::Notice(n) => {
+            feed.notice = Some(n);
+        }
+        Event::SdCommand(bytes) => {
+            feed.sd_events.push(SdBridgeEvent::Command(bytes));
+        }
+        Event::SdClear(bytes) => {
+            feed.sd_events.push(SdBridgeEvent::Clear(bytes));
+        }
+        Event::SdProgress(progress) => {
+            feed.sd_events.push(SdBridgeEvent::Progress(progress));
+        }
+        Event::SdDone => {
+            feed.sd_events.push(SdBridgeEvent::Done);
+        }
+        Event::SdFailed(err) => {
+            feed.sd_events.push(SdBridgeEvent::Failed(err));
+        }
+        _ => {}
+    }
 }
 
 /// 기본 macOS 앱 데이터 폴더(`~/Library/Application Support/Weft/`).
@@ -160,42 +210,7 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
         on_device: Box::new(MacOnDevice),
         listener: Box::new(move |event| {
             if let Ok(mut f) = feed_cb.lock() {
-                match event {
-                    Event::StartFailed(err) => {
-                        f.last_error = Some(EngineErrorNotice::Start(err.to_string()));
-                    }
-                    Event::TranscriberFailed(err) => {
-                        f.last_error = Some(EngineErrorNotice::Transcriber(err.to_string()));
-                    }
-                    Event::AnswerFailed(err) => {
-                        f.last_error = Some(EngineErrorNotice::Answer(err.to_string()));
-                    }
-                    Event::StorageFailed => {
-                        f.last_error = Some(EngineErrorNotice::Storage);
-                    }
-                    Event::Changed(_) => {
-                        f.data_changed = true;
-                    }
-                    Event::Notice(n) => {
-                        f.notice = Some(n);
-                    }
-                    Event::SdCommand(bytes) => {
-                        f.sd_events.push(SdBridgeEvent::Command(bytes));
-                    }
-                    Event::SdClear(bytes) => {
-                        f.sd_events.push(SdBridgeEvent::Clear(bytes));
-                    }
-                    Event::SdProgress(progress) => {
-                        f.sd_events.push(SdBridgeEvent::Progress(progress));
-                    }
-                    Event::SdDone => {
-                        f.sd_events.push(SdBridgeEvent::Done);
-                    }
-                    Event::SdFailed(err) => {
-                        f.sd_events.push(SdBridgeEvent::Failed(err));
-                    }
-                    _ => {}
-                }
+                route_engine_event(&mut f, event);
             }
         }),
     };
@@ -282,5 +297,33 @@ mod tests {
             Some(PathBuf::from("/Users/test/.local/share/weft/models"))
         );
         assert_eq!(shared_models_dir_with(None, None, None), None);
+    }
+
+    #[test]
+    fn route_engine_event_bridges_chat_thinking_answer_and_failure() {
+        let mut feed = EngineEventFeed::default();
+        route_engine_event(&mut feed, Event::Thinking("hello".into()));
+        route_engine_event(
+            &mut feed,
+            Event::Answer {
+                question: "hello".into(),
+                answer: "world".into(),
+            },
+        );
+        route_engine_event(
+            &mut feed,
+            Event::AnswerFailed(BackendError::BlockedByPolicy("device-only".into())),
+        );
+
+        assert!(feed.data_changed);
+        assert!(feed.last_error.is_none());
+        assert_eq!(
+            feed.chat_events,
+            vec![
+                ChatBridgeEvent::Thinking,
+                ChatBridgeEvent::Answer,
+                ChatBridgeEvent::Failed(BackendError::BlockedByPolicy("device-only".into())),
+            ]
+        );
     }
 }
