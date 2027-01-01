@@ -12,7 +12,9 @@ none="$work/none"
 sdk="$work/sdk"
 mkdir -p "$repo" "$bin" "$none" "$sdk/platforms/android-37.2"
 (cd "$root" && git ls-files -co --exclude-standard -z -- \
-    build.sh apps/android/app/build.gradle.kts mise.toml .gitignore | xargs -0 tar cf - ) | tar xf - -C "$repo"
+    build.sh apps/android/app/build.gradle.kts apps/macos/Info.plist.in \
+    apps/macos/assets/Weft.icns apps/macos/assets/weft-menubar-template.svg \
+    mise.toml .gitignore | xargs -0 tar cf - ) | tar xf - -C "$repo"
 cd "$repo"
 git init -q .
 
@@ -86,6 +88,10 @@ expect 2 "받지 않습니다" build --target server --platform ios
 expect 2 "받지 않습니다" test --platform ios
 expect 2 "받지 않습니다" test --mode release
 expect 2 "받지 않습니다" run --platform ios
+expect 2 "받지 않습니다" install --platform ios
+expect 2 "받지 않습니다" install --platform macos --device one
+expect 2 "받지 않습니다" run --platform macos --device one
+expect 2 "build와 test만" install --target server --platform macos
 expect 1 "버전이 맞지 않습니다" build
 expect 1 "Rust 버전이 맞지 않습니다" test --target core
 
@@ -127,7 +133,137 @@ called ":app:assembleRelease"
 printf '#!/bin/sh\necho Linux\n' >"$bin/uname"
 chmod +x "$bin/uname"
 expect 1 "macOS에서만" build --platform ios
+expect 1 "macOS에서만" install --platform macos
+not_called "cargo"
 rm "$bin/uname"
+
+# macOS install 계약: 실제 /Applications/Weft.app을 건드리지 않고 WEFT_MACOS_INSTALL_DIR과 대역 도구로 검증한다.
+macos_apps="$work/Applications"
+macos_running="$work/macos_running"
+mkdir -p "$macos_apps"
+printf '#!/bin/sh\necho Darwin\n' >"$bin/uname"
+printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$*" in *--release*) mkdir -p target/release; touch target/release/weft-macos ;; *-p\\ weft-macos*) mkdir -p target/debug; touch target/debug/weft-macos ;; esac\n' >"$bin/cargo"
+cat >"$bin/security" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat >"$bin/xcrun" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat >"$bin/pgrep" <<'EOF'
+#!/bin/sh
+if [ -f "$MACOS_RUNNING" ]; then
+    cat "$MACOS_RUNNING"
+    exit 0
+fi
+exit 1
+EOF
+cat >"$bin/osascript" <<'EOF'
+#!/bin/sh
+echo "osascript $*" >>"$CALLS"
+if [ "${OSASCRIPT_STUCK:-0}" != "1" ]; then
+    rm -f "$MACOS_RUNNING"
+fi
+EOF
+cat >"$bin/pkill" <<'EOF'
+#!/bin/sh
+echo "pkill $*" >>"$CALLS"
+rm -f "$MACOS_RUNNING"
+EOF
+cat >"$bin/ditto" <<'EOF'
+#!/bin/sh
+echo "ditto $*" >>"$CALLS"
+if [ "${DITTO_FAIL:-0}" = "1" ]; then
+    exit 1
+fi
+mkdir -p "$2"
+cp -R "$1"/. "$2"/
+EOF
+cat >"$bin/codesign" <<'EOF'
+#!/bin/sh
+echo "codesign $*" >>"$CALLS"
+if [ "${1:-}" = "--verify" ] && [ "${CODESIGN_VERIFY_FAIL:-0}" = "1" ]; then
+    echo "invalid signature (대역)" >&2
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "$bin/uname" "$bin/cargo" "$bin/security" "$bin/xcrun" "$bin/pgrep" "$bin/osascript" "$bin/pkill" "$bin/ditto" "$bin/codesign"
+
+order_lt() {
+    local l1 l2
+    l1="$(grep -nF -- "$1" "$CALLS" | head -n1 | cut -d: -f1)"
+    l2="$(grep -nF -- "$2" "$CALLS" | head -n1 | cut -d: -f1)"
+    [ -n "$l1" ] && [ -n "$l2" ] && [ "$l1" -lt "$l2" ] ||
+        fail "호출 순서 오류: '$1'(${l1:-없음}) < '$2'(${l2:-없음})"
+}
+
+# 1) 존재하지 않는 설치 폴더는 빌드 전에 거부한다.
+WEFT_MACOS_INSTALL_DIR="$work/missing-apps" expect 1 "설치 폴더가 없습니다" install --platform macos
+not_called "cargo"
+
+# 2) dev 설치: 기존 앱 교체, 정상 종료(osascript), 빌드→스테이징→종료→서명 재검증 순서 확인.
+rm -rf "$macos_apps/Weft.app"
+mkdir -p "$macos_apps/Weft.app/Contents"
+touch "$macos_apps/Weft.app/Contents/old-marker"
+printf '4242 %s/Weft.app/Contents/MacOS/weft-macos\n' "$macos_apps" >"$macos_running"
+MACOS_RUNNING="$macos_running" WEFT_MACOS_INSTALL_DIR="$macos_apps" \
+    expect 0 "설치 완료: $macos_apps/Weft.app" install --platform macos --mode dev
+called "cargo build --locked -p weft-macos"
+called "ditto target/macos/Weft.app "
+called "osascript -e tell application \"$macos_apps/Weft.app\" to quit"
+not_called "pkill -x weft-macos"
+called "codesign --verify --deep --strict $macos_apps/Weft.app"
+order_lt "cargo build --locked -p weft-macos" "ditto target/macos/Weft.app"
+order_lt "ditto target/macos/Weft.app" "osascript -e"
+order_lt "osascript -e" "codesign --verify --deep --strict $macos_apps/Weft.app"
+[ ! -e "$macos_apps/Weft.app/Contents/old-marker" ] || fail "기존 앱 파일이 남아 있음"
+[ -f "$macos_apps/Weft.app/Contents/MacOS/weft-macos" ] || fail "새 실행 파일 없음"
+grep -Fq "<string>org.weft.app.next</string>" "$macos_apps/Weft.app/Contents/Info.plist" || fail "dev bundle id 오류"
+[ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "임시 스테이징 폴더 잔류"
+
+# 3) release 설치 + osascript 지연 시 pkill -x weft-macos 폴백 확인.
+rm -rf "$macos_apps/Weft.app"
+mkdir -p "$macos_apps/Weft.app/Contents"
+printf '4243 %s/Weft.app/Contents/MacOS/weft-macos\n' "$macos_apps" >"$macos_running"
+MACOS_RUNNING="$macos_running" OSASCRIPT_STUCK=1 WEFT_MACOS_INSTALL_DIR="$macos_apps" \
+    expect 0 "설치 완료: $macos_apps/Weft.app" install --platform macos --mode release
+called "cargo build --locked --release -p weft-macos"
+called "osascript -e"
+called "pkill -x weft-macos"
+called "codesign --verify --deep --strict $macos_apps/Weft.app"
+grep -Fq "<string>org.weft.app</string>" "$macos_apps/Weft.app/Contents/Info.plist" || fail "release bundle id 오류"
+
+# 4) 스테이징(ditto) 실패 시 기존 앱과 실행 프로세스를 건드리지 않는다.
+rm -rf "$macos_apps/Weft.app" "$macos_running"
+mkdir -p "$macos_apps/Weft.app/Contents"
+touch "$macos_apps/Weft.app/Contents/old-marker"
+printf '4244 %s/Weft.app/Contents/MacOS/weft-macos\n' "$macos_apps" >"$macos_running"
+MACOS_RUNNING="$macos_running" DITTO_FAIL=1 WEFT_MACOS_INSTALL_DIR="$macos_apps" \
+    expect 1 "스테이징(ditto)에 실패했습니다" install --platform macos
+not_called "osascript -e"
+not_called "codesign --verify"
+[ -f "$macos_apps/Weft.app/Contents/old-marker" ] || fail "ditto 실패 후 기존 앱 유실"
+[ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "ditto 실패 후 임시 폴더 잔류"
+rm -f "$macos_running"
+
+# 5) 서명 재검증 실패 시 기존 앱으로 롤백한다.
+WEFT_MACOS_INSTALL_DIR="$macos_apps" CODESIGN_VERIFY_FAIL=1 \
+    expect 1 "기존 앱을 복원합니다" install --platform macos
+[ -f "$macos_apps/Weft.app/Contents/old-marker" ] || fail "서명 실패 후 기존 앱 롤백 실패"
+[ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "서명 실패 후 임시 폴더 잔류"
+
+# 6) 신규 설치에서 서명 재검증 실패 시 깨진 Weft.app을 남기지 않는다.
+rm -rf "$macos_apps/Weft.app"
+WEFT_MACOS_INSTALL_DIR="$macos_apps" CODESIGN_VERIFY_FAIL=1 \
+    expect 1 "설치를 취소합니다" install --platform macos
+[ ! -e "$macos_apps/Weft.app" ] || fail "신규 설치 서명 실패 후 Weft.app 잔류"
+[ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "신규 설치 서명 실패 후 임시 폴더 잔류"
+
+rm "$bin/uname" "$bin/security" "$bin/xcrun" "$bin/pgrep" "$bin/osascript" "$bin/pkill" "$bin/ditto" "$bin/codesign"
+printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$1" in "$CARGO_FAIL") exit 1 ;; esac\n' >"$bin/cargo"
+chmod +x "$bin/cargo"
 
 # iOS 환경변수(WEFT_IOS_SDK 우선, LIBREOMI_IOS_SDK 폴백).
 printf '#!/bin/sh\necho Darwin\n' >"$bin/uname"

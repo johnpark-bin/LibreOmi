@@ -6,10 +6,17 @@ Rust·GPUI 기반 macOS 앱(`apps/macos`, `Weft.app`)의 빌드, 실행, 보안 
 ## 빌드와 실행
 
 ```bash
-./build.sh test --target app --platform macos    # rustfmt, clippy(-D warnings), 단위 테스트
-./build.sh build --platform macos                # target/macos/Weft.app 번들 조립 및 Ad-hoc 서명
-./build.sh run --platform macos                  # 빌드 후 Weft.app 실행
+./build.sh test --target app --platform macos          # rustfmt, clippy(-D warnings), 단위 테스트
+./build.sh build --platform macos                      # target/macos/Weft.app 번들 조립 및 로컬 서명
+./build.sh install --platform macos                    # dev 빌드 후 /Applications/Weft.app 원자적 설치·서명 검증
+./build.sh install --platform macos --mode release     # release 빌드 후 /Applications/Weft.app 원자적 설치·서명 검증
+./build.sh run --platform macos                        # 빌드 후 target/macos/Weft.app 실행
 ```
+
+`install --platform macos`는 `build` 뒤 같은 파일시스템의 임시 폴더에 `ditto`로 스테이징하고, 실행 중인 기존
+`/Applications/Weft.app`에 정상 종료(`osascript`, 지연 시 `pkill -x weft-macos` 폴백)를 요청한 다음 원자적으로
+교체하고 `codesign --verify --deep --strict`로 재검증한다. 교체나 서명 검증에 실패하면 기존 앱을 복원한다.
+설치 폴더는 `WEFT_MACOS_INSTALL_DIR`로 바꿀 수 있으며 macOS에서는 `--device` 옵션을 받지 않는다.
 
 ## 데이터 위치 및 보안
 

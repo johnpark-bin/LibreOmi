@@ -21,13 +21,17 @@ Android SDK는 [`docs/04-android-platform-notes.md`](../04-android-platform-note
 | 폰에 설치만 | `./build.sh install` |
 | 디버그 APK 빌드 | `./build.sh build` |
 | 릴리스 APK 빌드 | `./build.sh build --mode release` |
+| macOS 앱 빌드·설치 | `./build.sh install --platform macos` (`--mode release` 가능) |
+| macOS 앱 빌드·실행 | `./build.sh run --platform macos` |
 | iOS 셸 빌드 (macOS) | `./build.sh build --platform ios` |
 | 서버 빌드 | `./build.sh build --target server --mode release` |
 | 전체 테스트 | `./build.sh test` |
 | 하나만 테스트 | `./build.sh test --target core` (`server`, `app`) |
 | 빌드 파일 삭제 | `cargo clean`, `apps/android/gradlew -p apps/android clean` |
 
-폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다.
+폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다. macOS `install`은
+`/Applications/Weft.app`에 원자적으로 설치하며 `--device`를 받지 않는다(`WEFT_MACOS_INSTALL_DIR`로 설치 폴더를
+바꿀 수 있다).
 
 릴리스는 서명 설정([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.2)이 있어야 설치된다. 디버그 앱과 id가 달라 함께
 설치되고 기록은 나누지 않는다. 배포할 빌드는 서명까지 확인하는 `scripts/release.sh`로 만든다
