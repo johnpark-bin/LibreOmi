@@ -152,6 +152,11 @@ object Sizes {
 
     /** 넓은 창에서도 글줄이 길어지지 않게 하는 내용의 너비. */
     val content = 640.dp
+    /** Live 대기 화면 단일 시선 캔버스 최대 폭. */
+    val liveContent = 680.dp
+    /** Live 녹음 중 2열의 좌측 제어 레일 폭. */
+    val liveRail = 320.dp
+    val liveRailCompact = 300.dp
     val bubble = 320.dp
 
     /** 이 너비부터 하단 탭 대신 옆 레일을 쓴다. Material의 medium 구간이다. */

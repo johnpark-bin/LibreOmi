@@ -1,5 +1,7 @@
 package org.libreomi.app.ui
 
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,36 +28,162 @@ class AdaptiveLayoutTest {
         assertEquals(HeightClass.EXPANDED, computeHeightClass(900f))
     }
 
+    /**
+     * WF-04 개정(`docs/11-ui-guide.md` §6 단일 시선 캔버스):
+     * - 대기 중(`isListening = false`)에는 전 폼팩터에서 중앙 집중 단일 캔버스(`useLiveTwoColumn(false) == false`)를 쓴다.
+     * - 녹음 중(`isListening = true`)에도 `Compact`·`Medium` 세로(Galaxy Fold 펼침 정사각형 ~700dp 포함)는
+     *   상단 컴팩트 제어 바 + 전체 폭 전사문을 쓰므로 `false`다.
+     * - 녹음 중이면서 `Expanded`(≥840dp 대형 태블릿) 또는 `HeightClass.COMPACT`(눕힌 가로, ≥560dp)일 때만 2열을 쓴다.
+     * 기존 `useLiveTwoColumn` 프로퍼티 검증을 삭제·약화하지 않고 대기/녹음 2상태 × 전 폼팩터 단언으로 강화했다.
+     */
     @Test
     fun adaptiveInfoDetectsOrientationTwoPaneAndLiveTwoColumn() {
         val phonePortrait = WindowAdaptiveInfo(412f, 915f)
         assertFalse(phonePortrait.isLandscape)
         assertFalse(phonePortrait.useTwoPane)
-        assertFalse(phonePortrait.useLiveTwoColumn)
+        assertFalse(phonePortrait.useLiveTwoColumn(isListening = false))
+        assertFalse(phonePortrait.useLiveTwoColumn(isListening = true))
 
         val smallLandscape = WindowAdaptiveInfo(559f, 360f)
         assertTrue(smallLandscape.isLandscape)
         assertFalse(smallLandscape.useTwoPane)
-        assertFalse(smallLandscape.useLiveTwoColumn)
+        assertFalse(smallLandscape.useLiveTwoColumn(isListening = false))
+        assertFalse(smallLandscape.useLiveTwoColumn(isListening = true))
 
         val widePhoneLandscape = WindowAdaptiveInfo(580f, 360f)
         assertTrue(widePhoneLandscape.isLandscape)
         assertEquals(WidthClass.COMPACT, widePhoneLandscape.widthClass)
         assertEquals(HeightClass.COMPACT, widePhoneLandscape.heightClass)
         assertFalse(widePhoneLandscape.useTwoPane)
-        assertTrue(widePhoneLandscape.useLiveTwoColumn)
+        assertFalse(widePhoneLandscape.useLiveTwoColumn(isListening = false))
+        assertTrue(widePhoneLandscape.useLiveTwoColumn(isListening = true))
+
+        val foldSquare = WindowAdaptiveInfo(700f, 720f)
+        assertEquals(WidthClass.MEDIUM, foldSquare.widthClass)
+        assertEquals(HeightClass.MEDIUM, foldSquare.heightClass)
+        assertTrue(foldSquare.useTwoPane)
+        assertFalse(foldSquare.useLiveTwoColumn(isListening = false))
+        assertFalse(foldSquare.useLiveTwoColumn(isListening = true))
 
         val foldUnfolded = WindowAdaptiveInfo(760f, 820f)
         assertEquals(WidthClass.MEDIUM, foldUnfolded.widthClass)
         assertEquals(HeightClass.MEDIUM, foldUnfolded.heightClass)
         assertTrue(foldUnfolded.useTwoPane)
-        assertTrue(foldUnfolded.useLiveTwoColumn)
+        assertFalse(foldUnfolded.useLiveTwoColumn(isListening = false))
+        assertFalse(foldUnfolded.useLiveTwoColumn(isListening = true))
+
+        val foldCompactHeight = WindowAdaptiveInfo(760f, 440f)
+        assertEquals(WidthClass.MEDIUM, foldCompactHeight.widthClass)
+        assertEquals(HeightClass.COMPACT, foldCompactHeight.heightClass)
+        assertFalse(foldCompactHeight.useLiveTwoColumn(isListening = false))
+        assertTrue(foldCompactHeight.useLiveTwoColumn(isListening = true))
+
+        val tabletPortrait = WindowAdaptiveInfo(840f, 1180f)
+        assertEquals(WidthClass.EXPANDED, tabletPortrait.widthClass)
+        assertFalse(tabletPortrait.isLandscape)
+        assertTrue(tabletPortrait.useTwoPane)
+        assertFalse(tabletPortrait.useLiveTwoColumn(isListening = false))
+        assertTrue(tabletPortrait.useLiveTwoColumn(isListening = true))
 
         val tabletLandscape = WindowAdaptiveInfo(1280f, 800f)
         assertEquals(WidthClass.EXPANDED, tabletLandscape.widthClass)
         assertTrue(tabletLandscape.isLandscape)
         assertTrue(tabletLandscape.useTwoPane)
-        assertTrue(tabletLandscape.useLiveTwoColumn)
+        assertFalse(tabletLandscape.useLiveTwoColumn(isListening = false))
+        assertTrue(tabletLandscape.useLiveTwoColumn(isListening = true))
+    }
+
+    @Test
+    fun windowSizeAndHingeSanitizationResyncFoldTransitions() {
+        // 접힘 직후 LocalWindowInfo가 펼쳐진 값(760dp)을 잠시 유지해도 최신 WindowMetrics(384dp)를 우선한다.
+        assertEquals(
+            384f to 832f,
+            resolveWindowSizeDp(
+                metricsWidthDp = 384f,
+                metricsHeightDp = 832f,
+                containerWidthDp = 760f,
+                containerHeightDp = 820f,
+                configWidthDp = 384,
+                configHeightDp = 800,
+            ),
+        )
+        // WindowMetrics가 없으면 containerDpSize → LocalConfiguration 순으로 폴백한다.
+        assertEquals(
+            760f to 820f,
+            resolveWindowSizeDp(null, null, 760f, 820f, 384, 800),
+        )
+        assertEquals(
+            412f to 915f,
+            resolveWindowSizeDp(0f, 0f, 0f, 0f, 412, 915),
+        )
+
+        val unfoldedHinge = HingeInfo(
+            leftDp = 350f,
+            topDp = 0f,
+            rightDp = 362f,
+            bottomDp = 820f,
+            isVertical = true,
+            isSeparating = true,
+            isHalfOpened = true,
+        )
+        assertEquals(unfoldedHinge, sanitizeHingeForWindow(unfoldedHinge, 712f, 820f))
+        // 접힘→커버 화면 복귀 시 경계 밖·가장자리에 붙은 힌지는 즉시 버린다.
+        assertNull(sanitizeHingeForWindow(unfoldedHinge, 340f, 832f))
+        assertNull(sanitizeHingeForWindow(unfoldedHinge, 362f, 832f))
+        assertNull(sanitizeHingeForWindow(null, 712f, 820f))
+
+        // 접힘→펼침·펼침→접힘 연속 상태 전이 시나리오:
+        // 1) 접힘(Compact) → 펼침(Medium): History/Settings 단일 상세에서 2패인으로 복귀하고 Live는 계속 단일 캔버스.
+        val folded = WindowAdaptiveInfo(384f, 832f)
+        val unfolded = WindowAdaptiveInfo(700f, 720f, HingeInfo(345f, 0f, 355f, 720f, true, true, false))
+        assertFalse(folded.useTwoPane)
+        assertTrue(unfolded.useTwoPane)
+        assertFalse(unfolded.useLiveTwoColumn(isListening = true))
+        assertEquals(
+            HistoryFoldAction.ReturnToTwoPane,
+            resolveHistoryFoldAction(folded.useTwoPane, unfolded.useTwoPane, Routes.CONVERSATION, "c1"),
+        )
+        assertEquals(
+            SettingsFoldAction.ReturnToTwoPane,
+            resolveSettingsFoldAction(folded.useTwoPane, unfolded.useTwoPane, Routes.CLOUD_MODELS, Routes.PROCESSING, true),
+        )
+        // 2) 펼침(Medium) → 접힘(Compact): 선택 대화·설정 상세로 이어지며 힌지 없는 1패인으로 즉시 복귀한다.
+        assertEquals(
+            HistoryFoldAction.OpenDetail("c1"),
+            resolveHistoryFoldAction(unfolded.useTwoPane, folded.useTwoPane, Routes.HISTORY, "c1"),
+        )
+        assertEquals(
+            SettingsFoldAction.OpenDetail(Routes.CLOUD_MODELS),
+            resolveSettingsFoldAction(unfolded.useTwoPane, folded.useTwoPane, Routes.SETTINGS, Routes.CLOUD_MODELS, true),
+        )
+    }
+
+    @Test
+    fun adaptiveTwoPaneResetsCachedStartOffsetOnWidthOrHingeChange() {
+        val unfoldedHinge = DpRect(345.dp, 0.dp, 355.dp, 720.dp)
+        val shiftedHinge = DpRect(420.dp, 0.dp, 430.dp, 820.dp)
+        val unfoldedKey = PaneOriginCacheKey(widthDp = 700f, hingeBoundsDp = unfoldedHinge)
+        val foldedKey = PaneOriginCacheKey(widthDp = 384f, hingeBoundsDp = null)
+        val rotatedKey = PaneOriginCacheKey(widthDp = 700f, hingeBoundsDp = shiftedHinge)
+
+        // 같은 폭·같은 힌지면 기존 캐시(레일 폭 80dp)를 유지한다.
+        assertEquals(80f, resolvePaneStartInWindowDp(unfoldedKey, unfoldedKey, cachedStartDp = 80f), 0.01f)
+        // 펼침→접힘(폭 변경 + 힌지 해제) 시 즉시 0dp로 초기화된다.
+        assertEquals(0f, resolvePaneStartInWindowDp(unfoldedKey, foldedKey, cachedStartDp = 80f), 0.01f)
+        // 접힘→펼침(폭 변경 + 힌지 생성) 시 이전 캐시를 버리고 새 측정값이 오기 전까지 0dp를 쓴다.
+        assertEquals(0f, resolvePaneStartInWindowDp(foldedKey, unfoldedKey, cachedStartDp = 24f), 0.01f)
+        // 폭이 같더라도 힌지 경계가 바뀌면 즉시 0dp로 초기화된다.
+        assertEquals(0f, resolvePaneStartInWindowDp(unfoldedKey, rotatedKey, cachedStartDp = 80f), 0.01f)
+        // 새 레이아웃 측정값이 들어오면 그 값으로 갱신한다.
+        assertEquals(220f, resolvePaneStartInWindowDp(foldedKey, rotatedKey, cachedStartDp = 80f, measuredStartDp = 220f), 0.01f)
+    }
+
+    @Test
+    fun liveRailWidthClampsCleanlyAcrossTabletAndCompactLandscape() {
+        assertEquals(320f, computeLiveRailWidthDp(1028f), 0.01f)
+        assertEquals(300f, computeLiveRailWidthDp(688f), 0.01f)
+        assertEquals(247f, computeLiveRailWidthDp(588f), 0.5f)
+        assertEquals(200f, computeLiveRailWidthDp(468f), 0.5f)
     }
 
     @Test
