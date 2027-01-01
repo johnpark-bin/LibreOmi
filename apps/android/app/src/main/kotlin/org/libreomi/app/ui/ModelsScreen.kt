@@ -41,10 +41,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
+import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelState
 import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_AUX_IDS
 import org.libreomi.app.inference.TINYASR_LANGUAGE_PACK_IDS
 import org.libreomi.app.inference.TINYASR_MODEL_ID
@@ -79,12 +81,22 @@ data class ModelOverviewSummary(
     val llmRecommended: Boolean,
 )
 
+/** 플랫폼 STT 모델 표시 순서(Cohere Nano → SenseVoice → 기존 호환 Nemotron). */
+private fun sttDisplayRank(id: String): Int = when (id) {
+    COHERE_NANO_MODEL_ID -> 0
+    SENSE_VOICE_MODEL_ID -> 1
+    NEMOTRON_MODEL_ID -> 3
+    else -> 2
+}
+
 /** 필터에 맞춰 플랫폼 모델 목록을 추리고 권장 모델을 먼저 배치한다. */
 fun filterPlatformModels(models: List<ModelInfo>, filter: ModelFilter): List<ModelInfo> = when (filter) {
-    ModelFilter.ALL -> models
-    ModelFilter.STT -> models.filter { it.kind == ModelKind.STT }
-    ModelFilter.LLM -> models.filter { it.kind == ModelKind.LLM }
-}.sortedByDescending { it.recommended }
+    ModelFilter.ALL -> models.sortedByDescending { it.recommended }
+    ModelFilter.STT -> models.filter { it.kind == ModelKind.STT }.sortedWith(
+        compareByDescending<ModelInfo> { it.recommended }.thenBy { sttDisplayRank(it.id) },
+    )
+    ModelFilter.LLM -> models.filter { it.kind == ModelKind.LLM }.sortedByDescending { it.recommended }
+}
 
 /** 권장 요약 LLM(없으면 첫 LLM). `전체` 화면 상단 바로가기 카드에 쓴다. */
 fun featuredLlmModel(models: List<ModelInfo>): ModelInfo? =
@@ -322,7 +334,6 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
                     }
                 }
             }
-            CohereNanoPendingCard()
             for (model in sttModels) {
                 ModelCard(
                     model = model,
@@ -628,19 +639,6 @@ private fun TinyAsrOverviewCard(
     }
 }
 
-/** `sherpa-onnx` 정식 릴리스 지원 전에는 가짜 내려받기·선택 버튼을 두지 않는다. */
-@Composable
-private fun CohereNanoPendingCard() {
-    AppCard {
-        Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
-            Text(stringResource(R.string.models_cohere_nano_name), style = MaterialTheme.typography.titleMedium)
-            Hint(stringResource(R.string.models_cohere_nano_badge))
-            Hint(stringResource(R.string.models_cohere_nano_specs))
-            Hint(stringResource(R.string.models_cohere_nano_pending))
-        }
-    }
-}
-
 private fun isPackActive(state: ModelState?): Boolean = when (state) {
     ModelState.Ready, ModelState.Installing, is ModelState.Downloading -> true
     else -> false
@@ -687,9 +685,12 @@ private fun ModelCard(
 ) {
     val manager = LocalUi.current.services.models
     val resources = LocalResources.current
+    val isCohere = model.id == COHERE_NANO_MODEL_ID
+    val isSenseVoice = model.id == SENSE_VOICE_MODEL_ID
     val isLegacyNemotron = model.id == NEMOTRON_MODEL_ID
     val isLlm = model.kind == ModelKind.LLM
     val selectedLabel = if (isLlm) R.string.models_selected_for_llm else R.string.models_selected_for_stt
+    val selectedMissingLabel = if (isLlm) R.string.models_selected_for_llm_missing else R.string.models_selected_for_stt_missing
     val useLabel = if (isLlm) R.string.models_use_for_llm else R.string.models_use_for_stt
     AppCard {
         Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
@@ -702,18 +703,29 @@ private fun ModelCard(
                 if (model.recommended && !isLegacyNemotron) RecommendedBadge()
             }
             Hint(
-                if (isLegacyNemotron) {
-                    stringResource(R.string.models_nemotron_badge)
-                } else {
-                    listOfNotNull(
+                when {
+                    isCohere -> stringResource(R.string.models_cohere_nano_badge)
+                    isSenseVoice -> stringResource(R.string.models_sense_voice_badge)
+                    isLegacyNemotron -> stringResource(R.string.models_nemotron_badge)
+                    else -> listOfNotNull(
                         stringResource(R.string.models_download_size, resources.memoryAmount(model.downloadBytes)),
                         if (isLlm) llmMemoryHint(resources, model) else null,
                     ).joinToString(" · ")
                 },
             )
-            if (isLegacyNemotron) {
-                Hint(stringResource(R.string.models_nemotron_specs))
-                Hint(stringResource(R.string.models_nemotron_legacy_note))
+            when {
+                isCohere -> {
+                    Hint(stringResource(R.string.models_cohere_nano_specs))
+                    Hint(stringResource(R.string.models_cohere_nano_lang_note))
+                }
+                isSenseVoice -> {
+                    Hint(stringResource(R.string.models_sense_voice_specs))
+                    Hint(stringResource(R.string.models_sense_voice_note))
+                }
+                isLegacyNemotron -> {
+                    Hint(stringResource(R.string.models_nemotron_specs))
+                    Hint(stringResource(R.string.models_nemotron_legacy_note))
+                }
             }
             if (isLlm) {
                 Hint(stringResource(R.string.models_llm_purpose))
@@ -723,10 +735,10 @@ private fun ModelCard(
                 }
             }
             if (selected == true) {
-                val missingLlm = isLlm && state != ModelState.Ready
+                val missing = state != ModelState.Ready
                 Hint(
-                    stringResource(if (missingLlm) R.string.models_selected_for_llm_missing else selectedLabel),
-                    color = if (missingLlm) MaterialTheme.colorScheme.warn else MaterialTheme.colorScheme.ok,
+                    stringResource(if (missing) selectedMissingLabel else selectedLabel),
+                    color = if (missing) MaterialTheme.colorScheme.warn else MaterialTheme.colorScheme.ok,
                 )
             } else if (selected == false && onSelect != null) {
                 SideButton(useLabel, onClick = onSelect)

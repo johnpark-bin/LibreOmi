@@ -230,7 +230,7 @@ flowchart TD
 
 #### OM-05 — Android `OfflineRecognizer` + `Silero VAD` 발화 단위 전사 배선 (`sherpa-onnx 2.0.4`)
 - **선행**: `OM-04`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/OfflineSherpaSpeech.kt`(신규):
     - `sherpa-onnx 2.0.4`의 `OfflineRecognizer` + `OfflineCohereTranscribeModelConfig(encoder, decoder, language, usePunct = true, useItn = true)` 및 `OfflineSenseVoiceModelConfig(model, language, useInverseTextNormalization = true)` 구현.
@@ -239,19 +239,28 @@ flowchart TD
   - `LocalInference.kt`: `OnlineRecognizer` 풀과 `OfflineRecognizer` 풀(`IdlePool`, 60초 유휴 해제)을 모두 관리하고 `chosen.sttEngine`에 따라 `SherpaSpeech` vs `OfflineSherpaSpeech`로 분기. 모델별 fragile 파일 검증을 하드코딩 `Nemotron` `tokens.txt` 해시에서 모델별 파일 해시 기반으로 일반화!
   - `SpeechStreamTest`·단위 테스트 추가.
 - **완료 조건**: `OMAC-4` 충족, `./build.sh test --target app --platform android` 통과.
-- **검증 근거**: 미실행
+- **검증 근거**:
+  - `javap`로 `sherpa-onnx-2.0.4.aar`의 `classes.jar` 내 `OfflineRecognizer`, `OfflineRecognizerConfig`, `OfflineModelConfig`, `OfflineCohereTranscribeModelConfig`, `OfflineSenseVoiceModelConfig`, `OfflineStream`, `OfflineRecognizerResult`, `Vad`, `VadModelConfig`, `SileroVadModelConfig` 시그니처와 기본 생성자 직접 확인.
+  - `OfflineSherpaSpeech.kt`(신규): `resolveCohereLanguage`(14개 지원 언어 → 기기 언어 → `"en"`), `resolveSenseVoiceLanguage`(빈 값/미지원 → `"auto"`), `offlineRecognizerConfig`(`numThreads = 2`, Cohere `usePunct`/`useItn`, SenseVoice `useInverseTextNormalization`), `UtteranceBuffer`(32초 상한, `drain`/`clear` 즉시 해제), `OfflineSpeechCore`, `OfflineSherpaSpeech`(`Silero VAD` 침묵 0.5s·최소 0.25s·최대 25s, `OfflineStream.release()` 보장).
+  - `IdlePool.kt`: `KeyedIdlePool<K, T>` 추출 및 기존 `IdlePool<T>` 호환 래퍼 유지. `LocalInference.kt`: 단일 `KeyedIdlePool<SttPoolKey, PooledRecognizer>`(60초 유휴 해제)로 온라인·오프라인 인식기를 전환 시 동시 상주 없이 관리하고 `SttEngine`별로 `SherpaSpeech` / `OfflineSherpaSpeech` 분기(`DeviceOnly` 외부 연결 0회).
+  - `SherpaSpeech.kt`: `fragileFilesFor(model)` / `fragileFilesIntact(dir, model)` 일반화(`Nemotron` 기존 `silero_vad.onnx`·`tokens.txt` 검증 계약 유지, 직접 수신 파일 5 MB 이하 SHA-256 검증).
+  - `git diff -- apps/android/app/build.gradle.kts` 0줄, `cargo build --locked -p weft-ffi --lib` 통과, `:app:testDebugUnitTest --tests "org.libreomi.app.inference.SpeechStreamTest" --tests "org.libreomi.app.inference.ModelStoreTest"` 통과.
 - **남은 쟁점**: 실기기(`SM-F966N`) 실제 모델 파일 다운로드·전사 확인은 `OM-07`·`OM-12`에서 수행.
 
 #### OM-06 — Android `ModelsScreen` · `ProcessingScreen` 다중 온디바이스 STT 전환 UI
 - **선행**: `OM-05`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `ModelsScreen.kt`: 기존 대기 안내 카드(`CohereNanoPendingCard`)를 제거하고, `TinyASR`(초경량·실시간 권장) 아래에 **`Cohere Transcribe 2.0 Nano (고정확도·한영 혼용)`** · **`SenseVoice Small (다국어 고속)`** · `Nemotron 3.5 (기존 호환)`을 실제 설치·진행률·취소·선택·삭제 가능한 `ModelCard`로 표시.
   - `ProcessingScreen.kt`: `OnDeviceSection`의 온디바이스 STT 선택기(`ChoiceLine`)에 `TinyASR`·`Cohere Transcribe 2.0 Nano`·`SenseVoice Small`·`Nemotron 3.5` 모두 노출하고, 미설치 모델 선택 시 `ModelsScreen(ModelFilter.STT)` 바로가기 스낵바/행 제공, `Cohere Nano` 선택 시 명시적 전사 언어 권장 안내 표시.
   - `values/strings.xml`·`values-ko/strings.xml` 동시 갱신 및 `ScreenLogicTest` 테스트 추가.
 - **완료 조건**: `OMAC-5`, `OMAC-6` 충족, Android lint 오류 0·컴파일 경고 0·dev APK 빌드 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**:
+  - `ModelsScreen.kt`: `CohereNanoPendingCard` 완전 제거, `filterPlatformModels(..., ModelFilter.STT)` 표시 순서를 `Cohere Transcribe 2.0 Nano` → `SenseVoice Small` → `Nemotron 3.5(기존 호환)`으로 정렬하고 각 카드를 실제 다운로드/진행률/취소/선택/삭제 `ModelCard`로 렌더링(Cohere 명시 언어 권장 1줄 안내 `OMA-4`, SenseVoice 자동 감지 고속 대안 안내 `OMA-5`, 선택 시 미설치 경고 `models_selected_for_stt_missing`).
+  - `ProcessingScreen.kt` · `Processing.kt`: `OnDeviceSection` `ChoiceLine`에 `TinyASR`·`Cohere Transcribe 2.0 Nano`·`SenseVoice Small`·`Nemotron 3.5` 및 `optionDescriptions` 배지 노출, 미설치 선택 시 스낵바+`ModelsScreen(ModelFilter.STT)` 바로가기 행 제공, Cohere 자동 감지 선택 시 기기 폴백 언어 코드 안내 노출, `effectiveOnDeviceSttId`·`onDeviceSttGap`·`ModelManager.isReady` 신규 2개 ID 정밀 판정 갱신.
+  - `values/strings.xml` · `values-ko/strings.xml`: `models_cohere_nano_pending`·`models_cohere_nano_name` 제거 및 신규 한/영 문자열 동시 추가.
+  - `Fakes.kt` · `ScreensTest.kt` · `ScreenLogicTest.kt`: 기존 `CohereNanoPendingCard` 대기 문구 단언을 실제 `ModelCard`/전환 UI 단언으로 갱신하고, `:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleDebug` 통과(아래 최종 실행 근거 반영).
+- **남은 쟁점**: 에뮬레이터/실기기(`SM-F966N`) 실제 렌더링 캡처 및 `connectedDebugAndroidTest`는 `OM-07`·`OM-12`에서 수행.
 
 #### OM-07 — macOS · Android 온디바이스 모델 전환 통합 검증
 - **선행**: `OM-03`, `OM-06`
@@ -335,3 +344,5 @@ flowchart TD
 | 2027-01-01 | `OM-04` 완료 | `ModelCatalog.kt`에 `SttEngine`·`requiresExplicitLanguage`·`COHERE_NANO_MODEL_ID`(`MerriWit` 커밋 `8c220d85…`, 6파일 555,938,197 B)·`SENSE_VOICE_MODEL_ID`(`csukuangfj` 커밋 `2365baea…`, 3파일 240,193,589 B) 추가, `ModelStoreTest`·`ScreenLogicTest` 검증 및 `build.gradle.kts` 0줄 diff 확인 | `feat/2027-01-01-om04-android-catalog` |
 | 2027-01-01 | `OM-01` | macOS `llama.cpp b13678` 런타임 감지·`.part` 이어받기·SHA-256 검증·안전 압축 해제(`offline_models.rs`), `LlamaSupervisor` 단일 감독기(loopback `--offline`, `LLAMA_API_KEY` env, stdin 워치독·`Drop` 정리, 유휴 120초 해제, STT↔LLM 순차 전환)·`CohereLlamaStt`(`POST /v1/audio/transcriptions` multipart + 스트리밍 VAD)·`GemmaLlamaLlm`(`OpenAi::custom`) 구현 및 가짜 서버 테스트 완료(`cargo fmt --check`, `clippy -D warnings`, `cargo test --locked -p weft-macos` 80 passed) | `feat/2027-01-01-om01-macos-llama-runtime` |
 | 2027-01-01 | `OM-02` | `whisper-cli` 외부 서브프로세스 방식 확정(`unsafe_code = "deny"`, 번들 0 증가, `codesign` 무충돌, Homebrew `ggml-metal.so` 가속) 및 `apps/macos/src/platform/whisper_stt.rs`(`WhisperCliStt` `SttBackend`, VAD 분할·JSON 파싱·언어 정규화·환각 필터·임시 WAV/자식 RAII 정리) 구현, `weft-macos` fmt·clippy 0경고·테스트 `85 passed; 0 failed` | `feat/2027-01-01-om02-macos-whisper-stt` |
+| 2027-01-01 | `OM-05` 완료 | `sherpa-onnx 2.0.4` 유지 상태에서 `OfflineSherpaSpeech.kt`(Cohere/SenseVoice `OfflineRecognizer` + `Silero VAD` + `UtteranceBuffer` 상한 + 언어 폴백), `KeyedIdlePool` 통합 풀, `fragileFilesFor` 모델별 검증 일반화 및 `SpeechStreamTest` 검증 완료 | `feat/2027-01-01-om05-06-android` |
+| 2027-01-01 | `OM-06` 완료 | `CohereNanoPendingCard` 제거 후 `ModelsScreen`·`ProcessingScreen`에 `TinyASR`·`Cohere Nano`·`SenseVoice`·`Nemotron` 다중 STT 전환 UI, 미설치 바로가기, Cohere 명시 언어/폴백 안내, `Processing.kt` 정밀 ID 판정, 한/영 문자열 및 `ScreenLogicTest`·`ScreensTest` 갱신 완료 | `feat/2027-01-01-om05-06-android` |
