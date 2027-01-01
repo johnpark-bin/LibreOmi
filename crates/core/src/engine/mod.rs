@@ -696,6 +696,7 @@ impl Engine {
             }
             let original_ids: Vec<i64> = conv.segments.iter().map(|seg| seg.speaker_id).collect();
             // `turns`는 항상 `wall_ms` 기준이므로 절대 시각(`start_at`/`end_at`)을 가진 비-사용자 조각에만 매핑한다.
+            // 기존 미매칭/상대시각/사용자 화자 ID와 충돌하지 않도록 오프셋 후 최종 압축한다.
             let abs_indices: Vec<usize> = conv
                 .segments
                 .iter()
@@ -705,11 +706,27 @@ impl Engine {
                 })
                 .collect();
             if !abs_indices.is_empty() {
+                let max_existing = conv
+                    .segments
+                    .iter()
+                    .map(|s| s.speaker_id)
+                    .max()
+                    .unwrap_or(0)
+                    .max(0);
+                let offset = max_existing.saturating_add(1);
+                let offset_turns: Vec<crate::diarization::SpeakerTurn> = turns
+                    .iter()
+                    .map(|t| crate::diarization::SpeakerTurn {
+                        start_ms: t.start_ms,
+                        end_ms: t.end_ms,
+                        speaker_id: t.speaker_id.max(0).saturating_add(offset),
+                    })
+                    .collect();
                 let mut abs_target: Vec<crate::model::Segment> = abs_indices
                     .iter()
                     .map(|&i| conv.segments[i].clone())
                     .collect();
-                crate::diarization::apply_turns_preserving_user(&mut abs_target, turns, true);
+                crate::diarization::assign_speakers_by_overlap(&mut abs_target, &offset_turns);
                 for (&i, seg) in abs_indices.iter().zip(abs_target) {
                     conv.segments[i].speaker_id = seg.speaker_id;
                 }

@@ -316,13 +316,25 @@ fn transcribe(
                                 shared.changed(&[Topic::Jobs]);
                             }
                         };
-                        shared.tinyasr.transcribe_with_progress(
-                            &file,
-                            &options,
-                            &shared.shutdown,
-                            duration_ms,
-                            Some(&on_progress),
-                        )
+                        shared
+                            .tinyasr
+                            .transcribe_with_progress(
+                                &file,
+                                &options,
+                                &shared.shutdown,
+                                duration_ms,
+                                Some(&on_progress),
+                            )
+                            .and_then(|segments| {
+                                providers::apply_post_diarizer(
+                                    shared,
+                                    &settings,
+                                    &settings.on_device_stt_model,
+                                    &file,
+                                    segments,
+                                    &shared.shutdown,
+                                )
+                            })
                     }
                 }
                 _ => providers::stt_for_candidate(shared, &settings, &candidate)

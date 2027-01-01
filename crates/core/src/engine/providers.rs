@@ -303,6 +303,86 @@ pub(super) fn stt_live(shared: &Shared, settings: &Settings) -> BackendResult<Li
     )?))
 }
 
+pub(super) fn apply_post_diarizer(
+    shared: &Shared,
+    settings: &Settings,
+    model_id: &str,
+    recording: &crate::recording::RecordingFile,
+    segments: Vec<crate::model::Segment>,
+    cancel: &crate::backend::Cancel,
+) -> BackendResult<Vec<crate::model::Segment>> {
+    if segments.is_empty()
+        || !crate::diarization::should_run_on_device_diarization(settings, model_id)
+    {
+        return Ok(segments);
+    }
+    let Some(diarizer) = super::lock(&shared.post_diarizer).clone() else {
+        return Ok(segments);
+    };
+    run_post_diarizer_fn(&diarizer, model_id, recording, segments, cancel)
+}
+
+fn run_post_diarizer_fn(
+    diarizer: &super::PostDiarizer,
+    model_id: &str,
+    recording: &crate::recording::RecordingFile,
+    mut segments: Vec<crate::model::Segment>,
+    cancel: &crate::backend::Cancel,
+) -> BackendResult<Vec<crate::model::Segment>> {
+    if segments.is_empty() {
+        return Ok(segments);
+    }
+    let mut turns = diarizer(recording, model_id, &segments, cancel);
+    cancel.check()?;
+    if turns.is_empty() {
+        return Ok(segments);
+    }
+    crate::diarization::compact_speaker_turns(&mut turns);
+    let abs_indices: Vec<usize> = segments
+        .iter()
+        .enumerate()
+        .filter_map(|(i, seg)| {
+            (!seg.is_user && seg.start_at.is_some() && seg.end_at.is_some()).then_some(i)
+        })
+        .collect();
+    let all_non_user_abs = !abs_indices.is_empty()
+        && abs_indices.len() == segments.iter().filter(|seg| !seg.is_user).count();
+    if all_non_user_abs {
+        // `PostDiarizer` 계약은 오디오 파일 기준 상대 ms(`0..duration_ms`)다.
+        for turn in &mut turns {
+            turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
+            turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
+        }
+        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, true);
+    } else if !abs_indices.is_empty() {
+        // 혼합 시각에서는 상대 ms 턴으로 절대 시각 조각을 오비교하지 않고, 절대 시각 보유 조각만 변환해 배정한다.
+        for turn in &mut turns {
+            turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
+            turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
+        }
+        let max_existing = segments
+            .iter()
+            .map(|s| s.speaker_id)
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        let offset = max_existing.saturating_add(1);
+        for turn in &mut turns {
+            turn.speaker_id = turn.speaker_id.max(0).saturating_add(offset);
+        }
+        let mut target: Vec<crate::model::Segment> =
+            abs_indices.iter().map(|&i| segments[i].clone()).collect();
+        crate::diarization::assign_speakers_by_overlap(&mut target, &turns);
+        for (&i, seg) in abs_indices.iter().zip(target) {
+            segments[i].speaker_id = seg.speaker_id;
+        }
+        crate::diarization::compact_segment_speakers(&mut segments);
+    } else {
+        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, false);
+    }
+    Ok(segments)
+}
+
 struct PostDiarizingStt<B> {
     inner: B,
     diarizer: super::PostDiarizer,
@@ -324,28 +404,8 @@ impl<B: SttBackend> SttBackend for PostDiarizingStt<B> {
         options: &crate::backend::SttOptions,
         cancel: &crate::backend::Cancel,
     ) -> BackendResult<Vec<crate::model::Segment>> {
-        let mut segments = self.inner.transcribe(recording, options, cancel)?;
-        if segments.is_empty() {
-            return Ok(segments);
-        }
-        let mut turns = (self.diarizer)(recording, &self.model_id, &segments, cancel);
-        if turns.is_empty() {
-            return Ok(segments);
-        }
-        crate::diarization::compact_speaker_turns(&mut turns);
-        let all_absolute = segments
-            .iter()
-            .filter(|seg| !seg.is_user)
-            .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
-        if all_absolute {
-            // `PostDiarizer` 계약은 오디오 파일 기준 상대 ms(`0..duration_ms`)다.
-            for turn in &mut turns {
-                turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
-                turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
-            }
-        }
-        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, all_absolute);
-        Ok(segments)
+        let segments = self.inner.transcribe(recording, options, cancel)?;
+        run_post_diarizer_fn(&self.diarizer, &self.model_id, recording, segments, cancel)
     }
 }
 
@@ -1036,5 +1096,81 @@ printf '%s\n' '{{"id":2,"result":{{"stopReason":"end_turn"}}}}'
             .unwrap();
         assert_eq!(reply.text, "OK");
         assert!(marker.exists());
+    }
+
+    #[test]
+    fn run_post_diarizer_propagates_cancel_and_handles_mixed_timestamps() {
+        use crate::{diarization::SpeakerTurn, model::Segment, recording::RecordingFile};
+
+        let rec = RecordingFile {
+            path: std::path::PathBuf::from("/tmp/dummy.wav"),
+            format: crate::backend::AudioFormat::Pcm16,
+            started_at: 10_000,
+        };
+        let segs = vec![
+            Segment {
+                text: "user".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 1.0,
+                is_user: true,
+                start_at: Some(10_000),
+                end_at: Some(11_000),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "rel".into(),
+                speaker_id: 1,
+                start: 1.0,
+                end: 2.0,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "abs".into(),
+                speaker_id: 1,
+                start: 2.0,
+                end: 4.0,
+                is_user: false,
+                start_at: Some(12_000),
+                end_at: Some(14_000),
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+
+        // 취소 토큰이 diarizer 호출 중 설정되면 즉시 Cancelled를 전파한다.
+        let cancel = Cancel::default();
+        let cancel_diarizer: super::super::PostDiarizer = Arc::new(|_, _, _, c| {
+            c.cancel();
+            vec![SpeakerTurn {
+                start_ms: 2_000,
+                end_ms: 4_000,
+                speaker_id: 0,
+            }]
+        });
+        assert!(matches!(
+            run_post_diarizer_fn(&cancel_diarizer, "tinyasr", &rec, segs.clone(), &cancel),
+            Err(BackendError::Cancelled)
+        ));
+
+        // 혼합 시각에서는 상대 ms 턴을 started_at으로 보정해 절대 시각 조각에만 오프셋 배정·압축한다.
+        let ok_diarizer: super::super::PostDiarizer = Arc::new(|_, _, _, _| {
+            vec![SpeakerTurn {
+                start_ms: 2_000,
+                end_ms: 4_000,
+                speaker_id: 0,
+            }]
+        });
+        let out =
+            run_post_diarizer_fn(&ok_diarizer, "tinyasr", &rec, segs, &Cancel::default()).unwrap();
+        assert_eq!(out[0].speaker_id, 0);
+        assert!(out[0].is_user);
+        assert_eq!(out[1].speaker_id, 1);
+        assert_eq!(out[2].speaker_id, 2);
     }
 }

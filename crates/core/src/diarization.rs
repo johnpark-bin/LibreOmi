@@ -109,6 +109,8 @@ pub fn compact_segment_speakers(segments: &mut [Segment]) {
 
 /// `is_user == true` 조각을 건드리지 않고 나머지 조각에 화자 구간을 겹침 배정·압축한다.
 /// `all_absolute`가 `true`이면 절대 시각(`start_at`/`end_at`), `false`이면 상대 시각(`start`/`end`, 초)으로 매핑한다.
+/// 미매칭 조각이나 제외된 기존 화자 ID가 새 `turns` 번호(`0, 1, …`)와 충돌해 병합되지 않도록
+/// 배정 전 `turns`에 `max_existing_id + 1` 오프셋을 적용한 뒤 최종 압축한다.
 pub fn apply_turns_preserving_user(
     segments: &mut [Segment],
     turns: &[SpeakerTurn],
@@ -125,14 +127,29 @@ pub fn apply_turns_preserving_user(
     if non_user_indices.is_empty() {
         return;
     }
+    let max_existing_id = segments
+        .iter()
+        .map(|s| s.speaker_id)
+        .max()
+        .unwrap_or(0)
+        .max(0);
+    let offset = max_existing_id.saturating_add(1);
+    let offset_turns: Vec<SpeakerTurn> = turns
+        .iter()
+        .map(|t| SpeakerTurn {
+            start_ms: t.start_ms,
+            end_ms: t.end_ms,
+            speaker_id: t.speaker_id.max(0).saturating_add(offset),
+        })
+        .collect();
     let mut target: Vec<Segment> = non_user_indices
         .iter()
         .map(|&i| segments[i].clone())
         .collect();
     if all_absolute {
-        assign_speakers_by_overlap(&mut target, turns);
+        assign_speakers_by_overlap(&mut target, &offset_turns);
     } else {
-        assign_speakers_by_relative_overlap(&mut target, turns);
+        assign_speakers_by_relative_overlap(&mut target, &offset_turns);
     }
     for (&i, seg) in non_user_indices.iter().zip(target) {
         segments[i].speaker_id = seg.speaker_id;
@@ -140,8 +157,6 @@ pub fn apply_turns_preserving_user(
     compact_segment_speakers(segments);
 }
 
-/// 화자 ID 재할당/압축 시 기존 수동 `speaker_names`를 세그먼트 다수결 겹침으로 안전하게 재매핑한다.
-/// 충돌(서로 다른 기존 이름이 같은 새 화자 ID를 최다 점유)하거나 대응 세그먼트가 사라진 이름은
 /// 화자 ID 재할당/압축 시 기존 수동 `speaker_names`를 세그먼트 **발화 길이(ms) 가중 겹침**으로 재매핑한다.
 /// 양방향 모두 동률 충돌(`old_id -> 복수 new_id` 또는 `복수 old_id -> 같은 new_id`)이 생기거나
 /// 대응 세그먼트가 사라진 이름은 잘못된 화자에게 붙지 않도록 폐기한다.
@@ -168,7 +183,13 @@ pub fn remap_speaker_names_by_segments(
     };
     let mut weights: BTreeMap<(i64, i64), u64> = BTreeMap::new();
     for (&old_id, seg) in old_ids.iter().zip(new_segments.iter()) {
-        if old_names.contains_key(&old_id) {
+        // `is_user == true` 조각은 별도 본인 채널이므로 비-사용자 화자 이름 매핑에 섞지 않는다.
+        if seg.is_user {
+            continue;
+        }
+        if let Some(raw_name) = old_names.get(&old_id)
+            && !normalize_speaker_name(raw_name).is_empty()
+        {
             *weights.entry((old_id, seg.speaker_id)).or_default() += seg_weight(seg);
         }
     }

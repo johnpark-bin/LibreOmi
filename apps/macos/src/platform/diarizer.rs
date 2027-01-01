@@ -286,45 +286,56 @@ pub fn diarize_live_session_checked(
     {
         return LiveDiarizeOutcome::UnsupportedAudio("only 16kHz mono PCM16 WAV is supported");
     }
-    let bytes = match std::fs::read(audio_path) {
-        Ok(b) => b,
-        Err(_) => return LiveDiarizeOutcome::ProcessFailed("audio read failed".into()),
-    };
-    let pcm: Vec<i16> = if is_wav {
-        match weft_core::audio::parse_wav(&bytes) {
-            Ok(wav) => {
-                if wav.sample_rate != 16_000 || wav.channels != 1 || wav.bits_per_sample != 16 {
-                    return LiveDiarizeOutcome::UnsupportedAudio("expected 16kHz mono PCM16 WAV");
-                }
-                wav.pcm
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| i16::from_le_bytes(*c))
-                    .collect()
-            }
+    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), Some(rt_root));
+    // 검증된 16kHz 모노 PCM16 WAV는 전체 재복사/임시 WAV 생성 없이 원본 경로를 CLI에 직접 넘긴다.
+    let result = if is_wav {
+        let bytes = match std::fs::read(audio_path) {
+            Ok(b) => b,
+            Err(_) => return LiveDiarizeOutcome::ProcessFailed("audio read failed".into()),
+        };
+        let wav = match weft_core::audio::parse_wav(&bytes) {
+            Ok(w) => w,
             Err(_) => return LiveDiarizeOutcome::UnsupportedAudio("invalid WAV format"),
+        };
+        if wav.sample_rate != 16_000 || wav.channels != 1 || wav.bits_per_sample != 16 {
+            return LiveDiarizeOutcome::UnsupportedAudio("expected 16kHz mono PCM16 WAV");
         }
+        if wav.pcm.len() < 2 {
+            return LiveDiarizeOutcome::EmptyAudio;
+        }
+        drop(bytes);
+        diarizer.diarize_wav_path(
+            audio_path,
+            &settings.diarization_embedding_model,
+            settings.diarization_threshold,
+            settings.diarization_max_speakers,
+            settings.diarization_threads,
+            cancel,
+        )
     } else {
-        bytes
+        let bytes = match std::fs::read(audio_path) {
+            Ok(b) => b,
+            Err(_) => return LiveDiarizeOutcome::ProcessFailed("audio read failed".into()),
+        };
+        let pcm: Vec<i16> = bytes
             .as_chunks::<2>()
             .0
             .iter()
             .map(|c| i16::from_le_bytes(*c))
-            .collect()
+            .collect();
+        if pcm.is_empty() {
+            return LiveDiarizeOutcome::EmptyAudio;
+        }
+        diarizer.diarize_pcm(
+            &pcm,
+            &settings.diarization_embedding_model,
+            settings.diarization_threshold,
+            settings.diarization_max_speakers,
+            settings.diarization_threads,
+            cancel,
+        )
     };
-    if pcm.is_empty() {
-        return LiveDiarizeOutcome::EmptyAudio;
-    }
-    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), Some(rt_root));
-    match diarizer.diarize_pcm(
-        &pcm,
-        &settings.diarization_embedding_model,
-        settings.diarization_threshold,
-        settings.diarization_max_speakers,
-        settings.diarization_threads,
-        cancel,
-    ) {
+    match result {
         Ok(raw_turns) => {
             let mapped = map_turns_to_wall_ms(&raw_turns, sync, origin_ms);
             if mapped.is_empty() {
@@ -430,6 +441,29 @@ impl SherpaDiarizer {
         if pcm.is_empty() {
             return Ok(Vec::new());
         }
+        let temp = TempWavFile::create("diar", pcm)?;
+        self.diarize_wav_path(
+            &temp.path,
+            embedding_id,
+            threshold,
+            max_speakers,
+            threads,
+            cancel,
+        )
+    }
+
+    /// 이미 저장된 16kHz 모노 PCM16 `.wav` 파일 경로로 화자 구분 CLI를 직접 실행한다.
+    /// `stdout`은 별도 리더 스레드에서 병렬 드레인(최대 4 MiB)해 파이프 데드락을 방지한다.
+    pub fn diarize_wav_path(
+        &self,
+        wav_path: &Path,
+        embedding_id: &str,
+        threshold: f32,
+        max_speakers: u8,
+        threads: u8,
+        cancel: &Cancel,
+    ) -> BackendResult<Vec<SpeakerTurn>> {
+        cancel.check()?;
         let Some(rt_root) = self
             .runtime_override
             .clone()
@@ -449,11 +483,10 @@ impl SherpaDiarizer {
             return Ok(Vec::new());
         };
 
-        let temp = TempWavFile::create("diar", pcm)?;
         let args = build_diarizer_args(
             &seg_model,
             &emb_model,
-            &temp.path,
+            wav_path,
             threshold,
             max_speakers,
             threads,
@@ -465,23 +498,44 @@ impl SherpaDiarizer {
             .stderr(Stdio::null());
         apply_scoped_dyld_env(&mut cmd, paths.lib_dir.as_deref());
 
-        let child = match cmd.spawn() {
+        let mut child = match cmd.spawn() {
             Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(BackendError::Retryable("diarizer binary not found".into()));
+            }
             Err(_) => return Err(BackendError::Retryable("diarizer launch failed".into())),
         };
+        // macOS 파이프 버퍼(~64 KB) 포화로 인한 데드락을 막기 위해 stdout을 병렬 드레인한다.
+        const MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
+        let stdout_handle = child.stdout.take().map(|pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut limited = pipe.take(MAX_STDOUT_BYTES as u64);
+                let _ = limited.read_to_end(&mut buf);
+                buf
+            })
+        });
         let mut guard = ChildGuard(Some(child));
         let started = Instant::now();
         let status = loop {
             if cancel.is_cancelled() {
                 guard.kill_and_wait();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
                 return Err(BackendError::Cancelled);
             }
             if started.elapsed() >= self.timeout {
                 guard.kill_and_wait();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
                 return Err(BackendError::Retryable("diarizer timed out".into()));
             }
             let Some(child_ref) = guard.0.as_mut() else {
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
                 return Err(BackendError::Retryable("diarizer disappeared".into()));
             };
             match child_ref.try_wait() {
@@ -489,18 +543,15 @@ impl SherpaDiarizer {
                 Ok(None) => thread::sleep(POLL_INTERVAL),
                 Err(_) => {
                     guard.kill_and_wait();
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
                     return Err(BackendError::Retryable("diarizer wait failed".into()));
                 }
             }
         };
-        let stdout_bytes = guard
-            .0
-            .take()
-            .and_then(|mut c| {
-                let mut buf = Vec::new();
-                c.stdout.take()?.read_to_end(&mut buf).ok()?;
-                Some(buf)
-            })
+        let stdout_bytes = stdout_handle
+            .and_then(|h| h.join().ok())
             .unwrap_or_default();
         if !status.success() {
             let code = status.code().unwrap_or(-1);
@@ -831,9 +882,9 @@ bad line
         fs::write(&fail_cli, b"#!/bin/sh\nexit 2\n").unwrap();
         let mut perms = fs::metadata(&fail_cli).unwrap().permissions();
         perms.set_mode(0o755);
-        fs::set_permissions(&fail_cli, perms).unwrap();
+        fs::set_permissions(&fail_cli, perms.clone()).unwrap();
         assert!(
-            SherpaDiarizer::new(models.clone(), Some(rt))
+            SherpaDiarizer::new(models.clone(), Some(rt.clone()))
                 .diarize_pcm(
                     &vec![1000i16; 16_000],
                     "titanet",
@@ -844,6 +895,26 @@ bad line
                 )
                 .is_err()
         );
+
+        // >80KB stdout 출력에도 파이프 버퍼 데드락 없이 완료돼야 한다.
+        fs::write(
+            &fail_cli,
+            b"#!/bin/sh\ni=0; while [ $i -lt 3500 ]; do echo '0.00 -- 0.50 speaker_01'; i=$((i+1)); done\necho '0.50 -- 1.50 speaker_02'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fail_cli, perms).unwrap();
+        let many_turns = SherpaDiarizer::new(models.clone(), Some(rt))
+            .diarize_pcm(
+                &vec![1000i16; 16_000],
+                "titanet",
+                0.5,
+                0,
+                1,
+                &Cancel::default(),
+            )
+            .unwrap();
+        assert!(!many_turns.is_empty());
+        assert_eq!(many_turns[0].speaker_id, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

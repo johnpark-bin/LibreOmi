@@ -30,7 +30,7 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 
 ### 1. 공용 화자 라벨 모델 (`DT-51`)
 
-- `Conversation.speaker_names: BTreeMap<i64, String>` (JSON 열 또는 선택 메타, 기본 빈 맵).
+- `Conversation.speaker_names: HashMap<i64, String>` (JSON 열 또는 선택 메타, 기본 빈 맵).
 - **이름 조회 규칙(`display_speaker_name`)**: `speaker_names.get(&speaker_id)`가 비어 있지 않으면 그대로 반환하고, 없으면 기본 표기(`Speaker {id+1}` / `화자 {id+1}`)를 사용한다.
 - **`rename_speaker(conversation_id, speaker_id, name)`**:
   - `name`을 trim해 비어 있으면 맵에서 제거(기본 표기로 복원)하고, 아니면 저장한다(최대 60자, 제어문자 제거).
