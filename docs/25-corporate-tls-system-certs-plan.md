@@ -157,11 +157,11 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-01 — TLS 의존성 크로스컴파일 실측 및 `crates/core` 공용 TLS 빌더 구현
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `ureq 3.6` `platform-verifier` feature(및 필요 시 `rustls-native-certs` / `rustls-pemfile`)가 macOS·Linux·Android `arm64-v8a`·iOS 셸 타깃에서 모두 빌드되는지 실측하고, `crates/core/src/backend/tls.rs`(또는 `http.rs` 내 공용 모듈)에 OS 시스템 인증서 + `WEFT_CA_BUNDLE`/`SSL_CERT_FILE` 추가 CA 병합 빌더와 사설 CA 단위 테스트를 구현한다.
 - **완료 조건**: `TLSAC-1`, `TLSAC-7` 기반 충족, 사설 CA 미신뢰 실패 + PEM 주입 성공 테스트 통과, `cargo test -p weft-core` 통과.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: Android/iOS 크로스컴파일 시 `rustls-platform-verifier` 타깃 제약 여부 실측 필요.
+- **검증 근거**: `crates/core/src/backend/tls.rs` 구현(비-Android `rustls-platform-verifier 0.7.1` + macOS `security-framework 3.7`, Android `/apex/com.android.conscrypt/cacerts`·`/system/etc/security/cacerts`·`set_platform_extra_ca_ders`, `WEFT_CA_BUNDLE`/`SSL_CERT_FILE` 엄격 PEM 파싱·OS 병합·fail-closed, `unsafe` 0건). `cargo test -p weft-core --lib backend::tls::tests` 5/5 통과(0.23s), `cargo ndk -t arm64-v8a check -p weft-core` 통과(0 오류), `cargo check --target aarch64-apple-ios -p weft-core` 통과(0 오류).
+- **남은 쟁점**: Android에서 MDM/사용자 설치(`user`) CA는 앱이 `/data/misc/user/0/`를 직접 읽지 못할 수 있어 `TLS-05`에서 `AndroidCAStore` 전달 여부를 확인한다.
 
 #### TLS-02 — `crates/core` HTTP(`http.rs`) 및 WebSocket(`live.rs`) 시스템 인증서 배선
 - **선행**: `TLS-01`
@@ -257,3 +257,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-02 | 계획 수립 | `f01897e` 기준 `ureq 3.6`(`webpki-roots`), `tungstenite 0.30`(`rustls-tls-webpki-roots`), Android `network_security_config` 부재 실측을 바탕으로 폐쇄망·Zscaler 시스템 인증서 TLS 대응 및 3회 재귀 검수 계획(`TLS-01`–`TLS-10`) 작성 및 지침·목차 연결 | `docs/2027-01-02-corporate-tls-system-certs-plan` |
+| 2027-01-02 | `TLS-01` | `crates/core/src/backend/tls.rs` 공용 TLS 빌더 구현(`rustls-platform-verifier 0.7`, `rustls-native-certs 0.8`, `rustls-pki-types 1`, macOS `security-framework 3.7`, `tungstenite` `rustls-tls-native-roots` 전환). Android `arm64-v8a`는 `rustls-platform-verifier` JNI 의존성을 피해 시스템 CA 디렉터리 + `set_platform_extra_ca_ders` 경로로 실측·확정. 사설 CA 단위 테스트 5건, Android NDK·iOS `check` 통과 | `feat/2027-01-02-core-tls-builder` |
