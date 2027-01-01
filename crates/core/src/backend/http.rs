@@ -37,6 +37,19 @@ pub fn agent(total: Duration) -> ureq::Agent {
         .into()
 }
 
+/// 환경변수 프록시(`HTTP_PROXY`/`ALL_PROXY`)를 무시하는 loopback 전용 에이전트.
+/// `DeviceOnly` 모드에서 로컬 `127.0.0.1` 추론 요청이 외부 프록시로 우회하는 것을 막는다.
+pub fn agent_no_proxy(total: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(total))
+        .user_agent("Weft")
+        .build()
+        .into()
+}
+
 /// 블로킹 호출을 따로 돌리고 취소되면 바로 돌아온다.
 /// 버려진 호출은 자기 시간 제한이 지나면 끝난다.
 pub fn cancellable<T: Send + 'static>(

@@ -71,7 +71,7 @@
 |----|-----------|------------------|
 | OMA-1 | macOS `llama-server` 런타임은 `crates/server/src/models.rs`의 검증된 `llama.cpp b13678` macOS arm64 바이너리(17.9 MB, SHA-256 고정)를 공용 런타임 경로(`~/Library/Application Support/weft-server/runtime/llama.cpp-b13678` 또는 `Weft/runtime/llama.cpp-b13678`)에서 탐지·1클릭 내려받기해 사용하며, `127.0.0.1` 임의 포트 + `--offline` + `-np 1 --cache-ram 0 --no-ui` + stdin 워치독(앱 비정상 종료 시 자식 자동 종료) + 유휴 2분 자동 해제로 메모리를 보호한다 | `crates/server/src/infer.rs` 검증 패턴 재사용, ggml 정적 심볼 충돌 0, 24GB Mac 메모리 안전 |
 | OMA-2 | macOS `Whisper large-v3-turbo Q8`은 `whisper-cli` 외부 서브프로세스 방식으로 연결한다(`OM-02` 확정: `apps/macos` `unsafe_code = "deny"` 유지, 정적 `ggml` 심볼 충돌·번들 크기 증가·`codesign` 충돌 0, Homebrew `whisper.cpp` `ggml-metal.so` 자동 가속 활용) | 안전하고 빠른 Metal 가속과 릴리스 서명 호환 동시 확보 |
-| OMA-3 | macOS `Cohere Transcribe 2 2B Q8`·`Whisper large-v3-turbo Q8`의 실시간 녹음(`open_live`)은 코어·앱에 이미 있는 `Silero VAD`(`vad_chunker.rs`)로 발화 경계(침묵 0.5초, 최대 25–30초)를 잘라 발화 단위로 오프라인 디코딩해 `SttEvent::Segment`를 방출하고, 파일 전사(`transcribe`)는 30초 단위 VAD 분할 디코딩을 수행한다 | 오프라인 고정확도 STT 모델을 실시간·파일 가져오기·지연 전사 모두에서 일관되게 사용 |
+| OMA-3 | macOS `Cohere Transcribe 2 2B Q8`·`Whisper large-v3-turbo Q8`의 실시간 녹음(`open_live`)은 `vad_chunker.rs`(RMS 에너지 기반 공용 스트리밍 VAD)로 발화 경계(침묵 0.5초, 최대 25초, 겹침 500ms 중복 제거)를 잘라 발화 단위로 오프라인 디코딩해 `SttEvent::Segment`를 방출하고, 파일 전사(`transcribe`)는 30초 단위 VAD 분할 디코딩을 수행한다 | 오프라인 고정확도 STT 모델을 실시간·파일 가져오기·지연 전사 모두에서 일관되게 사용 |
 | OMA-4 | Android `Cohere Transcribe 2.0 Nano (int8)`은 `OfflineCohereTranscribeModelConfig`가 명시 언어를 요구하는 특성이 있으므로(`language=auto` 미지원 또는 짧은 발화 오류 증가), `Settings.speech_language`가 비어 있으면 기기 언어(`ko`/`en` 등 지원 언어)로 안전 폴백하거나 UI에서 언어 지정을 안내한다(`tokens.txt`·`encoder.onnx`·`encoder.onnx.data`·`decoder.onnx`·`decoder.onnx.data` + `silero_vad.onnx`, SHA-256 고정 검증) | `Tolk` Fold7 실측에서 확인된 Cohere Nano 언어 제약 선반영 |
 | OMA-5 | Android `SenseVoice Small (int8)`은 `OfflineSenseVoiceModelConfig(model, language = speech_language.ifEmpty { "auto" }, useInverseTextNormalization = true)` + `Silero VAD`로 자동 언어 감지(한·영·일·중·광둥어) 및 고속 발화 단위 전사를 실행한다 | 한국어·영어·일본어·중국어 다국어 자동 감지 대안 제공 |
 | OMA-6 | 매 사이클 검수는 구현 문맥과 분리된 새 `research` 읽기 전용 서브에이전트가 수행한다 | 구현자 편향 최소화 |
@@ -267,11 +267,11 @@ flowchart TD
 
 #### OM-07 — macOS · Android 온디바이스 모델 전환 통합 검증
 - **선행**: `OM-03`, `OM-06`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: macOS·Android 양쪽에서 모델 전환(`TinyASR` ↔ `Cohere` ↔ `Whisper`/`SenseVoice`, macOS `Gemma 4` LLM), `DeviceOnly` 외부 연결 0회, 미설치→다운로드→선택→삭제 상태 전이 통합 검증 및 회귀 확인.
 - **완료 조건**: `OMAC-1`–`OMAC-7` 통합 확인, 사이클 1 증거 묶음 준비.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `337b033` 기준 통합 통과 — `git diff c7fabd7..HEAD -- apps/android/app/build.gradle.kts` 0줄, `cargo fmt --check`, `./build.sh test`(코어·FFI·서버·Android 단위·린트 통과), `./build.sh test --target app --platform macos`(98 passed), macOS 릴리스 번들·`WeftWidget.appex` `codesign --verify --deep --strict`, Android dev APK 빌드 통과. 로컬 `~/.local/share/weft/models/` 내 `cohere-transcribe-2.0-Q8_0.gguf`·`mmproj`·`tinyasr-*` 6종 확인.
+- **남은 쟁점**: 실제 가중치 추론·실기기 측정은 `OM-12` 및 소유자 확인 체크리스트로 관리.
 
 #### OM-08 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `OM-07`
@@ -335,7 +335,7 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`OM-09`) | 대기 | — | — | — |
+| Cycle 1 (`OM-09`) | `337b033` (macOS 합성 HOME + Android 에뮬레이터 + 코드 검수) | **치명 1건**: (1) [치명] `GemmaLlamaLlm::complete` `.proxy(None)` 누락(`DeviceOnly` 프록시 우회 가능성). (2) [높음] macOS `In Use` 미설치 오표시·중복 `TinyASR` 행·`On-Device LLM` 해제 부재·라벨/`short_path` 불일치·구버전 `"준비 중"` 문구. (3) [높음] `LlamaSupervisor` 3s 초과 시 구/신 동시 상주 & 취소 후 `BusyLease` 조기 해제. 추가: `CohereLlamaStt` 겹침 중복 제거·공용 VAD/문서 정합, Android `hasTinyAsr=false` 선택 UI 소실·경고 모델명·`SpeechStream.start()` 예외 시 `close()`, Cycle 2 실상태 캡처 하네스 정정 | RTL bidi isolate, `offline_models.rs` 크기 재검증·`nlink() > 1` 차단, `Live` 영문 자동 감지 배너 간결화 | 진행 중 (`fix/2027-01-01-om09-c1-*`) |
 | Cycle 2 (`OM-10`) | 대기 | — | — | — |
 | Cycle 3 (`OM-11`) | 대기 | — | — | — |
 
