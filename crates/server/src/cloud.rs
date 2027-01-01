@@ -281,6 +281,7 @@ pub fn complete_acp(
         let reason = match err {
             AgentError::Login => "login_required",
             AgentError::Refused => "refused",
+            AgentError::Cancelled => "cancelled",
             AgentError::Failed(_) => "failed",
         };
         log::warn!("event=agent_failed agent={} reason={reason}", agent.id);

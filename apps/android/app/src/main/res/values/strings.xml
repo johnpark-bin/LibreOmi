@@ -43,6 +43,7 @@
     <string name="backend_cloud">Cloud</string>
     <string name="backend_server">Own server</string>
     <string name="backend_disabled">Off (transcription only)</string>
+    <string name="backend_acp">Local ACP</string>
 
     <!-- 날짜와 길이 -->
     <string name="date_today">Today</string>

@@ -269,11 +269,39 @@ pub fn normalize_server_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_owned()
 }
 
+/// Omi 버튼 `ToggleRecording` 입력 소스: 기본 Omi.
+pub const BUTTON_TOGGLE_SOURCE_OMI: &str = "omi";
+/// Omi 버튼 `ToggleRecording` 입력 소스: 휴대폰 마이크(Android 백그라운드 FGS 제약 적용).
+pub const BUTTON_TOGGLE_SOURCE_PHONE_MIC: &str = "phone_mic";
+
+/// `"phone_mic"`만 허용하고 빈 값·미지원 값은 모두 `"omi"`로 안전 정규화한다.
+pub fn normalize_button_toggle_source(raw: &str) -> &'static str {
+    if raw.trim() == BUTTON_TOGGLE_SOURCE_PHONE_MIC {
+        BUTTON_TOGGLE_SOURCE_PHONE_MIC
+    } else {
+        BUTTON_TOGGLE_SOURCE_OMI
+    }
+}
+
 /// 1순위와 중복을 제거하고 사용자가 정한 순서를 유지한다. `Disabled`는 Fallback으로 쓸 수 없다.
 pub fn clean_fallbacks(primary: Backend, fallbacks: &[Backend]) -> Vec<Backend> {
     let mut out = Vec::new();
     for &backend in fallbacks {
         if backend != primary && backend != Backend::Disabled && !out.contains(&backend) {
+            out.push(backend);
+        }
+    }
+    out
+}
+
+/// 전사(STT) Fallback 목록을 정리한다. `Disabled`와 LLM 전용 `Acp`를 제외한다.
+pub fn clean_stt_fallbacks(primary: Backend, fallbacks: &[Backend]) -> Vec<Backend> {
+    let mut out = Vec::new();
+    for &backend in fallbacks {
+        if backend != primary
+            && !matches!(backend, Backend::Disabled | Backend::Acp)
+            && !out.contains(&backend)
+        {
             out.push(backend);
         }
     }
@@ -358,6 +386,18 @@ pub struct Settings {
     /// 위젯 기본 입력 소스. 빈 값이면 플랫폼 기본값을 쓴다.
     #[serde(default)]
     pub widget_input_source: String,
+    /// Omi 버튼 `ToggleRecording` 입력 소스(`"omi"` 기본 | `"phone_mic"` 선택). `widget_input_source`와 독립이다.
+    #[serde(default)]
+    pub button_toggle_source: String,
+    /// macOS 로컬 ACP 에이전트 ID(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`, `opencode`, `custom`).
+    #[serde(default)]
+    pub acp_agent_id: String,
+    /// 사용자 지정 ACP 실행 파일 경로/이름(셸 미사용).
+    #[serde(default)]
+    pub acp_custom_command: String,
+    /// 사용자 지정 ACP 실행 인자 배열(셸 미사용).
+    #[serde(default)]
+    pub acp_custom_args: Vec<String>,
     /// 하위 호환 미러 필드. 저장 시 첫 번째 활성 프로파일(없으면 첫 프로파일)의 주소로 맞춘다.
     pub server_url: String,
     /// 자체 서버 프로파일. 인덱스 0이 1순위다.
@@ -425,6 +465,10 @@ impl Default for Settings {
             custom_llm_model: String::new(),
             custom_llm_headers: Vec::new(),
             widget_input_source: String::new(),
+            button_toggle_source: BUTTON_TOGGLE_SOURCE_OMI.into(),
+            acp_agent_id: String::new(),
+            acp_custom_command: String::new(),
+            acp_custom_args: Vec::new(),
             server_url: String::new(),
             servers: Vec::new(),
             on_device_stt_model: String::new(),
@@ -458,6 +502,8 @@ impl Settings {
         let mut settings: Self = store.get("settings")?.unwrap_or_default();
         settings.migrate_legacy_server();
         settings.migrate_legacy_models();
+        settings.button_toggle_source =
+            normalize_button_toggle_source(&settings.button_toggle_source).into();
         Ok(settings)
     }
 
@@ -585,12 +631,12 @@ impl Settings {
             &self.custom_llm_model,
             prev,
         );
-        let stt = if self.stt == Backend::Disabled {
+        let stt = if matches!(self.stt, Backend::Disabled | Backend::Acp) {
             Backend::OnDevice
         } else {
             self.stt
         };
-        let stt_fallbacks = clean_fallbacks(stt, &self.stt_fallbacks);
+        let stt_fallbacks = clean_stt_fallbacks(stt, &self.stt_fallbacks);
         let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
         let tinyasr_threads = self.tinyasr_threads.min(8);
         let mut seen_cals = HashSet::new();
@@ -602,6 +648,10 @@ impl Settings {
             .collect();
         let session_idle_reminder_ms = self.session_idle_reminder_ms.max(0);
         let widget_input_source = self.widget_input_source.trim().to_owned();
+        let button_toggle_source =
+            normalize_button_toggle_source(&self.button_toggle_source).into();
+        let acp_agent_id = self.acp_agent_id.trim().to_owned();
+        let acp_custom_command = self.acp_custom_command.trim().to_owned();
         Self {
             stt,
             terms,
@@ -612,6 +662,9 @@ impl Settings {
             cloud_llm_models,
             custom_llm_model,
             widget_input_source,
+            button_toggle_source,
+            acp_agent_id,
+            acp_custom_command,
             servers,
             server_url,
             stt_fallbacks,
@@ -1317,5 +1370,84 @@ mod tests {
 
         let preset_debug = format!("{:?}", opencode_go_header());
         assert!(preset_debug.contains(OPENCODE_GO_SESSION_VALUE));
+    }
+
+    #[test]
+    fn button_toggle_source_and_acp_fields_default_normalize_and_roundtrip() {
+        assert_eq!(Backend::Acp.as_str(), "acp");
+        assert_eq!(Backend::parse("acp"), Some(Backend::Acp));
+        assert_eq!(serde_json::to_string(&Backend::Acp).unwrap(), "\"acp\"");
+
+        let store = Store::open_in_memory().unwrap();
+        // 구 JSON(신규 필드 없음) 역직렬화 하위 호환.
+        store
+            .put(
+                "settings",
+                &serde_json::json!({"widget_input_source": "phone_mic"}),
+            )
+            .unwrap();
+        let legacy = Settings::load(&store).unwrap();
+        assert_eq!(legacy.widget_input_source, "phone_mic");
+        assert_eq!(legacy.button_toggle_source, BUTTON_TOGGLE_SOURCE_OMI);
+        assert!(legacy.acp_agent_id.is_empty());
+        assert!(legacy.acp_custom_command.is_empty());
+        assert!(legacy.acp_custom_args.is_empty());
+
+        // 미지원 값은 "omi"로 안전 정규화, "phone_mic"만 허용하며 widget_input_source와 독립이다.
+        for raw in ["", "   ", "omi", "system_only", "PHONE_MIC", "unknown"] {
+            assert_eq!(
+                normalize_button_toggle_source(raw),
+                BUTTON_TOGGLE_SOURCE_OMI
+            );
+        }
+        assert_eq!(
+            normalize_button_toggle_source(" phone_mic "),
+            BUTTON_TOGGLE_SOURCE_PHONE_MIC
+        );
+
+        let settings = Settings {
+            widget_input_source: "phone_mic".into(),
+            button_toggle_source: "invalid".into(),
+            stt: Backend::Acp,
+            stt_fallbacks: vec![Backend::Acp, Backend::Disabled, Backend::Cloud],
+            llm: Backend::Acp,
+            llm_fallbacks: vec![Backend::Acp, Backend::Disabled, Backend::Cloud],
+            acp_agent_id: " opencode ".into(),
+            acp_custom_command: " /usr/local/bin/my-acp ".into(),
+            acp_custom_args: vec!["--flag".into(), "val with space".into()],
+            ..Settings::default()
+        };
+        settings.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.widget_input_source, "phone_mic");
+        assert_eq!(loaded.button_toggle_source, BUTTON_TOGGLE_SOURCE_OMI);
+        // Backend::Acp는 LLM 전용: STT/STT Fallback에서는 제외·대체되고 LLM/LLM Fallback에서는 허용된다.
+        assert_eq!(loaded.stt, Backend::OnDevice);
+        assert_eq!(loaded.stt_fallbacks, vec![Backend::Cloud]);
+        assert_eq!(loaded.llm, Backend::Acp);
+        assert_eq!(loaded.llm_fallbacks, vec![Backend::Cloud]);
+        assert_eq!(loaded.acp_agent_id, "opencode");
+        assert_eq!(loaded.acp_custom_command, "/usr/local/bin/my-acp");
+        assert_eq!(
+            loaded.acp_custom_args,
+            vec!["--flag".to_owned(), "val with space".to_owned()]
+        );
+
+        // phone_mic 선택과 LLM fallback 내 Acp 허용 확인.
+        let phone = Settings {
+            button_toggle_source: " phone_mic ".into(),
+            widget_input_source: "omi".into(),
+            llm: Backend::OnDevice,
+            llm_fallbacks: vec![Backend::Acp, Backend::Cloud, Backend::Acp],
+            ..loaded
+        };
+        phone.save(&store).unwrap();
+        let loaded_phone = Settings::load(&store).unwrap();
+        assert_eq!(loaded_phone.button_toggle_source, "phone_mic");
+        assert_eq!(loaded_phone.widget_input_source, "omi");
+        assert_eq!(
+            loaded_phone.llm_fallbacks,
+            vec![Backend::Acp, Backend::Cloud]
+        );
     }
 }

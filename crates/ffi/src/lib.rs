@@ -156,6 +156,28 @@ pub fn opencode_go_preset() -> OpenCodeGoPreset {
     }
 }
 
+/// 원문 안에서 공백 구분 검색어 토큰의 병합된 매칭 범위(바이트·UTF-16)를 돌려준다.
+#[uniffi::export]
+pub fn search_match_ranges(text: &str, query: &str) -> Vec<SearchMatchRange> {
+    weft_core::search::find_matches(text, query)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// 여러 텍스트(제목, 요약, 전사 조각, 마커 등) 안의 전체 매칭 건수를 돌려준다.
+#[uniffi::export]
+pub fn search_count(texts: Vec<String>, query: &str) -> u32 {
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    u32::try_from(weft_core::search::count_matches(&refs, query)).unwrap_or(u32::MAX)
+}
+
+/// 목록 카드용 단일 줄 검색 스니펫과 스니펫 내부 매칭 범위를 만든다.
+#[uniffi::export]
+pub fn conversation_search_snippet(text: &str, query: &str, max_chars: u32) -> SearchSnippet {
+    weft_core::search::make_snippet(text, query, max_chars as usize).into()
+}
+
 #[derive(uniffi::Object)]
 pub struct Core {
     engine: Engine,

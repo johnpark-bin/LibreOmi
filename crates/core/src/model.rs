@@ -143,6 +143,8 @@ pub enum Backend {
     Server,
     /// 요약 끄기(전사 전용). LLM에만 허용한다.
     Disabled,
+    /// 로컬 코딩 하네스 ACP(Agent Client Protocol). LLM에만 허용한다(macOS 데스크톱).
+    Acp,
 }
 
 macro_rules! text_enum {
@@ -158,7 +160,13 @@ macro_rules! text_enum {
     };
 }
 text_enum!(Source { Omi = "omi", PhoneMic = "phone_mic", Sdcard = "sdcard" });
-text_enum!(Backend { OnDevice = "on_device", Cloud = "cloud", Server = "server", Disabled = "disabled" });
+text_enum!(Backend {
+    OnDevice = "on_device",
+    Cloud = "cloud",
+    Server = "server",
+    Disabled = "disabled",
+    Acp = "acp",
+});
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conversation {

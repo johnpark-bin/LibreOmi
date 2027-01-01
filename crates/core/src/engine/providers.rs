@@ -20,6 +20,7 @@ pub(super) enum Candidate {
     OnDevice,
     Cloud,
     Server(ServerProfile),
+    Acp,
 }
 
 impl Candidate {
@@ -28,6 +29,7 @@ impl Candidate {
             Self::OnDevice => Backend::OnDevice,
             Self::Cloud => Backend::Cloud,
             Self::Server(_) => Backend::Server,
+            Self::Acp => Backend::Acp,
         }
     }
 
@@ -39,6 +41,7 @@ impl Candidate {
                 format!("server({})", profile.name)
             }
             Self::Server(profile) => format!("server({})", profile.id),
+            Self::Acp => "acp".into(),
         }
     }
 }
@@ -106,7 +109,7 @@ pub(super) fn server_token(shared: &Shared, id: &str) -> BackendResult<String> {
 pub(super) fn candidate_allowed(policy: EgressPolicy, candidate: &Candidate) -> bool {
     match policy {
         EgressPolicy::Standard => true,
-        EgressPolicy::PrivateOnly => !matches!(candidate, Candidate::Cloud),
+        EgressPolicy::PrivateOnly => !matches!(candidate, Candidate::Cloud | Candidate::Acp),
         EgressPolicy::DeviceOnly => matches!(candidate, Candidate::OnDevice),
     }
 }
@@ -117,7 +120,9 @@ fn check_candidate_policy(policy: EgressPolicy, candidate: &Candidate) -> Backen
     }
     let reason = match (policy, candidate) {
         (EgressPolicy::PrivateOnly, Candidate::Cloud) => "cloud blocked in private-only mode",
+        (EgressPolicy::PrivateOnly, Candidate::Acp) => "acp blocked in private-only mode",
         (EgressPolicy::DeviceOnly, Candidate::Cloud) => "cloud blocked in device-only mode",
+        (EgressPolicy::DeviceOnly, Candidate::Acp) => "acp blocked in device-only mode",
         (EgressPolicy::DeviceOnly, Candidate::Server(_)) => "server blocked in device-only mode",
         _ => "blocked by egress policy",
     };
@@ -179,15 +184,22 @@ fn expand_candidates(
     primary: Backend,
     fallbacks: &[Backend],
     settings: &Settings,
+    allow_acp: bool,
 ) -> Vec<Candidate> {
     let mut order = Vec::with_capacity(1 + fallbacks.len());
     order.push(primary);
-    order.extend(settings::clean_fallbacks(primary, fallbacks));
+    order.extend(if allow_acp {
+        settings::clean_fallbacks(primary, fallbacks)
+    } else {
+        settings::clean_stt_fallbacks(primary, fallbacks)
+    });
 
     let mut out = Vec::new();
     for backend in order {
         match backend {
             Backend::Disabled => {}
+            Backend::Acp if allow_acp => out.push(Candidate::Acp),
+            Backend::Acp => {}
             Backend::OnDevice => out.push(Candidate::OnDevice),
             Backend::Cloud => out.push(Candidate::Cloud),
             Backend::Server => {
@@ -203,14 +215,14 @@ fn expand_candidates(
 }
 
 pub(super) fn stt_candidates(settings: &Settings) -> Vec<Candidate> {
-    expand_candidates(settings.stt, &settings.stt_fallbacks, settings)
+    expand_candidates(settings.stt, &settings.stt_fallbacks, settings, false)
 }
 
 pub(super) fn llm_candidates(settings: &Settings) -> Vec<Candidate> {
     if settings.llm == Backend::Disabled {
         return Vec::new();
     }
-    expand_candidates(settings.llm, &settings.llm_fallbacks, settings)
+    expand_candidates(settings.llm, &settings.llm_fallbacks, settings, true)
 }
 
 /// Fallback 전환 대상 오류인지 판별한다(OA-9).
@@ -252,7 +264,7 @@ pub(super) fn annotate_retryable(label: &str, error: BackendError, multi: bool) 
 
 pub(super) fn stt_live(shared: &Shared, settings: &Settings) -> BackendResult<LiveTarget> {
     let primary_candidate = match settings.stt {
-        Backend::OnDevice | Backend::Disabled => Candidate::OnDevice,
+        Backend::OnDevice | Backend::Disabled | Backend::Acp => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
         Backend::Server => {
             if let Some(profile) = settings.active_servers().into_iter().next() {
@@ -318,13 +330,16 @@ pub(super) fn stt_for_candidate(
         (Candidate::Cloud, CloudStt::Deepgram) => {
             Box::new(Deepgram::new(&secret(shared, SecretKey::Deepgram)?, model))
         }
+        (Candidate::Acp, _) => {
+            return Err(BackendError::Permanent("acp is llm only".into()));
+        }
     })
 }
 
 #[cfg(test)]
 pub(super) fn stt(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn SttBackend>> {
     let candidate = match settings.stt {
-        Backend::OnDevice | Backend::Disabled => Candidate::OnDevice,
+        Backend::OnDevice | Backend::Disabled | Backend::Acp => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
         Backend::Server => {
             let profile = settings
@@ -385,7 +400,32 @@ pub(super) fn llm_for_candidate(
             Box::new(OpenAi::server(&profile.url, &token).with_local_only(local_only))
         }
         Candidate::Cloud => llm_for_cloud_provider(shared, settings, settings.cloud_llm)?,
+        Candidate::Acp => llm_for_acp(shared, settings)?,
     })
+}
+
+/// 지정한(현재 설정된) 로컬 ACP 에이전트 백엔드를 전송 정책 검증 후 만든다.
+pub(super) fn llm_for_acp(
+    shared: &Shared,
+    settings: &Settings,
+) -> BackendResult<Box<dyn LlmBackend>> {
+    check_candidate_policy(settings.egress_policy, &Candidate::Acp)?;
+    #[cfg(all(feature = "acp", unix))]
+    {
+        let acp_dir = shared
+            .recordings
+            .parent()
+            .map(|p| p.join("acp"))
+            .unwrap_or_else(|| shared.recordings.join("acp"));
+        Ok(Box::new(crate::backend::acp::AcpBackend::from_settings(
+            settings, acp_dir,
+        )?))
+    }
+    #[cfg(not(all(feature = "acp", unix)))]
+    {
+        let _ = shared;
+        Err(BackendError::NotConfigured("acp"))
+    }
 }
 
 pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn LlmBackend>> {
@@ -393,6 +433,7 @@ pub(super) fn llm(shared: &Shared, settings: &Settings) -> BackendResult<Box<dyn
         Backend::Disabled => return Err(BackendError::NotConfigured("llm disabled")),
         Backend::OnDevice => Candidate::OnDevice,
         Backend::Cloud => Candidate::Cloud,
+        Backend::Acp => Candidate::Acp,
         Backend::Server => {
             let profile = settings
                 .active_servers()
@@ -738,5 +779,119 @@ mod tests {
         assert_eq!(loaded.llm, Backend::Disabled);
         assert_eq!(loaded.llm_fallbacks, vec![Backend::Cloud]);
         assert!(llm_candidates(&loaded).is_empty());
+    }
+
+    #[test]
+    fn acp_is_fail_closed_under_private_only_and_device_only_and_excluded_from_stt() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = shared(dir.path(), Arc::new(AtomicUsize::new(0)), None);
+        let base = Settings {
+            stt: Backend::Acp,
+            stt_fallbacks: vec![Backend::Acp, Backend::OnDevice],
+            llm: Backend::Acp,
+            acp_agent_id: crate::backend::acp::CUSTOM_AGENT_ID.into(),
+            acp_custom_command: "/nonexistent/acp-never-spawn".into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(stt_candidates(&base), vec![Candidate::OnDevice]);
+
+        for policy in [EgressPolicy::PrivateOnly, EgressPolicy::DeviceOnly] {
+            let restricted = Settings {
+                egress_policy: policy,
+                ..base.clone()
+            };
+            assert!(llm_candidates(&restricted).is_empty(), "{policy:?}");
+            assert!(
+                matches!(llm(&s, &restricted), Err(BackendError::BlockedByPolicy(_))),
+                "{policy:?}"
+            );
+            assert!(
+                matches!(
+                    llm_for_acp(&s, &restricted),
+                    Err(BackendError::BlockedByPolicy(_))
+                ),
+                "{policy:?}"
+            );
+        }
+
+        // Standard에서는 후보로 허용되며, 존재하지 않는 실행 파일이면 NotConfigured를 반환한다.
+        let standard = Settings {
+            egress_policy: EgressPolicy::Standard,
+            ..base
+        };
+        assert_eq!(llm_candidates(&standard), vec![Candidate::Acp]);
+        assert_eq!(
+            llm_for_acp(&s, &standard).err(),
+            Some(BackendError::NotConfigured(
+                if cfg!(all(feature = "acp", unix)) {
+                    "acp command"
+                } else {
+                    "acp"
+                }
+            ))
+        );
+    }
+
+    #[cfg(all(feature = "acp", unix))]
+    #[test]
+    fn acp_runs_under_standard_policy_via_providers_llm() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let s = shared(dir.path(), Arc::new(AtomicUsize::new(0)), None);
+        let marker = dir.path().join("invoked");
+        let script_path = dir.path().join("fake-acp-provider");
+        let script = format!(
+            r#"#!/bin/sh
+touch "{}"
+IFS= read -r _
+printf '%s\n' '{{"id":0,"result":{{"protocolVersion":1,"agentCapabilities":{{"sessionCapabilities":{{"systemPrompt":{{"mode":{{"override":{{}}}}}}}}}}}}}}'
+IFS= read -r _
+printf '%s\n' '{{"id":1,"result":{{"sessionId":"p1"}}}}'
+IFS= read -r _
+printf '%s\n' '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{{"type":"text","text":"OK"}}}}}}}}'
+printf '%s\n' '{{"id":2,"result":{{"stopReason":"end_turn"}}}}'
+"#,
+            marker.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+
+        let restricted = Settings {
+            egress_policy: EgressPolicy::PrivateOnly,
+            llm: Backend::Acp,
+            acp_agent_id: crate::backend::acp::CUSTOM_AGENT_ID.into(),
+            acp_custom_command: script_path.display().to_string(),
+            ..Settings::default()
+        };
+        assert!(matches!(
+            llm(&s, &restricted),
+            Err(BackendError::BlockedByPolicy(_))
+        ));
+        assert!(!marker.exists(), "blocked policy must not spawn ACP binary");
+
+        let standard = Settings {
+            egress_policy: EgressPolicy::Standard,
+            ..restricted
+        };
+        let req = crate::backend::LlmRequest {
+            system: "sys".into(),
+            messages: vec![crate::backend::LlmMessage {
+                from_user: true,
+                text: "Reply with OK.".into(),
+            }],
+            max_tokens: 64,
+            json_schema: None,
+            session_id: None,
+        };
+        let reply = llm(&s, &standard)
+            .unwrap()
+            .complete(&req, &Cancel::default())
+            .unwrap();
+        assert_eq!(reply.text, "OK");
+        assert!(marker.exists());
     }
 }

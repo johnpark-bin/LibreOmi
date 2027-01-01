@@ -17,6 +17,7 @@ pub mod recording;
 pub mod replacements;
 pub mod ring;
 pub mod sdcard;
+pub mod search;
 pub mod session;
 pub mod settings;
 pub mod store;

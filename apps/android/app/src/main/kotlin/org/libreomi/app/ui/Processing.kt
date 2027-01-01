@@ -467,7 +467,7 @@ fun llmBackendChoices(): List<Backend> =
 
 fun EgressPolicy.allowsBackend(backend: Backend): Boolean = when (this) {
     EgressPolicy.STANDARD -> true
-    EgressPolicy.PRIVATE_ONLY -> backend != Backend.CLOUD
+    EgressPolicy.PRIVATE_ONLY -> backend != Backend.CLOUD && backend != Backend.ACP
     EgressPolicy.DEVICE_ONLY -> backend == Backend.ON_DEVICE || backend == Backend.DISABLED
 }
 
@@ -605,7 +605,7 @@ fun gaps(
                 activeServers.isEmpty() -> add(Gap.SERVER_NONE_ACTIVE)
                 !hasActiveWithToken -> add(Gap.SERVER_TOKEN)
             }
-            Backend.DISABLED -> Unit
+            Backend.DISABLED, Backend.ACP -> Unit
         }
     }
 
@@ -625,7 +625,7 @@ fun gaps(
                 Backend.SERVER -> if (settings.stt != Backend.SERVER && !hasActiveWithToken) {
                     add(Gap.LLM_SERVER)
                 }
-                Backend.DISABLED -> Unit
+                Backend.DISABLED, Backend.ACP -> Unit
             }
         }
     }
@@ -640,7 +640,7 @@ fun gaps(
                 add(Gap.FALLBACK_SERVER)
                 addedFallbackServer = true
             }
-            Backend.DISABLED -> Unit
+            Backend.DISABLED, Backend.ACP -> Unit
         }
     }
     if (!llmDisabled) {
@@ -655,7 +655,7 @@ fun gaps(
                     add(Gap.FALLBACK_SERVER)
                     addedFallbackServer = true
                 }
-                Backend.DISABLED -> Unit
+                Backend.DISABLED, Backend.ACP -> Unit
             }
         }
     }
