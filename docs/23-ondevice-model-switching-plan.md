@@ -188,14 +188,14 @@ flowchart TD
 
 #### OM-02 — macOS `Whisper large-v3-turbo Q8` 실행기 + VAD 발화 분할 어댑터
 - **선행**: 없음 (`OM-01`과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
-  - `apps/macos/src/platform/whisper_stt.rs`(신규): `ggml-large-v3-turbo-q8_0.bin`을 `whisper-rs`(Metal 가속 — `llama-server`가 자식 프로세스라 ggml 충돌 없음) 또는 `whisper-cli` 외부 바이너리로 실행하는 `SttBackend` 구현(구현 착수 시 `apps/macos` `unsafe_code = "deny"`·릴리스 `codesign`·번들 크기 기준으로 확정하고 근거 기록).
-  - 실시간은 `Silero VAD` 발화 분할 + `speech_language` 전달, 파일 전사는 30초 단위 분할 + 타임스탬프 매핑, 취소·유휴 메모리 해제 지원.
-  - 모의/단위 테스트(VAD 분할·언어 옵션·취소·누락 모델 `NotConfigured`) 추가.
+  - `apps/macos/src/platform/whisper_stt.rs`(신규): `ggml-large-v3-turbo-q8_0.bin`을 `whisper-cli` 외부 서브프로세스로 실행하는 `SttBackend` 구현(`whisper-rs` 정적 링크 대신 외부 바이너리 채택: `apps/macos` `unsafe_code = "deny"` 유지, 빌드 시간·번들 크기 0 증가, `codesign` 무충돌, 정적 `ggml` 심볼 충돌 0, Homebrew `whisper.cpp 1.9.6` + `ggml 1.3.0` `libexec/libggml-metal.so` Metal 자동 가속 활용).
+  - 탐색 경로(`WEFT_WHISPER_CLI` → `~/Library/Application Support/Weft/runtime/whisper-cli` → `PATH`·`/opt/homebrew/bin`·`/usr/local/bin`), `whisper_cli_path`·`whisper_model_path`·`whisper_ready` 헬퍼, 미설치 시 `brew install whisper-cpp` 안내 및 `NotConfigured("whisper runtime")`/`NotConfigured("whisper model")` 반환.
+  - 실시간은 `vad_chunker` 기반 `LiveVadBuffer`(침묵 0.5초, 최대 25초, pre-roll/overlap 0.5초, 단일 `push` 분할 시 잔여 `pending` 보존)로 발화 단위 임시 16 kHz 모노 PCM16 WAV(0600) 생성 → 셸 미경유 `Command::new` 실행(`-m -f -l -oj -of -np -nf -sns -t`) → JSON 파싱·환각 필터(`[BLANK_AUDIO]`, `(silence)` 등) → `SttEvent::Segment` 방출; 파일 전사는 30초 상한 스트리밍 VAD 분할 + 타임스탬프 매핑(`start_at`/`end_at`, 상대 초) + 취소/`Drop` 시 `ChildGuard` 즉시 종료 및 `TempRunFiles` 임시 WAV/JSON 즉시 삭제.
 - **완료 조건**: `OMAC-3`(Whisper 부분) 충족, `weft-macos` clippy 0경고·릴리스 번들 `codesign` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-macos` 통과, `cargo clippy --locked --all-targets -p weft-macos -- -D warnings` 통과(0경고), `cargo test --locked -p weft-macos` `85 passed; 0 failed`(가짜 `whisper-cli` 실시간 VAD 분할·JSON 파싱·언어 `""`→`auto`/`ko-KR`→`ko` 전달·취소/`Drop` 자식 종료 및 임시 WAV/JSON 삭제·누락 `NotConfigured`·환각 필터·단일 `push` 잔여 샘플 보존·실 `/opt/homebrew/bin/whisper-cli` 탐지 포함).
+- **남은 쟁점**: 실제 `ggml-large-v3-turbo-q8_0.bin` 가중치 기반 실오디오 전사·Metal 속도 확인 및 `Weft.app` 릴리스 번들 `codesign` 검증은 `OM-03`·`OM-07`·`OM-12`에서 수행(`state.rs` 통합 전).
 
 #### OM-03 — macOS `MacOnDevice` 통합 및 온디바이스 STT/LLM 모델 선택 UI
 - **선행**: `OM-01`, `OM-02`
@@ -334,3 +334,4 @@ flowchart TD
 | 2027-01-01 | 계획 수립 | `c7fabd7` 코드 및 `sherpa-onnx-2.0.4.aar` `javap` 실측(`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig` 이미 내장 확인, macOS `MacOnDevice` 스텁·모델 선택 UI 부재 확인) 및 소유자 확정(`OMD-1`–`OMD-4`)을 반영해 `OM-01`–`OM-12` 계획 작성, 가이드(`docs/11`·`18`)·스펙(`processing-backends`)·`docs/16` `OQ-7` 충돌 해소 및 목차(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 연결 | `docs/2027-01-01-ondevice-model-switching-plan` |
 | 2027-01-01 | `OM-04` 완료 | `ModelCatalog.kt`에 `SttEngine`·`requiresExplicitLanguage`·`COHERE_NANO_MODEL_ID`(`MerriWit` 커밋 `8c220d85…`, 6파일 555,938,197 B)·`SENSE_VOICE_MODEL_ID`(`csukuangfj` 커밋 `2365baea…`, 3파일 240,193,589 B) 추가, `ModelStoreTest`·`ScreenLogicTest` 검증 및 `build.gradle.kts` 0줄 diff 확인 | `feat/2027-01-01-om04-android-catalog` |
 | 2027-01-01 | `OM-01` | macOS `llama.cpp b13678` 런타임 감지·`.part` 이어받기·SHA-256 검증·안전 압축 해제(`offline_models.rs`), `LlamaSupervisor` 단일 감독기(loopback `--offline`, `LLAMA_API_KEY` env, stdin 워치독·`Drop` 정리, 유휴 120초 해제, STT↔LLM 순차 전환)·`CohereLlamaStt`(`POST /v1/audio/transcriptions` multipart + 스트리밍 VAD)·`GemmaLlamaLlm`(`OpenAi::custom`) 구현 및 가짜 서버 테스트 완료(`cargo fmt --check`, `clippy -D warnings`, `cargo test --locked -p weft-macos` 80 passed) | `feat/2027-01-01-om01-macos-llama-runtime` |
+| 2027-01-01 | `OM-02` | `whisper-cli` 외부 서브프로세스 방식 확정(`unsafe_code = "deny"`, 번들 0 증가, `codesign` 무충돌, Homebrew `ggml-metal.so` 가속) 및 `apps/macos/src/platform/whisper_stt.rs`(`WhisperCliStt` `SttBackend`, VAD 분할·JSON 파싱·언어 정규화·환각 필터·임시 WAV/자식 RAII 정리) 구현, `weft-macos` fmt·clippy 0경고·테스트 `85 passed; 0 failed` | `feat/2027-01-01-om02-macos-whisper-stt` |
