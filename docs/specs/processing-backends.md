@@ -12,7 +12,7 @@
 
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
-| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 런타임 — Android `sherpa-onnx 2.0.4` (`Cohere Nano`·`SenseVoice` VAD 발화 단위 / `Nemotron` 스트리밍), macOS `llama-server b13678` (`Cohere Transcribe 2 2B Q8` `POST /v1/audio/transcriptions` multipart + VAD)·`whisper-cli` 외부 서브프로세스 (`Whisper large-v3-turbo Q8` + VAD) | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 런타임(Android `sherpa-onnx 2.0.4`, macOS `llama-server b13678`/`whisper-cli`) | 플랫폼 — Android `LiteRT-LM`(`Gemma 4 E2B/E4B`), macOS `llama-server b13678`(`Gemma 4 12B/26B-A4B QAT Q4`) |
+| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 런타임 — Android `sherpa-onnx 2.0.4` (`Cohere Nano`·`SenseVoice`·`Qwen3-ASR 0.6B`·`Whisper small/turbo` VAD 발화 단위 / `Nemotron 160–1120ms` 스트리밍), macOS `llama-server b13678` (`Cohere Transcribe 2 2B Q8`·`Qwen3-ASR 1.7B Q8`)·`whisper-cli` (`Whisper small/large-v3-turbo Q8`)·`sherpa-onnx v2.0.4` CLI (`SenseVoice`·`Cohere Nano`·`Qwen3-ASR 0.6B`·`Nemotron`), 자체 서버 `TinyASR`·`llama-server`·`whisper-cli`·`sherpa-onnx v2.0.4` CLI | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 런타임(Android `sherpa-onnx 2.0.4`, macOS·Server `llama-server`/`whisper-cli`/`sherpa-onnx v2.0.4` CLI) | Android `LiteRT-LM`(`Gemma 4 E2B/E4B`) + 심볼 격리 `libweft_llama` (`Gemma 4 E2B GGUF`·`Qwen3.5 2B/4B`·`Hy-MT3 1.8B`, `weft_llama_*` 3심볼만 노출), macOS·Server `llama-server b13678`(`Gemma 4 12B/26B-A4B`·`Qwen3 4B/8B/14B`·`Qwen3.5 4B/9B`·`Hy-MT3 1.8B`) |
 | 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
 | 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델, 에이전트(ACP), 설정된 클라우드로 처리한다 |
 
@@ -270,3 +270,7 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
   - `Disabled`이면 대화 마무리·늦은 전사 합치기 시 `summarize` 작업을 대기열에 넣지 않는다(보류 경고 0건).
   - 전사문·시분초 타임라인·화자 분리·교정 사전·Markdown 노트 쓰기(`note`)는 요약 없이 정상 완료된다.
   - `Backend::Disabled`는 `stt`에는 허용되지 않으며(저장/검증 시 무시 또는 오류), `llm_fallbacks`에서도 제외한다.
+- **통합 온디바이스 모델 옵션·공용 화자 구분(`UM-01`–`UM-09`).**
+  - `Settings.model_options: OnDeviceModelOptions`(`tinyasr`, `cohere`, `sense_voice`, `whisper`, `qwen_asr`, `nemotron`, `llm`)와 `diarization_enabled`(기본 `true`), `diarization_embedding_model`(`"campplus"` 기본 / `"titanet"`), `diarization_threshold`(기본 `0.5`, `[0.1, 1.5]`), `diarization_max_speakers`(기본 `0`=자동, `0..=20`), `diarization_threads`(기본 `0`=자동, `0..=8`)를 `#[serde(default)]`로 저장하고 `tinyasr_threads`와 양방향 동기화한다.
+  - Android `crates/weft-llama`(`libweft_llama.so`)는 `weft_llama_{complete,unload,free_string}` 3심볼만 export하고 `weft_llama_jni.c`가 `RTLD_NOW | RTLD_LOCAL` 지연 로드로 `ggml_`/`llama_` 충돌을 원천 차단하며, `LiteRT-LM`과 공존한다.
+  - 자체 화자 분리가 없는 모든 온디바이스 STT 결과는 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`NeMo TitaNet Large`)이 설치돼 있을 때 자동 배선되고, Android는 `SttSinkHandle.segment_with_speaker` FFI로 `speaker_id`를 SQLite에 영속화한다(미설치 시 오류 없이 건너뛰며 `DeviceOnly` 외부 연결 0회).

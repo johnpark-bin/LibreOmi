@@ -70,6 +70,23 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 | `assign_speakers_by_overlap` 다중 구간 합산·동률·무겹침·`MicAndSystem` 오프셋 검증 | `crates/core` 단위 테스트 |
 | `speaker_profiles` 코사인 유사도·마진 판정·백업 미포함·즉시 삭제 검증 | `crates/core` 단위 테스트 (`DT-52`) |
 
+## 공용 온디바이스 화자 구분 (`UM-01`–`UM-09`, `UMD-1`)
+
+2027-01-01 소유자 확정(`UMD-1`, [`../24-unified-ondevice-models-diarization-plan.md`](../24-unified-ondevice-models-diarization-plan.md))에 따라 **Android·macOS·자체 서버 3개 표면 모두**에서 자체 화자 분리가 없는 온디바이스 STT 6대 군에 공용 신경망 화자 구분을 자동 배선했다(`WhisperX`·`SpeechBrain` 제외).
+
+| 구성 요소 | 채택 모델 / 런타임 | 비고 |
+|-----------|-------------------|------|
+| 화자 분할 (Segmentation) | `pyannote-segmentation-3.0` (`model.int8.onnx`, MIT) | 정본 해시 [`../13-model-selection.md`](../13-model-selection.md) §13.4 |
+| 임베딩 (기본) | `3D-Speaker CAM++` (`zh_en_16k-common_advanced`, Apache-2.0, ~28 MB) | 경량·다국어 기본 |
+| 임베딩 (고정밀 대안) | `NVIDIA NeMo TitaNet Large` (CC-BY-4.0, ~101 MB) | 고정밀 선택 |
+| Android 실행 | `sherpa-onnx 2.0.4` 내장 `OfflineSpeakerDiarization` (`SherpaDiarizer.kt`) | 60초 유휴 해제 `KeyedIdlePool`, `SttSinkHandle.segment_with_speaker`로 SQLite 영속화 |
+| macOS · Server 실행 | `sherpa-onnx v2.0.4` CLI(`sherpa-onnx-offline-speaker-diarization`) | `unsafe_code` 미사용 외부 서브프로세스, `ChildGuard`·임시 WAV 정리 |
+
+- **정책·공용 API (`crates/core/src/diarization.rs`, `crates/ffi`)**:
+  - `SpeakerTurn`(`SpeakerSegment` 별칭, serde 지원), `assign_speakers_by_overlap`(절대 시각), `assign_speakers_by_relative_overlap`(오디오 파일 상대 초 `start`/`end` 기반), `stt_model_has_native_diarization`, `should_run_on_device_diarization`.
+  - FFI는 `map_speakers_by_overlap`, `map_speakers_by_relative_overlap`, `should_run_on_device_diarization`, `normalize_diarization_embedding`, `SttSinkHandle.segment_with_speaker`를 노출한다.
+- **미설치·보안 동작**: 모델 파일이나 CLI 런타임이 미설치이면 오류 없이 화자 구분만 건너뛴다. `DeviceOnly` 모드에서 추론 중 외부 네트워크 요청은 **0회**다.
+
 ## 미결 사항
 
-- DQ-2: 한국어 다화자 회의 비커밋 평가셋을 확보해 `speakrs`(CoreML) vs `sherpa-onnx` DER/`×RT`/RAM 실측 비교 필요.
+- DQ-2: 한국어 다화자 회의 비커밋 평가셋을 확보해 `pyannote`+`CAM++` vs `TitaNet`(및 `speakrs` 참고) DER/`×RT`/RAM 실측 비교 필요.
