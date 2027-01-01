@@ -2324,11 +2324,12 @@ fn model_options_summary_for(s: &Snapshot, model: &ModelRow) -> String {
             }
         }
         "diarization" => format!(
-            "{} · {} · 임계 {:.2} · 최대 {}",
+            "{} · {} · 임계 {:.2} · 최대 {} · 스레드 {}",
             on_off(c.diarization_enabled),
             c.diarization_embedding_model,
             c.diarization_threshold,
-            auto_or(c.diarization_max_speakers, "명")
+            auto_or(c.diarization_max_speakers, "명"),
+            auto_or(c.diarization_threads, "")
         ),
         _ => String::new(),
     }

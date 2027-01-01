@@ -1595,13 +1595,13 @@ private fun LocalLlmSubSettings(
         opt.threads,
         threadOptions(stringResource(R.string.models_opt_threads_auto)),
     ) { threads -> onUpdateSettings { updateLocalLlmOptions(this, threads = threads) } }
-    SwitchLine(
-        stringResource(R.string.models_opt_disable_thinking),
-        stringResource(
-            if (supportsNoThink) R.string.models_opt_disable_thinking_hint else R.string.models_opt_disable_thinking_na,
-        ),
-        opt.disableThinking,
-    ) { checked -> onUpdateSettings { updateLocalLlmOptions(this, disableThinking = checked) } }
+    if (supportsNoThink) {
+        SwitchLine(
+            stringResource(R.string.models_opt_disable_thinking),
+            stringResource(R.string.models_opt_disable_thinking_hint),
+            opt.disableThinking,
+        ) { checked -> onUpdateSettings { updateLocalLlmOptions(this, disableThinking = checked) } }
+    }
     SwitchLine(
         stringResource(R.string.models_opt_use_gpu),
         stringResource(
