@@ -1219,8 +1219,11 @@ fn fetch_file_resumable_with_agent(
         let agent = match agent_override {
             Some(a) => a,
             None => {
-                owned_agent = http::try_agent_recv_timeout(Duration::from_secs(60))
-                    .map_err(|e| tls::annotate_transport_error(&e.to_string()))?;
+                owned_agent =
+                    http::try_agent_recv_timeout(Duration::from_secs(60)).map_err(|e| {
+                        let raw = e.to_string();
+                        tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
+                    })?;
                 &owned_agent
             }
         };
@@ -1229,9 +1232,10 @@ fn fetch_file_resumable_with_agent(
             req = req.header("Range", format!("bytes={have}-"));
         }
         let response = req.call().map_err(|e| {
+            let raw = e.to_string();
             format!(
                 "download failed: {}",
-                tls::annotate_transport_error(&e.to_string())
+                tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
             )
         })?;
         let status = response.status().as_u16();
@@ -1252,7 +1256,11 @@ fn fetch_file_resumable_with_agent(
                 return Err("cancelled".into());
             }
             let n = reader.read(&mut buf).map_err(|e| {
-                format!("stream: {}", tls::annotate_transport_error(&e.to_string()))
+                let raw = e.to_string();
+                format!(
+                    "stream: {}",
+                    tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
+                )
             })?;
             if n == 0 {
                 break;
@@ -2357,7 +2365,7 @@ lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib ->
     #[test]
     fn resumable_https_download_rejects_untrusted_ca_and_accepts_bundle() {
         use crate::platform::model_download::tls_test_support::{
-            agent_with_tls, make_test_ca, spawn_https_once, unique_temp_dir,
+            agent_with_client_config, make_test_ca, spawn_https_once, unique_temp_dir,
         };
 
         let dir = unique_temp_dir("weft-offline-tls");
@@ -2374,7 +2382,8 @@ lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib ->
             size: payload.len() as u64,
             sha256: Box::leak(sha.clone().into_boxed_str()),
         };
-        let untrusted = agent_with_tls(tls::ureq_tls_config_with_bundles(&[]).unwrap());
+        let untrusted =
+            agent_with_client_config(tls::rustls_client_config_with_bundles(&[]).unwrap());
         let err = fetch_file_resumable_with_agent(
             &file_untrusted,
             &dir,
@@ -2400,9 +2409,12 @@ lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib ->
             sha256: Box::leak(sha.into_boxed_str()),
         };
         fs::write(dir.join("trusted.gguf.part"), &payload[..3_000]).unwrap();
-        let trusted = agent_with_tls(
-            tls::ureq_tls_config_with_bundles(&[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
-                .unwrap(),
+        let trusted = agent_with_client_config(
+            tls::rustls_client_config_with_bundles(&[(
+                tls::ENV_WEFT_CA_BUNDLE,
+                ca.ca_cert_pem.clone(),
+            )])
+            .unwrap(),
         );
         fetch_file_resumable_with_agent(
             &file_trusted,

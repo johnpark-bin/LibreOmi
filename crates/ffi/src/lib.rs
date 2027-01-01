@@ -32,6 +32,12 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+/// 플랫폼 신뢰 저장소(예: Android `AndroidCAStore`)에서 읽은 추가 루트 CA DER 목록을 코어 TLS에 등록한다.
+#[uniffi::export]
+pub fn set_extra_ca_ders(certs: Vec<Vec<u8>>) {
+    weft_core::backend::tls::set_platform_extra_ca_ders(certs);
+}
+
 /// 코어가 쓰는 GATT 상수. 플랫폼은 이 값만 쓰고 따로 적지 않는다.
 #[uniffi::export]
 pub fn gatt() -> Gatt {

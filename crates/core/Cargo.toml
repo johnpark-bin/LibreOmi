@@ -24,7 +24,6 @@ tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 httparse = "1.10"
 rustix = { version = "1", features = ["event"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
-rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }
 sha2 = "0.11"
 subtle = "2.6"
@@ -34,10 +33,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rustls-platform-verifier = "0.7"
-ureq = { version = "3.6", features = ["platform-verifier"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3.7"
 
 [dev-dependencies]
 tempfile = "3"

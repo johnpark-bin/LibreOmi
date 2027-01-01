@@ -1336,50 +1336,9 @@ fn format_tls_error(reason: &str) -> String {
     )
 }
 
-/// 로그와 사용자 메시지에 넣기 전 URL·쿼리·파일 경로·Bearer 토큰을 가리고 길이를 자른다.
+/// 로그와 사용자 메시지에 넣기 전 URL·인증 정보·비밀 파라미터·헤더 값·경로를 가리고 길이를 자른다.
 fn sanitize_tls_reason(text: &str) -> String {
-    let mut redact_next = false;
-    let parts: Vec<&str> = text
-        .split_whitespace()
-        .map(|token| {
-            let core = token.trim_matches(|c: char| {
-                matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';')
-            });
-            let lower = core.to_ascii_lowercase();
-            if redact_next {
-                if lower == "bearer" {
-                    return "Bearer";
-                }
-                redact_next = false;
-                return "[redacted]";
-            }
-            if lower == "bearer" || lower == "authorization:" {
-                redact_next = true;
-                return token;
-            }
-            if lower.contains("://") {
-                return "[url]";
-            }
-            if core.contains('?') || core.contains('&') {
-                return "[query]";
-            }
-            if lower.starts_with("token=")
-                || lower.starts_with("api_key=")
-                || lower.starts_with("apikey=")
-            {
-                return "[redacted]";
-            }
-            if core.starts_with('/')
-                || core.starts_with("./")
-                || core.starts_with("../")
-                || core.starts_with("~/")
-            {
-                return "[path]";
-            }
-            token
-        })
-        .collect();
-    parts.join(" ").chars().take(200).collect()
+    weft_core::backend::tls::sanitize_error_reason(text)
 }
 
 fn fetch_with_agent(
@@ -1488,7 +1447,16 @@ fn receive_with_agent(
     let mut chunk = vec![0; 256 * 1024];
     while *have < file.size && !cancel.is_cancelled() {
         match body.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(err) => {
+                let message = err.to_string();
+                if weft_core::backend::tls::is_tls_certificate_error(&message) {
+                    let reason = sanitize_tls_reason(&message);
+                    log::warn!("event=download_tls_error reason={reason}");
+                    return Err(io::Error::other(format_tls_error(&reason)));
+                }
+                break;
+            }
             Ok(n) => {
                 out.write_all(&chunk[..n])?;
                 *have += n as u64;
@@ -2190,11 +2158,13 @@ mod tests {
         let dest = file.path(dir.path());
 
         // 1) 미신뢰 자체 서명 CA -> 4회 재시도 백오프(10초) 없이 즉시 TLS 인증서 오류로 실패한다.
-        let untrusted_agent: ureq::Agent = ureq::Agent::config_builder()
+        let base_cfg = ureq::config::Config::builder()
             .http_status_as_error(false)
-            .tls_config(weft_core::backend::tls::ureq_tls_config_with_bundles(&[]).unwrap())
-            .build()
-            .into();
+            .build();
+        let untrusted_agent = weft_core::backend::tls::build_ureq_agent(
+            base_cfg.clone(),
+            weft_core::backend::tls::rustls_client_config_with_bundles(&[]).unwrap(),
+        );
         let started = std::time::Instant::now();
         let err = fetch_with_agent(
             &untrusted_agent,
@@ -2223,16 +2193,12 @@ mod tests {
         assert!(!dest.exists());
 
         // 2) WEFT_CA_BUNDLE로 사설 CA PEM을 주입 -> 정상 다운로드 및 SHA-256 검증 성공.
-        let trusted_tls = weft_core::backend::tls::ureq_tls_config_with_bundles(&[(
+        let trusted_cfg = weft_core::backend::tls::rustls_client_config_with_bundles(&[(
             weft_core::backend::tls::ENV_WEFT_CA_BUNDLE,
             server.ca_cert_pem.clone(),
         )])
         .unwrap();
-        let trusted_agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .tls_config(trusted_tls)
-            .build()
-            .into();
+        let trusted_agent = weft_core::backend::tls::build_ureq_agent(base_cfg, trusted_cfg);
         fetch_with_agent(
             &trusted_agent,
             &file,
@@ -2296,12 +2262,26 @@ mod tests {
             "invalid CA bundle WEFT_CA_BUNDLE: cannot open (No such file or directory (os error 2))"
         );
         let redacted = sanitize_tls_reason(
-            "failed https://user:pass@proxy.local/m?token=abc open /tmp/ca.pem Authorization: Bearer secret123 token=xyz",
+            "failed https://user:pass@proxy.local/m?token=abc open /tmp/ca.pem Authorization: Bearer secret123 token=xyz access_token=at1 password=pw1 client_secret=cs1 Authorization:BasicAAA X-Api-Key: k9 Proxy-Authorization: p9 bob:sec@corp:8080 open(/etc/ca.pem) path=/var/ca.pem C:\\certs\\ca.pem",
         );
-        assert!(!redacted.contains("proxy.local"));
-        assert!(!redacted.contains("abc"));
-        assert!(!redacted.contains("/tmp/ca.pem"));
-        assert!(!redacted.contains("secret123"));
-        assert!(!redacted.contains("xyz"));
+        for leak in [
+            "proxy.local",
+            "abc",
+            "/tmp/ca.pem",
+            "secret123",
+            "xyz",
+            "at1",
+            "pw1",
+            "cs1",
+            "BasicAAA",
+            "k9",
+            "p9",
+            "bob:sec",
+            "/etc/ca.pem",
+            "/var/ca.pem",
+            "C:\\certs\\ca.pem",
+        ] {
+            assert!(!redacted.contains(leak), "leaked {leak} in: {redacted}");
+        }
     }
 }

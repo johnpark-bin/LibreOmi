@@ -26,43 +26,54 @@ const SEGMENT_GAP_MS: i64 = 1_000;
 /// 긴 녹음을 자를 때 끝에서 이만큼 안의 가장 조용한 곳을 고른다.
 const CUT_WINDOW: u64 = 60 * SAMPLE_RATE as u64;
 
+fn build_agent(
+    total: Option<Duration>,
+    recv_response: Option<Duration>,
+    no_proxy: bool,
+    client_config: std::sync::Arc<rustls::ClientConfig>,
+) -> ureq::Agent {
+    let mut builder = ureq::config::Config::builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(total)
+        .timeout_recv_response(recv_response)
+        .user_agent("Weft");
+    if no_proxy {
+        builder = builder.proxy(None);
+    }
+    tls::build_ureq_agent(builder.build(), client_config)
+}
+
 /// 상태 코드를 오류로 바꾸지 않고 OS 시스템 인증서(+추가 CA 번들)를 쓰는 에이전트.
 /// `total`은 연결부터 응답 본문까지의 상한이다.
 pub fn try_agent(total: Duration) -> BackendResult<ureq::Agent> {
-    Ok(ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_global(Some(total))
-        .tls_config(tls::ureq_tls_config()?)
-        .user_agent("Weft")
-        .build()
-        .into())
+    Ok(build_agent(
+        Some(total),
+        None,
+        false,
+        tls::rustls_client_config()?,
+    ))
 }
 
 /// 대용량 파일 다운로드처럼 전체 시간 제한 없이 응답 헤더/수신 타임아웃과 시스템 인증서를 적용하는 에이전트.
 pub fn try_agent_recv_timeout(recv_response: Duration) -> BackendResult<ureq::Agent> {
-    Ok(ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_recv_response(Some(recv_response))
-        .tls_config(tls::ureq_tls_config()?)
-        .user_agent("Weft")
-        .build()
-        .into())
+    Ok(build_agent(
+        None,
+        Some(recv_response),
+        false,
+        tls::rustls_client_config()?,
+    ))
 }
 
 /// 환경변수 프록시(`HTTP_PROXY`/`ALL_PROXY`)를 무시하는 loopback 전용 에이전트.
 /// `DeviceOnly` 모드에서 로컬 `127.0.0.1` 추론 요청이 외부 프록시로 우회하는 것을 막는다.
 pub fn try_agent_no_proxy(total: Duration) -> BackendResult<ureq::Agent> {
-    Ok(ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_global(Some(total))
-        .tls_config(tls::ureq_tls_config()?)
-        .user_agent("Weft")
-        .build()
-        .into())
+    Ok(build_agent(
+        Some(total),
+        None,
+        true,
+        tls::rustls_client_config()?,
+    ))
 }
 
 /// 상태 코드를 오류로 바꾸지 않는 에이전트. `total`은 연결부터 응답 본문까지의 상한이다.
@@ -70,14 +81,7 @@ pub fn try_agent_no_proxy(total: Duration) -> BackendResult<ureq::Agent> {
 pub fn agent(total: Duration) -> ureq::Agent {
     try_agent(total).unwrap_or_else(|e| {
         log::error!("tls_config=error reason={}", short(&e.to_string()));
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(total))
-            .tls_config(tls::fallback_os_tls_config())
-            .user_agent("Weft")
-            .build()
-            .into()
+        build_agent(Some(total), None, false, tls::fallback_os_client_config())
     })
 }
 
@@ -86,15 +90,7 @@ pub fn agent(total: Duration) -> ureq::Agent {
 pub fn agent_no_proxy(total: Duration) -> ureq::Agent {
     try_agent_no_proxy(total).unwrap_or_else(|e| {
         log::error!("tls_config=error reason={}", short(&e.to_string()));
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .proxy(None)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(total))
-            .tls_config(tls::fallback_os_tls_config())
-            .user_agent("Weft")
-            .build()
-            .into()
+        build_agent(Some(total), None, true, tls::fallback_os_client_config())
     })
 }
 
@@ -127,7 +123,10 @@ pub fn transport_error(error: ureq::Error) -> BackendError {
         ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
             BackendError::Permanent("invalid address".into())
         }
-        other => BackendError::Retryable(tls::annotate_transport_error(&short(&other.to_string()))),
+        other => {
+            let raw = other.to_string();
+            BackendError::Retryable(tls::annotate_transport_error_raw(&raw, &short(&raw)))
+        }
     }
 }
 

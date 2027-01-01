@@ -98,8 +98,10 @@ pub fn download_pack_verified(
     if !can_download_tinyasr(policy, allow_in_device_only) {
         return Err("blocked by device-only egress policy".into());
     }
-    let agent = http::try_agent(Duration::from_secs(300))
-        .map_err(|e| tls::annotate_transport_error(&e.to_string()))?;
+    let agent = http::try_agent(Duration::from_secs(300)).map_err(|e| {
+        let raw = e.to_string();
+        tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
+    })?;
     download_pack_with_agent(spec, models_root, &agent)
 }
 
@@ -109,9 +111,10 @@ pub(crate) fn download_pack_with_agent(
     agent: &ureq::Agent,
 ) -> Result<(), String> {
     let response = agent.get(spec.url).call().map_err(|e| {
+        let raw = e.to_string();
         format!(
             "download failed: {}",
-            tls::annotate_transport_error(&e.to_string())
+            tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
         )
     })?;
     let status = response.status().as_u16();
@@ -130,9 +133,13 @@ pub(crate) fn download_pack_with_agent(
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("stream: {}", tls::annotate_transport_error(&e.to_string())))?;
+        let n = reader.read(&mut buf).map_err(|e| {
+            let raw = e.to_string();
+            format!(
+                "stream: {}",
+                tls::annotate_transport_error_raw(&raw, &tls::sanitize_error_reason(&raw))
+            )
+        })?;
         if n == 0 {
             break;
         }
@@ -368,15 +375,16 @@ pub(crate) mod tls_test_support {
         format!("https://127.0.0.1:{}/pack.bin", addr.port())
     }
 
-    pub(crate) fn agent_with_tls(tls_config: ureq::tls::TlsConfig) -> ureq::Agent {
-        ureq::Agent::config_builder()
+    pub(crate) fn agent_with_client_config(
+        client_config: std::sync::Arc<rustls::ClientConfig>,
+    ) -> ureq::Agent {
+        let config = ureq::config::Config::builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(Duration::from_secs(10)))
-            .tls_config(tls_config)
             .user_agent("Weft")
-            .build()
-            .into()
+            .build();
+        weft_core::backend::tls::build_ureq_agent(config, client_config)
     }
 }
 
@@ -491,7 +499,8 @@ mod tests {
             key: "test",
             is_primary: false,
         };
-        let untrusted = agent_with_tls(tls::ureq_tls_config_with_bundles(&[]).unwrap());
+        let untrusted =
+            agent_with_client_config(tls::rustls_client_config_with_bundles(&[]).unwrap());
         let err = download_pack_with_agent(&spec_untrusted, &dir, &untrusted).unwrap_err();
         assert!(
             tls::is_tls_certificate_error(&err) && err.contains("WEFT_CA_BUNDLE"),
@@ -506,9 +515,12 @@ mod tests {
             url: Box::leak(url_trusted.into_boxed_str()),
             ..spec_untrusted.clone()
         };
-        let trusted = agent_with_tls(
-            tls::ureq_tls_config_with_bundles(&[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
-                .unwrap(),
+        let trusted = agent_with_client_config(
+            tls::rustls_client_config_with_bundles(&[(
+                tls::ENV_WEFT_CA_BUNDLE,
+                ca.ca_cert_pem.clone(),
+            )])
+            .unwrap(),
         );
         download_pack_with_agent(&spec_trusted, &dir, &trusted).unwrap();
         assert_eq!(fs::read(dir.join("tls-trusted/pack.bin")).unwrap(), raw);

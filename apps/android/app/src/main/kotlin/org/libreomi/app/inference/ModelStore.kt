@@ -16,6 +16,8 @@ import java.util.IdentityHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -362,21 +364,50 @@ class ModelStore(
     }
 }
 
-/** 예외 `cause` 체인을 순회하며 TLS 인증서·핸드셰이크 오류 여부를 판별한다. */
+/**
+ * 예외 `cause` 체인을 순회하며 **인증서 검증 실패** 여부만 판별한다.
+ * 단순 연결 끊김·리셋·EOF 같은 일시 `SSLException`은 `false`로 남겨 이어받기 재시도를 유지한다.
+ */
 internal fun isTlsCertificateFailure(error: Throwable): Boolean {
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
     var current: Throwable? = error
+    var sawHandshake = false
+    var handshakeMessage: String? = null
     while (current != null && seen.add(current)) {
-        if (current is SSLException ||
-            current is CertPathValidatorException ||
+        if (current is CertPathValidatorException ||
             current is CertPathBuilderException ||
-            current is CertificateException
+            current is CertificateException ||
+            current is SSLPeerUnverifiedException
         ) {
             return true
         }
+        if (current is SSLHandshakeException) {
+            sawHandshake = true
+            handshakeMessage = current.message?.lowercase().orEmpty()
+        }
         current = current.cause
     }
-    return false
+    if (!sawHandshake) return false
+    val msg = handshakeMessage.orEmpty()
+    val certMarkers = listOf(
+        "cert",
+        "trust anchor",
+        "untrusted",
+        "pkix",
+        "hostname",
+        "not verified",
+        "chain validation",
+        "expired",
+        "not yet valid",
+        "revoked",
+        "self-signed",
+        "self signed",
+        "invalid_certificate",
+        "certificate_unknown",
+        "bad_certificate",
+        "unknown_ca",
+    )
+    return certMarkers.any { msg.contains(it) }
 }
 
 internal fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
