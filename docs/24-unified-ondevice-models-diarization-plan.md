@@ -181,10 +181,10 @@ flowchart TD
 
 #### UM-02 — 코어 모델 종속 설정 스키마, 공용 화자 매핑(`diarization.rs`) 및 FFI 확장
 - **선행**: `UM-01`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `Settings`에 모델 종속 옵션(`model_options` 또는 모델별 구조체: 언어·ITN·구두점·스레드·청크·사고 모드 끄기·GPU/CPU) 및 공용 화자 구분 설정(`diarization_enabled`, `diarization_embedding_model`, `diarization_threshold`, `diarization_max_speakers`) 추가(`#[serde(default)]` 하위 호환). `crates/core/src/diarization.rs`에 `SpeakerSegment` ↔ `Segment` 시간 겹침 기반 `speaker_id` 할당 순수 함수 및 단위 테스트 추가. `crates/ffi` 노출.
 - **완료 조건**: `UMAC-2` 충족, `./build.sh test --target core` 통과.
-- **검증 근거**: 미실행
+- **검증 근거**: `crates/core/src/{settings,diarization}.rs`, `crates/ffi/src/{types,lib}.rs`, `ScreenLogicTest.kt` 반영. `docs/13` §13 해시 35건 전수 64자 소문자 hex 검증 통과(`mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` 말미 `d` 누락 보정). `./build.sh test --target core` 통과(`weft-core` 373 passed / 11 mcp / 3 replay, `weft-ffi` 5 passed, `rustfmt`·`clippy -D warnings` 통과).
 - **남은 쟁점**: 없음.
 
 #### UM-03 — Android 심볼 격리 `crates/weft-llama` (GGUF: `Qwen` · `Hy-MT` · `Gemma`) 배선
@@ -288,3 +288,4 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `8cc6d22` 기준 코드·`sherpa-onnx-2.0.4.aar` 실측 및 소유자 확정(`UMD-1`–`UMD-5`)을 반영해 6대 STT·3대 LLM·공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`)·유형별 그룹핑/모델 하위 설정 UI 개편 계획(`UM-01`–`UM-14`) 작성 및 가이드·스펙·목차 연결 | `docs/2027-01-01-ondevice-model-suite-diarization` |
 | 2027-01-01 | `UM-01` 완료 | HF/GitHub API 실측 및 스트림 SHA-256으로 `Qwen3-ASR`, `Whisper ONNX/GGUF`, `Nemotron`, `Gemma 4 E2B GGUF`, `Qwen3/3.5`, `Hy-MT3-1.8B`, `pyannote-segmentation-3.0`, `CAM++`, `NeMo TitaNet`, `sherpa-onnx v2.0.4` macOS/Linux 런타임 해시·라이선스를 `docs/13-model-selection.md` §13에 정본 등록 (`SenseVoice-Large`·`Qwen3-ASR` 공식 스트리밍 미공개 확정) | `docs/2027-01-01-um01-model-catalog` |
+| 2027-01-01 | `UM-02` 완료 | `OnDeviceModelOptions`(7개 모델군)·`diarization_*` 필드(`diarization_enabled` 기본 true, `campplus`/`titanet`, 임계값 0.5, 최대 화자 0=자동) 및 `tinyasr_threads` 양방향 동기화, `SpeakerTurn`/`SpeakerSegment` serde·상대 겹침 매핑·자동 실행 정책, FFI 노출 완료. `docs/13` §13 `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` 해시 64자 보정. `./build.sh test --target core` 통과 | `feat/2027-01-01-um02-core-settings-diarization` |

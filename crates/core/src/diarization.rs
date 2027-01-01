@@ -3,16 +3,34 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::Segment;
+use serde::{Deserialize, Serialize};
+
+use crate::{model::Segment, settings::Settings};
 
 pub const MAX_SPEAKER_NAME_CHARS: usize = 60;
 
 /// 화자 분리 엔진이 내놓은 발화 구간.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SpeakerTurn {
     pub start_ms: i64,
     pub end_ms: i64,
     pub speaker_id: i64,
+}
+
+/// [`SpeakerTurn`]의 호환 별칭(UM-02).
+pub type SpeakerSegment = SpeakerTurn;
+
+/// 해당 온디바이스 STT 모델이 자체 화자 분리를 내장하는지 반환한다.
+/// 현재 6대 온디바이스 STT 군(`tinyasr`·`sensevoice`·`cohere`·`qwen3-asr`·`whisper`·`nemotron`)은
+/// 모두 자체 화자 분리가 없으므로 공용 화자 구분(`pyannote-segmentation-3.0`) 대상이다.
+pub fn stt_model_has_native_diarization(_model_id: &str) -> bool {
+    false
+}
+
+/// 현재 설정과 선택된 온디바이스 STT 모델에서 공용 화자 구분을 실행해야 하는지 반환한다.
+pub fn should_run_on_device_diarization(settings: &Settings, model_id: &str) -> bool {
+    settings.diarization_enabled && !stt_model_has_native_diarization(model_id)
 }
 
 /// 화자 표시명을 정규화한다(제어 문자 제거, 앞뒤 공백 제거, 최대 60자).
@@ -58,28 +76,49 @@ pub fn assign_speakers_by_overlap(segments: &mut [Segment], turns: &[SpeakerTurn
         let (Some(seg_start), Some(seg_end)) = (seg.start_at, seg.end_at) else {
             continue;
         };
-        if seg_end <= seg_start {
+        assign_segment_span(seg, seg_start, seg_end, turns);
+    }
+}
+
+/// 절대 시각(`start_at`/`end_at`)이 없거나 오디오 파일 상대 구간으로 정렬할 때
+/// `seg.start`..`seg.end`(초)를 밀리초로 환산해 화자 구간과 겹침 매핑한다.
+/// 절대 시각이 있는 조각은 절대 시각을 쓰지 않고, 호출자가 선택해 사용한다.
+pub fn assign_speakers_by_relative_overlap(segments: &mut [Segment], turns: &[SpeakerTurn]) {
+    if turns.is_empty() {
+        return;
+    }
+    for seg in segments {
+        let seg_start = (seg.start * 1_000.0).round() as i64;
+        let seg_end = (seg.end * 1_000.0).round() as i64;
+        assign_segment_span(seg, seg_start, seg_end, turns);
+    }
+}
+
+fn assign_segment_span(seg: &mut Segment, seg_start: i64, seg_end: i64, turns: &[SpeakerTurn]) {
+    if seg_end <= seg_start {
+        return;
+    }
+    let mut overlaps: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+    for turn in turns {
+        if turn.end_ms <= turn.start_ms {
             continue;
         }
-        let mut overlaps: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
-        for turn in turns {
-            let start = seg_start.max(turn.start_ms);
-            let end = seg_end.min(turn.end_ms);
-            let overlap = end - start;
-            if overlap > 0 {
-                let entry = overlaps
-                    .entry(turn.speaker_id)
-                    .or_insert((0, turn.start_ms));
-                entry.0 += overlap;
-                entry.1 = entry.1.min(turn.start_ms);
-            }
+        let start = seg_start.max(turn.start_ms);
+        let end = seg_end.min(turn.end_ms);
+        let overlap = end - start;
+        if overlap > 0 {
+            let entry = overlaps
+                .entry(turn.speaker_id)
+                .or_insert((0, turn.start_ms));
+            entry.0 += overlap;
+            entry.1 = entry.1.min(turn.start_ms);
         }
-        if let Some((&best_speaker, _)) = overlaps
-            .iter()
-            .max_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| b.1.1.cmp(&a.1.1)))
-        {
-            seg.speaker_id = best_speaker;
-        }
+    }
+    if let Some((&best_speaker, _)) = overlaps
+        .iter()
+        .max_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| b.1.1.cmp(&a.1.1)))
+    {
+        seg.speaker_id = best_speaker;
     }
 }
 
@@ -192,6 +231,65 @@ mod tests {
         // 임베딩 직렬화 왕복
         let blob = encode_embedding(&[0.5, -0.25, 1.0]);
         assert_eq!(decode_embedding(&blob), vec![0.5, -0.25, 1.0]);
+    }
+
+    #[test]
+    fn relative_overlap_skips_invalid_turns_and_honors_diarization_policy() {
+        let mut segments = vec![
+            Segment {
+                text: "a".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 1.5,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "b".into(),
+                speaker_id: 5,
+                start: 3.0,
+                end: 4.0,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+        ];
+        let turns: Vec<SpeakerSegment> = vec![
+            SpeakerTurn {
+                start_ms: 1_000,
+                end_ms: 1_000, // 무효 길이
+                speaker_id: 9,
+            },
+            SpeakerTurn {
+                start_ms: 200,
+                end_ms: 1_400,
+                speaker_id: 1,
+            },
+        ];
+        assign_speakers_by_relative_overlap(&mut segments, &turns);
+        assert_eq!(segments[0].speaker_id, 1);
+        assert_eq!(segments[1].speaker_id, 5);
+
+        let json = serde_json::to_string(&turns[1]).unwrap();
+        let decoded: SpeakerTurn = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, turns[1]);
+
+        let mut settings = Settings::default();
+        assert!(should_run_on_device_diarization(&settings, "tinyasr"));
+        assert!(should_run_on_device_diarization(&settings, "sensevoice"));
+        assert!(should_run_on_device_diarization(
+            &settings,
+            "qwen3-asr-0.6b"
+        ));
+        assert!(should_run_on_device_diarization(&settings, "whisper-small"));
+        assert!(should_run_on_device_diarization(&settings, "nemotron"));
+        settings.diarization_enabled = false;
+        assert!(!should_run_on_device_diarization(&settings, "cohere-nano"));
     }
 }
 
