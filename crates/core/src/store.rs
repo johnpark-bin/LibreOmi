@@ -136,7 +136,13 @@ CREATE TABLE speaker_profiles (
 ];
 
 const CONVERSATIONS_IN_RANGE: &str = "
-SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1
+SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1,
+    CASE WHEN trim(summary) = '' THEN substr(coalesce((
+        SELECT trim(value ->> 'text')
+        FROM json_each(iif(transcript = '', '[]', transcript))
+        WHERE trim(coalesce(value ->> 'text', '')) != ''
+        LIMIT 1
+    ), ''), 1, 200) ELSE '' END
 FROM conversations
 WHERE created_at >= ?1 AND created_at < ?2
 ORDER BY created_at DESC, id DESC";
@@ -154,7 +160,15 @@ const MAX_CONVERSATION_SPAN_MS: i64 = 24 * 60 * 60_000;
 /// 검색어(`text` 등)는 걸러지지 않아 느리지만 결과는 같다.
 // ponytail: 기간 안의 대화를 모두 훑는다. 측정값과 색인을 넣을 기준은 docs/specs/mcp.md에 있다.
 const FIND_CONVERSATIONS: &str = "
-SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1, topics FROM conversations
+SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1,
+    CASE WHEN trim(summary) = '' THEN substr(coalesce((
+        SELECT trim(value ->> 'text')
+        FROM json_each(iif(transcript = '', '[]', transcript))
+        WHERE trim(coalesce(value ->> 'text', '')) != ''
+        LIMIT 1
+    ), ''), 1, 200) ELSE '' END,
+    topics
+FROM conversations
 WHERE created_at >= ?1 AND (created_at, id) < (?2, ?3)
     AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(topics) AS topic
                                WHERE replace(replace(lower(topic.value), ' ', ''), '-', '') = ?6))
@@ -730,7 +744,13 @@ impl Store {
     ) -> Result<Vec<ConversationSummary>> {
         // ponytail: 검색은 전체를 훑는다. 수만 건에서 느려지면 FTS5로 바꾼다.
         self.rows(
-            "SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1
+            "SELECT id, created_at, title, summary, duration_ms, source, fragment IS 1,
+                 CASE WHEN trim(summary) = '' THEN substr(coalesce((
+                     SELECT trim(value ->> 'text')
+                     FROM json_each(iif(transcript = '', '[]', transcript))
+                     WHERE trim(coalesce(value ->> 'text', '')) != ''
+                     LIMIT 1
+                 ), ''), 1, 200) ELSE '' END
              FROM conversations
              WHERE ?1 = '' OR instr(lower(title), ?1) OR instr(lower(summary), ?1)
                  OR EXISTS (SELECT 1 FROM json_each(iif(transcript = '', '[]', transcript))
@@ -757,7 +777,7 @@ impl Store {
         let found: Vec<(ConversationSummary, Option<String>)> = self.rows(
             FIND_CONVERSATIONS,
             params![from, before.0, before.1, terms, limit, topic],
-            |r| Ok((summary_row(r)?, r.get(7)?)),
+            |r| Ok((summary_row(r)?, r.get(8)?)),
         )?;
         found
             .into_iter()
@@ -1531,6 +1551,7 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
         duration_ms: r.get(4)?,
         source: text_enum(r, 5, Source::parse)?,
         fragment: r.get(6)?,
+        preview: r.get(7)?,
     })
 }
 
@@ -2439,5 +2460,50 @@ mod tests {
         assert_eq!(s.speaker_profiles().unwrap().len(), 1);
         assert!(s.delete_speaker_profile("sp1").unwrap());
         assert!(s.speaker_profiles().unwrap().is_empty());
+    }
+
+    #[test]
+    fn conversation_summary_preview_and_edit_search() {
+        let s = Store::open_in_memory().unwrap();
+        let mut empty = conversation("p1", 1_000);
+        empty.title = String::new();
+        empty.summary = "   ".into();
+        let base_seg = empty.segments[0].clone();
+        empty.segments = vec![
+            Segment {
+                text: "   ".into(),
+                ..base_seg.clone()
+            },
+            Segment {
+                text: "  첫 유효 전사 문장입니다  ".into(),
+                ..base_seg.clone()
+            },
+            Segment {
+                text: "두 번째 문장".into(),
+                ..base_seg
+            },
+        ];
+        s.save_conversation(&empty).unwrap();
+
+        let listed = s.conversations("", 10, 0).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].preview, "첫 유효 전사 문장입니다");
+
+        let ranged = s.conversations_in_range(0, 10_000).unwrap();
+        assert_eq!(ranged[0].preview, "첫 유효 전사 문장입니다");
+
+        let found = s
+            .find_conversations(&[], 0, (i64::MAX, ""), 10, None)
+            .unwrap();
+        assert_eq!(found[0].0.preview, "첫 유효 전사 문장입니다");
+
+        // 제목·요약을 직접 입력하면 즉시 검색되고 preview는 비워진다.
+        s.edit_conversation("p1", "직접 입력 제목", "직접 입력 요약")
+            .unwrap();
+        let by_title = s.conversations("직접 입력 제목", 10, 0).unwrap();
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].preview, "");
+        let by_summary = s.conversations("직접 입력 요약", 10, 0).unwrap();
+        assert_eq!(by_summary.len(), 1);
     }
 }

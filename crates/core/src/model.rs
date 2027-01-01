@@ -244,7 +244,7 @@ pub fn topic_key(topic: &str) -> String {
     letters.flat_map(char::to_lowercase).collect()
 }
 
-/// 목록용. 전사문을 읽지 않는다.
+/// 목록용. 요약이 비어 있을 때만 첫 전사 문장 발췌(`preview`)를 채운다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConversationSummary {
     pub id: String,
@@ -254,6 +254,7 @@ pub struct ConversationSummary {
     pub duration_ms: i64,
     pub source: Option<Source>,
     pub fragment: bool,
+    pub preview: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

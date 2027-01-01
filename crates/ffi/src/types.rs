@@ -282,6 +282,7 @@ pub struct ConversationSummary {
     pub duration_ms: i64,
     pub source: Option<Source>,
     pub fragment: bool,
+    pub preview: String,
 }
 
 #[uniffi::remote(Record)]

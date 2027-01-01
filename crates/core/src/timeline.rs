@@ -245,6 +245,7 @@ mod tests {
             duration_ms: 60_000,
             source: Some(Source::Omi),
             fragment: false,
+            preview: String::new(),
         };
         let item = TimelineItem::from_conversation_summary(
             &conv,

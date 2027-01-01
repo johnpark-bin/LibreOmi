@@ -1199,6 +1199,7 @@ mod tests {
             duration_ms: 0,
             source: None,
             fragment: false,
+            preview: String::new(),
         }
     }
 

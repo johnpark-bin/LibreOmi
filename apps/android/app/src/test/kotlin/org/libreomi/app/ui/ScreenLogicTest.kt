@@ -1008,8 +1008,8 @@ class ScreenLogicTest {
         assertEquals(false, localCalendarEventOverlapsDay(allDayEvent, day.plusDays(1), zone))
         assertEquals(false, localCalendarEventOverlapsDay(nextDayEvent, day, zone))
 
-        val conv = ConversationSummary("cv1", dayStart + 1800_000L, "Talk", "", 60_000L, null, false)
-        val overnight = ConversationSummary("cv_ov", dayEnd - 600_000L, "Overnight", "", 1_200_000L, null, false)
+        val conv = ConversationSummary("cv1", dayStart + 1800_000L, "Talk", "", 60_000L, null, false, "")
+        val overnight = ConversationSummary("cv_ov", dayEnd - 600_000L, "Overnight", "", 1_200_000L, null, false, "")
         val stats = dayStatsFromConversations(listOf(day, day.plusDays(1)), listOf(conv, overnight), zone)
         assertEquals(2 to 1_260_000L, stats[day])
         assertEquals(1 to 1_200_000L, stats[day.plusDays(1)])

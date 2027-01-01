@@ -377,6 +377,7 @@ fn detail(store: &Store, c: &Conversation) -> Result<Value, Failure> {
         duration_ms: duration_ms(&c.segments),
         source: c.source,
         fragment: c.fragment,
+        preview: String::new(),
     };
     let mut card = card(&summary, &c.topics);
     card["memories"] = store.memories_from(&c.id)?.iter().map(memory).collect();
