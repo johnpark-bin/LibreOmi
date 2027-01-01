@@ -11,6 +11,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.libreomi.app.R
 import org.libreomi.app.platform.LocalCalendarEvent
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_OMI
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_PHONE_MIC
+import org.libreomi.app.session.SessionProblem
+import org.libreomi.app.session.ToggleOutcome
+import org.libreomi.app.session.buttonToggleSourceValue
+import org.libreomi.app.session.parseButtonToggleSource
+import org.libreomi.app.session.resolveToggleOutcome
 import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
@@ -427,8 +434,29 @@ class ScreenLogicTest {
         val onlyDoubleChanged = settings.copy(buttonDoubleTap = ButtonAction.ASK)
         assertEquals(false, onlyDoubleChanged.hasDefaultButtonActions())
 
+        val onlySourceChanged = settings.copy(buttonToggleSource = BUTTON_TOGGLE_SOURCE_PHONE_MIC)
+        assertEquals(false, onlySourceChanged.hasDefaultButtonActions())
+        val restoredSource = onlySourceChanged.resetButtonActions()
+        assertEquals(true, restoredSource.hasDefaultButtonActions())
+        assertEquals(BUTTON_TOGGLE_SOURCE_OMI, restoredSource.buttonToggleSource)
+
         assertEquals(4, ButtonAction.entries.map { it.label() }.toSet().size)
         assertEquals(4, ButtonAction.entries.map { it.description() }.toSet().size)
+
+        // Omi 버튼 토글 입력 소스 파싱·직렬화·결과 판별(위젯 소스와 독립).
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource(""))
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource("omi"))
+        assertEquals(uniffi.weft.Source.OMI, parseButtonToggleSource("unknown"))
+        assertEquals(uniffi.weft.Source.PHONE_MIC, parseButtonToggleSource("phone_mic"))
+        assertEquals(uniffi.weft.Source.PHONE_MIC, parseButtonToggleSource(" PHONE_MIC "))
+        assertEquals(BUTTON_TOGGLE_SOURCE_OMI, buttonToggleSourceValue(uniffi.weft.Source.OMI))
+        assertEquals(BUTTON_TOGGLE_SOURCE_PHONE_MIC, buttonToggleSourceValue(uniffi.weft.Source.PHONE_MIC))
+
+        assertEquals(ToggleOutcome.STOPPED, resolveToggleOutcome(wasRunning = true, problem = null))
+        assertEquals(ToggleOutcome.STOPPED, resolveToggleOutcome(wasRunning = true, problem = SessionProblem.ServiceBlocked))
+        assertEquals(ToggleOutcome.STARTED, resolveToggleOutcome(wasRunning = false, problem = null))
+        assertEquals(ToggleOutcome.FAILED, resolveToggleOutcome(wasRunning = false, problem = SessionProblem.ServiceBlocked))
+        assertEquals(ToggleOutcome.FAILED, resolveToggleOutcome(wasRunning = false, problem = SessionProblem.MicrophonePermission))
     }
 
     @Test
@@ -1190,8 +1218,11 @@ class ScreenLogicTest {
         assertEquals("servers", Routes.SERVERS)
         assertEquals("speakers", Routes.SPEAKERS)
         assertEquals("calendar-settings", Routes.CALENDAR_SETTINGS)
+        assertEquals("permissions", Routes.PERMISSIONS)
         assertEquals(true, Routes.SPEAKERS in SETTINGS_DETAIL_ROUTES)
         assertEquals(true, Routes.CALENDAR_SETTINGS in SETTINGS_DETAIL_ROUTES)
+        assertEquals(true, Routes.PERMISSIONS in SETTINGS_DETAIL_ROUTES)
+        assertEquals(true, SettingsEntryKey.PERMISSIONS in SETTINGS_GROUP_ENTRIES[SettingsGroup.DATA_APP].orEmpty())
 
         val aboutText = formatAboutDetails("Weft", listOf("Version" to "0.1.0 (1)", "Build" to "abc12345"))
         assertEquals("Weft\nVersion: 0.1.0 (1)\nBuild: abc12345", aboutText)
@@ -1508,5 +1539,59 @@ class ScreenLogicTest {
             mapOf("s-1" to 1, "s-2" to 2, "s-3" to 3),
             servers.activeServerRanks(),
         )
+    }
+
+    @Test
+    fun permissionRowsAndFoldableDetectionFollowSdkAndDeviceRules() {
+        // API 30 이하: 알림·정확한 알람 불필요, 블루투스는 위치 권한 안내.
+        val api30 = buildPermissionRows(
+            PermissionSnapshot(
+                sdkInt = 30,
+                notificationsGranted = false,
+                bluetoothGranted = false,
+                microphoneGranted = true,
+                calendarGranted = false,
+                batteryUnrestricted = false,
+                exactAlarmGranted = false,
+            ),
+        ).associateBy { it.id }
+        assertEquals(PermissionStatus.NOT_REQUIRED, api30.getValue(PermissionItemId.NOTIFICATIONS).status)
+        assertEquals(PermissionActionKind.NONE, api30.getValue(PermissionItemId.NOTIFICATIONS).action)
+        assertEquals(PermissionStatus.NOT_REQUIRED, api30.getValue(PermissionItemId.EXACT_ALARM).status)
+        assertEquals(true, api30.getValue(PermissionItemId.BLUETOOTH).usesLegacyLocationBluetooth)
+        assertEquals(PermissionActionKind.REQUEST_DIALOG, api30.getValue(PermissionItemId.BLUETOOTH).action)
+        assertEquals(PermissionRequirement.RECOMMENDED, api30.getValue(PermissionItemId.BATTERY_OPTIMIZATION).requirement)
+        assertEquals(PermissionActionKind.OPEN_SYSTEM_SETTINGS, api30.getValue(PermissionItemId.BATTERY_OPTIMIZATION).action)
+        assertEquals(1 to 4, summarizePermissionRows(api30.values.toList()))
+
+        // API 35: 6개 항목 모두 활성, 미허용 런타임은 REQUEST_DIALOG, 시스템 항목은 OPEN_SYSTEM_SETTINGS.
+        val api35 = buildPermissionRows(
+            PermissionSnapshot(
+                sdkInt = 35,
+                notificationsGranted = true,
+                bluetoothGranted = true,
+                microphoneGranted = true,
+                calendarGranted = false,
+                batteryUnrestricted = true,
+                exactAlarmGranted = false,
+            ),
+        ).associateBy { it.id }
+        assertEquals(false, api35.getValue(PermissionItemId.BLUETOOTH).usesLegacyLocationBluetooth)
+        assertEquals(PermissionActionKind.NONE, api35.getValue(PermissionItemId.NOTIFICATIONS).action)
+        assertEquals(PermissionRequirement.OPTIONAL, api35.getValue(PermissionItemId.CALENDAR).requirement)
+        assertEquals(PermissionActionKind.REQUEST_DIALOG, api35.getValue(PermissionItemId.CALENDAR).action)
+        assertEquals(PermissionRequirement.OPTIONAL, api35.getValue(PermissionItemId.EXACT_ALARM).requirement)
+        assertEquals(PermissionActionKind.OPEN_SYSTEM_SETTINGS, api35.getValue(PermissionItemId.EXACT_ALARM).action)
+        assertEquals(4 to 6, summarizePermissionRows(api35.values.toList()))
+
+        // 폴더블 감지: 힌지/센서, 삼성 Fold 모델(접힘 포함), 삼성 정사각형 화면만 표시하고 일반 폰·태블릿은 제외.
+        assertEquals(true, isFoldableDevice(true, false, "Google", "Pixel", 412f, 915f))
+        assertEquals(true, isFoldableDevice(false, true, "Google", "Pixel Fold", 412f, 915f))
+        assertEquals(true, isFoldableDevice(false, false, "Samsung", "SM-F966N", 384f, 832f))
+        assertEquals(true, isFoldableDevice(false, false, "samsung", "SM-W9026", 400f, 880f))
+        assertEquals(true, isFoldableDevice(false, false, "Samsung", "Unknown", 700f, 760f))
+        assertEquals(false, isFoldableDevice(false, false, "Samsung", "SM-S931N", 412f, 915f))
+        assertEquals(false, isFoldableDevice(false, false, "Google", "Pixel 9", 412f, 915f))
+        assertEquals(false, isFoldableDevice(false, false, "Samsung", "SM-X910", 1280f, 800f))
     }
 }

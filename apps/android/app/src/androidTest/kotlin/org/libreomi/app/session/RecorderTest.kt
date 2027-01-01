@@ -36,6 +36,7 @@ import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceState
 import uniffi.weft.Backend
 import uniffi.weft.ButtonAction
+import uniffi.weft.Event
 import uniffi.weft.Haptic
 import uniffi.weft.SecretKey
 import uniffi.weft.Source
@@ -295,7 +296,8 @@ class RecorderTest {
             val manager = app.getSystemService(NotificationManager::class.java)
             manager.cancel("recording", 0)
 
-            graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+            // 전역 app.graph.session이 포그라운드에서 실제 마이크를 켜지 않도록 차단 대역에만 직접 전달한다.
+            blocked.onEvent(Event.ToggleRecordingRequested)
             withTimeout(10_000) { blocked.problem.first { it == SessionProblem.ServiceBlocked } }
             withTimeout(10_000) {
                 while (manager.activeNotifications.none {
@@ -344,5 +346,80 @@ class RecorderTest {
         recorder.switch(true)
         waitRecording(true)
         assertFalse(recorder.snapshot.value?.state == State.ASKING)
+    }
+
+    @Test
+    fun toggleRecordingUsesButtonToggleSourceIndependentlyOfWidgetSource() = runBlocking {
+        device.set(DeviceLink.CONNECTED)
+        waitRecording(true)
+        recorder.stop()
+        waitRecording(false)
+        assertTrue(recorder.paused.value)
+
+        graph.data.updateSettings {
+            copy(
+                widgetInputSource = "phone_mic",
+                buttonToggleSource = "omi",
+                buttonSingleTap = ButtonAction.TOGGLE_RECORDING,
+            )
+        }
+        graph.core.onButton(byteArrayOf(1, 0, 0, 0))
+        waitRecording(true)
+        assertEquals(Source.OMI, recorder.snapshot.value?.source)
+    }
+
+    @Test
+    fun toggleRecordingPhoneMicWhenServiceBlockedShowsHighPriorityNotificationAndSkipsMediumHaptic() = runBlocking {
+        graph.data.updateSettings {
+            copy(
+                widgetInputSource = "omi",
+                buttonToggleSource = "phone_mic",
+                recordingPaused = true,
+                buttonSingleTap = ButtonAction.TOGGLE_RECORDING,
+            )
+        }
+        recorder.leave()
+        waitRecording(false)
+        scope.cancel()
+
+        val blockedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val blocked = Recorder(
+            app,
+            graph.core,
+            graph.data,
+            device,
+            graph.notifications,
+            MutableStateFlow(false),
+            blockedScope,
+            startService = { false },
+        )
+        try {
+            device.vibrated.clear()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.cancel("recording", 0)
+
+            // 전역 app.graph.session이 포그라운드에서 실제 마이크를 켜지 않도록 차단 대역에만 직접 전달한다.
+            blocked.onEvent(Event.ToggleRecordingRequested)
+            withTimeout(10_000) { blocked.problem.first { it == SessionProblem.ServiceBlocked } }
+            var posted: android.service.notification.StatusBarNotification? = null
+            withTimeout(10_000) {
+                while (posted == null) {
+                    posted = manager.activeNotifications.firstOrNull {
+                        it.tag == "recording" &&
+                            it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ==
+                            app.getString(R.string.notify_tap_to_record_phone_body)
+                    }
+                    if (posted == null) delay(50)
+                }
+            }
+            val channel = manager.getNotificationChannel(posted!!.notification.channelId)
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+            delay(300)
+            assertEquals(State.IDLE, blocked.snapshot.value?.state ?: State.IDLE)
+            assertFalse(serviceRunning())
+            assertTrue("ServiceBlocked에서는 시작 햅틱을 울리지 않는다", device.vibrated.isEmpty())
+        } finally {
+            blockedScope.cancel()
+        }
     }
 }

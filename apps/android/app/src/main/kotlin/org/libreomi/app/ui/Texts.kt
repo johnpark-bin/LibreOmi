@@ -23,7 +23,9 @@ import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.inference.ModelFailure
+import org.libreomi.app.session.BUTTON_TOGGLE_SOURCE_OMI
 import org.libreomi.app.session.SessionProblem
+import org.libreomi.app.session.parseButtonToggleSource
 import uniffi.weft.Backend
 import uniffi.weft.ButtonAction
 import uniffi.weft.Conversation
@@ -181,6 +183,7 @@ fun Source.label(): Int = when (this) {
 
 val DEFAULT_SINGLE_TAP_ACTION: ButtonAction = ButtonAction.ASK
 val DEFAULT_DOUBLE_TAP_ACTION: ButtonAction = ButtonAction.SAVE_CONVERSATION
+const val DEFAULT_BUTTON_TOGGLE_SOURCE: String = BUTTON_TOGGLE_SOURCE_OMI
 
 @StringRes
 fun ButtonAction.label(): Int = when (this) {
@@ -199,11 +202,14 @@ fun ButtonAction.description(): Int = when (this) {
 }
 
 fun Settings.hasDefaultButtonActions(): Boolean =
-    buttonSingleTap == DEFAULT_SINGLE_TAP_ACTION && buttonDoubleTap == DEFAULT_DOUBLE_TAP_ACTION
+    buttonSingleTap == DEFAULT_SINGLE_TAP_ACTION &&
+        buttonDoubleTap == DEFAULT_DOUBLE_TAP_ACTION &&
+        parseButtonToggleSource(buttonToggleSource) == Source.OMI
 
 fun Settings.resetButtonActions(): Settings = copy(
     buttonSingleTap = DEFAULT_SINGLE_TAP_ACTION,
     buttonDoubleTap = DEFAULT_DOUBLE_TAP_ACTION,
+    buttonToggleSource = DEFAULT_BUTTON_TOGGLE_SOURCE,
 )
 
 fun buttonSummaryText(resources: Resources, settings: Settings): String = resources.getString(

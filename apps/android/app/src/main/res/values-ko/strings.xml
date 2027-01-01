@@ -100,6 +100,30 @@
     <string name="permission_notifications_denied">알림 권한이 없으면 답변과 리마인더를 볼 수 없습니다.</string>
     <string name="permission_calendar_denied">캘린더 권한은 선택 사항이며 로컬 일정을 겹쳐 보여 줄 때만 필요합니다.</string>
     <string name="permission_blocked">%1$s 앱 설정에서 켜세요.</string>
+    <string name="permissions_title">권한 관리</string>
+    <string name="permissions_summary">%2$d개 중 %1$d개 허용됨</string>
+    <string name="permissions_summary_hint">각 기능을 처음 쓸 때도 권한을 요청합니다. 여기에서 앱 전체 권한 상태를 한눈에 보고 관리할 수 있습니다.</string>
+    <string name="permissions_section_app">앱 권한</string>
+    <string name="permissions_section_system">시스템 · 백그라운드</string>
+    <string name="permissions_req_required">필수</string>
+    <string name="permissions_req_recommended">권장</string>
+    <string name="permissions_req_optional">선택</string>
+    <string name="permissions_status_granted">허용됨</string>
+    <string name="permissions_status_denied">미허용</string>
+    <string name="permissions_status_not_required">이 Android 버전에서는 필요 없음</string>
+    <string name="permissions_request">권한 요청</string>
+    <string name="permissions_open_system_settings">시스템 설정 열기</string>
+    <string name="permissions_notifications_purpose">녹음 상태, 질문 답변, 태스크 리마인더, 백그라운드 시작 안내 알림을 표시합니다.</string>
+    <string name="permissions_bluetooth_purpose">Omi 웨어러블을 찾고 연결합니다.</string>
+    <string name="permissions_bluetooth_legacy_purpose">Android 11 이하에서 Omi 웨어러블을 찾으려면 위치 권한이 필요합니다. 위치 정보는 읽지 않습니다.</string>
+    <string name="permissions_microphone_purpose">휴대폰 마이크를 입력 소스로 선택했을 때 음성을 녹음합니다.</string>
+    <string name="permissions_calendar_purpose">로컬 캘린더 일정을 읽기 전용으로 불러와 기록과 함께 표시합니다.</string>
+    <string name="permissions_battery_purpose">앱이 백그라운드에 있을 때도 Omi 재연결 및 녹음이 안정적으로 유지되게 합니다.</string>
+    <string name="permissions_exact_alarm_purpose">태스크 리마인더를 몇 분 늦추지 않고 정한 시각에 정확히 알립니다.</string>
+    <string name="permissions_fold_section">Galaxy Fold 커버 화면</string>
+    <string name="permissions_fold_title">커버 화면에서 앱 계속 사용</string>
+    <string name="permissions_fold_body">삼성 One UI 기본 설정에서는 기기를 접으면 화면이 잠기고 잠금 해제 시 Weft가 백그라운드로 내려갈 수 있습니다. 접은 뒤에도 계속 보려면 설정 → 디스플레이 → 커버 화면에서 앱 계속 사용에서 Weft를 허용하세요.</string>
+    <string name="permissions_open_display_settings">디스플레이 설정 열기</string>
 
     <!-- 실시간 -->
     <string name="live_start_title">녹음할 준비가 되었습니다</string>
@@ -206,15 +230,22 @@
     <string name="button_action_toggle_recording">녹음 시작/중단</string>
     <string name="button_action_save">대화 저장</string>
     <string name="button_action_ask">질문하기</string>
-    <string name="button_actions_info">동작 설명</string>
     <string name="button_action_none_hint">아무 반응이 없으며 진동이나 알림도 울리지 않습니다.</string>
     <string name="button_action_toggle_recording_hint">녹음 중에는 일시 중지로, 일시 중지·대기 중에는 녹음 시작으로 전환합니다. 시작은 중간 진동, 중단은 긴 진동으로 알립니다.</string>
     <string name="button_action_save_hint">듣기를 유지한 채 현재 대화를 바로 저장하고 요약합니다.</string>
     <string name="button_action_ask_hint">질문을 시작하거나 마칩니다. 일시 중지 중에는 녹음을 시작하지 않습니다.</string>
     <string name="button_long_press_title">길게 누르기는 바꿀 수 없습니다</string>
     <string name="button_long_press_hint">길게 누르기는 기기 전원을 끄는 동작이라 바꿀 수 없습니다.</string>
+    <string name="button_toggle_source_section">녹음 시작/중단 입력 소스</string>
+    <string name="button_toggle_source_independent_hint">Omi 버튼의 \'녹음 시작/중단\' 동작에만 적용됩니다. 홈 화면 위젯의 기본 입력 소스와는 독립적으로 동작합니다.</string>
+    <string name="button_toggle_source_omi_hint">Omi 웨어러블 마이크로 녹음합니다(백그라운드 사용 권장).</string>
+    <string name="button_toggle_source_phone_hint">Omi 버튼을 누를 때 이 휴대폰의 마이크로 녹음합니다.</string>
+    <string name="button_toggle_source_phone_bg_warning">Android 14/15는 백그라운드에서 휴대폰 마이크 녹음 시작을 제한합니다. 앱이 열려 있지 않으면 고우선순위 알림을 띄워 한 번 눌러 앱을 열고 시작할 수 있게 안내합니다.</string>
+    <string name="button_defaults_section">기본값</string>
+    <string name="button_defaults_title">기본 설정</string>
+    <string name="button_reset_hint">1회: 질문하기 · 2회: 대화 저장 · 토글 입력: Omi</string>
     <string name="button_reset">기본값 복원</string>
-    <string name="button_reset_done">기본값으로 복원했습니다(1회: 질문하기, 2회: 대화 저장).</string>
+    <string name="button_reset_done">기본값으로 복원했습니다(1회: 질문하기, 2회: 대화 저장, 토글 입력: Omi).</string>
 
     <!-- SD 카드 -->
     <string name="storage_title">저장소</string>
@@ -812,7 +843,7 @@
     <string name="settings_group_editing_automation">편집 · 자동화</string>
     <string name="settings_group_editing_automation_desc">Markdown 노트, 교정 사전, AI 도구 연결, 알림을 설정합니다.</string>
     <string name="settings_group_data_app">데이터 · 앱</string>
-    <string name="settings_group_data_app_desc">JSON 백업·복원, 통계·단가, 앱 언어, 개인정보와 앱 정보를 관리합니다.</string>
+    <string name="settings_group_data_app_desc">JSON 백업·복원, 통계·단가, 권한 관리, 앱 언어, 개인정보와 앱 정보를 관리합니다.</string>
     <string name="settings_developer_summary_on">블루투스 세션 캡처 켜짐</string>
     <string name="settings_developer_summary_off">블루투스 세션 캡처 꺼짐</string>
     <string name="settings_developer_hint">BLE 시험·문제 진단용 옵션을 접거나 펼칩니다.</string>
@@ -990,6 +1021,7 @@
     <string name="channel_answers">답변</string>
     <string name="channel_reminders">태스크 알림</string>
     <string name="channel_device">기기와 녹음 상태</string>
+    <string name="channel_recording_alerts">녹음 알림</string>
     <string name="session_omi">Omi로 듣는 중</string>
     <string name="session_phone_mic">폰 마이크로 듣는 중</string>
     <string name="session_waiting">Omi 연결이 끊겨 기다리는 중</string>

@@ -867,8 +867,8 @@ class ScreensTest {
             tab("Settings")
             waitFor(hasText("No saved device"))
             waitFor(hasText("Omi button"))
-            compose.onNodeWithText("Single: Ask · Double: Save conversation").assertIsDisplayed()
-            compose.onNodeWithText("Omi button").performClick()
+            compose.onNodeWithText("Single: Ask · Double: Save conversation").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Omi button").performScrollTo().performClick()
 
             waitFor(hasText("Press actions"))
             compose.onNodeWithText("Holding the button turns Omi off, so it cannot be remapped.")
@@ -885,8 +885,15 @@ class ScreensTest {
             compose.onNode(hasText("None") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { data.settings.value.buttonDoubleTap == ButtonAction.NONE }
 
+            compose.onNodeWithText("Phone microphone").performScrollTo().performClick()
+            compose.waitUntil(5_000) { data.settings.value.buttonToggleSource == "phone_mic" }
+            compose.onNodeWithText("Android 14/15 blocks starting phone microphone recording from the background.", substring = true)
+                .performScrollTo().assertIsDisplayed()
+
             compose.onNodeWithText("Restore defaults").performScrollTo().assertIsEnabled().performClick()
-            compose.waitUntil(5_000) { data.settings.value.hasDefaultButtonActions() }
+            compose.waitUntil(5_000) {
+                data.settings.value.hasDefaultButtonActions() && data.settings.value.buttonToggleSource == "omi"
+            }
             compose.onNodeWithText("Restore defaults").performScrollTo().assertIsNotEnabled()
         } finally {
             runBlocking { data.updateSettings { before } }

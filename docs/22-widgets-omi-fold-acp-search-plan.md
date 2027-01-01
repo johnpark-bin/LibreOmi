@@ -231,15 +231,15 @@ flowchart TD
 
 #### WF-02 — Android Omi 버튼 녹음 소스 분리, 백그라운드 FGS 최선 대응 및 버튼 설정 화면 문법 통일
 - **선행**: `WF-01`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - **재현 테스트 선행**: `widgetInputSource == "phone_mic"`이고 `buttonToggleSource == "omi"`일 때 Omi 버튼 `ToggleRecordingRequested`가 `Source.OMI`를 시작하는 테스트를 먼저 작성해 기존 실패를 확인한다.
   - `Recorder.kt`: `toggleRecording()`이 `widgetInputSource` 대신 `buttonToggleSource`(기본 `Source.OMI`)를 사용하도록 수정. `Source.PHONE_MIC`을 백그라운드에서 시작할 수 없는 Android 14/15 OS 제약 시 크래시 없이 고우선순위 `tapToRecord(PHONE_MIC)` 알림(1탭 포그라운드 자동 시작) + 햅틱 구분으로 안전 대응. Omi 연결 중 백그라운드 `connectedDevice` FGS 동작도 함께 검증·보강.
   - `DeviceScreen.kt` (`ButtonSettingsScreen`): 상단 단독 `Hint`·중복 4행 설명 섹션·외부 `SideButton`을 제거하고 다른 설정 화면과 동일한 `CardScreen` + `Section`(제스처 매핑: `ChoiceLine`에 동작별 1줄 설명 포함, 길게 누르기 안내) + `Section`(녹음 시작/중단 입력 소스: `Omi` / `휴대폰 마이크` + 백그라운드 OS 제약 안내, 위젯 소스와 독립임을 명시) + `Section` 내 `Actions`(기본값 복원) 문법으로 통일.
   - 한/영 `strings.xml` 동시 갱신 및 단위 테스트 추가.
 - **완료 조건**: `WFAC-2`, `WFAC-4` 충족, `./build.sh test --target app --platform android` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 실기기(`SM-F966N` + Omi) 백그라운드 버튼 토글 확인은 `WF-12`–`WF-15`에서 병행.
+- **검증 근거**: 재현 테스트 `RecorderTest#toggleRecordingUsesButtonToggleSourceIndependentlyOfWidgetSource` 선실패(`expected:<OMI> but was:<PHONE_MIC>`) 확인 후 수정. `cargo build --locked -p weft-ffi --lib` 통과, `libreomi-ui(AVD)-15`에서 `RecorderTest` 12/12(차단 `PHONE_MIC` `IMPORTANCE_HIGH` 알림·`Haptic.MEDIUM` 미발생 포함) 및 `ScreensTest#buttonSettingsCanBeChangedWithoutADeviceAndRestored` 통과, `:app:generateBindings --rerun-tasks :app:testDebugUnitTest`(163건, 실패 0·오류 0·기존 스킵 2)·`:app:lintDebug`·`:app:assembleDebug` 통과.
+- **남은 쟁점**: 실기기(`SM-F966N` + Omi) 백그라운드 버튼 토글·`connectedDevice` FGS 및 햅틱 체감 확인은 `WF-12`–`WF-15`에서 병행. 기존 `ScreensTest#buttonSettingsCanBeOpenedFromDeviceScreen`는 `WF-04` `LiveScreen` `LazyColumn` 스크롤 미적용으로 `Device settings` 미노출(본 범위 외, 추후 스크롤 보강 필요).
 
 #### WF-03 — Android·macOS 3종 위젯 확장 및 대기열 상태 복구
 - **선행**: 없음 (`WF-02`와 파일 겹침 최소화)
@@ -320,7 +320,8 @@ flowchart TD
 
 #### WF-08 — 플랫폼 공통 통합 권한 관리 페이지 (Permissions Hub)
 - **선행**: `WF-04` (Android Fold 안내 연결)
-- **상태**: `진행` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `완료` (macOS 완료 — Android 병합 후 메인이 `완료` 전환)
+- **상태**: `진행` (Android 완료 — macOS 병합 후 메인이 `완료` 전환)
 - **범위**:
   - **Android (`PermissionsScreen.kt` 신설, `Routes.PERMISSIONS`, `SettingsScreen` `데이터 · 앱`에 등록)**:
     - 알림, 블루투스(API≤30 위치 포함), 마이크, 로컬 캘린더(선택), 배터리 최적화 제외(권장), 정확한 알람(선택) + Fold 기기 감지 시 삼성 One UI `커버 화면에서 앱 계속 사용` 안내.
@@ -332,6 +333,8 @@ flowchart TD
 - **완료 조건**: `WFAC-9` 충족, 양 플랫폼 단위/린트·i18n 테스트 통과.
 - **검증 근거**: macOS 완료(`apps/macos/src/platform/permissions.rs`, `SettingsTab::Permissions` `데이터 · 앱` 등록, 탭 진입 자동 갱신·`새로고침`·`권한 요청`·`시스템 설정 열기`, `i18n.rs` 검사 대상 추가). Android 병합 대기.
 - **남은 쟁점**: Android `WF-08` 병합 후 `완료` 전환 필요. 실번들 `Weft.app`에서 알림 센터 권한 요청·시스템 설정 딥링크 수동 확인은 `WF-12`–`WF-15`에서 병행.
+- **검증 근거**: Android 완료(`PermissionsScreen.kt` 신설, `Routes.PERMISSIONS`·`SettingsScreen` `데이터 · 앱` 및 2패인 임베드, `isFoldableDevice` One UI `설정 → 디스플레이 → 커버 화면에서 앱 계속 사용` 안내 카드 및 `ACTION_DISPLAY_SETTINGS` 바로가기, 한/영 문자열, `ScreenLogicTest` API 30/35 행 판별·폴더블 감지 테스트 추가). `:app:generateBindings --rerun-tasks :app:testDebugUnitTest`(163건, 실패 0·오류 0·기존 스킵 2; `ScreenLogicTest` 50/50)·`:app:lintDebug`·`:app:assembleDebug` 통과.
+- **남은 쟁점**: macOS `WF-08` 구현·병합 대기. 실기기 `SM-F966N`에서 `PermissionsScreen` Fold 안내 카드·디스플레이 설정 이동 확인 필요.
 
 #### WF-09 — 플랫폼 공통 로컬 캘린더 계정별 그룹핑 & 캘린더 뷰 인라인 대화 보기
 - **선행**: 없음
@@ -442,3 +445,5 @@ flowchart TD
 | 2027-01-01 | `WF-03` Android 완료 | `WidgetQueueState`/`widgetQueueState`로 코어 `queueProgress()` 비민감 지표(`active`/`queued`/`held`/`progressPct`/`etaSeconds`) 수집 + `StatusWidget` 4×1 우선순위 정비(소스 배지 유지 + 대기열 요약 1줄 최우선, 탭 시 `Routes.QUEUE`) + `MainActivity.resolveExternalRoute`에 `Routes.QUEUE` 허용 + `QueueWidget`(진행률 바·ETA·건수·보류 안내) 및 `QuickRecordWidget`(1×1/2×1 컴팩트, `PHONE_MIC` 포그라운드 시작 규칙 공유) 신설 + `AndroidManifest.xml` 등록·`ReminderReceiver` 부팅 갱신·한/영 문자열·단위/계측 테스트 갱신(macOS `WeftWidgetBundle` 3종 대기) | `feat/2027-01-01-wf03-android-widgets` |
 | 2027-01-01 | `WF-07` 완료 | `SettingsTab::Acp` 신설 및 `처리 구성` `요약 생성(LLM)`·Fallback에 macOS 전용 `Backend::Acp` 추가(`PrivateOnly`/`DeviceOnly` 정책 잠금 안내·차단), 6종 프리셋(`Claude Code Haiku/Sonnet`, `Codex`, `Antigravity`, `OpenCode (ACP)`, `사용자 지정 ACP 커맨드`), 셸 미사용 `parse_acp_args`/`format_acp_args`·`validate_custom_command` 검증, `weft_core::backend::acp` 자동 진단+복사 가능 설치 명령, 비블로킹 `test_acp_llm`(비밀·인자 비노출), `chat_llm_blocker`/`processing_backend_gaps` 실진단 연동(`cargo fmt --check`, `cargo test` 63/63, `clippy -D warnings` 0경고) | `feat/2027-01-01-wf07-08-macos` |
 | 2027-01-01 | `WF-08` macOS 완료 (`진행`) | `apps/macos/src/platform/permissions.rs` 신설(`AVAudioApplication` 마이크, `ble.rs`/`calendar.rs`/`system_audio.rs` 기존 헬퍼 재사용, `UNUserNotificationCenter` 번들 가드 비동기 조회·요청, 고정 `x-apple.systempreferences:` 딥링크), `SettingsTab::Permissions` `데이터 · 앱` 등록·탭 진입 자동 갱신·`새로고침`·`권한 요청`·`시스템 설정 열기`, `i18n.rs` 검사 대상 추가(Android 병합 후 `완료` 전환) | `feat/2027-01-01-wf07-08-macos` |
+| 2027-01-01 | `WF-02` 완료 | 재현 테스트(`RecorderTest#toggleRecordingUsesButtonToggleSourceIndependentlyOfWidgetSource`) 선실패(`expected:<OMI> but was:<PHONE_MIC>`) 확인 후 `Recorder.toggleRecording()`을 `buttonToggleSource`로 분리, `RecordingService.start` `SecurityException` 방어, `Notifications.tapToRecord(PHONE_MIC)` `IMPORTANCE_HIGH` 전용 채널(`recording_alerts`) + 1탭 자동 시작, 실패 시 `Haptic.MEDIUM`·기기 햅틱 미발생 및 휴대폰 2회 진동 구분, `ButtonSettingsScreen` `CardScreen`+3 `Section`(`ChoiceLine` 1줄 설명·입력 소스 독립/Android 14/15 OS 제약 경고·`Actions` 기본값 복원), `hasDefaultButtonActions`/`resetButtonActions`에 `buttonToggleSource` 포함 (`RecorderTest` 12/12, 버튼 `ScreensTest`, `testDebugUnitTest` 163건·`lintDebug`·`assembleDebug` 통과) | `feat/2027-01-01-wf02-08-android` |
+| 2027-01-01 | `WF-08` Android 완료 (`진행`) | `PermissionsScreen.kt` 신설(`Routes.PERMISSIONS`, `SettingsScreen` `데이터 · 앱` 및 2패인 임베드), 알림·블루투스(API≤30 위치 안내)·마이크·캘린더·배터리 최적화·정확한 알람 상태(`ON_RESUME` 자동 갱신)·필수/권장/선택 배지·직접 요청/시스템 설정 열기 + `isFoldableDevice()` 삼성 One UI `설정 → 디스플레이 → 커버 화면에서 앱 계속 사용` 안내 카드 및 디스플레이 설정 바로가기, 한/영 문자열, `docs/04` 정합, `ScreenLogicTest` API 30/35·폴더블 감지 테스트 통과(`testDebugUnitTest` 163건·`lintDebug`·`assembleDebug` 통과; macOS 병합 대기) | `feat/2027-01-01-wf02-08-android` |

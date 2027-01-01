@@ -34,6 +34,7 @@ class Notifications(private val context: Context, private val data: AppData) {
                 channel(ANSWERS, R.string.channel_answers, NotificationManager.IMPORTANCE_HIGH),
                 channel(REMINDERS, R.string.channel_reminders, NotificationManager.IMPORTANCE_HIGH),
                 channel(DEVICE, R.string.channel_device, NotificationManager.IMPORTANCE_DEFAULT),
+                channel(RECORDING_ALERTS, R.string.channel_recording_alerts, NotificationManager.IMPORTANCE_HIGH),
                 channel(MCP, R.string.mcp_title, NotificationManager.IMPORTANCE_LOW),
             ),
         )
@@ -147,28 +148,38 @@ class Notifications(private val context: Context, private val data: AppData) {
 
     /** 뒤에 있어 녹음을 시작하지 못했다. 누르면 앱이 앞으로 오고 녹음이 시작된다. */
     fun tapToRecord(source: Source = Source.OMI) {
-        val body = if (source == Source.PHONE_MIC) {
+        val isPhoneMic = source == Source.PHONE_MIC
+        if (isPhoneMic && manager.getNotificationChannel(RECORDING_ALERTS) == null) {
+            manager.createNotificationChannel(
+                channel(RECORDING_ALERTS, R.string.channel_recording_alerts, NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+        val body = if (isPhoneMic) {
             R.string.notify_tap_to_record_phone_body
         } else {
             R.string.notify_tap_to_record_body
         }
-        val intent = if (source == Source.PHONE_MIC) {
+        val intent = if (isPhoneMic) {
             MainActivity.startSourceIntent(context, WIDGET_SOURCE_PHONE_MIC)
         } else {
             MainActivity.intent(context, Routes.LIVE)
         }
-        post(
-            RECORDING,
-            builder(DEVICE, text(R.string.notify_tap_to_record), text(body))
-                .setContentIntent(
-                    PendingIntent.getActivity(
-                        context,
-                        if (source == Source.PHONE_MIC) REQ_PHONE_MIC else REQ_LIVE,
-                        intent,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    ),
+        val channelId = if (isPhoneMic) RECORDING_ALERTS else DEVICE
+        val notification = builder(channelId, text(R.string.notify_tap_to_record), text(body))
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    if (isPhoneMic) REQ_PHONE_MIC else REQ_LIVE,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
-        )
+            )
+        if (isPhoneMic) {
+            notification
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+        }
+        post(RECORDING, notification)
     }
 
     fun recordingFailed(source: Source? = null) {
@@ -231,6 +242,7 @@ class Notifications(private val context: Context, private val data: AppData) {
         private const val ANSWERS = "ai_responses"
         private const val REMINDERS = "task_reminders"
         private const val DEVICE = "device"
+        private const val RECORDING_ALERTS = "recording_alerts"
         private const val MCP = "mcp"
 
         private const val THINKING = "thinking"
