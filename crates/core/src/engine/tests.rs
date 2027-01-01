@@ -3317,3 +3317,138 @@ fn test_cloud_llm_tests_selected_provider_independent_of_primary_and_respects_po
     ));
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn apply_speaker_turns_avoids_id_collision_notifies_on_name_cleanup_and_preserves_user() {
+    let rig = Rig::new();
+    let mut settings = rig.engine.settings().unwrap();
+    settings.vault_folder = "vault".into();
+    rig.engine.save_settings(&settings).unwrap();
+
+    // 1) changed == 0 && names_changed == true(고아 화자 이름 제거) 시 Topic::Conversations 및 NOTE 작업 적재.
+    let mut names = std::collections::HashMap::new();
+    names.insert(0, "김PM".into());
+    names.insert(9, "고아".into());
+    let conv_orphan = Conversation {
+        id: "c-orphan".into(),
+        created_at: 1_000,
+        title: "t".into(),
+        summary: String::new(),
+        segments: vec![Segment {
+            text: "a".into(),
+            speaker_id: 0,
+            start: 0.0,
+            end: 2.0,
+            is_user: false,
+            start_at: Some(1_000),
+            end_at: Some(3_000),
+            raw_text: None,
+            user_edited: false,
+        }],
+        source: Some(Source::PhoneMic),
+        stt_backend: Some(Backend::OnDevice),
+        llm_backend: None,
+        topics: vec![],
+        fragment: false,
+        speaker_names: names,
+    };
+    rig.engine
+        .with_store(|s| s.save_conversation(&conv_orphan))
+        .unwrap();
+    lock(&rig.events).clear();
+    let turns = vec![crate::diarization::SpeakerTurn {
+        start_ms: 1_000,
+        end_ms: 3_000,
+        speaker_id: 0,
+    }];
+    let changed = rig.engine.apply_speaker_turns("c-orphan", &turns).unwrap();
+    assert_eq!(changed, 0);
+    assert!(
+        lock(&rig.events)
+            .iter()
+            .any(|e| matches!(e, Event::Changed(Topic::Conversations)))
+    );
+    let saved = rig
+        .engine
+        .with_store(|s| s.conversation("c-orphan"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.speaker_names.get(&0).map(String::as_str),
+        Some("김PM")
+    );
+    assert!(!saved.speaker_names.contains_key(&9));
+    let jobs = rig.engine.with_store(|s| s.jobs()).unwrap();
+    assert!(
+        jobs.iter()
+            .any(|j| j.kind == NOTE && j.target == "c-orphan")
+    );
+
+    // 2) is_user=true 보존 + 미매칭/상대시각 기존 화자(speaker_id=0)가 새 turns(0)와 병합되지 않는다.
+    let conv_mix = Conversation {
+        id: "c-mix".into(),
+        created_at: 10_000,
+        title: "m".into(),
+        summary: String::new(),
+        segments: vec![
+            Segment {
+                text: "user".into(),
+                speaker_id: 0,
+                start: 0.0,
+                end: 1.0,
+                is_user: true,
+                start_at: Some(10_000),
+                end_at: Some(11_000),
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "rel-only".into(),
+                speaker_id: 1,
+                start: 1.0,
+                end: 2.0,
+                is_user: false,
+                start_at: None,
+                end_at: None,
+                raw_text: None,
+                user_edited: false,
+            },
+            Segment {
+                text: "abs-new".into(),
+                speaker_id: 1,
+                start: 2.0,
+                end: 4.0,
+                is_user: false,
+                start_at: Some(12_000),
+                end_at: Some(14_000),
+                raw_text: None,
+                user_edited: false,
+            },
+        ],
+        source: Some(Source::PhoneMic),
+        stt_backend: Some(Backend::OnDevice),
+        llm_backend: None,
+        topics: vec![],
+        fragment: false,
+        speaker_names: std::collections::HashMap::new(),
+    };
+    rig.engine
+        .with_store(|s| s.save_conversation(&conv_mix))
+        .unwrap();
+    let mix_turns = vec![crate::diarization::SpeakerTurn {
+        start_ms: 12_000,
+        end_ms: 14_000,
+        speaker_id: 0,
+    }];
+    let changed_mix = rig.engine.apply_speaker_turns("c-mix", &mix_turns).unwrap();
+    assert!(changed_mix > 0);
+    let saved_mix = rig
+        .engine
+        .with_store(|s| s.conversation("c-mix"))
+        .unwrap()
+        .unwrap();
+    assert!(saved_mix.segments[0].is_user);
+    assert_eq!(saved_mix.segments[0].speaker_id, 0);
+    assert_eq!(saved_mix.segments[1].speaker_id, 1);
+    assert_eq!(saved_mix.segments[2].speaker_id, 2);
+}
