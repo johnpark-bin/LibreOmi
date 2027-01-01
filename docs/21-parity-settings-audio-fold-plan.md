@@ -301,11 +301,11 @@ flowchart TD
 
 #### PF-04 — macOS 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 서버 편집·클라우드 UX
 - **선행**: `PF-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/macos/src/main.rs` `SettingsTab` 및 `처리 · AI` 그룹 재편:
-    - `처리 구성` (`SettingsTab::Processing`): 외부 전송 정책, STT/LLM 1순위, 대화 자동 요약 토글, **단계별 Fallback 순서**, 전사 언어, 오디오 보관 정책만 배치(+ 미설정 백엔드는 `온디바이스 모델`/`클라우드 모델`/`자체 서버`로 이동하는 바로가기 버튼).
-    - `온디바이스 모델` (`SettingsTab::Models`): 기존 유지 + TinyASR 스레드 수 설정.
+    - `처리 구성` (`SettingsTab::Processing`): 외부 전송 정책, STT/LLM 1순위, 대화 자동 요약 토글, 전사 언어, 오디오 보관 정책만 배치(+ 미설정 백엔드는 `온디바이스 모델`/`클라우드 모델`/`자체 서버`로 이동하는 바로가기 버튼). 단계별 Fallback 순서 편집 및 `tinyasr_threads`는 `PF-08` 범위로 유지.
+    - `온디바이스 모델` (`SettingsTab::Models`): 기존 유지(전사 언어 고정은 `처리 구성` 단일 원천으로 이동·바로가기 제공).
     - **`클라우드 모델` (`SettingsTab::CloudModels`, 신규)**:
       - 클라우드 전사(Gemini/Deepgram)·클라우드 요약(OpenAI/Gemini/Anthropic/Custom) 제공자별 카드/탭 구성.
       - 제공자별 API 키 **저장 상태 배지(`설정됨`/`미설정`) + 개별 입력·저장 + 삭제 확인** (단일 입력창 혼동 완전 제거).
@@ -314,8 +314,8 @@ flowchart TD
     - **`자체 서버` (`SettingsTab::Servers`, 신규)**:
       - 등록된 모든 서버 프로파일에 **편집 모드**(표시 이름, URL, 활성/비활성 스위치, Keychain 토큰 상태 배지·교체·삭제, 우선순위 ↑/↓ 이동, 개별 연결 시험, 삭제 확인) 제공.
 - **완료 조건**: `PFAC-3`·`PFAC-4`·`PFAC-5`·`PFAC-7` macOS 충족, `weft-macos` `clippy -D warnings` 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-macos` 통과, `cargo test -p weft-macos`(40 passed, 0 failed — `no_untranslated_korean_literals_in_macos_ui_sources`·`latte_and_mocha_semantic_pairs_meet_wcag_aa` 및 신규 PF-04 단위 테스트 4건 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과.
+- **남은 쟁점**: `처리 구성` 내 단계별 Fallback 순서 편집과 `온디바이스 모델` 내 `tinyasr_threads` 설정은 `PF-08`에서 구현한다. `engine.test_llm()`은 `처리 구성`의 활성 LLM 경로를 호출하므로, `클라우드 모델` 탭에서 비클라우드 경로 선택 시 안내와 `처리 구성` 바로가기를 표시한다. 실앱 스크린샷 검수는 `PF-12`–`PF-14`에서 수행한다.
 
 #### PF-05 — Android 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 클라우드 UX
 - **선행**: `PF-02`
@@ -479,3 +479,4 @@ flowchart TD
 | 2027-01-01 | `PF-02` | `Settings` 제공자별 모델 맵(하위 호환 이행·미러링)·`CustomHeader`·검증·OpenCode Go 프리셋·`widget_input_source`, `LlmRequest.session_id`(`conv-*`/`chat-*`/`test-*`) 및 `OpenAi::with_headers`(`{{session_id}}` 치환, 원문 미노출), `Anthropic::models`·전 제공자 `list_cloud_llm_models`, FFI 래퍼(`HashMap` 변환)·`validate_custom_header`·`opencode_go_preset`, 서버 `Config.custom_llm_headers`·`RealCloud::llm` 헤더/`session_id` 전달 구현. `weft-core`(349+11+3), `weft-ffi`(5), `weft-server`(85), `weft-macos` check, `clippy -D warnings`, `fmt --check` 통과 | `feat/2027-01-01-pf02-core-cloud-headers-models` |
 | 2027-01-01 | `PF-01` | Android 오디오 무음/재생 결함 원인 A/B/C 수정 및 원인 D 진단 로깅 보강: 코어 `AudioTimelineSync`(`retained_audio_anchors:<id>`, macOS JSON 포맷 호환)·`wav_duration_ms`·`slice_pcm16_wav`·`is_playable_audio_path`, `LiveCapture` 앵커 및 Opus 디코드 실패 카운트/경고 로그, `retained_audio_path`/`.rec` 오등록·반환 차단, `transcribed()` `others` 분할 WAV 슬라이스/앵커 연결, FFI `retained_audio_info`, Android `MediaPlayer`(`USAGE_MEDIA`+`CONTENT_TYPE_SPEECH`, `AudioFocus`, `setOnErrorListener`, `prepareAsync`, 실제 WAV 길이, 선행 무음 시크/안내, 앵커 매핑), `Microphone.kt` 진단/무음 경고 로그. 재현 테스트 3건 실패→통과, `weft-core`/`weft-ffi` fmt·clippy·test, Android `:app:testDebugUnitTest :app:lintDebug` 통과(`SM-F966N` 미연결로 원인 D 실측은 소유자 확인 절차로 이관) | `fix/2027-01-01-pf01-android-audio` |
 | 2027-01-01 | `PF-06` | 서버 `SetLlmRouting.custom_headers: Option<Vec<CustomHeader>>`(생략 시 보존·검증 유지·`Debug` 값 마스킹)·한국어 오류 매핑, Web(`admin.html`/`admin.js`)·TUI(`tui.rs` `RoutingRow` 동적 행) `custom` 조건부 노출·`custom_llm_headers` 조회/추가/수정/삭제·`OpenCode Go` 프리셋·`{{session_id}}` 안내(비밀 키 경계 유지, `Popup::Input` 래핑 높이·60×16 라벨 보정), `tests/custom_llm_ui.rs` 및 `tui` 단위 테스트 추가. `weft-server`(89 passed), `clippy -D warnings`, `fmt --check`, `node --check`, `admin_preview` 스냅샷 통과 | `feat/2027-01-01-pf06-server-ui` |
+| 2027-01-01 | `PF-04` | macOS `SettingsTab` 3분리(`처리 구성` / `클라우드 모델` / `자체 서버`, 사이드바 `처리 구성`·`온디바이스 모델`·`클라우드 모델`·`자체 서버`·`대기열`·`화자 이름 사전`), `처리 구성` 내 전송 정책·1순위·자동 요약·전사 언어·오디오 보관·미설정 백엔드 바로가기, `클라우드 모델` 제공자별 Keychain 키 상태/저장/삭제 확인·제공자별 모델 보존·`Custom` 조건부 노출(OpenCode Go/OpenRouter/Ollama 프리셋 + 검증/마스킹 헤더 편집기)·비동기 전 제공자 `/models` 조회 및 `test_llm()` 연결 테스트, `자체 서버` 추가·인라인 편집·토큰 교체/삭제·↑/↓ 이동·비동기 연결 시험·삭제 확인, Lucide 아이콘 4종 추가. `fmt --check`·`cargo test -p weft-macos`(40 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf04-macos-settings-cloud-servers` |
