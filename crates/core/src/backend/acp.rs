@@ -1042,9 +1042,8 @@ mod unix {
         fn update(&mut self, update: &Value) -> Result<(), AcpFailure> {
             match update["sessionUpdate"].as_str() {
                 Some("agent_message_chunk") => {}
-                // 요약에는 도구가 필요 없다. 쓰려고 했으면 전사문에 섞인 지시를 따른 것으로 본다. 끝내면 하던
-                // 일도 함께 멈춘다.
-                Some("tool_call") => {
+                // 요약에는 도구가 필요 없다. 쓰려고 했거나 갱신하려 했으면 전사문에 섞인 지시를 따른 것으로 본다.
+                Some("tool_call" | "tool_call_update") => {
                     return Err(AcpFailure::permanent("도구를 쓰려고 해서 멈춤"));
                 }
                 _ => return Ok(()),
@@ -1054,6 +1053,10 @@ mod unix {
                 self.text.clear();
             }
             if let Some(text) = update["content"]["text"].as_str() {
+                const MAX_ACP_RESPONSE_BYTES: usize = 512 * 1024;
+                if self.text.len().saturating_add(text.len()) > MAX_ACP_RESPONSE_BYTES {
+                    return Err(AcpFailure::permanent("에이전트 응답이 너무 김"));
+                }
                 self.text.push_str(text);
             }
             Ok(())
@@ -1256,6 +1259,12 @@ sleep 30"#
             assert_eq!(
                 after_hello(
                     r#"n; printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call"}}}'; sleep 30"#
+                ),
+                Err((AgentError::Failed("도구를 쓰려고 해서 멈춤".into()), true))
+            );
+            assert_eq!(
+                after_hello(
+                    r#"n; printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update"}}}'; sleep 30"#
                 ),
                 Err((AgentError::Failed("도구를 쓰려고 해서 멈춤".into()), true))
             );

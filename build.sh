@@ -321,9 +321,10 @@ build_macos() {
                 -e "s/<string>1<\/string>/<string>${build_code:-1}<\/string>/g" \
                 apps/macos/widget/Info.plist >"$appex/Contents/Info.plist"
             if command -v codesign >/dev/null 2>&1; then
-                codesign --force --sign "$sign_id" --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
-                    || codesign --force --sign - --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
-                    || true
+                if ! codesign --force --sign "$sign_id" --entitlements "$widget_ent" "$appex" >/dev/null 2>&1 \
+                    && ! codesign --force --sign - --entitlements "$widget_ent" "$appex" >/dev/null 2>&1; then
+                    die "WeftWidget.appex 서명에 실패했습니다." 1
+                fi
             fi
             echo "==> WidgetKit 번들 포함: WeftWidget.appex ($widget_ent)"
         else
@@ -449,7 +450,7 @@ macos_other_pids() {
 }
 
 stop_macos_app() {
-    local dest="$1" dest_exec="$1/Contents/MacOS/weft-macos" pids others escaped_dest i=0
+    local dest="$1" dest_exec="$1/Contents/MacOS/weft-macos" pids escaped_dest i=0
     pids="$(macos_matching_pids "$dest_exec")"
     [ -n "$pids" ] || return 0
     echo "==> 실행 중인 기존 앱 종료 요청: $dest"
@@ -463,15 +464,10 @@ stop_macos_app() {
         sleep 0.25
         i=$((i + 1))
     done
-    echo "참고: 정상 종료 응답이 지연되어 weft-macos 프로세스 종료를 시도합니다."
-    others="$(macos_other_pids "$dest_exec")"
-    if [ -z "$others" ] && command -v pkill >/dev/null 2>&1; then
-        pkill -x weft-macos >/dev/null 2>&1 || true
-    else
-        # 다른 경로의 weft-macos를 건드리지 않도록 대상 PID만 종료한다.
-        # shellcheck disable=SC2086 # PID 목록은 공백/개행으로 나뉜다.
-        kill $pids >/dev/null 2>&1 || true
-    fi
+    echo "참고: 정상 종료 응답이 지연되어 대상 weft-macos PID($pids) 종료를 시도합니다."
+    # 다른 경로의 weft-macos를 건드리지 않도록(TOCTOU pkill 금지) 경로 매칭된 PID만 종료한다.
+    # shellcheck disable=SC2086 # PID 목록은 공백/개행으로 나뉜다.
+    kill $pids >/dev/null 2>&1 || true
     i=0
     while [ "$i" -lt 12 ]; do
         pids="$(macos_matching_pids "$dest_exec")"
