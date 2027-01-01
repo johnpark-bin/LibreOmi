@@ -265,6 +265,72 @@ pub fn sanitize_secret_error(err: &str, secrets: &[&str]) -> String {
     }
 }
 
+/// 인자 이름이 비밀 값(`--token`, `--key`, `--api-key`, `--secret` 등)을 가리키는지 판정한다.
+fn is_secret_arg_name(raw: &str) -> bool {
+    let normalized = raw
+        .trim_start_matches('-')
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    if normalized.is_empty() {
+        return false;
+    }
+    matches!(
+        normalized.as_str(),
+        "token" | "key" | "api-key" | "apikey" | "secret" | "password" | "auth"
+    ) || normalized.ends_with("-token")
+        || normalized.ends_with("-key")
+        || normalized.ends_with("-apikey")
+        || normalized.ends_with("-secret")
+        || normalized.ends_with("-password")
+}
+
+/// 사용자 지정 ACP 인자 목록에서 마스킹할 비밀성 높은 값만 추린다.
+/// `"acp"`, `"1"`, `"-m"` 같은 짧은 일반 인자와 플래그 이름 자체는 제외해 오류 문구 훼손을 막는다.
+pub fn acp_arg_redactions(args: &[String]) -> Vec<&str> {
+    const MIN_GENERAL_SECRET_LEN: usize = 8;
+    let mut redacts = Vec::new();
+    let mut expect_secret = false;
+    for arg in args {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() {
+            expect_secret = false;
+            continue;
+        }
+        if expect_secret {
+            expect_secret = false;
+            if !trimmed.starts_with("--") {
+                redacts.push(trimmed);
+                continue;
+            }
+        }
+        if let Some((name, val)) = trimmed.split_once('=') {
+            let val_trimmed = val.trim();
+            if is_secret_arg_name(name) {
+                if !val_trimmed.is_empty() {
+                    redacts.push(val_trimmed);
+                }
+                continue;
+            }
+            if trimmed.starts_with('-') {
+                if val_trimmed.chars().count() >= MIN_GENERAL_SECRET_LEN {
+                    redacts.push(val_trimmed);
+                }
+                continue;
+            }
+        }
+        if trimmed.starts_with('-') {
+            if is_secret_arg_name(trimmed) {
+                expect_secret = true;
+            }
+            continue;
+        }
+        if trimmed.chars().count() >= MIN_GENERAL_SECRET_LEN {
+            redacts.push(trimmed);
+        }
+    }
+    redacts
+}
+
 /// 자체 서버 프로파일 편집 결과 검증 오류.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerEditError {
@@ -1024,6 +1090,64 @@ mod tests {
         assert_eq!(
             parse_acp_args(&format_acp_args(&roundtrip)).unwrap(),
             roundtrip
+        );
+    }
+
+    #[test]
+    fn acp_arg_redactions_keeps_short_normal_args_and_masks_secret_values() {
+        let args: Vec<String> = [
+            "--mode",
+            "acp",
+            "-m",
+            "1",
+            "--mode=acp",
+            "--verbose-logging",
+            "--token",
+            "ab12",
+            "--key",
+            "k1",
+            "--api-key",
+            "s9",
+            "--secret",
+            "pw",
+            "--api-key=xy3",
+            "--access-token=tk7",
+            "API_KEY=env1",
+            "--config=very-long-config-val",
+            "--token",
+            "YWJjZA==",
+            "sk-1234567890",
+            "YWJjZGVm==",
+            "--secret",
+            "--after-empty",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        let redacts = acp_arg_redactions(&args);
+        assert_eq!(
+            redacts,
+            vec![
+                "ab12",
+                "k1",
+                "s9",
+                "pw",
+                "xy3",
+                "tk7",
+                "env1",
+                "very-long-config-val",
+                "YWJjZA==",
+                "sk-1234567890",
+                "YWJjZGVm==",
+            ]
+        );
+
+        let err = "acp process exited with code 1 (-m 1, --mode=acp, --after-empty): bad ab12 and xy3 and sk-1234567890";
+        let scrubbed = sanitize_secret_error(err, &redacts);
+        assert_eq!(
+            scrubbed,
+            "acp process exited with code 1 (-m 1, --mode=acp, --after-empty): bad [redacted] and [redacted] and [redacted]"
         );
     }
 }

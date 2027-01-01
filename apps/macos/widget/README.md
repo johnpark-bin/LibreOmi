@@ -6,7 +6,7 @@ Android 위젯과 동일한 개인정보 원칙을 따르며, 전사 원문·제
 ## 파일 구성
 
 - `WeftWidget.swift`: `WeftWidgetBundle` **3종 위젯**(`WeftStatusWidget` · `WeftQueueWidget` · `WeftQuickRecordWidget`), App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`)
-  - ① `WeftStatusWidget` (`org.weft.app.widget.status`, `.systemSmall`·`.systemMedium`): 녹음 상태·경과 시간·선택 소스·전송 정책 배지·녹음 토글 + 대기열 요약 1줄(Medium 4개 입력 소스 칩 유지)
+  - ① `WeftStatusWidget` (`org.weft.app.widget.status`, `.systemSmall`·`.systemMedium`): 녹음 상태·경과 시간·선택 소스·전송 정책 배지·녹음 토글 + 대기열 요약(Small 1줄 · Medium `QueuePill` 3종 및 선택 진행률/ETA 1줄·4개 입력 소스 칩 유지)
   - ② `WeftQueueWidget` (`org.weft.app.widget.queue`, `.systemSmall`·`.systemMedium`): 진행/대기/보류 건수, 진행률 막대(`ProgressView`), ETA(`약 N분`), 보류 안내, `weft://open/queue`
   - ③ `WeftQuickRecordWidget` (`org.weft.app.widget.quick-record`, `.systemSmall`): 원탭 녹음 시작/중지 + 현재 선택 소스 + 전송 정책 배지
 - `Info.plist`: `org.weft.app.widget` (`com.apple.widgetkit-extension`, 최소 macOS 14.4)
