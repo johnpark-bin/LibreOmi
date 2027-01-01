@@ -332,6 +332,7 @@ fn run_post_diarizer_fn(
     if segments.is_empty() {
         return Ok(segments);
     }
+    cancel.check()?;
     let mut turns = diarizer(recording, model_id, &segments, cancel);
     cancel.check()?;
     if turns.is_empty() {
@@ -1142,6 +1143,21 @@ printf '%s\n' '{{"id":2,"result":{{"stopReason":"end_turn"}}}}'
                 user_edited: false,
             },
         ];
+
+        // 이미 취소된 토큰이면 diarizer 콜백을 호출하지 않고 즉시 Cancelled를 돌려준다.
+        let pre_cancel = Cancel::default();
+        pre_cancel.cancel();
+        let called = Arc::new(AtomicUsize::new(0));
+        let called_ref = Arc::clone(&called);
+        let never_diarizer: super::super::PostDiarizer = Arc::new(move |_, _, _, _| {
+            called_ref.fetch_add(1, Ordering::SeqCst);
+            Vec::new()
+        });
+        assert!(matches!(
+            run_post_diarizer_fn(&never_diarizer, "tinyasr", &rec, segs.clone(), &pre_cancel),
+            Err(BackendError::Cancelled)
+        ));
+        assert_eq!(called.load(Ordering::SeqCst), 0);
 
         // 취소 토큰이 diarizer 호출 중 설정되면 즉시 Cancelled를 전파한다.
         let cancel = Cancel::default();

@@ -172,7 +172,7 @@ pub fn remap_speaker_names_by_segments(
         if let (Some(s), Some(e)) = (seg.start_at, seg.end_at)
             && e > s
         {
-            return (e - s) as u64;
+            return e.saturating_sub(s) as u64;
         }
         let rel_ms = ((seg.end - seg.start) * 1_000.0).round();
         if rel_ms.is_finite() && rel_ms >= 1.0 {
