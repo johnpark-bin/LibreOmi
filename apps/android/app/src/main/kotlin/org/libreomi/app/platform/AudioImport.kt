@@ -19,8 +19,11 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
@@ -244,7 +247,7 @@ data class ImportedAudio(
  * Android `MediaExtractor` + `MediaCodec`으로 외부 오디오 URI를 임시 16 kHz 모노 PCM16 WAV 파일로 디코딩한다.
  * 실패하거나 비디오 전용/지원 불가 코덱이면 임시 파일을 즉시 삭제하고 [AudioImportFailure]를 던진다.
  */
-fun decodeAudioUriToWav(
+suspend fun decodeAudioUriToWav(
     context: Context,
     uri: Uri,
     cacheDir: File,
@@ -309,6 +312,7 @@ fun decodeAudioUriToWav(
         BufferedOutputStream(FileOutputStream(tmpFile)).use { out ->
             out.write(ByteArray(WAV_HEADER_SIZE))
             while (!outputDone) {
+                currentCoroutineContext().ensureActive()
                 var progressed = false
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
@@ -390,6 +394,8 @@ fun decodeAudioUriToWav(
         val durationMs = (sampleCount * 1_000L) / AUDIO_IMPORT_SAMPLE_RATE.toLong()
         completed = true
         return ImportedAudio(tmpFile, durationMs, sampleCount)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: AudioImportFailure) {
         throw e
     } catch (e: Exception) {
