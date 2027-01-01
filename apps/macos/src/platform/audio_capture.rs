@@ -155,7 +155,12 @@ impl MicCaptureHandle {
                     None,
                 )
                 .map_err(|e| format!("build i16 stream: {e}"))?,
-            other => return Err(format!("unsupported sample format: {other:?}")),
+            other => {
+                return Err(format!(
+                    "unsupported sample format: {}",
+                    sample_format_label(other)
+                ));
+            }
         };
 
         stream.play().map_err(|e| format!("start stream: {e}"))?;
@@ -186,5 +191,36 @@ impl MicCaptureHandle {
 
     pub fn stop(self) {
         drop(self.stream);
+    }
+}
+
+fn sample_format_label(fmt: SampleFormat) -> &'static str {
+    match fmt {
+        SampleFormat::F32 => "f32",
+        SampleFormat::F64 => "f64",
+        SampleFormat::I8 => "i8",
+        SampleFormat::I16 => "i16",
+        SampleFormat::I24 => "i24",
+        SampleFormat::I32 => "i32",
+        SampleFormat::I64 => "i64",
+        SampleFormat::U8 => "u8",
+        SampleFormat::U16 => "u16",
+        SampleFormat::U24 => "u24",
+        SampleFormat::U32 => "u32",
+        SampleFormat::U64 => "u64",
+        _ => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_format_label_uses_clean_names() {
+        assert_eq!(sample_format_label(SampleFormat::F32), "f32");
+        assert_eq!(sample_format_label(SampleFormat::I16), "i16");
+        assert_eq!(sample_format_label(SampleFormat::F64), "f64");
+        assert_eq!(sample_format_label(SampleFormat::I32), "i32");
     }
 }
