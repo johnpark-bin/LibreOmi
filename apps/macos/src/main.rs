@@ -2897,10 +2897,8 @@ impl WeftView {
                         }
                     }
                     if let Ok(s) = engine.settings() {
-                        for arg in s.acp_custom_args {
-                            if !arg.trim().is_empty() {
-                                redacts.push(arg);
-                            }
+                        for arg in prefs::acp_arg_redactions(&s.acp_custom_args) {
+                            redacts.push(arg.to_owned());
                         }
                         for srv in s.servers {
                             if let Ok(Some(tok)) = engine.secrets().get(&server_token_key(&srv.id))
@@ -16704,7 +16702,7 @@ impl Render for WeftView {
             main = main.child(
                 div()
                     .absolute()
-                    .bottom(px(16.))
+                    .top(px(56.))
                     .right(px(20.))
                     .max_w(px(520.))
                     .flex()

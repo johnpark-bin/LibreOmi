@@ -366,6 +366,17 @@ private enum WeftWidgetText {
         )
     }
 
+    static func progressEtaLine(_ queue: WeftWidgetState.QueueCounts, appLanguage: String? = nil) -> String? {
+        var parts: [String] = []
+        if let pct = queue.progressPct {
+            parts.append("\(pct)%")
+        }
+        if let eta = queue.etaSeconds, eta > 0 {
+            parts.append(etaSummary(queue, appLanguage: appLanguage))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     static func etaSummary(_ queue: WeftWidgetState.QueueCounts, appLanguage: String? = nil) -> String {
         if let seconds = queue.etaSeconds, seconds > 0 {
             if seconds < 60 {
@@ -637,7 +648,7 @@ private struct MediumStatusWidgetView: View {
                     EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
 
                     Link(destination: WeftWidgetConstants.openQueueURL) {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
                                     .font(.caption.weight(.semibold))
@@ -647,11 +658,6 @@ private struct MediumStatusWidgetView: View {
                                     .font(.caption2)
                                     .foregroundStyle(p.subtext)
                             }
-                            Text(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
-                                .font(.system(size: 10).monospacedDigit())
-                                .foregroundStyle(state.queue.held > 0 ? p.warn : p.subtext)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
                             HStack(spacing: 6) {
                                 QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
                                 QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
@@ -659,6 +665,13 @@ private struct MediumStatusWidgetView: View {
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                            if let progressEta = WeftWidgetText.progressEtaLine(state.queue, appLanguage: state.appLanguage) {
+                                Text(progressEta)
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(state.queue.held > 0 ? p.warn : p.subtext)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
                         .padding(7)
                         .frame(maxWidth: .infinity, alignment: .leading)
