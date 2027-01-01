@@ -317,7 +317,14 @@ impl<P: Protocol, F: Fn() -> P> Runner<P, F> {
     /// 쓰던 연결이 살아 있으면 새 연결의 실패를 알리지 않고 나중에 다시 해 본다.
     fn connect_failed(&mut self, error: BackendError) -> BackendResult<()> {
         if self.current.is_some() {
-            log::warn!("stt rollover=failed");
+            if matches!(error, BackendError::Permanent(_)) {
+                log::warn!(
+                    "stt rollover=permanent_failed reason={}",
+                    short(&tls::sanitize_error_reason(&error.to_string()))
+                );
+            } else {
+                log::warn!("stt rollover=failed");
+            }
             self.schedule_retry();
         } else if matches!(error, BackendError::Permanent(_)) {
             return Err(error);
@@ -545,7 +552,8 @@ fn classify(error: tungstenite::Error) -> BackendError {
         }
         other => {
             let raw = other.to_string();
-            let msg = tls::annotate_transport_error_raw(&raw, &short(&raw));
+            let sanitized = short(&tls::sanitize_error_reason(&raw));
+            let msg = tls::annotate_transport_error_raw(&raw, &sanitized);
             // 명시적 TLS 인증서 검증 실패는 무한 재연결 대신 즉시 종료해 로컬 스풀링·오류 안내로 전환한다.
             if tls::is_tls_certificate_error(&raw) {
                 BackendError::Permanent(msg)
@@ -572,8 +580,12 @@ fn env_var_ci(upper: &str, lower: &str) -> Option<String> {
 
 fn parse_http_proxy(raw: &str) -> BackendResult<HttpProxy> {
     let trimmed = raw.trim();
-    let rest = if let Some(r) = trimmed.strip_prefix("http://") {
-        r
+    if trimmed.chars().any(char::is_control) {
+        return Err(BackendError::Permanent("invalid proxy address".into()));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if lower.starts_with("http://") {
+        &trimmed[7..]
     } else if trimmed.contains("://") {
         return Err(BackendError::Retryable(
             "unsupported WebSocket proxy scheme (only http:// proxy is supported)".into(),
@@ -581,7 +593,10 @@ fn parse_http_proxy(raw: &str) -> BackendResult<HttpProxy> {
     } else {
         trimmed
     };
-    let authority = rest.split('/').next().unwrap_or(rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if authority.is_empty() {
+        return Err(BackendError::Permanent("invalid proxy address".into()));
+    }
     let (userinfo, hostport) = match authority.rsplit_once('@') {
         Some((u, h)) => (Some(u), h),
         None => (None, authority),
@@ -651,14 +666,54 @@ fn hex_val(b: u8) -> Option<u8> {
 }
 
 fn is_loopback_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized == "localhost" {
+        return true;
+    }
+    normalized
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn ip_in_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
+    let Some((net_str, prefix_str)) = cidr.split_once('/') else {
+        return false;
+    };
+    let (Ok(net), Ok(prefix)) = (
+        net_str.parse::<std::net::IpAddr>(),
+        prefix_str.parse::<u8>(),
+    ) else {
+        return false;
+    };
+    match (ip, net) {
+        (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(net)) if prefix <= 32 => {
+            if prefix == 0 {
+                return true;
+            }
+            let mask = u32::MAX << (32 - prefix);
+            (u32::from(ip) & mask) == (u32::from(net) & mask)
+        }
+        (std::net::IpAddr::V6(ip), std::net::IpAddr::V6(net)) if prefix <= 128 => {
+            if prefix == 0 {
+                return true;
+            }
+            let mask = u128::MAX << (128 - prefix);
+            (u128::from(ip) & mask) == (u128::from(net) & mask)
+        }
+        _ => false,
+    }
 }
 
 fn matches_no_proxy(host: &str, port: u16, no_proxy: &str) -> bool {
-    let host_lower = host.to_ascii_lowercase();
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    let host_ip = host_lower.parse::<std::net::IpAddr>().ok();
     for entry in no_proxy.split(',').map(str::trim).filter(|e| !e.is_empty()) {
         if entry == "*" {
+            return true;
+        }
+        if let Some(ip) = host_ip
+            && ip_in_cidr(ip, entry)
+        {
             return true;
         }
         let (pattern, pat_port) = if let Some(b) = entry.strip_prefix('[') {
@@ -678,7 +733,11 @@ fn matches_no_proxy(host: &str, port: u16, no_proxy: &str) -> bool {
         if pat_port.is_some_and(|p| p != port) {
             continue;
         }
-        let pat_lower = pattern.trim_start_matches('.').to_ascii_lowercase();
+        let pat_lower = pattern
+            .trim_start_matches("*.")
+            .trim_start_matches('.')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         if pat_lower.is_empty() {
             continue;
         }
@@ -703,11 +762,12 @@ fn proxy_from_env(
     {
         return Ok(None);
     }
+    // ureq(src/proxy.rs:233)과 동일한 우선순위(ALL_PROXY → HTTPS_PROXY → HTTP_PROXY)를 유지한다.
     let raw = match mode {
-        Mode::Tls => get("HTTPS_PROXY", "https_proxy")
-            .or_else(|| get("ALL_PROXY", "all_proxy"))
+        Mode::Tls => get("ALL_PROXY", "all_proxy")
+            .or_else(|| get("HTTPS_PROXY", "https_proxy"))
             .or_else(|| get("HTTP_PROXY", "http_proxy")),
-        Mode::Plain => get("HTTP_PROXY", "http_proxy").or_else(|| get("ALL_PROXY", "all_proxy")),
+        Mode::Plain => get("ALL_PROXY", "all_proxy").or_else(|| get("HTTP_PROXY", "http_proxy")),
     };
     match raw {
         Some(v) => Ok(Some(parse_http_proxy(&v)?)),
@@ -749,10 +809,16 @@ fn tunnel_via_connect(
     tcp.write_all(req.as_bytes()).map_err(io)?;
     tcp.flush().map_err(io)?;
 
-    // 응답 본문(TLS ServerHello)을 미리 읽지 않도록 헤더 끝(\r\n\r\n)까지만 1바이트씩 읽는다.
+    // 응답 본문(TLS ServerHello)을 미리 읽지 않도록 헤더 끝(\r\n\r\n)까지만 1바이트씩 읽되,
+    // 느린 프록시(slowloris)에 묶이지 않도록 단일 전체 데드라인을 유지한다.
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
     let mut buf = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
     while !buf.ends_with(b"\r\n\r\n") {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(BackendError::Retryable("proxy CONNECT timed out".into()));
+        };
+        tcp.set_read_timeout(Some(remaining)).map_err(io)?;
         if buf.len() >= 16 * 1024 {
             return Err(BackendError::Retryable("proxy response too large".into()));
         }
@@ -1282,7 +1348,7 @@ mod tests {
             None
         );
         let parsed = proxy_from_env(Mode::Tls, "api.example.com", 443, |k, _| match k {
-            "HTTPS_PROXY" => Some("http://alice:p%40ss@proxy.corp:8443".into()),
+            "HTTPS_PROXY" => Some("HTTP://alice:p%40ss@proxy.corp:8443?x=1".into()),
             _ => None,
         })
         .unwrap()
@@ -1290,6 +1356,39 @@ mod tests {
         assert_eq!(parsed.host, "proxy.corp");
         assert_eq!(parsed.port, 8443);
         assert!(parsed.basic_auth.as_deref().unwrap().starts_with("Basic "));
+        assert!(parse_http_proxy("http://bad\r\nhost:8080").is_err());
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "127.0.0.2", 443, |_, _| Some(
+                "http://p:8080".into()
+            ))
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "0:0:0:0:0:0:0:1", 443, |_, _| Some(
+                "http://p:8080".into()
+            ))
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "svc.internal.corp", 443, |k, _| match k {
+                "NO_PROXY" => Some("*.internal.corp,10.0.0.0/8".into()),
+                "HTTPS_PROXY" => Some("http://p:8080".into()),
+                _ => None,
+            })
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            proxy_from_env(Mode::Tls, "10.20.30.40", 443, |k, _| match k {
+                "NO_PROXY" => Some("10.0.0.0/8".into()),
+                "HTTPS_PROXY" => Some("http://p:8080".into()),
+                _ => None,
+            })
+            .unwrap(),
+            None
+        );
 
         let ca = super::tls::test_support::make_test_ca();
         let server_cfg = ca.server_config();

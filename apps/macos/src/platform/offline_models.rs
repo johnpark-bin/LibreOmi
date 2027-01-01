@@ -1240,7 +1240,21 @@ fn fetch_file_resumable_with_agent(
         })?;
         let status = response.status().as_u16();
         match status {
-            206 => {}
+            206 => {
+                let expected_prefix = format!("bytes {have}-");
+                let range_ok = response
+                    .headers()
+                    .get("content-range")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| {
+                        let lower = v.trim().to_ascii_lowercase();
+                        lower.starts_with(&expected_prefix)
+                            && lower.ends_with(&format!("/{}", file.size))
+                    });
+                if !range_ok {
+                    return Err("server returned invalid Content-Range".into());
+                }
+            }
             200 => {
                 if have > 0 {
                     out.set_len(0).map_err(|e| format!("reset part: {e}"))?;
@@ -1765,14 +1779,22 @@ mod tests {
                             .ok()
                     })
                     .unwrap_or(0);
-                let (status, body) = if from > 0 {
-                    ("206 Partial Content", &data[from..])
+                let (status, extra_hdr, body) = if from > 0 {
+                    (
+                        "206 Partial Content",
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}\r\n",
+                            data.len().saturating_sub(1),
+                            data.len()
+                        ),
+                        &data[from..],
+                    )
                 } else {
-                    ("200 OK", &data[..])
+                    ("200 OK", String::new(), &data[..])
                 };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra_hdr}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(body);

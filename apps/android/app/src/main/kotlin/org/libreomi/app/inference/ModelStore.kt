@@ -369,26 +369,6 @@ class ModelStore(
  * 단순 연결 끊김·리셋·EOF 같은 일시 `SSLException`은 `false`로 남겨 이어받기 재시도를 유지한다.
  */
 internal fun isTlsCertificateFailure(error: Throwable): Boolean {
-    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
-    var current: Throwable? = error
-    var sawHandshake = false
-    var handshakeMessage: String? = null
-    while (current != null && seen.add(current)) {
-        if (current is CertPathValidatorException ||
-            current is CertPathBuilderException ||
-            current is CertificateException ||
-            current is SSLPeerUnverifiedException
-        ) {
-            return true
-        }
-        if (current is SSLHandshakeException) {
-            sawHandshake = true
-            handshakeMessage = current.message?.lowercase().orEmpty()
-        }
-        current = current.cause
-    }
-    if (!sawHandshake) return false
-    val msg = handshakeMessage.orEmpty()
     val certMarkers = listOf(
         "cert",
         "trust anchor",
@@ -407,7 +387,26 @@ internal fun isTlsCertificateFailure(error: Throwable): Boolean {
         "bad_certificate",
         "unknown_ca",
     )
-    return certMarkers.any { msg.contains(it) }
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var current: Throwable? = error
+    var sawCertHandshake = false
+    while (current != null && seen.add(current)) {
+        if (current is CertPathValidatorException ||
+            current is CertPathBuilderException ||
+            current is CertificateException ||
+            current is SSLPeerUnverifiedException
+        ) {
+            return true
+        }
+        if (current is SSLHandshakeException) {
+            val msg = current.message?.lowercase().orEmpty()
+            if (certMarkers.any { msg.contains(it) }) {
+                sawCertHandshake = true
+            }
+        }
+        current = current.cause
+    }
+    return sawCertHandshake
 }
 
 internal fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }

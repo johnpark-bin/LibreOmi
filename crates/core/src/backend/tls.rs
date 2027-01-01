@@ -2,7 +2,7 @@
 //!
 //! 인증서 검증 비활성화(`disable_verification`, TrustAll 등)는 절대 제공하지 않는다.
 //! - 비-Android(macOS, iOS, Linux, Windows): `rustls-platform-verifier` 단일 `Arc<ClientConfig>`를
-//!   `ureq`(`CustomRustlsConnector`)와 `tungstenite`(`Connector::Rustls`)가 함께 써서 추가 CA 지정 시에도
+//!   `ureq`(`SharedRustlsConnector`)와 `tungstenite`(`Connector::Rustls`)가 함께 써서 추가 CA 지정 시에도
 //!   OS 검증기(iOS Apple 루트·macOS Keychain·CRL/OCSP)를 유지한다.
 //! - Android: JNI 초기화 없이도 동작하도록 시스템 CA 디렉터리(`/apex/com.android.conscrypt/cacerts`,
 //!   `/system/etc/security/cacerts`, 보조 `/data/misc/user/0/cacerts-added`)와 플랫폼이
@@ -14,6 +14,7 @@
 use std::{
     collections::HashSet,
     env, fmt,
+    fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -143,12 +144,19 @@ fn cache_key(bundles: &[(&str, PathBuf)]) -> CacheKey {
 }
 
 /// 정규 파일(심볼릭 링크 대상 포함)의 PEM에서 모든 `CERTIFICATE` 블록을 읽는다.
+/// `File::open` 후 열린 핸들로 메타데이터·크기 상한을 검사해 TOCTOU를 막는다.
 /// 비-`CERTIFICATE` 블록은 건너뛰며, 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건은 실패한다.
 /// 오류 메시지에는 파일 경로 원문을 넣지 않는다.
 pub fn load_pem_certs(label: &str, path: &Path) -> BackendResult<Vec<CertificateDer<'static>>> {
-    let meta = std::fs::metadata(path).map_err(|e| {
+    let file = File::open(path).map_err(|e| {
         BackendError::Permanent(format!(
             "invalid CA bundle {label}: cannot open ({})",
+            short_reason(&e.to_string())
+        ))
+    })?;
+    let meta = file.metadata().map_err(|e| {
+        BackendError::Permanent(format!(
+            "invalid CA bundle {label}: cannot stat ({})",
             short_reason(&e.to_string())
         ))
     })?;
@@ -162,12 +170,20 @@ pub fn load_pem_certs(label: &str, path: &Path) -> BackendResult<Vec<Certificate
             "invalid CA bundle {label}: file too large"
         )));
     }
-    let bytes = std::fs::read(path).map_err(|e| {
-        BackendError::Permanent(format!(
-            "invalid CA bundle {label}: cannot read ({})",
-            short_reason(&e.to_string())
-        ))
-    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CA_BUNDLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            BackendError::Permanent(format!(
+                "invalid CA bundle {label}: cannot read ({})",
+                short_reason(&e.to_string())
+            ))
+        })?;
+    if bytes.len() as u64 > MAX_CA_BUNDLE_BYTES {
+        return Err(BackendError::Permanent(format!(
+            "invalid CA bundle {label}: file too large"
+        )));
+    }
     let mut certs = Vec::new();
     for item in CertificateDer::pem_slice_iter(&bytes) {
         let cert = item.map_err(|e| {
@@ -357,7 +373,17 @@ impl<In: Transport> Connector<In> for SharedRustlsConnector {
             .to_owned();
         let mut conn = ClientConnection::new(self.0.clone(), server_name)?;
         let mut sock = TransportAdapter::new(transport.boxed(), details.current_time.clone());
-        sock.set_timeout(details.timeout);
+        let mut timeout = details.timeout;
+        if let (
+            ureq::unversioned::transport::time::Instant::Exact(started),
+            ureq::unversioned::transport::time::Duration::Exact(budget),
+        ) = (details.now, timeout.after)
+        {
+            timeout.after = ureq::unversioned::transport::time::Duration::Exact(
+                budget.saturating_sub(started.elapsed()),
+            );
+        }
+        sock.set_timeout(timeout);
         conn.complete_io(&mut sock)?;
         let stream = StreamOwned { conn, sock };
         let buffers = LazyBuffers::new(
@@ -410,14 +436,34 @@ impl Transport for SharedRustlsTransport {
 
 /// 지정한 `ureq::config::Config`와 공용 `rustls::ClientConfig`로 `ureq::Agent`를 조립한다.
 pub fn build_ureq_agent(config: Config, client_config: Arc<ClientConfig>) -> Agent {
+    warn_if_socks_proxy_configured();
     let connector = ConnectProxyConnector::default()
         .chain(TcpConnector::default())
         .chain(SharedRustlsConnector(client_config));
     Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
+fn warn_if_socks_proxy_configured() {
+    for key in [
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(val) = env::var(key) {
+            let lower = val.trim().to_ascii_lowercase();
+            if lower.starts_with("socks") {
+                log::warn!("proxy=unsupported_scheme var={key} hint=socks-proxy_disabled");
+                break;
+            }
+        }
+    }
+}
+
 /// `WEFT_CA_BUNDLE` 오류로 `rustls_client_config()`가 실패했을 때 검증을 끄지 않고 쓰는 OS 기본 설정.
-/// 호출자가 `BackendResult`를 반환할 수 없는 레거시 경로(`http::agent_no_proxy` 등)에서만 쓴다.
+/// 호출자가 `BackendResult`를 반환할 수 없는 레거시 경로(`http::agent`, `http::agent_no_proxy`)에서만 쓴다.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn fallback_os_client_config() -> Arc<ClientConfig> {
     let provider = crypto_provider();
@@ -449,7 +495,7 @@ pub(crate) fn fallback_os_client_config() -> Arc<ClientConfig> {
 }
 
 /// 오류 메시지가 TLS 인증서 검증 실패(사내 프록시 CA 미등록·호스트 불일치·만료 등)에 해당하는지 판별한다.
-/// 일반 연결 끊김이나 비-TLS 문맥("certificate" 단독 단어 등) 오탐을 줄이기 위해 구체적인 검증 실패 토큰만 본다.
+/// 일반 연결 끊김이나 비-TLS 문맥("certificate"·"invalid dns name" 단독 단어 등) 오탐을 줄이기 위해 구체적인 검증 실패 토큰만 본다.
 pub fn is_tls_certificate_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     [
@@ -460,6 +506,12 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
         "notvalidyet",
         "invalidcertificate",
         "invalid certificate",
+        "badcertificate",
+        "unknownca",
+        "certificateunknown",
+        "certificateexpired",
+        "certificatenotvalidyet",
+        "unsupportedcertificate",
         "certificate verify failed",
         "certificate has expired",
         "certificate expired",
@@ -477,7 +529,6 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
         "self signed",
         "badsignature",
         "bad signature",
-        "invalid dns name",
         "sectrust",
         "trust evaluation",
         "no native root ca",
@@ -507,16 +558,29 @@ pub fn annotate_transport_error(message: &str) -> String {
     annotate_transport_error_raw(message, message)
 }
 
-/// 로그와 UI 오류 메시지에 넣기 전 URL·인증 정보·비밀 파라미터·헤더 값·로컬 파일 경로를 가리고 200자로 자른다.
+/// 로그와 UI 오류 메시지에 넣기 전 URL·인증 정보·비밀 파라미터·헤더 값·로컬 파일 경로·제어 문자를 가리고 200자로 자른다.
 pub fn sanitize_error_reason(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|c| {
+            if c.is_control() {
+                if c.is_whitespace() { ' ' } else { '\0' }
+            } else {
+                c
+            }
+        })
+        .filter(|&c| c != '\0')
+        .collect();
     let mut redact_next = false;
     let mut out = Vec::new();
-    for raw_token in text.split_whitespace() {
-        let lower = raw_token.to_ascii_lowercase();
+    for raw_token in cleaned.split_whitespace() {
+        let core_raw = raw_token
+            .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';'));
+        let lower = core_raw.to_ascii_lowercase();
         if redact_next {
             redact_next = false;
             if lower == "bearer" || lower == "basic" {
-                out.push(raw_token.to_owned());
+                out.push(core_raw.to_owned());
                 redact_next = true;
             } else {
                 out.push("[redacted]".to_owned());
@@ -525,42 +589,64 @@ pub fn sanitize_error_reason(text: &str) -> String {
         }
         if matches!(
             lower.as_str(),
-            "bearer" | "basic" | "authorization:" | "proxy-authorization:" | "x-api-key:"
+            "bearer"
+                | "basic"
+                | "authorization:"
+                | "proxy-authorization:"
+                | "x-api-key:"
+                | "x-goog-api-key:"
+                | "api-key:"
+                | "cookie:"
+                | "set-cookie:"
         ) {
-            out.push(raw_token.to_owned());
+            out.push(core_raw.to_owned());
             redact_next = true;
             continue;
         }
-        if let Some(redacted) = redact_inline_token(raw_token, &lower) {
-            out.push(redacted);
-        } else {
-            out.push(raw_token.to_owned());
+        let (replacement, mask_following) = redact_inline_token(raw_token);
+        if mask_following {
+            redact_next = true;
         }
+        out.push(replacement.unwrap_or_else(|| raw_token.to_owned()));
     }
     out.join(" ").chars().take(MAX_REASON_CHARS).collect()
 }
 
-fn redact_inline_token(token: &str, lower: &str) -> Option<String> {
+fn redact_inline_token(token: &str) -> (Option<String>, bool) {
     let core =
         token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';'));
     let core_lower = core.to_ascii_lowercase();
 
-    for header in ["authorization:", "proxy-authorization:", "x-api-key:"] {
-        if core_lower.starts_with(header) && core.len() > header.len() {
-            return Some(format!("{header}[redacted]"));
+    for header in [
+        "authorization:",
+        "proxy-authorization:",
+        "x-api-key:",
+        "x-goog-api-key:",
+        "api-key:",
+        "cookie:",
+        "set-cookie:",
+    ] {
+        if let Some(after) = core_lower.strip_prefix(header)
+            && !after.is_empty()
+        {
+            let mask_next = matches!(after, "bearer" | "basic");
+            return (Some(format!("{header}[redacted]")), mask_next);
         }
     }
-    if lower.contains("://") {
-        return Some("[url]".to_owned());
+    if core_lower.contains("://")
+        || core_lower.starts_with("file:")
+        || core_lower.starts_with("data:")
+    {
+        return (Some("[url]".to_owned()), false);
     }
     if looks_like_userinfo_host(&core_lower) {
-        return Some("[redacted-host]".to_owned());
+        return (Some("[redacted-host]".to_owned()), false);
     }
     if core.contains('?') || core.contains('&') {
-        return Some("[query]".to_owned());
+        return (Some("[query]".to_owned()), false);
     }
     if looks_like_secret_assignment(&core_lower) {
-        return Some("[redacted]".to_owned());
+        return (Some("[redacted]".to_owned()), false);
     }
     if core_lower.starts_with("path=")
         || looks_like_path_wrapped(&core_lower)
@@ -570,9 +656,9 @@ fn redact_inline_token(token: &str, lower: &str) -> Option<String> {
         || core_lower.starts_with("~/")
         || is_windows_abs_path(core)
     {
-        return Some("[path]".to_owned());
+        return (Some("[path]".to_owned()), false);
     }
-    None
+    (None, false)
 }
 
 fn looks_like_userinfo_host(s: &str) -> bool {
@@ -596,11 +682,18 @@ fn looks_like_secret_assignment(s: &str) -> bool {
         "client_secret",
         "key",
         "auth",
+        "signature",
+        "sig",
+        "session",
+        "cookie",
     ];
     let Some((lhs, _)) = s.split_once('=') else {
         return false;
     };
-    let lhs_key = lhs.rsplit(['/', '.', ':', '(']).next().unwrap_or(lhs);
+    let lhs_key = lhs
+        .rsplit(['/', '.', ':', '(', '\'', '"'])
+        .next()
+        .unwrap_or(lhs);
     SECRET_KEYS.contains(&lhs_key)
 }
 
@@ -976,17 +1069,26 @@ mod tests {
         let already = "invalid CA bundle SSL_CERT_FILE: no CERTIFICATE entries found";
         assert_eq!(annotate_transport_error(already), already);
 
-        // 민감 값 정제 검증.
-        let raw = "failed https://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 X-Api-Key: sk-1 Proxy-Authorization: secret alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
+        // 민감 값 정제 검증 (스킴 무공백·추가 헤더·file:/data:·괄호 Bearer·제어 문자 포함).
+        let raw = "failed\x1b[31m\nhttps://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 Authorization:Bearer supersecret Proxy-Authorization:Basic psecret X-Api-Key: sk-1 X-Goog-Api-Key: gkey Cookie: sid=999 (Bearer wrappedtok) signature=sig1 file:/tmp/f.pem data:text/plain,hi err='/var/x.pem' alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
         let scrubbed = sanitize_error_reason(raw);
+        assert!(!scrubbed.contains('\x1b') && !scrubbed.contains('\n'));
         for leak in [
             "u:p@example.com",
             "abc",
             "pw",
             "cs",
             "Basic123",
+            "supersecret",
+            "psecret",
             "sk-1",
-            "secret",
+            "gkey",
+            "sid=999",
+            "wrappedtok",
+            "sig1",
+            "/tmp/f.pem",
+            "text/plain",
+            "/var/x.pem",
             "alice:bob",
             "/tmp/ca.pem",
             "/etc/ca.pem",
@@ -994,5 +1096,8 @@ mod tests {
         ] {
             assert!(!scrubbed.contains(leak), "leaked {leak} in: {scrubbed}");
         }
+        assert!(!is_tls_certificate_error("invalid dns name"));
+        assert!(is_tls_certificate_error("BadCertificate"));
+        assert!(is_tls_certificate_error("UnknownCA"));
     }
 }

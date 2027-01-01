@@ -2262,7 +2262,7 @@ mod tests {
             "invalid CA bundle WEFT_CA_BUNDLE: cannot open (No such file or directory (os error 2))"
         );
         let redacted = sanitize_tls_reason(
-            "failed https://user:pass@proxy.local/m?token=abc open /tmp/ca.pem Authorization: Bearer secret123 token=xyz access_token=at1 password=pw1 client_secret=cs1 Authorization:BasicAAA X-Api-Key: k9 Proxy-Authorization: p9 bob:sec@corp:8080 open(/etc/ca.pem) path=/var/ca.pem C:\\certs\\ca.pem",
+            "failed https://user:pass@proxy.local/m?token=abc open /tmp/ca.pem Authorization: Bearer secret123 token=xyz access_token=at1 password=pw1 client_secret=cs1 Authorization:BasicAAA Authorization:Bearer btok2 X-Api-Key: k9 X-Goog-Api-Key: gkey9 Cookie: sid=99 Proxy-Authorization: p9 bob:sec@corp:8080 open(/etc/ca.pem) path=/var/ca.pem C:\\certs\\ca.pem file:/tmp/f.pem",
         );
         for leak in [
             "proxy.local",
@@ -2274,12 +2274,16 @@ mod tests {
             "pw1",
             "cs1",
             "BasicAAA",
+            "btok2",
             "k9",
+            "gkey9",
+            "sid=99",
             "p9",
             "bob:sec",
             "/etc/ca.pem",
             "/var/ca.pem",
             "C:\\certs\\ca.pem",
+            "/tmp/f.pem",
         ] {
             assert!(!redacted.contains(leak), "leaked {leak} in: {redacted}");
         }

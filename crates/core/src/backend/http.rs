@@ -37,6 +37,7 @@ fn build_agent(
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(total)
         .timeout_recv_response(recv_response)
+        .timeout_recv_body(recv_response)
         .user_agent("Weft");
     if no_proxy {
         builder = builder.proxy(None);
@@ -80,7 +81,10 @@ pub fn try_agent_no_proxy(total: Duration) -> BackendResult<ureq::Agent> {
 /// `WEFT_CA_BUNDLE`/`SSL_CERT_FILE`이 잘못된 경우에도 검증을 끄지 않고 OS 기본 검증기로 폴백하며 오류 로그를 남긴다.
 pub fn agent(total: Duration) -> ureq::Agent {
     try_agent(total).unwrap_or_else(|e| {
-        log::error!("tls_config=error reason={}", short(&e.to_string()));
+        log::error!(
+            "tls_config=error reason={}",
+            short(&tls::sanitize_error_reason(&e.to_string()))
+        );
         build_agent(Some(total), None, false, tls::fallback_os_client_config())
     })
 }
@@ -89,7 +93,10 @@ pub fn agent(total: Duration) -> ureq::Agent {
 /// `DeviceOnly` 모드에서 로컬 `127.0.0.1` 추론 요청이 외부 프록시로 우회하는 것을 막는다.
 pub fn agent_no_proxy(total: Duration) -> ureq::Agent {
     try_agent_no_proxy(total).unwrap_or_else(|e| {
-        log::error!("tls_config=error reason={}", short(&e.to_string()));
+        log::error!(
+            "tls_config=error reason={}",
+            short(&tls::sanitize_error_reason(&e.to_string()))
+        );
         build_agent(Some(total), None, true, tls::fallback_os_client_config())
     })
 }
@@ -117,7 +124,7 @@ pub fn cancellable<T: Send + 'static>(
     }
 }
 
-/// 응답을 받지 못한 실패. 주소가 잘못됐을 때만 다시 해도 소용없다.
+/// 응답을 받지 못한 실패. 주소 오류와 명시적 TLS 인증서 검증 실패는 다시 해도 소용없어 `Permanent`다.
 pub fn transport_error(error: ureq::Error) -> BackendError {
     match error {
         ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
@@ -125,7 +132,13 @@ pub fn transport_error(error: ureq::Error) -> BackendError {
         }
         other => {
             let raw = other.to_string();
-            BackendError::Retryable(tls::annotate_transport_error_raw(&raw, &short(&raw)))
+            let sanitized = short(&tls::sanitize_error_reason(&raw));
+            let msg = tls::annotate_transport_error_raw(&raw, &sanitized);
+            if tls::is_tls_certificate_error(&raw) {
+                BackendError::Permanent(msg)
+            } else {
+                BackendError::Retryable(msg)
+            }
         }
     }
 }
@@ -613,7 +626,7 @@ mod tests {
         let url = format!("https://127.0.0.1:{}/", addr.port());
         let err =
             read_json(try_agent(Duration::from_secs(2)).unwrap().get(&url).call()).unwrap_err();
-        assert!(matches!(err, BackendError::Retryable(_)));
+        assert!(matches!(err, BackendError::Permanent(_)), "got: {err:?}");
         let msg = err.to_string();
         assert!(
             msg.contains("WEFT_CA_BUNDLE"),

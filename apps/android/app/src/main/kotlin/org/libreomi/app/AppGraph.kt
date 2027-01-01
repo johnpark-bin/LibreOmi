@@ -56,6 +56,11 @@ class AppGraph(val context: Application) {
     private val localInference = LocalInference(context, scope)
     private val inference: OnDevice = localInference
 
+    // 워커 스레드를 여는 Core.open()보다 먼저 AndroidCAStore(user:*/system:*)를 등록해 콜드 스타트 레이스를 막는다.
+    private val initialCaSync: Unit = run {
+        setExtraCaDers(loadAndroidCaDers())
+    }
+
     val core: Core = Core.open(
         context.filesDir.resolve("core").apply { mkdirs() }.path,
         KeystoreSecrets(context),
@@ -64,11 +69,6 @@ class AppGraph(val context: Application) {
         events,
         AndroidLog,
     ).also {
-        // 코어 HTTP/WSS가 Android MDM/사용자 설치 CA까지 신뢰하도록 엔진 시작 전에 DER을 전달한다.
-        val caDers = loadAndroidCaDers()
-        if (caDers.isNotEmpty()) {
-            setExtraCaDers(caDers)
-        }
         it.setTinyasrDir(modelRoot(context).absolutePath)
     }
     val data = AppData(core, events, scope).also { appData ->
@@ -143,6 +143,10 @@ class AppGraph(val context: Application) {
         scope.launch {
             foreground.collect { visible ->
                 if (!visible) return@collect
+                // 앱 복귀 시 기기 설정에서 추가·삭제된 MDM/사용자 CA를 재동기화한다(빈 목록 포함).
+                withContext(Dispatchers.IO) {
+                    setExtraCaDers(loadAndroidCaDers())
+                }
                 notifications.clearSeen()
                 val policy = data.settings.value.audioRetention
                 val recordingsDir = context.filesDir.resolve("core/recordings")
