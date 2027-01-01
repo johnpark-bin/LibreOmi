@@ -11,7 +11,10 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use weft_core::settings::EgressPolicy;
+use weft_core::{
+    backend::{http, tls},
+    settings::EgressPolicy,
+};
 
 use crate::{i18n::Lang, transcribe::can_download_tinyasr};
 
@@ -95,27 +98,41 @@ pub fn download_pack_verified(
     if !can_download_tinyasr(policy, allow_in_device_only) {
         return Err("blocked by device-only egress policy".into());
     }
+    let agent = http::try_agent(Duration::from_secs(300))
+        .map_err(|e| tls::annotate_transport_error(&e.to_string()))?;
+    download_pack_with_agent(spec, models_root, &agent)
+}
+
+pub(crate) fn download_pack_with_agent(
+    spec: &ModelPackSpec,
+    models_root: &Path,
+    agent: &ureq::Agent,
+) -> Result<(), String> {
+    let response = agent.get(spec.url).call().map_err(|e| {
+        format!(
+            "download failed: {}",
+            tls::annotate_transport_error(&e.to_string())
+        )
+    })?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("server rejected download ({status})"));
+    }
+
     let pack_dir = models_root.join(spec.id);
     fs::create_dir_all(&pack_dir).map_err(|e| format!("mkdir: {e}"))?;
     let gz_tmp = pack_dir.join(format!("{}.tmp", spec.gz_file));
     let out_tmp = pack_dir.join(format!("{}.tmp", spec.final_file));
     let final_path = pack_dir.join(spec.final_file);
 
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(Duration::from_secs(300)))
-        .build()
-        .new_agent();
-    let response = agent
-        .get(spec.url)
-        .call()
-        .map_err(|e| format!("download failed: {e}"))?;
     let mut reader = response.into_body().into_reader();
     let mut out = fs::File::create(&gz_tmp).map_err(|e| format!("create tmp: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("stream: {e}"))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("stream: {}", tls::annotate_transport_error(&e.to_string())))?;
         if n == 0 {
             break;
         }
@@ -150,13 +167,226 @@ pub fn download_pack_verified(
 }
 
 #[cfg(test)]
+pub(crate) mod tls_test_support {
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        path::PathBuf,
+        process::{Command, Stdio},
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        thread,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use rustls::{ServerConfig, ServerConnection, StreamOwned, crypto::aws_lc_rs};
+    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+
+    static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("{prefix}-{}-{nonce}-{seq}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    pub(crate) struct TestCa {
+        dir: PathBuf,
+        pub(crate) ca_cert_pem: PathBuf,
+        server_cert_pem: PathBuf,
+        server_key_pem: PathBuf,
+    }
+
+    impl Drop for TestCa {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl TestCa {
+        pub(crate) fn server_config(&self) -> Arc<ServerConfig> {
+            let certs: Vec<CertificateDer<'static>> =
+                CertificateDer::pem_file_iter(&self.server_cert_pem)
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect();
+            let key = PrivateKeyDer::from_pem_file(&self.server_key_pem).unwrap();
+            Arc::new(
+                ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(certs, key)
+                    .unwrap(),
+            )
+        }
+    }
+
+    /// PATH의 `openssl`로 테스트용 자체 서명 루트 CA와 `127.0.0.1` 서버 인증서를 만든다.
+    pub(crate) fn make_test_ca() -> TestCa {
+        let dir = unique_temp_dir("weft-macos-tls-ca");
+        let ca_key = dir.join("ca.key");
+        let ca_cert = dir.join("ca.pem");
+        let srv_key = dir.join("srv.key");
+        let srv_csr = dir.join("srv.csr");
+        let srv_cert = dir.join("srv.pem");
+        let ext = dir.join("srv.ext");
+
+        let run = |args: &[&str]| {
+            let status = Command::new("openssl")
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("openssl must be installed for TLS tests");
+            assert!(status.success(), "openssl failed: {args:?}");
+        };
+
+        run(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-keyout",
+            ca_key.to_str().unwrap(),
+            "-out",
+            ca_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-subj",
+            "/CN=Weft macOS Test Corporate CA",
+        ]);
+        run(&[
+            "req",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-keyout",
+            srv_key.to_str().unwrap(),
+            "-out",
+            srv_csr.to_str().unwrap(),
+            "-subj",
+            "/CN=127.0.0.1",
+        ]);
+        fs::write(
+            &ext,
+            "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n",
+        )
+        .unwrap();
+        run(&[
+            "x509",
+            "-req",
+            "-in",
+            srv_csr.to_str().unwrap(),
+            "-CA",
+            ca_cert.to_str().unwrap(),
+            "-CAkey",
+            ca_key.to_str().unwrap(),
+            "-CAcreateserial",
+            "-out",
+            srv_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-extfile",
+            ext.to_str().unwrap(),
+        ]);
+
+        TestCa {
+            dir,
+            ca_cert_pem: ca_cert,
+            server_cert_pem: srv_cert,
+            server_key_pem: srv_key,
+        }
+    }
+
+    /// 1회 HTTPS 요청(Range 206 포함)에 응답하는 로컬 테스트 서버를 연다.
+    pub(crate) fn spawn_https_once(
+        ca: &TestCa,
+        status_override: Option<u16>,
+        data: Vec<u8>,
+    ) -> String {
+        let server_cfg = ca.server_config();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            if let Ok((tcp, _)) = listener.accept() {
+                let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+                let Ok(conn) = ServerConnection::new(server_cfg) else {
+                    return;
+                };
+                let mut stream = StreamOwned::new(conn, tcp);
+                let mut from = 0usize;
+                let mut reader = BufReader::new(&mut stream);
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => {
+                            if line == "\r\n" || line == "\n" {
+                                break;
+                            }
+                            if let Some(start) = line
+                                .trim_end()
+                                .to_ascii_lowercase()
+                                .strip_prefix("range: bytes=")
+                                .and_then(|v| v.trim_end_matches('-').parse::<usize>().ok())
+                            {
+                                from = start.min(data.len());
+                            }
+                        }
+                    }
+                }
+                let (status_line, body) = match status_override {
+                    Some(code) => (format!("{code} Error"), &data[..]),
+                    None if from > 0 => ("206 Partial Content".to_owned(), &data[from..]),
+                    None => ("200 OK".to_owned(), &data[..]),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            }
+        });
+        format!("https://127.0.0.1:{}/pack.bin", addr.port())
+    }
+
+    pub(crate) fn agent_with_tls(tls_config: ureq::tls::TlsConfig) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(10)))
+            .tls_config(tls_config)
+            .user_agent("Weft")
+            .build()
+            .into()
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{tls_test_support::*, *};
 
     #[test]
     fn full_catalog_has_38_languages_and_valid_urls() {
-        let dir = std::env::temp_dir().join(format!("weft-dl-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
+        let dir = unique_temp_dir("weft-dl");
         let spec = ModelPackSpec {
             id: "test",
             label: "test",
@@ -220,6 +450,83 @@ mod tests {
         fs::write(&empty, b"").unwrap();
         assert!(verify_sha256_file(&empty, spec.sha256).unwrap());
         assert!(!verify_sha256_file(&empty, "deadbeef").unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn https_download_rejects_untrusted_ca_accepts_bundle_and_checks_status() {
+        let dir = unique_temp_dir("weft-dl-tls");
+        let ca = make_test_ca();
+        let raw = b"tinyasr-pack-payload-ok";
+        let gz = Command::new("/usr/bin/gzip")
+            .args(["-c", "-n"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                child.stdin.take().unwrap().write_all(raw)?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        assert!(gz.status.success());
+        let gz_bytes = gz.stdout;
+        let sha: String = Sha256::digest(&gz_bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+
+        // 1) 미신뢰 자체 서명 CA는 반드시 거부하고 TLS 진단 안내를 노출한다.
+        let url_untrusted = spawn_https_once(&ca, None, gz_bytes.clone());
+        let spec_untrusted = ModelPackSpec {
+            id: "tls-untrusted",
+            label: "test",
+            label_en: "test",
+            description: "test",
+            description_en: "test",
+            url: Box::leak(url_untrusted.into_boxed_str()),
+            sha256: Box::leak(sha.clone().into_boxed_str()),
+            gz_file: "pack.bin.gz",
+            final_file: "pack.bin",
+            search_keywords: "test",
+            key: "test",
+            is_primary: false,
+        };
+        let untrusted = agent_with_tls(tls::ureq_tls_config_with_bundles(&[]).unwrap());
+        let err = download_pack_with_agent(&spec_untrusted, &dir, &untrusted).unwrap_err();
+        assert!(
+            tls::is_tls_certificate_error(&err) && err.contains("WEFT_CA_BUNDLE"),
+            "expected annotated TLS certificate error, got: {err}"
+        );
+        assert!(!dir.join("tls-untrusted/pack.bin").exists());
+
+        // 2) 사설 CA 번들 주입 시 다운로드·SHA-256 검증·압축 해제가 성공한다.
+        let url_trusted = spawn_https_once(&ca, None, gz_bytes);
+        let spec_trusted = ModelPackSpec {
+            id: "tls-trusted",
+            url: Box::leak(url_trusted.into_boxed_str()),
+            ..spec_untrusted.clone()
+        };
+        let trusted = agent_with_tls(
+            tls::ureq_tls_config_with_bundles(&[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())])
+                .unwrap(),
+        );
+        download_pack_with_agent(&spec_trusted, &dir, &trusted).unwrap();
+        assert_eq!(fs::read(dir.join("tls-trusted/pack.bin")).unwrap(), raw);
+
+        // 3) http_status_as_error(false)에서도 비-2xx 응답을 명시적으로 거부한다.
+        let url_404 = spawn_https_once(&ca, Some(404), b"not found".to_vec());
+        let spec_404 = ModelPackSpec {
+            id: "tls-404",
+            url: Box::leak(url_404.into_boxed_str()),
+            ..spec_untrusted
+        };
+        let err_404 = download_pack_with_agent(&spec_404, &dir, &trusted).unwrap_err();
+        assert!(
+            err_404.contains("404"),
+            "expected HTTP 404 error, got: {err_404}"
+        );
+        assert!(!dir.join("tls-404/pack.bin").exists());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

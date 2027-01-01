@@ -107,3 +107,7 @@ objc2-core-bluetooth = { version = "0.3.2", default-features = false, features =
     "CBService",
     "CBUUID",
 ] }
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
