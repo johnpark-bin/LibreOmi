@@ -3,7 +3,7 @@
 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) RW-03의 산출물이다. 지금 내용은 공식 자료로만
 고른 **1차 선정**이고, 실기기와 Mac에서 측정한 값은 아직 없다(§9).
 
-- 확인 날짜: 초판 표의 값은 2026-12-24에, 온디바이스 전사의 `Telegram TinyASR` 평가와 `Cohere Transcribe 2 Nano`·`sherpa-onnx` 최신 상태는 2026-12-31에, `sherpa-onnx 2.0.4` 내장 `OfflineRecognizer` 실측 및 `Cohere Nano`·`SenseVoice Small (int8)` Android 정본 파일/해시와 macOS 온디바이스 런타임(`llama.cpp b13678`·`whisper-cli`) 채택은 2027-01-01에 갱신했다.
+- 확인 날짜: 초판 표의 값은 2026-12-24에, 온디바이스 전사의 `Telegram TinyASR` 평가와 `Cohere Transcribe 2 Nano`·`sherpa-onnx` 최신 상태는 2026-12-31에, `sherpa-onnx 2.0.4` 내장 `OfflineRecognizer` 실측 및 `Cohere Nano`·`SenseVoice Small (int8)` Android 정본 파일/해시와 macOS 온디바이스 런타임(`llama.cpp b13678`·`whisper-cli`) 채택은 2027-01-01에, 통합 온디바이스 모델 확장(6대 STT·3대 LLM·공용 화자 구분 `pyannote-segmentation-3.0` + `CAM++`/`TitaNet`·`sherpa-onnx v2.0.4` macOS/Linux 런타임) 정본 해시는 §13(`UM-01`, 2027-01-01)에 갱신했다.
 - "자체 발표"는 모델을 만든 쪽이 직접 잰 값이다. 조건이 서로 달라 표 사이에 비교하지 않는다.
 - CER은 글자 오류율, WER은 단어 오류율이고 낮을수록 좋다. FLEURS는 깨끗한 낭독 음성이라 웨어러블로
   녹음한 대화의 정확도를 보여 주지 않는다.
@@ -655,3 +655,66 @@ Android `sherpa-onnx` AAR 버전 금지(`AGENTS.md` §2)와 분리해 `apps/maco
 | `Gemma 4 12B / 26B-A4B (QAT Q4)` | `llama-server` (`llama.cpp b13678` 공유 감독기) | `Apache-2.0` | `OpenAi::custom` loopback · `-c 16384 --reasoning off`, STT↔LLM 순차 전환 (`OM-01`·`OM-03` 연결 완료) |
 
 - **VAD 발화 청크 연동**: `apps/macos/src/vad_chunker.rs` 기반으로 실시간(침묵 `500 ms`·상한 `25 s`·겹침 `500 ms`) 및 파일 전사(침묵 `650 ms`·상한 `30 s`·겹침 `500 ms`) 분할을 `CohereLlamaStt`·`WhisperCliStt`에 연결했다.
+
+## 13. 통합 온디바이스 모델 확장 정본 카탈로그 (`UM-01`, 2027-01-01 API 실측)
+
+[`24-unified-ondevice-models-diarization-plan.md`](24-unified-ondevice-models-diarization-plan.md)의 6대 전사(STT)·3대 추론·번역(LLM)·공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`NeMo TitaNet`) 확장을 위해 Hugging Face API(`?blobs=true`)와 GitHub 릴리스 API(`digest`), 미제공 해시 항목의 직접 스트림 SHA-256 계산으로 확인한 정본 목록이다.
+
+### 13.1 공식 가용성 확인 결과 (`SenseVoice-Large` · `Qwen3-ASR` 스트리밍 · `sherpa-onnx 2.0.4`)
+
+- **`SenseVoice-Large`**: Hugging Face `SenseVoice-Large` 검색 및 공식 `FunAudioLLM` 계정 조회 결과 공식 오픈웨이트 미공개(0건, `SenseVoiceSmall` 계열만 존재). 가짜 URL·비공식 가중치를 추가하지 않고 향후 공식 공개 시 추가 가능한 확장 슬롯으로만 문서화한다.
+- **`Qwen3-ASR` 스트리밍**: 공식 `Qwen` 저장소(`Qwen/Qwen3-ASR-0.6B`, `Qwen/Qwen3-ASR-1.7B`)는 오프라인 구조다. 공식 스트리밍 ONNX/GGUF는 미공개(비공식 소규모 변환본 `qfuxa/qwen3-asr-0.6b-streaming`만 확인)이므로 가정 `UMA-1`에 따라 **`Silero VAD` 청킹 시뮬레이션 스트리밍**으로 배선한다.
+- **`sherpa-onnx 2.0.4` AAR `javap` 실측**: `OfflineQwen3AsrModelConfig`, `OfflineWhisperModelConfig`, `OfflineTransducerModelConfig`, `OfflineNemoEncDecCtcModelConfig`, `OfflineSpeakerDiarization`, `OfflineSpeakerDiarizationConfig`, `OfflineSpeakerSegmentationModelConfig`, `OfflineSpeakerSegmentationPyannoteModelConfig`, `SpeakerEmbeddingExtractorConfig`, `FastClusteringConfig`가 `sherpa-onnx-2.0.4.aar`에 이미 모두 내장돼 있다(`sherpaVersion = "2.0.4"` 무변경 유지).
+- **macOS/Linux `sherpa-onnx` 실행 전략**: 워크스페이스 `unsafe_code = "forbid"` / macOS `unsafe_code = "deny"` 및 심볼 충돌 회피를 위해 `sherpa-onnx v2.0.4` `shared-no-tts` 공식 CLI 실행 파일(`sherpa-onnx-offline`, `sherpa-onnx-offline-speaker-diarization` 등)을 외부 서브프로세스로 연동한다.
+
+### 13.2 신규 전사 모델 (STT) — 온디바이스 · macOS · 자체 서버
+
+| 용도 | 플랫폼 | 라이선스 | 추정 RAM | 크기(바이트) | SHA-256과 커밋 고정 주소 |
+|------|--------|----------|----------|--------------|---------------------------|
+| Qwen3-ASR 0.6B int8 (`conv_frontend.onnx`) | Android·macOS·Server | Apache-2.0 | ~1.9 GB (고RAM 주의) | 44,148,281 | `d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/conv_frontend.onnx> |
+| Qwen3-ASR 0.6B int8 (`encoder.int8.onnx`) | Android·macOS·Server | Apache-2.0 | — | 182,491,662 | `60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/encoder.int8.onnx> |
+| Qwen3-ASR 0.6B int8 (`decoder.int8.onnx`) | Android·macOS·Server | Apache-2.0 | — | 755,914,231 | `4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/decoder.int8.onnx> |
+| Qwen3-ASR 0.6B int8 (`tokenizer/vocab.json`) | Android·macOS·Server | Apache-2.0 | — | 2,776,833 | `ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/tokenizer/vocab.json> |
+| Qwen3-ASR 0.6B int8 (`tokenizer/merges.txt`) | Android·macOS·Server | Apache-2.0 | — | 1,671,853 | `8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/tokenizer/merges.txt> |
+| Qwen3-ASR 0.6B int8 (`tokenizer/tokenizer_config.json`) | Android·macOS·Server | Apache-2.0 | — | 12,487 | `4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c`<br><https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/tokenizer/tokenizer_config.json> |
+| Qwen3-ASR 0.6B Q8 GGUF (`Qwen3-ASR-0.6B-Q8_0.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~1.4 GB | 804,749,536 | `05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d`<br><https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf> |
+| Qwen3-ASR 0.6B Q8 GGUF (`mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | — | 214,392,544 | `3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16`<br><https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf> |
+| Qwen3-ASR 1.7B Q8 GGUF (`Qwen3-ASR-1.7B-Q8_0.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~3.2 GB | 2,165,035,232 | `cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d`<br><https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/Qwen3-ASR-1.7B-Q8_0.gguf> |
+| Qwen3-ASR 1.7B Q8 GGUF (`mmproj-Qwen3-ASR-1.7B-Q8_0.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | — | 355,709,376 | `24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883`<br><https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf> |
+| Whisper small int8 ONNX (`small-encoder.int8.onnx`) | Android·macOS·Server | MIT | ~650 MB | 112,442,483 | `4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-encoder.int8.onnx> |
+| Whisper small int8 ONNX (`small-decoder.int8.onnx`) | Android·macOS·Server | MIT | — | 262,226,114 | `acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-decoder.int8.onnx> |
+| Whisper small int8 ONNX (`small-tokens.txt`) | Android·macOS·Server | MIT | — | 816,730 | `b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309/small-tokens.txt> |
+| Whisper small Q8 (`ggml-small-q8_0.bin`) | macOS·Server (`whisper-cli`) | MIT | ~550 MB | 264,464,607 | `49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f`<br><https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin> |
+| Whisper large-v3-turbo int8 ONNX (`turbo-encoder.int8.onnx`) | Android (고RAM 주의) | MIT | ~1.7 GB | 674,716,297 | `b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-encoder.int8.onnx> |
+| Whisper large-v3-turbo int8 ONNX (`turbo-decoder.int8.onnx`) | Android (고RAM 주의) | MIT | — | 361,080,764 | `20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-decoder.int8.onnx> |
+| Whisper large-v3-turbo int8 ONNX (`turbo-tokens.txt`) | Android | MIT | — | 816,730 | `b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126`<br><https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/turbo-tokens.txt> |
+| Nemotron 3.5 Streaming 160ms int8 | 선택 저지연 대안 | OpenMDW-1.1 | ~900 MB | 475,273,363 | `a81909a1780d84cff16d73c15e13e67d9d81d8839faf14870d507d8499f7a61a`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11.tar.bz2> |
+| Nemotron 3.5 Streaming 320ms int8 | 선택 저지연 대안 | OpenMDW-1.1 | ~900 MB | 475,272,949 | `5f311142337a5c161e92d49f7a3009d8607d3836f39d610bff5307c74d1d2c53`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11.tar.bz2> |
+| Nemotron 3.5 Streaming 1120ms int8 | 선택 고처리량 대안 | OpenMDW-1.1 | ~900 MB | 475,276,334 | `adbdd5e9fef87300c37cebfcfc4f1ebe56845c860c8a760af0a1dd65ce9beed3`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-1120ms-int8-2026-06-11.tar.bz2> |
+
+### 13.3 신규 추론 · 번역 모델 (LLM GGUF: `Gemma` · `Qwen` · `Hy-MT`)
+
+| 용도 | 플랫폼 | 라이선스 | 추정 RAM | 크기(바이트) | SHA-256과 커밋 고정 주소 |
+|------|--------|----------|----------|--------------|---------------------------|
+| Gemma 4 E2B QAT Q4 GGUF (`gemma-4-E2B_q4_0-it.gguf`) | Android (`libweft_llama` 선택)·macOS·Server | Apache-2.0 | ~4.2 GB | 3,349,516,256 | `fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634`<br><https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf> |
+| Qwen3.5 2B Q4_K_M GGUF (`Qwen3.5-2B-Q4_K_M.gguf`) | Android (`libweft_llama`)·macOS·Server | Apache-2.0 | ~2.0 GB | 1,280,835,840 | `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`<br><https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf> |
+| Qwen3.5 4B Q4_K_M GGUF (`Qwen3.5-4B-Q4_K_M.gguf`) | Android (고RAM)·macOS·Server | Apache-2.0 | ~3.6 GB | 2,740,937,888 | `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4`<br><https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf> |
+| Qwen3.5 9B Q4_K_M GGUF (`Qwen3.5-9B-Q4_K_M.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~7.0 GB | 5,680,522,464 | `03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8`<br><https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf> |
+| Qwen3 4B Q4_K_M GGUF (`Qwen3-4B-Q4_K_M.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~3.4 GB | 2,497,280,256 | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5`<br><https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf> |
+| Qwen3 8B Q4_K_M GGUF (`Qwen3-8B-Q4_K_M.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~6.2 GB | 5,027,783,488 | `d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785`<br><https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf> |
+| Qwen3 14B Q4_K_M GGUF (`Qwen3-14B-Q4_K_M.gguf`) | macOS·Server (`llama-server`) | Apache-2.0 | ~10.8 GB | 9,001,753,984 | `5eaa0870bd81ed3b58a630a271234cfa604e43ffb3a19cd68e54a80dd9d52a66`<br><https://huggingface.co/unsloth/Qwen3-14B-GGUF/resolve/a04a82c4739b3ef5fa6da7d10261db2c67dd1985/Qwen3-14B-Q4_K_M.gguf> |
+| Hy-MT3 1.8B Q4_K_M GGUF (`Hy-MT3-1.8B-Q4_K_M.gguf`) | Android (`libweft_llama`)·macOS·Server | Apache-2.0 | ~1.9 GB | 1,348,432,160 | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942`<br><https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf> |
+
+### 13.4 공용 화자 구분 모델 (`pyannote-segmentation-3.0` + `CAM++` / `NeMo TitaNet`) 및 `sherpa-onnx` 런타임
+
+| 용도 | 플랫폼 | 라이선스 | 추정 RAM | 크기(바이트) | SHA-256과 커밋 고정 주소 |
+|------|--------|----------|----------|--------------|---------------------------|
+| 화자 분할 `pyannote-segmentation-3.0` (`model.int8.onnx`) | Android·macOS·Server | MIT (`pyannote/segmentation-3.0`) | ~120 MB | 1,540,506 | `d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d`<br><https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.int8.onnx> |
+| 화자 임베딩 기본 `3D-Speaker CAM++` (`zh_en_16k-common_advanced`) | Android·macOS·Server | Apache-2.0 (`modelscope/3D-Speaker`) | ~180 MB | 28,281,165 | `53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx> |
+| 화자 임베딩 고정밀 대안 `NeMo TitaNet Large` (`nemo_en_titanet_large.onnx`) | Android·macOS·Server | CC-BY-4.0 (`nvidia/speakerverification_en_titanet_large`) | ~350 MB | 101,405,493 | `d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_large.onnx> |
+| 화자 임베딩 경량 참고 `NeMo TitaNet Small` (`nemo_en_titanet_small.onnx`) | 참고 대안 | CC-BY-4.0 | ~220 MB | 40,257,283 | `ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx> |
+| `sherpa-onnx v2.0.4` macOS arm64 CLI/라이브러리 (`shared-no-tts`) | macOS | Apache-2.0 | — | 30,081,908 | `3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2> |
+| `sherpa-onnx v2.0.4` Linux x64 CLI/라이브러리 (`shared-no-tts`) | Server (x86_64) | Apache-2.0 | — | 41,877,951 | `cfcec5d93bf52bd3d4653fe766a6cf6018ca2986563a4245617b9353c1eb1327`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-shared-no-tts.tar.bz2> |
+| `sherpa-onnx v2.0.4` Linux arm64 CLI/라이브러리 (`shared-cpu`) | Server (aarch64) | Apache-2.0 | — | 43,867,763 | `e17a7c8a8871863f7d6ea5521d33b1ac9700dbf5ee131772834fbe17a1eced4e`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-aarch64-shared-cpu.tar.bz2> |
+
+> **고지 주의**: `NeMo TitaNet`은 `CC-BY-4.0`, `SenseVoice Small`은 `FunASR 모델 라이선스`, `Nemotron 3.5`는 `OpenMDW-1.1`이므로 앱 내 라이선스·모델 고지 화면에 출처와 라이선스를 유지한다. `speaker-recongition-models` 철자(`recongition`)는 업스트림 GitHub 릴리스 태그 원문이다.

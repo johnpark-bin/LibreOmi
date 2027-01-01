@@ -173,10 +173,10 @@ flowchart TD
 
 #### UM-01 — 신규 온디바이스 모델·화자 구분 체크포인트 조사 및 `docs/13-model-selection.md` 정본 등록
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `Qwen3-ASR 0.6B/1.7B`(및 공식 스트리밍 ONNX/GGUF 가용성), `Whisper small/large-v3-turbo ONNX`, `Nemotron` 오프라인/스트리밍 ONNX, `Qwen3/3.5`·`Hy-MT3-1.8B` GGUF, `pyannote-segmentation-3.0` ONNX, `3D-Speaker CAM++` ONNX, `NVIDIA NeMo TitaNet` ONNX의 공식 URL·크기·SHA-256·라이선스·추정 RAM을 검증해 [`docs/13-model-selection.md`](13-model-selection.md)에 등록한다(`SenseVoice-Large` 공식 미공개 여부 재확인).
 - **완료 조건**: `UMAC-1` 충족.
-- **검증 근거**: 미실행
+- **검증 근거**: Hugging Face API(`?blobs=true`), GitHub Releases API(`digest`), 미제공 항목 스트림 SHA-256 계산으로 전 항목 검증 완료([`docs/13-model-selection.md`](13-model-selection.md) §13). `sherpa-onnx-2.0.4.aar` `javap` 실측으로 `OfflineQwen3AsrModelConfig`, `OfflineWhisperModelConfig`, `OfflineSpeakerDiarization` 등 내장 확인. `SenseVoice-Large` 공식 미공개(0건), `Qwen3-ASR` 공식 스트리밍 미공개(`Silero VAD` 청킹 시뮬레이션 확정).
 - **남은 쟁점**: 없음.
 
 #### UM-02 — 코어 모델 종속 설정 스키마, 공용 화자 매핑(`diarization.rs`) 및 FFI 확장
@@ -287,3 +287,4 @@ flowchart TD
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `8cc6d22` 기준 코드·`sherpa-onnx-2.0.4.aar` 실측 및 소유자 확정(`UMD-1`–`UMD-5`)을 반영해 6대 STT·3대 LLM·공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`)·유형별 그룹핑/모델 하위 설정 UI 개편 계획(`UM-01`–`UM-14`) 작성 및 가이드·스펙·목차 연결 | `docs/2027-01-01-ondevice-model-suite-diarization` |
+| 2027-01-01 | `UM-01` 완료 | HF/GitHub API 실측 및 스트림 SHA-256으로 `Qwen3-ASR`, `Whisper ONNX/GGUF`, `Nemotron`, `Gemma 4 E2B GGUF`, `Qwen3/3.5`, `Hy-MT3-1.8B`, `pyannote-segmentation-3.0`, `CAM++`, `NeMo TitaNet`, `sherpa-onnx v2.0.4` macOS/Linux 런타임 해시·라이선스를 `docs/13-model-selection.md` §13에 정본 등록 (`SenseVoice-Large`·`Qwen3-ASR` 공식 스트리밍 미공개 확정) | `docs/2027-01-01-um01-model-catalog` |
