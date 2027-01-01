@@ -132,6 +132,8 @@ pub(crate) fn download_pack_with_agent(
     let mut out = fs::File::create(&gz_tmp).map_err(|e| format!("create tmp: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
+    let mut received: u64 = 0;
+    const MAX_PACK_GZ_BYTES: u64 = 512 * 1024 * 1024;
     loop {
         let n = reader.read(&mut buf).map_err(|e| {
             let raw = e.to_string();
@@ -142,6 +144,12 @@ pub(crate) fn download_pack_with_agent(
         })?;
         if n == 0 {
             break;
+        }
+        received = received.saturating_add(n as u64);
+        if received > MAX_PACK_GZ_BYTES {
+            drop(out);
+            let _ = fs::remove_file(&gz_tmp);
+            return Err("download exceeded size limit".into());
         }
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n])
@@ -358,14 +366,22 @@ pub(crate) mod tls_test_support {
                         }
                     }
                 }
-                let (status_line, body) = match status_override {
-                    Some(code) => (format!("{code} Error"), &data[..]),
-                    None if from > 0 => ("206 Partial Content".to_owned(), &data[from..]),
-                    None => ("200 OK".to_owned(), &data[..]),
+                let (status_line, extra_hdr, body) = match status_override {
+                    Some(code) => (format!("{code} Error"), String::new(), &data[..]),
+                    None if from > 0 => (
+                        "206 Partial Content".to_owned(),
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}\r\n",
+                            data.len().saturating_sub(1),
+                            data.len()
+                        ),
+                        &data[from..],
+                    ),
+                    None => ("200 OK".to_owned(), String::new(), &data[..]),
                 };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\n{extra_hdr}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(body);

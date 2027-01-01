@@ -512,6 +512,13 @@ class ModelStoreTest {
     fun `isTlsCertificateFailure는 TLS 예외와 중첩·순환 cause를 안전하게 판별한다`() {
         assertFalse(isTlsCertificateFailure(SSLHandshakeException("handshake failed")))
         assertTrue(isTlsCertificateFailure(SSLHandshakeException("PKIX path building failed")))
+        assertTrue(
+            isTlsCertificateFailure(
+                SSLHandshakeException("PKIX path building failed").apply {
+                    initCause(SSLHandshakeException(null))
+                },
+            ),
+        )
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathValidatorException("untrusted"))))
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathBuilderException("no path"))))
         assertTrue(isTlsCertificateFailure(IOException("wrapped", CertificateException("expired"))))
