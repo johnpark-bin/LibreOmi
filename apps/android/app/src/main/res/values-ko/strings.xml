@@ -624,6 +624,11 @@
     <string name="conversation_audio_playing_from">구간 재생 중 · %1$s</string>
     <string name="conversation_audio_label">원본 오디오 · %1$s</string>
     <string name="conversation_audio_seek">▶ %1$s</string>
+    <string name="conversation_audio_preparing">오디오 준비 중…</string>
+    <string name="conversation_audio_playing_skipped">%1$s부터 재생 중 (선행 무음 건너뜀)</string>
+    <string name="conversation_audio_leading_silence">선행 무음 %1$s</string>
+    <string name="conversation_audio_from_start">처음부터</string>
+    <string name="conversation_audio_skip_silence">첫 발화 %1$s</string>
 
     <!-- 노트 -->
     <string name="notes_title">Markdown 노트</string>

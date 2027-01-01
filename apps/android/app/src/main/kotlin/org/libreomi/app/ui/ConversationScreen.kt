@@ -1,7 +1,12 @@
 package org.libreomi.app.ui
 
 import android.content.ClipData
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.util.Log
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.background
@@ -31,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -42,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
@@ -51,12 +58,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.libreomi.app.R
+import org.libreomi.app.platform.AndroidLog
 import uniffi.weft.Conversation
 import uniffi.weft.CopyPreset
 import uniffi.weft.CorrectionSuggestion
 import uniffi.weft.Job
 import uniffi.weft.Marker
 import uniffi.weft.MarkerKind
+import uniffi.weft.RetainedAudioInfo
 import uniffi.weft.Segment
 import uniffi.weft.Source
 import uniffi.weft.Topic
@@ -66,7 +75,7 @@ private data class ConversationDetail(
     val jobs: List<Job>,
     val suggestions: List<CorrectionSuggestion>,
     val markers: List<Marker>,
-    val audioPath: String?,
+    val audioInfo: RetainedAudioInfo?,
 )
 
 /** 상세. 요약이 끝나거나 전사·마커·화자가 바뀌면 열어 둔 채로 갱신된다. */
@@ -80,8 +89,8 @@ fun ConversationScreen(id: String) {
             val conv = conversation(id)
             val suggestions = if (conv != null) correctionSuggestions(id) else emptyList()
             val markers = if (conv != null) markersFor(id) else emptyList()
-            val audioPath = if (conv != null) retainedAudioPath(id) else null
-            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions, markers, audioPath)
+            val audioInfo = if (conv != null) retainedAudioInfo(id) else null
+            ConversationDetail(conv, jobs.filter { it.target == id }, suggestions, markers, audioInfo)
         }
     }
     val detail = model.valueOrNull()
@@ -155,7 +164,7 @@ fun ConversationScreen(id: String) {
                         loaded.jobs,
                         loaded.suggestions,
                         loaded.markers,
-                        loaded.audioPath,
+                        loaded.audioInfo,
                         onOpenSpeakers = { dialog = "speakers" },
                         onOpenAddMarker = { dialog = "marker_add" },
                     )
@@ -203,48 +212,122 @@ private fun Details(
     jobs: List<Job>,
     suggestions: List<CorrectionSuggestion>,
     markers: List<Marker>,
-    audioPath: String?,
+    audioInfo: RetainedAudioInfo?,
     onOpenSpeakers: () -> Unit,
     onOpenAddMarker: () -> Unit,
 ) {
     val ui = LocalUi.current
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val durationMs = conversationDurationMs(conversation)
+    val audioPath = audioInfo?.path
+    val actualAudioDurationMs = remember(audioInfo, durationMs) {
+        resolveAudioDurationMs(audioInfo, durationMs)
+    }
+    val firstSpeechMs = remember(audioInfo, conversation) {
+        resolveFirstSpeechSeekMs(audioInfo, conversation)
+    }
+    val hasLongLeadingSilence = audioInfo != null && firstSpeechMs >= LONG_LEADING_SILENCE_MS
     var player by remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
+    var focusRequest by remember(audioPath) { mutableStateOf<AudioFocusRequest?>(null) }
+    var isPreparing by remember(audioPath) { mutableStateOf(false) }
     var isPlaying by remember(audioPath) { mutableStateOf(false) }
     var playingSegmentIndex by remember(audioPath) { mutableIntStateOf(-1) }
+    var playingOffsetMs by remember(audioPath) { mutableLongStateOf(0L) }
+    var playingSkippedSilence by remember(audioPath) { mutableStateOf(false) }
+    var playGeneration by remember(audioPath) { mutableLongStateOf(0L) }
     fun stopAudio() {
-        releaseMediaPlayer(player)
+        playGeneration += 1L
+        val currentPlayer = player
+        val currentFocus = focusRequest
         player = null
+        focusRequest = null
+        isPreparing = false
         isPlaying = false
         playingSegmentIndex = -1
+        playingOffsetMs = 0L
+        playingSkippedSilence = false
+        releaseMediaPlayer(currentPlayer)
+        if (currentFocus != null) {
+            audioManager?.abandonAudioFocusRequest(currentFocus)
+        }
     }
     DisposableEffect(audioPath) {
         onDispose {
             stopAudio()
         }
     }
-    fun playFromMs(offsetMs: Long, segmentIdx: Int) {
+    fun playFromMs(offsetMs: Long, segmentIdx: Int, skippedSilence: Boolean = false) {
         val path = audioPath ?: return
         stopAudio()
+        val generation = playGeneration
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    if (playGeneration == generation) stopAudio()
+                }
+            }
+            .build()
+        val focusResult = audioManager?.requestAudioFocus(request) ?: AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            Log.w(AndroidLog.TAG, "task=audio.focus result=denied code=$focusResult")
+            ui.act.show(R.string.conversation_audio_play_failed)
+            return
+        }
+        focusRequest = request
+        isPreparing = true
+        playingSegmentIndex = segmentIdx
+        playingOffsetMs = offsetMs.coerceAtLeast(0L)
+        playingSkippedSilence = skippedSilence
         try {
             val mp = MediaPlayer().apply {
-                setDataSource(path)
+                setAudioAttributes(attrs)
                 setOnCompletionListener {
-                    isPlaying = false
-                    playingSegmentIndex = -1
+                    if (playGeneration == generation) stopAudio()
                 }
-                prepare()
-                if (offsetMs > 50L && duration > 0) {
-                    seekTo(offsetMs.coerceAtMost(duration.toLong()).toInt())
+                setOnErrorListener { _, what, extra ->
+                    Log.w(AndroidLog.TAG, "task=audio.play result=failed ${formatMediaError(what, extra)}")
+                    if (playGeneration == generation) {
+                        stopAudio()
+                        ui.act.show(R.string.conversation_audio_play_failed)
+                    }
+                    true
                 }
-                start()
+                setOnPreparedListener { prepared ->
+                    if (playGeneration != generation) {
+                        releaseMediaPlayer(prepared)
+                        return@setOnPreparedListener
+                    }
+                    try {
+                        val targetMs = offsetMs.coerceAtLeast(0L)
+                        if (targetMs > 50L && prepared.duration > 0) {
+                            prepared.seekTo(targetMs.coerceAtMost(prepared.duration.toLong()).toInt())
+                        }
+                        prepared.start()
+                        isPreparing = false
+                        isPlaying = true
+                    } catch (e: RuntimeException) {
+                        Log.w(AndroidLog.TAG, "task=audio.start result=failed error=${e.javaClass.simpleName}")
+                        stopAudio()
+                        ui.act.show(R.string.conversation_audio_play_failed)
+                    }
+                }
+                setDataSource(path)
+                prepareAsync()
             }
             player = mp
-            isPlaying = true
-            playingSegmentIndex = segmentIdx
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(AndroidLog.TAG, "task=audio.prepare result=failed error=${e.javaClass.simpleName}")
+            stopAudio()
             ui.act.show(R.string.conversation_audio_play_failed)
         }
     }
@@ -296,39 +379,68 @@ private fun Details(
         }
         item("audio_bar") {
             if (audioPath != null) {
-                Row(
+                val activePlayback = isPlaying || isPreparing
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
                         .padding(horizontal = Space.m, vertical = Space.s),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
-                    IconAction(
-                        if (isPlaying) R.drawable.ic_circle_stop else R.drawable.ic_audio_lines,
-                        if (isPlaying) R.string.conversation_audio_stop else R.string.conversation_audio_play,
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (isPlaying) stopAudio() else playFromMs(0L, -1)
-                    }
-                    val statusText = when {
-                        isPlaying && playingSegmentIndex >= 0 -> {
-                            val segAt = timeline.filterIsInstance<ConversationTimelineItem.SegmentItem>()
-                                .firstOrNull { it.index == playingSegmentIndex }?.atMs ?: conversation.createdAt
-                            stringResource(R.string.conversation_audio_playing_from, resources.duration((segAt - conversation.createdAt).coerceAtLeast(0L)))
+                        IconAction(
+                            if (activePlayback) R.drawable.ic_circle_stop else R.drawable.ic_audio_lines,
+                            if (activePlayback) R.string.conversation_audio_stop else R.string.conversation_audio_play,
+                        ) {
+                            if (activePlayback) {
+                                stopAudio()
+                            } else {
+                                val plan = planFullAudioPlayback(audioInfo, conversation)
+                                playFromMs(plan.seekMs, -1, skippedSilence = plan.skippedLeadingSilence)
+                            }
                         }
-                        isPlaying -> stringResource(R.string.conversation_audio_playing, resources.duration(durationMs))
-                        else -> stringResource(R.string.conversation_audio_label, resources.duration(durationMs))
+                        val statusText = when {
+                            isPreparing -> stringResource(R.string.conversation_audio_preparing)
+                            isPlaying && playingSegmentIndex >= 0 ->
+                                stringResource(R.string.conversation_audio_playing_from, resources.duration(playingOffsetMs))
+                            isPlaying && playingSkippedSilence ->
+                                stringResource(R.string.conversation_audio_playing_skipped, resources.duration(playingOffsetMs))
+                            isPlaying -> stringResource(R.string.conversation_audio_playing, resources.duration(actualAudioDurationMs))
+                            else -> stringResource(R.string.conversation_audio_label, resources.duration(actualAudioDurationMs))
+                        }
+                        Text(
+                            statusText,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (activePlayback) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextAction(R.string.conversation_audio_delete) {
+                            stopAudio()
+                            ui.act.run(R.string.conversation_audio_deleted) {
+                                ui.data.io { deleteRetainedAudio(conversation.id) }
+                            }
+                        }
                     }
-                    Text(
-                        statusText,
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextAction(R.string.conversation_audio_delete) {
-                        stopAudio()
-                        ui.act.run(R.string.conversation_audio_deleted) {
-                            ui.data.io { deleteRetainedAudio(conversation.id) }
+                    if (hasLongLeadingSilence) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Hint(stringResource(R.string.conversation_audio_leading_silence, resources.duration(firstSpeechMs)))
+                            TextAction(R.string.conversation_audio_from_start) {
+                                playFromMs(0L, -1, skippedSilence = false)
+                            }
+                            TextButton(
+                                onClick = { playFromMs(firstSpeechMs, -1, skippedSilence = true) },
+                                modifier = Modifier.heightIn(min = Sizes.touch),
+                            ) {
+                                Text(stringResource(R.string.conversation_audio_skip_silence, resources.duration(firstSpeechMs)))
+                            }
                         }
                     }
                 }
@@ -422,12 +534,16 @@ private fun Details(
                                     itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (audioPath != null) {
-                                        val seekMs = ((item.atMs ?: conversation.createdAt) - conversation.createdAt).coerceAtLeast(0L)
+                                        val seekMs = resolveAnchorStreamMs(
+                                            item.atMs ?: conversation.createdAt,
+                                            audioInfo,
+                                            conversation.createdAt,
+                                        )
                                         val seekLabel = resources.duration(seekMs)
                                         FilterChip(
-                                            selected = isPlaying && playingSegmentIndex == index,
+                                            selected = (isPlaying || isPreparing) && playingSegmentIndex == index,
                                             onClick = {
-                                                if (isPlaying && playingSegmentIndex == index) {
+                                                if ((isPlaying || isPreparing) && playingSegmentIndex == index) {
                                                     stopAudio()
                                                 } else {
                                                     playFromMs(seekMs, index)

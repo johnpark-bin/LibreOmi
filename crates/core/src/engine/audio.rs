@@ -10,7 +10,10 @@ use std::{
 
 use super::lock;
 use crate::{
-    audio::{OpusDecoder, SAMPLE_RATE, WAV_HEADER_LEN, bytes_to_pcm, pcm_to_bytes, wav_header},
+    audio::{
+        AudioTimelineSync, OpusDecoder, SAMPLE_RATE, WAV_HEADER_LEN, bytes_to_pcm, pcm_to_bytes,
+        wav_header,
+    },
     backend::{AudioFormat, LiveTranscriber},
     model::{Source, new_id},
     protocol::GapCounter,
@@ -41,10 +44,16 @@ pub(super) struct LiveCapture {
     last_len: usize,
     writer: BufWriter<File>,
     data_len: u32,
+    sync: AudioTimelineSync,
+    decode_failures: u64,
 }
 
 impl LiveCapture {
-    fn create(dir: &Path, conversation_id: &str, format: AudioFormat) -> io::Result<Self> {
+    pub(super) fn create(
+        dir: &Path,
+        conversation_id: &str,
+        format: AudioFormat,
+    ) -> io::Result<Self> {
         let decoder = match format {
             AudioFormat::Opus => Some(OpusDecoder::new().map_err(io::Error::other)?),
             AudioFormat::Pcm16 => None,
@@ -69,6 +78,8 @@ impl LiveCapture {
             last_len: SAMPLE_RATE as usize / 100,
             writer,
             data_len: 0,
+            sync: AudioTimelineSync::default(),
+            decode_failures: 0,
         })
     }
 
@@ -80,7 +91,12 @@ impl LiveCapture {
         self.data_len
     }
 
-    fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    pub(super) fn decode_failures(&self) -> u64 {
+        self.decode_failures
+    }
+
+    pub(super) fn write_frame(&mut self, frame: &[u8], started_wall_ms: i64) -> io::Result<()> {
         match self.format {
             AudioFormat::Pcm16 => {
                 let len = frame.len() & !1;
@@ -93,6 +109,7 @@ impl LiveCapture {
                     .ok_or_else(|| io::Error::other("live recording is too long for a WAV file"))?;
                 self.writer.write_all(&frame[..len])?;
                 self.data_len = next_len;
+                self.sync.record_chunk_at_start(len / 2, started_wall_ms);
             }
             AudioFormat::Opus => {
                 if frame.is_empty() {
@@ -102,9 +119,24 @@ impl LiveCapture {
                     .decoder
                     .as_mut()
                     .ok_or_else(|| io::Error::other("missing opus decoder"))?;
-                let pcm = decoder
-                    .decode(frame)
-                    .unwrap_or_else(|_| vec![0; self.last_len]);
+                let pcm = match decoder.decode(frame) {
+                    Ok(pcm) => pcm,
+                    Err(e) => {
+                        self.decode_failures = self.decode_failures.saturating_add(1);
+                        if self.decode_failures == 1
+                            || self.decode_failures == 10
+                            || self.decode_failures.is_multiple_of(50)
+                        {
+                            log::warn!(
+                                "task=recording.live_opus_decode result=failed conversation_id={} failures={} fallback_samples={} error={e}",
+                                self.conversation_id,
+                                self.decode_failures,
+                                self.last_len
+                            );
+                        }
+                        vec![0; self.last_len]
+                    }
+                };
                 self.last_len = pcm.len();
                 let bytes = pcm_to_bytes(&pcm);
                 let next_len = u32::try_from(bytes.len())
@@ -113,13 +145,21 @@ impl LiveCapture {
                     .ok_or_else(|| io::Error::other("live recording is too long for a WAV file"))?;
                 self.writer.write_all(&bytes)?;
                 self.data_len = next_len;
+                self.sync.record_chunk_at_start(pcm.len(), started_wall_ms);
             }
         }
         Ok(())
     }
 
-    /// WAV 헤더를 채우고 디스크 동기화한 뒤 임시 파일 경로를 돌려준다.
-    pub fn finish_wav(mut self) -> io::Result<PathBuf> {
+    /// WAV 헤더를 채우고 디스크 동기화한 뒤 임시 파일 경로와 타임라인 앵커를 돌려준다.
+    pub fn finish_wav(mut self) -> io::Result<(PathBuf, AudioTimelineSync)> {
+        if self.decode_failures > 0 {
+            log::warn!(
+                "task=recording.live_finish result=opus_decode_errors conversation_id={} decode_failures={}",
+                self.conversation_id,
+                self.decode_failures
+            );
+        }
         let result = (|| {
             self.writer.flush()?;
             self.writer.seek(SeekFrom::Start(0))?;
@@ -132,7 +172,7 @@ impl LiveCapture {
             let _ = fs::remove_file(&self.path);
             return Err(e);
         }
-        Ok(self.path)
+        Ok((self.path, self.sync))
     }
 
     pub fn discard(self) {
@@ -190,7 +230,12 @@ impl AudioPath {
     }
 
     /// 도착한 오디오 프레임을 `Link::Ready`/`keep()` 분기 전에 한 번만 스트리밍 기록한다.
-    pub fn record_live(&mut self, frame: &[u8], conversation_id: &str) -> io::Result<()> {
+    pub fn record_live(
+        &mut self,
+        frame: &[u8],
+        conversation_id: &str,
+        started_wall_ms: i64,
+    ) -> io::Result<()> {
         if frame.is_empty() || (self.format == AudioFormat::Pcm16 && frame.len() < 2) {
             return Ok(());
         }
@@ -215,7 +260,7 @@ impl AudioPath {
             }
         }
         if let Some(cap) = &mut self.live
-            && let Err(e) = cap.write_frame(frame)
+            && let Err(e) = cap.write_frame(frame, started_wall_ms)
         {
             self.discard_live();
             self.live_failed_for = Some(conversation_id.into());

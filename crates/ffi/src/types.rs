@@ -16,7 +16,10 @@ pub use weft_core::{
     backend::server::{EgressInfo, ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
-    engine::{ActiveJob, QueueProgress, Snapshot as SessionSnapshot, StageProgress, Topic},
+    engine::{
+        ActiveJob, QueueProgress, RetainedAudioAnchor, Snapshot as SessionSnapshot, StageProgress,
+        Topic,
+    },
     model::{
         Backend, ChatMessage, Conversation, ConversationSummary, DayBucket, Marker, MarkerKind,
         Memory, Segment, Source, Task,
@@ -86,6 +89,21 @@ pub struct DayBucket {
     pub day: String,
     pub count: u64,
     pub total_duration_ms: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct RetainedAudioAnchor {
+    pub stream_ms: i64,
+    pub wall_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RetainedAudioInfo {
+    pub path: String,
+    pub duration_ms: Option<i64>,
+    pub started_at_ms: Option<i64>,
+    pub anchors: Vec<RetainedAudioAnchor>,
+    pub total_samples: u64,
 }
 
 #[uniffi::remote(Enum)]
