@@ -77,10 +77,18 @@ import uniffi.weft.QueueProgress
 import uniffi.weft.ReplacementRule
 import uniffi.weft.SecretKey
 import uniffi.weft.Segment
+import uniffi.weft.CohereOptions
+import uniffi.weft.LocalLlmOptions
+import uniffi.weft.NemotronOptions
+import uniffi.weft.OnDeviceModelOptions
+import uniffi.weft.QwenAsrOptions
+import uniffi.weft.SenseVoiceOptions
 import uniffi.weft.ServerProfile
 import uniffi.weft.Settings
 import uniffi.weft.StageProgress
 import uniffi.weft.Task
+import uniffi.weft.TinyAsrOptions
+import uniffi.weft.WhisperOptions
 import uniffi.weft.opencodeGoPreset
 
 class ScreenLogicTest {
@@ -101,6 +109,17 @@ class ScreenLogicTest {
         buttonToggleSource = "omi", acpAgentId = "", acpCustomCommand = "", acpCustomArgs = emptyList(),
         serverUrl = "", servers = emptyList(),
         onDeviceSttModel = "", tinyasrThreads = 0.toUByte(), onDeviceLlmModel = "",
+        modelOptions = OnDeviceModelOptions(
+            tinyasr = TinyAsrOptions(language = "", threads = 0.toUByte()),
+            cohere = CohereOptions(language = "", usePunct = true, useItn = true, threads = 0.toUByte()),
+            senseVoice = SenseVoiceOptions(language = "", useItn = true, threads = 0.toUByte()),
+            whisper = WhisperOptions(language = "", threads = 0.toUByte()),
+            qwenAsr = QwenAsrOptions(language = "", chunkSeconds = 25.toUByte(), threads = 0.toUByte(), hotwords = ""),
+            nemotron = NemotronOptions(latencyMs = 560.toUShort(), threads = 0.toUByte()),
+            llm = LocalLlmOptions(threads = 0.toUByte(), disableThinking = true, useGpu = true, contextSize = 8192u),
+        ),
+        diarizationEnabled = true, diarizationEmbeddingModel = "campplus",
+        diarizationThreshold = 0.5f, diarizationMaxSpeakers = 0.toUByte(), diarizationThreads = 0.toUByte(),
         vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,
         buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION, mcpEnabled = false, appLanguage = "",
         notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,

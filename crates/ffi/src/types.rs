@@ -16,7 +16,7 @@ pub use weft_core::{
     backend::server::{EgressInfo, ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
-    diarization::SpeakerProfile,
+    diarization::{SpeakerProfile, SpeakerTurn},
     engine::{
         ActiveJob, QueueProgress, RetainedAudioAnchor, Snapshot as SessionSnapshot, StageProgress,
         Topic,
@@ -29,8 +29,10 @@ pub use weft_core::{
     replacements::{CorrectionSuggestion, ReplacementRule},
     session::{Haptic, Link, Notice, State},
     settings::{
-        AudioRetention, ButtonAction, CloudLlm, CloudStt, CustomHeader, EgressPolicy, LlmPrice,
-        SecretKey, ServerProfile,
+        AudioRetention, ButtonAction, CloudLlm, CloudStt, CohereOptions, CustomHeader,
+        EgressPolicy, LlmPrice, LocalLlmOptions, NemotronOptions, OnDeviceModelOptions,
+        QwenAsrOptions, SecretKey, SenseVoiceOptions, ServerProfile, TinyAsrOptions,
+        WhisperOptions,
     },
     store::Job,
     transcript_format::{CopyOptions, CopyPreset},
@@ -261,6 +263,73 @@ pub struct CorrectionSuggestion {
 }
 
 #[uniffi::remote(Record)]
+pub struct SpeakerTurn {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub speaker_id: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct TinyAsrOptions {
+    pub language: String,
+    pub threads: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct CohereOptions {
+    pub language: String,
+    pub use_punct: bool,
+    pub use_itn: bool,
+    pub threads: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct SenseVoiceOptions {
+    pub language: String,
+    pub use_itn: bool,
+    pub threads: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct WhisperOptions {
+    pub language: String,
+    pub threads: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct QwenAsrOptions {
+    pub language: String,
+    pub chunk_seconds: u8,
+    pub threads: u8,
+    pub hotwords: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NemotronOptions {
+    pub latency_ms: u16,
+    pub threads: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct LocalLlmOptions {
+    pub threads: u8,
+    pub disable_thinking: bool,
+    pub use_gpu: bool,
+    pub context_size: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct OnDeviceModelOptions {
+    pub tinyasr: TinyAsrOptions,
+    pub cohere: CohereOptions,
+    pub sense_voice: SenseVoiceOptions,
+    pub whisper: WhisperOptions,
+    pub qwen_asr: QwenAsrOptions,
+    pub nemotron: NemotronOptions,
+    pub llm: LocalLlmOptions,
+}
+
+#[uniffi::remote(Record)]
 pub struct SpeakerProfile {
     pub id: String,
     pub name: String,
@@ -479,6 +548,12 @@ pub struct Settings {
     pub on_device_stt_model: String,
     pub tinyasr_threads: u8,
     pub on_device_llm_model: String,
+    pub model_options: OnDeviceModelOptions,
+    pub diarization_enabled: bool,
+    pub diarization_embedding_model: String,
+    pub diarization_threshold: f32,
+    pub diarization_max_speakers: u8,
+    pub diarization_threads: u8,
     pub vault_folder: String,
     pub note_path_rule: String,
     pub daily_path_rule: String,
@@ -536,6 +611,12 @@ impl From<weft_core::settings::Settings> for Settings {
             on_device_stt_model: s.on_device_stt_model,
             tinyasr_threads: s.tinyasr_threads,
             on_device_llm_model: s.on_device_llm_model,
+            model_options: s.model_options,
+            diarization_enabled: s.diarization_enabled,
+            diarization_embedding_model: s.diarization_embedding_model,
+            diarization_threshold: s.diarization_threshold,
+            diarization_max_speakers: s.diarization_max_speakers,
+            diarization_threads: s.diarization_threads,
             vault_folder: s.vault_folder,
             note_path_rule: s.note_path_rule,
             daily_path_rule: s.daily_path_rule,
@@ -595,6 +676,12 @@ impl From<Settings> for weft_core::settings::Settings {
             on_device_stt_model: s.on_device_stt_model,
             tinyasr_threads: s.tinyasr_threads,
             on_device_llm_model: s.on_device_llm_model,
+            model_options: s.model_options,
+            diarization_enabled: s.diarization_enabled,
+            diarization_embedding_model: s.diarization_embedding_model,
+            diarization_threshold: s.diarization_threshold,
+            diarization_max_speakers: s.diarization_max_speakers,
+            diarization_threads: s.diarization_threads,
             vault_folder: s.vault_folder,
             note_path_rule: s.note_path_rule,
             daily_path_rule: s.daily_path_rule,

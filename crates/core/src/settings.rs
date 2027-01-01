@@ -335,6 +335,276 @@ fn mirror_server_url(servers: &[ServerProfile]) -> String {
         .unwrap_or_default()
 }
 
+/// 공용 화자 구분 임베딩 기본값(`3D-Speaker CAM++`).
+pub const DIARIZATION_EMBEDDING_CAMPPLUS: &str = "campplus";
+/// 공용 화자 구분 고정밀 임베딩 대안(`NVIDIA NeMo TitaNet Large`).
+pub const DIARIZATION_EMBEDDING_TITANET: &str = "titanet";
+/// 공용 화자 구분 클러스터링 임계값 기본값.
+pub const DEFAULT_DIARIZATION_THRESHOLD: f32 = 0.5;
+/// 공용 화자 구분 최대 화자 수 기본값(0 = 자동 감지).
+pub const DEFAULT_DIARIZATION_MAX_SPEAKERS: u8 = 0;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_diarization_embedding() -> String {
+    DIARIZATION_EMBEDDING_CAMPPLUS.into()
+}
+
+fn default_diarization_threshold() -> f32 {
+    DEFAULT_DIARIZATION_THRESHOLD
+}
+
+fn default_qwen_chunk_seconds() -> u8 {
+    25
+}
+
+fn default_nemotron_latency_ms() -> u16 {
+    560
+}
+
+fn default_llm_context_size() -> u32 {
+    8_192
+}
+
+/// 화자 구분 임베딩 ID를 정규화한다(`"titanet"`만 허용, 나머지는 `"campplus"`).
+pub fn normalize_diarization_embedding(raw: &str) -> &'static str {
+    if raw
+        .trim()
+        .eq_ignore_ascii_case(DIARIZATION_EMBEDDING_TITANET)
+    {
+        DIARIZATION_EMBEDDING_TITANET
+    } else {
+        DIARIZATION_EMBEDDING_CAMPPLUS
+    }
+}
+
+/// 화자 구분 클러스터링 임계값을 `[0.1, 1.5]`로 제한한다(NaN/비유한값은 기본값).
+pub fn clamp_diarization_threshold(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.clamp(0.1, 1.5)
+    } else {
+        DEFAULT_DIARIZATION_THRESHOLD
+    }
+}
+
+/// 화자 구분 최대 화자 수를 `0..=20`으로 제한한다(0은 자동).
+pub fn clamp_diarization_max_speakers(raw: u8) -> u8 {
+    raw.min(20)
+}
+
+/// Nemotron 스트리밍 지연(ms)을 공식 공개 체크포인트 값(160/320/560/1120)으로 맞춘다.
+pub fn normalize_nemotron_latency_ms(raw: u16) -> u16 {
+    match raw {
+        160 | 320 | 560 | 1120 => raw,
+        _ => 560,
+    }
+}
+
+/// Qwen3-ASR VAD 청크 길이(초)를 `5..=30`으로 제한한다.
+pub fn clamp_qwen_chunk_seconds(raw: u8) -> u8 {
+    if raw == 0 { 25 } else { raw.clamp(5, 30) }
+}
+
+/// 로컬 LLM 컨텍스트 크기를 `1024..=32768`로 제한한다.
+pub fn clamp_llm_context_size(raw: u32) -> u32 {
+    if raw == 0 {
+        8_192
+    } else {
+        raw.clamp(1_024, 32_768)
+    }
+}
+
+/// TinyASR 모델 카드 하위 설정.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TinyAsrOptions {
+    /// 고정 언어 코드(`ko`, `en`, `ja`, `zh` 등). 비어 있으면 전역/자동 감지.
+    pub language: String,
+    /// 스레드 수. 0이면 자동(코어 수 기준 최대 4스레드).
+    pub threads: u8,
+}
+
+/// Cohere Transcribe 2 / Nano 모델 카드 하위 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CohereOptions {
+    /// 명시 언어 코드. 비어 있으면 기기 언어 폴백.
+    pub language: String,
+    #[serde(default = "default_true")]
+    pub use_punct: bool,
+    #[serde(default = "default_true")]
+    pub use_itn: bool,
+    pub threads: u8,
+}
+
+impl Default for CohereOptions {
+    fn default() -> Self {
+        Self {
+            language: String::new(),
+            use_punct: true,
+            use_itn: true,
+            threads: 0,
+        }
+    }
+}
+
+/// SenseVoice Small 모델 카드 하위 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SenseVoiceOptions {
+    /// 언어 코드(`auto`, `ko`, `en`, `ja`, `zh`, `yue`). 비어 있으면 자동.
+    pub language: String,
+    #[serde(default = "default_true")]
+    pub use_itn: bool,
+    pub threads: u8,
+}
+
+impl Default for SenseVoiceOptions {
+    fn default() -> Self {
+        Self {
+            language: String::new(),
+            use_itn: true,
+            threads: 0,
+        }
+    }
+}
+
+/// Whisper(small / large-v3-turbo) 모델 카드 하위 설정.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WhisperOptions {
+    /// 언어 코드. 비어 있으면 자동 감지.
+    pub language: String,
+    pub threads: u8,
+}
+
+/// Qwen3-ASR 모델 카드 하위 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QwenAsrOptions {
+    pub language: String,
+    /// VAD 청크 최대 길이(초, 5..=30).
+    #[serde(default = "default_qwen_chunk_seconds")]
+    pub chunk_seconds: u8,
+    pub threads: u8,
+    /// 쉼표 구분 용어 힌트(sherpa-onnx `hotwords`).
+    pub hotwords: String,
+}
+
+impl Default for QwenAsrOptions {
+    fn default() -> Self {
+        Self {
+            language: String::new(),
+            chunk_seconds: default_qwen_chunk_seconds(),
+            threads: 0,
+            hotwords: String::new(),
+        }
+    }
+}
+
+/// Nemotron ASR Streaming 모델 카드 하위 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NemotronOptions {
+    /// 스트리밍 지연 청크(ms): 160 / 320 / 560 / 1120.
+    #[serde(default = "default_nemotron_latency_ms")]
+    pub latency_ms: u16,
+    pub threads: u8,
+}
+
+impl Default for NemotronOptions {
+    fn default() -> Self {
+        Self {
+            latency_ms: default_nemotron_latency_ms(),
+            threads: 0,
+        }
+    }
+}
+
+/// 로컬 추론·번역 LLM(Gemma / Qwen / Hy-MT) 공통 모델 카드 하위 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalLlmOptions {
+    pub threads: u8,
+    /// 사고 모드 끄기(`/no_think`, `--reasoning off`).
+    #[serde(default = "default_true")]
+    pub disable_thinking: bool,
+    /// 가능할 때 GPU/Metal 가속 사용.
+    #[serde(default = "default_true")]
+    pub use_gpu: bool,
+    /// 컨텍스트 길이 상한(1024..=32768).
+    #[serde(default = "default_llm_context_size")]
+    pub context_size: u32,
+}
+
+impl Default for LocalLlmOptions {
+    fn default() -> Self {
+        Self {
+            threads: 0,
+            disable_thinking: true,
+            use_gpu: true,
+            context_size: default_llm_context_size(),
+        }
+    }
+}
+
+/// 온디바이스 모델 카드별 하위 설정 묶음.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnDeviceModelOptions {
+    pub tinyasr: TinyAsrOptions,
+    pub cohere: CohereOptions,
+    pub sense_voice: SenseVoiceOptions,
+    pub whisper: WhisperOptions,
+    pub qwen_asr: QwenAsrOptions,
+    pub nemotron: NemotronOptions,
+    pub llm: LocalLlmOptions,
+}
+
+impl OnDeviceModelOptions {
+    pub fn normalized(&self) -> Self {
+        Self {
+            tinyasr: TinyAsrOptions {
+                language: self.tinyasr.language.trim().to_owned(),
+                threads: self.tinyasr.threads.min(8),
+            },
+            cohere: CohereOptions {
+                language: self.cohere.language.trim().to_owned(),
+                use_punct: self.cohere.use_punct,
+                use_itn: self.cohere.use_itn,
+                threads: self.cohere.threads.min(8),
+            },
+            sense_voice: SenseVoiceOptions {
+                language: self.sense_voice.language.trim().to_owned(),
+                use_itn: self.sense_voice.use_itn,
+                threads: self.sense_voice.threads.min(8),
+            },
+            whisper: WhisperOptions {
+                language: self.whisper.language.trim().to_owned(),
+                threads: self.whisper.threads.min(8),
+            },
+            qwen_asr: QwenAsrOptions {
+                language: self.qwen_asr.language.trim().to_owned(),
+                chunk_seconds: clamp_qwen_chunk_seconds(self.qwen_asr.chunk_seconds),
+                threads: self.qwen_asr.threads.min(8),
+                hotwords: self.qwen_asr.hotwords.trim().to_owned(),
+            },
+            nemotron: NemotronOptions {
+                latency_ms: normalize_nemotron_latency_ms(self.nemotron.latency_ms),
+                threads: self.nemotron.threads.min(8),
+            },
+            llm: LocalLlmOptions {
+                threads: self.llm.threads.min(8),
+                disable_thinking: self.llm.disable_thinking,
+                use_gpu: self.llm.use_gpu,
+                context_size: clamp_llm_context_size(self.llm.context_size),
+            },
+        }
+    }
+}
+
 /// 필드를 더할 때는 기본값만 정하면 옛 저장값이 그대로 읽힌다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -406,6 +676,24 @@ pub struct Settings {
     /// 코어 내장 TinyASR 스레드 수. 0이면 자동(코어 수 기준 최대 4스레드).
     pub tinyasr_threads: u8,
     pub on_device_llm_model: String,
+    /// 온디바이스 모델 카드별 하위 종속 설정.
+    #[serde(default)]
+    pub model_options: OnDeviceModelOptions,
+    /// 자체 화자 분리가 없는 온디바이스 STT 모델에 공용 화자 구분(`pyannote-segmentation-3.0`)을 자동 적용한다.
+    #[serde(default = "default_true")]
+    pub diarization_enabled: bool,
+    /// 공용 화자 구분 임베딩 모델(`"campplus"` 기본 | `"titanet"` 고정밀 대안).
+    #[serde(default = "default_diarization_embedding")]
+    pub diarization_embedding_model: String,
+    /// 공용 화자 구분 클러스터링 임계값(0.1..=1.5, 기본 0.5).
+    #[serde(default = "default_diarization_threshold")]
+    pub diarization_threshold: f32,
+    /// 공용 화자 구분 최대 화자 수(0 = 자동, 최대 20).
+    #[serde(default)]
+    pub diarization_max_speakers: u8,
+    /// 공용 화자 구분 스레드 수(0 = 자동, 최대 8).
+    #[serde(default)]
+    pub diarization_threads: u8,
     /// 고른 폴더를 플랫폼이 알아보는 값. 비어 있으면 Markdown을 쓰지 않는다.
     pub vault_folder: String,
     /// 노트의 경로 틀. 비어 있으면 [`crate::path_rule::PathRuleKind::default_rule`]이다.
@@ -474,6 +762,12 @@ impl Default for Settings {
             on_device_stt_model: String::new(),
             tinyasr_threads: 0,
             on_device_llm_model: String::new(),
+            model_options: OnDeviceModelOptions::default(),
+            diarization_enabled: true,
+            diarization_embedding_model: default_diarization_embedding(),
+            diarization_threshold: DEFAULT_DIARIZATION_THRESHOLD,
+            diarization_max_speakers: DEFAULT_DIARIZATION_MAX_SPEAKERS,
+            diarization_threads: 0,
             vault_folder: String::new(),
             note_path_rule: String::new(),
             daily_path_rule: String::new(),
@@ -638,7 +932,34 @@ impl Settings {
         };
         let stt_fallbacks = clean_stt_fallbacks(stt, &self.stt_fallbacks);
         let llm_fallbacks = clean_fallbacks(self.llm, &self.llm_fallbacks);
-        let tinyasr_threads = self.tinyasr_threads.min(8);
+        let mut model_options = self.model_options.normalized();
+        let legacy_threads = self.tinyasr_threads.min(8);
+        let tinyasr_threads = match prev {
+            Some(p) => {
+                let legacy_changed = p.tinyasr_threads.min(8) != legacy_threads;
+                let nested_changed =
+                    p.model_options.tinyasr.threads.min(8) != model_options.tinyasr.threads;
+                if legacy_changed && !nested_changed {
+                    legacy_threads
+                } else {
+                    model_options.tinyasr.threads
+                }
+            }
+            None => {
+                if model_options.tinyasr.threads != 0 {
+                    model_options.tinyasr.threads
+                } else {
+                    legacy_threads
+                }
+            }
+        };
+        model_options.tinyasr.threads = tinyasr_threads;
+        let diarization_embedding_model =
+            normalize_diarization_embedding(&self.diarization_embedding_model).into();
+        let diarization_threshold = clamp_diarization_threshold(self.diarization_threshold);
+        let diarization_max_speakers =
+            clamp_diarization_max_speakers(self.diarization_max_speakers);
+        let diarization_threads = self.diarization_threads.min(8);
         let mut seen_cals = HashSet::new();
         let visible_calendar_ids: Vec<String> = self
             .visible_calendar_ids
@@ -670,6 +991,11 @@ impl Settings {
             stt_fallbacks,
             llm_fallbacks,
             tinyasr_threads,
+            model_options,
+            diarization_embedding_model,
+            diarization_threshold,
+            diarization_max_speakers,
+            diarization_threads,
             visible_calendar_ids,
             session_idle_reminder_ms,
             ..self.clone()
@@ -1449,5 +1775,106 @@ mod tests {
             loaded_phone.llm_fallbacks,
             vec![Backend::Acp, Backend::Cloud]
         );
+    }
+
+    #[test]
+    fn model_options_and_diarization_defaults_clamp_and_sync_tinyasr_threads() {
+        let store = Store::open_in_memory().unwrap();
+        // 구 JSON(신규 필드 없음): 화자 구분 기본 켜짐, CAM++, 임계값 0.5, 하위 옵션 기본값 유지.
+        store
+            .put("settings", &serde_json::json!({"tinyasr_threads": 3}))
+            .unwrap();
+        let legacy = Settings::load(&store).unwrap();
+        assert!(legacy.diarization_enabled);
+        assert_eq!(
+            legacy.diarization_embedding_model,
+            DIARIZATION_EMBEDDING_CAMPPLUS
+        );
+        assert!((legacy.diarization_threshold - DEFAULT_DIARIZATION_THRESHOLD).abs() < 1e-6);
+        assert_eq!(legacy.diarization_max_speakers, 0);
+        assert_eq!(legacy.tinyasr_threads, 3);
+        assert!(legacy.model_options.cohere.use_punct);
+        assert!(legacy.model_options.llm.disable_thinking);
+        assert_eq!(legacy.model_options.qwen_asr.chunk_seconds, 25);
+        assert_eq!(legacy.model_options.nemotron.latency_ms, 560);
+
+        // 비정상 값 클램핑 및 legacy tinyasr_threads 양방향 동기화.
+        let mut custom = Settings {
+            tinyasr_threads: 12,
+            diarization_enabled: false,
+            diarization_embedding_model: " TITANET ".into(),
+            diarization_threshold: f32::NAN,
+            diarization_max_speakers: 99,
+            diarization_threads: 15,
+            model_options: OnDeviceModelOptions {
+                tinyasr: TinyAsrOptions {
+                    language: " ko ".into(),
+                    threads: 0,
+                },
+                qwen_asr: QwenAsrOptions {
+                    language: " auto ".into(),
+                    chunk_seconds: 120,
+                    threads: 10,
+                    hotwords: " Weft, Omi ".into(),
+                },
+                nemotron: NemotronOptions {
+                    latency_ms: 999,
+                    threads: 9,
+                },
+                llm: LocalLlmOptions {
+                    threads: 10,
+                    disable_thinking: false,
+                    use_gpu: false,
+                    context_size: 200,
+                },
+                ..OnDeviceModelOptions::default()
+            },
+            ..Settings::default()
+        };
+        custom.save(&store).unwrap();
+        let saved = Settings::load(&store).unwrap();
+        assert_eq!(saved.tinyasr_threads, 8);
+        assert_eq!(saved.model_options.tinyasr.threads, 8);
+        assert_eq!(saved.model_options.tinyasr.language, "ko");
+        assert!(!saved.diarization_enabled);
+        assert_eq!(
+            saved.diarization_embedding_model,
+            DIARIZATION_EMBEDDING_TITANET
+        );
+        assert!((saved.diarization_threshold - DEFAULT_DIARIZATION_THRESHOLD).abs() < 1e-6);
+        assert_eq!(saved.diarization_max_speakers, 20);
+        assert_eq!(saved.diarization_threads, 8);
+        assert_eq!(saved.model_options.qwen_asr.chunk_seconds, 30);
+        assert_eq!(saved.model_options.qwen_asr.threads, 8);
+        assert_eq!(saved.model_options.qwen_asr.hotwords, "Weft, Omi");
+        assert_eq!(saved.model_options.nemotron.latency_ms, 560);
+        assert_eq!(saved.model_options.llm.threads, 8);
+        assert_eq!(saved.model_options.llm.context_size, 1_024);
+        assert!(!saved.model_options.llm.disable_thinking);
+
+        // nested tinyasr.threads 변경 시 legacy 미러 필드도 갱신된다.
+        custom = saved;
+        custom.model_options.tinyasr.threads = 4;
+        custom.diarization_threshold = 9.0;
+        custom.diarization_embedding_model = "unknown".into();
+        custom.model_options.nemotron.latency_ms = 160;
+        custom.save(&store).unwrap();
+        let updated = Settings::load(&store).unwrap();
+        assert_eq!(updated.tinyasr_threads, 4);
+        assert_eq!(updated.model_options.tinyasr.threads, 4);
+        assert!((updated.diarization_threshold - 1.5).abs() < 1e-6);
+        assert_eq!(
+            updated.diarization_embedding_model,
+            DIARIZATION_EMBEDDING_CAMPPLUS
+        );
+        assert_eq!(updated.model_options.nemotron.latency_ms, 160);
+
+        // legacy tinyasr_threads만 변경해도 nested로 전파된다.
+        let mut legacy_edit = updated;
+        legacy_edit.tinyasr_threads = 2;
+        legacy_edit.save(&store).unwrap();
+        let reloaded = Settings::load(&store).unwrap();
+        assert_eq!(reloaded.tinyasr_threads, 2);
+        assert_eq!(reloaded.model_options.tinyasr.threads, 2);
     }
 }

@@ -867,3 +867,36 @@ impl Core {
         Ok(self.engine.delete_all_speaker_profiles()? as u32)
     }
 }
+
+/// 화자 구간(`SpeakerTurn`) 목록과 전사 조각의 절대 시각(`start_at`/`end_at`)을 겹침 매핑한다.
+#[uniffi::export]
+pub fn map_speakers_by_overlap(
+    mut segments: Vec<Segment>,
+    turns: Vec<SpeakerTurn>,
+) -> Vec<Segment> {
+    weft_core::diarization::assign_speakers_by_overlap(&mut segments, &turns);
+    segments
+}
+
+/// 화자 구간(`SpeakerTurn`) 목록과 전사 조각의 상대 시각(`start`/`end`, 초)을 겹침 매핑한다.
+#[uniffi::export]
+pub fn map_speakers_by_relative_overlap(
+    mut segments: Vec<Segment>,
+    turns: Vec<SpeakerTurn>,
+) -> Vec<Segment> {
+    weft_core::diarization::assign_speakers_by_relative_overlap(&mut segments, &turns);
+    segments
+}
+
+/// 현재 설정과 모델에서 공용 화자 구분을 자동 실행해야 하는지 반환한다.
+#[uniffi::export]
+pub fn should_run_on_device_diarization(settings: Settings, model_id: &str) -> bool {
+    let core_settings: weft_core::settings::Settings = settings.into();
+    weft_core::diarization::should_run_on_device_diarization(&core_settings, model_id)
+}
+
+/// 화자 구분 임베딩 ID를 정규화한다(`"titanet"` 또는 `"campplus"`).
+#[uniffi::export]
+pub fn normalize_diarization_embedding(raw: &str) -> String {
+    settings::normalize_diarization_embedding(raw).to_owned()
+}
