@@ -27,7 +27,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.R
 import uniffi.weft.Backend
@@ -69,9 +72,9 @@ private fun ServerSection(
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val primaryActiveId = servers.firstOrNull { it.isActive() }?.id
+    val activeRanks = remember(servers) { servers.activeServerRanks() }
 
-    Section(R.string.backend_server) {
+    Section(R.string.servers_list_heading) {
         if (!settings.usesBackend(Backend.SERVER)) {
             Hint(
                 stringResource(R.string.servers_not_selected_hint),
@@ -90,7 +93,7 @@ private fun ServerSection(
                     index = index,
                     total = servers.size,
                     profile = profile,
-                    isPrimaryActive = profile.id == primaryActiveId,
+                    activeRank = activeRanks[profile.id],
                     hasToken = profile.id in serverTokens,
                     expanded = expanded,
                     canToggleExpand = servers.size > 1,
@@ -130,7 +133,7 @@ private fun ServerProfileEditor(
     index: Int,
     total: Int,
     profile: ServerProfile,
-    isPrimaryActive: Boolean,
+    activeRank: Int?,
     hasToken: Boolean,
     expanded: Boolean,
     canToggleExpand: Boolean,
@@ -144,15 +147,26 @@ private fun ServerProfileEditor(
     val display = profile.displayLabel()
     val stateText = when {
         !profile.enabled -> stringResource(R.string.server_status_disabled)
-        isPrimaryActive -> stringResource(R.string.server_status_primary_live)
+        activeRank == 1 -> stringResource(R.string.server_status_primary_live)
+        activeRank != null -> stringResource(R.string.server_status_ranked, activeRank)
         else -> stringResource(R.string.server_status_enabled)
     }
     val tokenText = stringResource(if (hasToken) R.string.server_status_token_saved else R.string.server_status_no_token)
-    val subtitle = buildList {
-        add(stateText)
-        add(tokenText)
-        if (!expanded && profile.url.isNotBlank() && profile.name.isNotBlank()) add(profile.url)
-    }.joinToString(" · ")
+    val warnNoToken = !expanded && profile.enabled && !hasToken
+    val warnColor = MaterialTheme.colorScheme.warn
+    val subtitle = buildAnnotatedString {
+        append(stateText)
+        append(" · ")
+        if (warnNoToken) {
+            withStyle(SpanStyle(color = warnColor)) { append(tokenText) }
+        } else {
+            append(tokenText)
+        }
+        if (!expanded && profile.url.isNotBlank() && profile.name.isNotBlank()) {
+            append(" · ")
+            append(profile.url)
+        }
+    }
 
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -163,7 +177,11 @@ private fun ServerProfileEditor(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.server_item_title, index + 1, display), style = MaterialTheme.typography.titleMedium)
-                Hint(subtitle)
+                Text(
+                    subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
         FlowRow(

@@ -1,5 +1,10 @@
 package org.libreomi.app.ui
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -38,8 +43,10 @@ import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -54,6 +62,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -114,6 +125,43 @@ private enum class Tab(val route: String, @param:StringRes val label: Int, @para
     SETTINGS(Routes.SETTINGS, R.string.tab_settings, R.drawable.ic_settings),
 }
 
+internal data class LaunchRequestAction(
+    val openRoute: String? = null,
+    val consumeRoute: Boolean = false,
+    val startPhoneMic: Boolean = false,
+    val consumeStartSource: Boolean = false,
+)
+
+/**
+ * 외부 인텐트의 화면 이동 요청(`ROUTE`)과 휴대폰 마이크 시작 요청(`EXTRA_START_SOURCE`)을 단일 경로로 결정한다.
+ * `RESUMED` 상태이면서 잠금화면이 해제된 경우에만 포그라운드 마이크 시작을 허용해 중복 이동과 잠금화면 오작동을 막는다.
+ */
+internal fun resolveLaunchRequestAction(
+    requestedRoute: String?,
+    requestedStartSource: Source?,
+    isResumed: Boolean,
+    isKeyguardLocked: Boolean,
+    sessionState: State?,
+): LaunchRequestAction {
+    val hasPhoneMicRequest = requestedStartSource == Source.PHONE_MIC
+    val consumeUnsupportedSource = requestedStartSource != null && !hasPhoneMicRequest
+    val canStartPhoneMic = hasPhoneMicRequest && isResumed && !isKeyguardLocked
+    val shouldStartPhoneMic = canStartPhoneMic && (sessionState == null || sessionState == State.IDLE)
+
+    val openRoute = when {
+        canStartPhoneMic -> Routes.LIVE
+        hasPhoneMicRequest && requestedRoute == Routes.LIVE -> null
+        else -> requestedRoute
+    }
+    val consumeRoute = requestedRoute != null && (openRoute == requestedRoute || canStartPhoneMic)
+    return LaunchRequestAction(
+        openRoute = openRoute,
+        consumeRoute = consumeRoute,
+        startPhoneMic = shouldStartPhoneMic,
+        consumeStartSource = canStartPhoneMic || consumeUnsupportedSource,
+    )
+}
+
 @Composable
 fun LibreOmiApp(
     services: Services,
@@ -135,23 +183,42 @@ fun LibreOmiApp(
         var passed by rememberSaveable { mutableStateOf(false) }
         if (settings.rationaleShown || passed) {
             val startPhoneMic by rememberUpdatedState(rememberStartListening(Source.PHONE_MIC))
-            AskForNotifications()
-            Main(ui, nav)
-            LaunchedEffect(requested) {
-                if (requested != null) {
-                    nav.open(requested)
-                    onOpened()
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val keyguardManager = remember(context) { context.getSystemService(KeyguardManager::class.java) }
+            val keyguardLockedNow = keyguardManager?.isKeyguardLocked == true
+            var unlockedTick by remember { mutableIntStateOf(0) }
+            if (requestedStartSource != null && keyguardLockedNow) {
+                DisposableEffect(context, keyguardManager) {
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(ctx: Context?, intent: Intent?) {
+                            unlockedTick++
+                        }
+                    }
+                    ContextCompat.registerReceiver(
+                        context,
+                        receiver,
+                        IntentFilter(Intent.ACTION_USER_PRESENT),
+                        ContextCompat.RECEIVER_NOT_EXPORTED,
+                    )
+                    onDispose { context.unregisterReceiver(receiver) }
                 }
             }
-            LaunchedEffect(requestedStartSource) {
-                if (requestedStartSource == Source.PHONE_MIC) {
-                    nav.open(Routes.LIVE)
-                    val active = services.session.snapshot.value?.state
-                    if (active == null || active == State.IDLE) {
-                        startPhoneMic()
-                    }
-                    onStartSourceHandled()
-                }
+            AskForNotifications()
+            Main(ui, nav)
+            LaunchedEffect(requested, requestedStartSource, lifecycleState, unlockedTick) {
+                val action = resolveLaunchRequestAction(
+                    requestedRoute = requested,
+                    requestedStartSource = requestedStartSource,
+                    isResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED),
+                    isKeyguardLocked = keyguardManager?.isKeyguardLocked == true,
+                    sessionState = services.session.snapshot.value?.state,
+                )
+                action.openRoute?.let { nav.open(it) }
+                if (action.consumeRoute) onOpened()
+                if (action.startPhoneMic) startPhoneMic()
+                if (action.consumeStartSource) onStartSourceHandled()
             }
         } else {
             PrivacyScreen(onContinue = {

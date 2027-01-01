@@ -21,6 +21,15 @@ import org.libreomi.app.ui.withLanguage
 import org.libreomi.app.widget.WIDGET_SOURCE_PHONE_MIC
 import uniffi.weft.Source
 
+/** 최근 앱(히스토리) 복귀가 아니고 휴대폰 마이크 요청일 때만 포그라운드 시작 소스로 해석한다. */
+internal fun resolveLaunchStartSource(rawSource: String?, flags: Int): Source? {
+    if ((flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
+    return rawSource
+        ?.trim()
+        ?.takeIf { it.equals(WIDGET_SOURCE_PHONE_MIC, ignoreCase = true) }
+        ?.let { Source.PHONE_MIC }
+}
+
 open class MainActivity : ComponentActivity() {
     /** 디버그 대역이 기기와 세션을 바꿔 끼운다. */
     protected open fun services(graph: AppGraph) =
@@ -71,12 +80,12 @@ open class MainActivity : ComponentActivity() {
     /** 밖에서 온 값이라 아는 화면만 연다. */
     private fun route(intent: Intent) = intent.getStringExtra(ROUTE)?.takeIf { it == Routes.LIVE || it == Routes.SD_CARD }
 
-    /** 위젯 포그라운드 시작 인텐트는 휴대폰 마이크만 허용한다. */
+    /** 위젯 포그라운드 시작 인텐트는 휴대폰 마이크만 허용하며 최근 앱 복귀는 무시한다. */
     private fun startSource(intent: Intent): Source? =
-        intent.getStringExtra(EXTRA_START_SOURCE)
-            ?.trim()
-            ?.takeIf { it.equals(WIDGET_SOURCE_PHONE_MIC, ignoreCase = true) }
-            ?.let { Source.PHONE_MIC }
+        resolveLaunchStartSource(
+            rawSource = intent.getStringExtra(EXTRA_START_SOURCE),
+            flags = intent.flags,
+        )
 
     companion object {
         private const val ROUTE = "route"

@@ -1415,4 +1415,97 @@ class ScreenLogicTest {
             canTestCloudLlm(disabledPrimary.copy(egressPolicy = EgressPolicy.DEVICE_ONLY), setOf(SecretKey.OPEN_AI)),
         )
     }
+
+    @Test
+    fun launchRequestActionGuardsResumeKeyguardAndDeduplicatesLiveRoute() {
+        // ROUTE=LIVE + PHONE_MIC가 함께 오고 RESUMED·잠금 해제 상태면 LIVE 이동을 한 번만 수행한다.
+        assertEquals(
+            LaunchRequestAction(
+                openRoute = Routes.LIVE,
+                consumeRoute = true,
+                startPhoneMic = true,
+                consumeStartSource = true,
+            ),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.LIVE,
+                requestedStartSource = uniffi.weft.Source.PHONE_MIC,
+                isResumed = true,
+                isKeyguardLocked = false,
+                sessionState = uniffi.weft.State.IDLE,
+            ),
+        )
+        // RESUMED 전이거나 잠금화면이면 대기(소비·이동·시작 보류).
+        assertEquals(
+            LaunchRequestAction(),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.LIVE,
+                requestedStartSource = uniffi.weft.Source.PHONE_MIC,
+                isResumed = false,
+                isKeyguardLocked = false,
+                sessionState = uniffi.weft.State.IDLE,
+            ),
+        )
+        assertEquals(
+            LaunchRequestAction(),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.LIVE,
+                requestedStartSource = uniffi.weft.Source.PHONE_MIC,
+                isResumed = true,
+                isKeyguardLocked = true,
+                sessionState = uniffi.weft.State.IDLE,
+            ),
+        )
+        // 이미 녹음 중이면 중복 시작하지 않고 요청만 소비한다.
+        assertEquals(
+            LaunchRequestAction(
+                openRoute = Routes.LIVE,
+                consumeRoute = true,
+                startPhoneMic = false,
+                consumeStartSource = true,
+            ),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.LIVE,
+                requestedStartSource = uniffi.weft.Source.PHONE_MIC,
+                isResumed = true,
+                isKeyguardLocked = false,
+                sessionState = uniffi.weft.State.LISTENING,
+            ),
+        )
+        // 일반 화면 이동은 잠금·생명주기와 무관하게 즉시 처리하고, 비지원 시작 소스는 버린다.
+        assertEquals(
+            LaunchRequestAction(openRoute = Routes.SD_CARD, consumeRoute = true),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.SD_CARD,
+                requestedStartSource = null,
+                isResumed = false,
+                isKeyguardLocked = true,
+                sessionState = null,
+            ),
+        )
+        assertEquals(
+            LaunchRequestAction(openRoute = Routes.LIVE, consumeRoute = true, consumeStartSource = true),
+            resolveLaunchRequestAction(
+                requestedRoute = Routes.LIVE,
+                requestedStartSource = uniffi.weft.Source.OMI,
+                isResumed = true,
+                isKeyguardLocked = true,
+                sessionState = null,
+            ),
+        )
+    }
+
+    @Test
+    fun activeServerRanksSkipDisabledAndBlankUrlProfiles() {
+        val servers = listOf(
+            ServerProfile("s-off", "Off", "https://off.example", enabled = false),
+            ServerProfile("s-1", "First", "https://one.example", enabled = true),
+            ServerProfile("s-blank", "Blank", "   ", enabled = true),
+            ServerProfile("s-2", "Second", "https://two.example", enabled = true),
+            ServerProfile("s-3", "Third", "https://three.example", enabled = true),
+        )
+        assertEquals(
+            mapOf("s-1" to 1, "s-2" to 2, "s-3" to 3),
+            servers.activeServerRanks(),
+        )
+    }
 }

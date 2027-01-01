@@ -420,6 +420,10 @@ fun ServerProfile.isActive(): Boolean = enabled && url.trim().isNotEmpty()
 
 fun List<ServerProfile>.activeServers(): List<ServerProfile> = filter { it.isActive() }
 
+/** 활성(켜져 있고 주소가 있는) 서버의 1-기반 우선순위 맵. 비활성이거나 주소가 없으면 제외한다. */
+fun List<ServerProfile>.activeServerRanks(): Map<String, Int> =
+    activeServers().mapIndexed { index, profile -> profile.id to (index + 1) }.toMap()
+
 /** 이름이 비어 있으면 주소의 호스트(필요 시 포트 포함)를 대신 보인다. */
 fun ServerProfile.displayLabel(): String {
     val trimmedName = name.trim()

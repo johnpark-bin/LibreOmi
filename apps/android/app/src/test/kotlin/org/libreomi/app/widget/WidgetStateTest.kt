@@ -1,8 +1,10 @@
 package org.libreomi.app.widget
 
+import android.content.Intent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.libreomi.app.resolveLaunchStartSource
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.session.SessionProblem
@@ -148,5 +150,19 @@ class WidgetStateTest {
         assertEquals(false, shouldNotifyPhoneMicBlocked(Source.PHONE_MIC, SessionProblem.ServiceBlocked, inForeground = true))
         assertEquals(false, shouldNotifyPhoneMicBlocked(Source.PHONE_MIC, SessionProblem.MicrophonePermission, inForeground = false))
         assertEquals(false, shouldNotifyPhoneMicBlocked(Source.OMI, SessionProblem.ServiceBlocked, inForeground = false))
+    }
+
+    @Test
+    fun launchStartSourceIgnoresHistoryAndAllowsOnlyPhoneMic() {
+        assertEquals(Source.PHONE_MIC, resolveLaunchStartSource(WIDGET_SOURCE_PHONE_MIC, flags = 0))
+        assertEquals(Source.PHONE_MIC, resolveLaunchStartSource(" PHONE_MIC ", flags = Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertNull(
+            resolveLaunchStartSource(
+                WIDGET_SOURCE_PHONE_MIC,
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY,
+            ),
+        )
+        assertNull(resolveLaunchStartSource(WIDGET_SOURCE_OMI, flags = 0))
+        assertNull(resolveLaunchStartSource(null, flags = 0))
     }
 }

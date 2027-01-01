@@ -535,25 +535,33 @@ private fun ConversationCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val metaParts = listOfNotNull(
-                    TimeFormats.formatHistoryItemMeta(conversation.createdAt, conversation.durationMs),
+                val metaStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                Text(
+                    text = TimeFormats.formatHistoryItemMeta(conversation.createdAt, conversation.durationMs),
+                    color = secondaryColor,
+                    style = metaStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detailParts = listOfNotNull(
                     conversation.source?.let { stringResource(it.label()) },
                     if (conversation.fragment) stringResource(R.string.fragment_label) else null,
                 )
-                val metaStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                    verticalArrangement = Arrangement.spacedBy(Space.hair),
-                ) {
-                    metaParts.forEachIndexed { index, part ->
-                        Text(
-                            text = if (index < metaParts.lastIndex) "$part ·" else part,
-                            color = secondaryColor,
-                            style = metaStyle,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                if (detailParts.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                        verticalArrangement = Arrangement.spacedBy(Space.hair),
+                    ) {
+                        detailParts.forEach { part ->
+                            Text(
+                                text = part,
+                                color = secondaryColor,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
