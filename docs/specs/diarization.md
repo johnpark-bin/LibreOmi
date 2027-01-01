@@ -23,7 +23,8 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 | `speakrs` | `0.8.1` (`rust-version: 1.96`) | `Apache-2.0` | Rust 네이티브 화자 분리, pyannote 급, CPU/CoreML/CUDA 지원 | **1순위 실측·채택 후보** (macOS CoreML 가속) |
 | `sherpa-onnx` (Rust) | `2.0.4` | `Apache-2.0` | pyannote-segmentation + WeSpeaker/3D-Speaker ONNX | 대안 후보 (Android AAR 금지와 분리된 Rust 크레이트) |
 
-- **실측 상태**: 이 환경에는 비커밋 한국어 다화자 회의 평가 음성셋이 없어 DER/`×RT`/RAM 실측은 아직 수행하지 않았다(남은 쟁점 `DQ-2`). 우선 코어 모델(`speaker_names`, `rename_speaker`, `merge_speakers`, 겹침 정렬)과 채널 분리(`MicAndSystem` = 나 vs 상대방)를 1차 완결 구현하고, `speakrs` 연동 인터페이스를 `apps/macos`에 열어 실측 수치가 확보되는 대로 기본값과 문턱값을 확정한다.
+- **실측 상태**: 2027-01-01 실제 `sherpa-onnx-offline-speaker-diarization` + `pyannote-segmentation-3.0` + `CAM++`로 macOS 실녹음 사본 검증 완료(`1df2b473` 3화자, `5d5b96de` 3화자, `d2d39d10` 1화자, RTF `0.047–0.074`).
+- **macOS `MicAndSystem` 현재 구현**: 실시간 녹음에서는 `DualChannelMixer`로 마이크+시스템을 단일 모노 PCM으로 합쳐 전사(`is_user=false`)하고, 종료 시 모든 캡처 모드(`MicOnly`, `SystemOnly`, `MicAndSystem`, `OmiBle`)에서 전체 PCM을 `retained_audio_anchors` 기반으로 백그라운드 재화자구분(`Engine::apply_speaker_turns`)한다. 향후 실제 채널 분리 캡처로 전환해 `is_user=true` 조각을 기록하더라도 `apply_turns_preserving_user`가 `is_user=true` 조각(`speaker_id=0`)을 보존한다.
 
 ## 동작 계약
 
@@ -83,7 +84,9 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 | macOS · Server 실행 | `sherpa-onnx v2.0.4` CLI(`sherpa-onnx-offline-speaker-diarization`) | `unsafe_code` 미사용 외부 서브프로세스, `ChildGuard`·임시 WAV 정리 |
 
 - **정책·공용 API (`crates/core/src/diarization.rs`, `crates/ffi`)**:
-  - `SpeakerTurn`(`SpeakerSegment` 별칭, serde 지원), `assign_speakers_by_overlap`(절대 시각), `assign_speakers_by_relative_overlap`(오디오 파일 상대 초 `start`/`end` 기반), `stt_model_has_native_diarization`, `should_run_on_device_diarization`.
+  - `SpeakerTurn`(`SpeakerSegment` 별칭, serde 지원), `assign_speakers_by_overlap`(절대 시각), `assign_speakers_by_relative_overlap`(오디오 파일 상대 초 `start`/`end` 기반), `compact_speaker_turns`/`compact_segment_speakers`(비연속 ID를 시간순 `0, 1, 2, …`로 압축), `apply_turns_preserving_user`, `remap_speaker_names_by_segments`(재구분 시 수동 이름 스왑·고아 방지), `stt_model_has_native_diarization`, `should_run_on_device_diarization`.
+  - `Engine::apply_speaker_turns`, `Engine::set_post_diarizer`(코어 내장 `TinyASR` 파일 전사/가져오기 자동 배선, 상대 ms 계약).
+  - macOS 기록 상세 툴바의 `화자 다시 구분` 버튼은 저장된 16kHz 모노 PCM16 `.wav` 원음에 수동 재화자구분을 실행하며, 오류 원인(미설치/미지원 오디오/무음/실행 실패)을 구분 안내한다.
   - FFI는 `map_speakers_by_overlap`, `map_speakers_by_relative_overlap`, `should_run_on_device_diarization`, `normalize_diarization_embedding`, `SttSinkHandle.segment_with_speaker`를 노출한다.
 - **미설치·보안 동작**: 모델 파일이나 CLI 런타임이 미설치이면 오류 없이 화자 구분만 건너뛴다. `DeviceOnly` 모드에서 추론 중 외부 네트워크 요청은 **0회**다.
 

@@ -695,38 +695,30 @@ impl Engine {
                 return Ok((0, false));
             }
             let original_ids: Vec<i64> = conv.segments.iter().map(|seg| seg.speaker_id).collect();
-            let non_user_indices: Vec<usize> = conv
+            let all_absolute = conv
                 .segments
                 .iter()
-                .enumerate()
-                .filter_map(|(i, seg)| (!seg.is_user).then_some(i))
-                .collect();
-            if non_user_indices.is_empty() {
-                return Ok((0, false));
-            }
-            let mut target: Vec<crate::model::Segment> = non_user_indices
-                .iter()
-                .map(|&i| conv.segments[i].clone())
-                .collect();
-            let all_absolute = target
-                .iter()
+                .filter(|seg| !seg.is_user)
                 .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
-            if all_absolute {
-                crate::diarization::assign_speakers_by_overlap(&mut target, turns);
-            } else {
-                crate::diarization::assign_speakers_by_relative_overlap(&mut target, turns);
-            }
-            for (&i, seg) in non_user_indices.iter().zip(target) {
-                conv.segments[i].speaker_id = seg.speaker_id;
-            }
-            crate::diarization::compact_segment_speakers(&mut conv.segments);
+            crate::diarization::apply_turns_preserving_user(
+                &mut conv.segments,
+                turns,
+                all_absolute,
+            );
+            let remapped_names = crate::diarization::remap_speaker_names_by_segments(
+                &original_ids,
+                &conv.segments,
+                &conv.speaker_names,
+            );
+            let names_changed = remapped_names != conv.speaker_names;
+            conv.speaker_names = remapped_names;
             let changed = conv
                 .segments
                 .iter()
                 .zip(original_ids.iter())
                 .filter(|(seg, orig)| seg.speaker_id != **orig)
                 .count();
-            if changed == 0 {
+            if changed == 0 && !names_changed {
                 return Ok((0, false));
             }
             s.save_conversation(&conv)?;

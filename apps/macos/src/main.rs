@@ -305,7 +305,19 @@ struct PendingAudioSave {
     sync: AudioTimelineSync,
 }
 
-type DiarizationResultMsg = (String, bool, Result<(usize, usize), String>);
+/// 백그라운드 화자 구분 완료 메시지 상태.
+enum DiarizationMsgKind {
+    Done {
+        speaker_count: usize,
+        changed_segs: usize,
+    },
+    NotInstalled,
+    UnsupportedAudio(&'static str),
+    EmptyAudio,
+    Failed(String),
+}
+
+type DiarizationResultMsg = (String, bool, DiarizationMsgKind);
 
 #[derive(Clone)]
 struct SelectedAudioCache {
@@ -1815,15 +1827,19 @@ impl WeftView {
             }
             changed = true;
         }
-        while let Ok((cid, is_manual, res)) = self.diarization_rx.try_recv() {
+        while let Ok((cid, is_manual, kind)) = self.diarization_rx.try_recv() {
             if self.diarizing_conv_id.as_deref() == Some(cid.as_str()) {
                 self.diarizing_conv_id = None;
             }
-            match res {
-                Ok((speaker_count, changed_segs)) => {
+            match kind {
+                DiarizationMsgKind::Done {
+                    speaker_count,
+                    changed_segs,
+                } => {
                     self.refresh_data(cx);
-                    if self.selected_conversation.as_ref().map(|c| c.id.as_str())
-                        == Some(cid.as_str())
+                    if !cid.is_empty()
+                        && self.selected_conversation.as_ref().map(|c| c.id.as_str())
+                            == Some(cid.as_str())
                         && let Some(engine) = &self.engine
                     {
                         self.selected_conversation =
@@ -1840,24 +1856,53 @@ impl WeftView {
                                     "Diarization complete ({speaker_count} speakers · {changed_segs} segments updated)"
                                 ),
                             }
-                        } else if speaker_count == 1 {
+                        } else {
                             i18n::tr(
                                 lang,
                                 "화자 구분 완료 (단일 화자)",
                                 "Diarization complete (single speaker)",
                             )
                             .into()
-                        } else {
-                            i18n::tr(
-                                lang,
-                                "화자 구분 모델 또는 런타임이 설치돼 있지 않습니다.",
-                                "Diarization model or runtime is not installed.",
-                            )
-                            .into()
                         });
                     }
                 }
-                Err(err) => {
+                DiarizationMsgKind::NotInstalled => {
+                    if is_manual {
+                        self.status_toast = Some(
+                            i18n::tr(
+                                lang,
+                                "화자 구분 모델 또는 sherpa-onnx 런타임이 설치돼 있지 않습니다.",
+                                "Diarization model or sherpa-onnx runtime is not installed.",
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                DiarizationMsgKind::UnsupportedAudio(reason) => {
+                    if is_manual {
+                        self.status_toast = Some(match lang {
+                            Lang::Ko => format!(
+                                "지원하지 않는 원음 형식입니다 (16 kHz 모노 WAV 필요): {reason}"
+                            ),
+                            Lang::En => format!(
+                                "Unsupported audio format (requires 16 kHz mono WAV): {reason}"
+                            ),
+                        });
+                    }
+                }
+                DiarizationMsgKind::EmptyAudio => {
+                    if is_manual {
+                        self.status_toast = Some(
+                            i18n::tr(
+                                lang,
+                                "음성 구간이 감지되지 않아 화자 구분 결과가 비어 있습니다.",
+                                "No speech turns detected during diarization.",
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                DiarizationMsgKind::Failed(err) => {
                     if is_manual {
                         self.status_toast = Some(match lang {
                             Lang::Ko => format!("화자 구분 실패: {err}"),
@@ -3331,16 +3376,20 @@ impl WeftView {
                 || is_pinned;
             let mut saved_audio = false;
             let mut diarize_audio: Option<(std::path::PathBuf, bool, bool)> = None;
+            let stop_ms = now_ms();
             // `MicAndSystem`도 현재 모노 믹스 캡처(`is_user=false`)이므로 모든 캡처 모드에서
-            // 실시간 종료 후 전체 PCM 재화자구분을 실행한다(`apply_speaker_turns`가 `is_user=true`는 보존).
-            let can_diarize_live = self.engine.as_ref().is_some_and(|e| {
-                e.settings().is_ok_and(|s| {
+            // 실시간 종료 후 전체 PCM 재화자구분을 실행한다(`apply_turns_preserving_user`가 `is_user=true`는 보존).
+            let diar_settings = self
+                .engine
+                .as_ref()
+                .and_then(|e| e.settings().ok())
+                .filter(|s| {
                     weft_core::diarization::should_run_on_device_diarization(
-                        &s,
+                        s,
                         &self.on_device_stt_model,
                     )
-                })
-            });
+                });
+            let can_diarize_live = diar_settings.is_some();
             if raw_tmp.is_file() && keep_audio {
                 if let Some(cid) = &known_conv_id {
                     let wav_path = rec_dir.join(format!("{cid}.wav"));
@@ -3354,8 +3403,14 @@ impl WeftView {
                 } else {
                     let pending_wav = rec_dir.join(format!(".pending-{origin_ms}.wav"));
                     if write_pcm_file_as_wav(&raw_tmp, &pending_wav).is_some() {
+                        // `refresh_data()` → `resolve_pending_audio_saves()`가 `pending_wav`를 rename하므로
+                        // 백그라운드 화자 구분용 독립 복사본을 만들어 경합을 차단한다.
                         if can_diarize_live {
-                            diarize_audio = Some((pending_wav.clone(), true, false));
+                            let isolated =
+                                rec_dir.join(format!(".diarize-pending-{origin_ms}.wav"));
+                            if std::fs::copy(&pending_wav, &isolated).is_ok() {
+                                diarize_audio = Some((isolated, true, true));
+                            }
                         }
                         self.pending_audio_saves.push(PendingAudioSave {
                             origin_ms,
@@ -3375,8 +3430,8 @@ impl WeftView {
                 }
             }
             remove_recovery_files(&rec_dir);
-            if let (Some((audio_path, is_wav, delete_after)), Some(engine)) =
-                (diarize_audio, self.engine.clone())
+            if let (Some((audio_path, is_wav, delete_after)), Some(engine), Some(settings)) =
+                (diarize_audio, self.engine.clone(), diar_settings)
             {
                 let model_id = self.on_device_stt_model.clone();
                 let target_cid = known_conv_id.clone();
@@ -3386,21 +3441,35 @@ impl WeftView {
                     self.diarizing_conv_id = Some(cid.clone());
                 }
                 std::thread::spawn(move || {
-                    struct TempGuard(Option<std::path::PathBuf>);
-                    impl Drop for TempGuard {
+                    struct CleanupAndUnlock {
+                        delete_path: Option<std::path::PathBuf>,
+                        tx: mpsc::Sender<DiarizationResultMsg>,
+                        cid: String,
+                        sent: bool,
+                    }
+                    impl Drop for CleanupAndUnlock {
                         fn drop(&mut self) {
-                            if let Some(path) = self.0.take() {
+                            if let Some(path) = self.delete_path.take() {
                                 let _ = std::fs::remove_file(path);
+                            }
+                            if !self.sent {
+                                let _ = self.tx.send((
+                                    self.cid.clone(),
+                                    false,
+                                    DiarizationMsgKind::EmptyAudio,
+                                ));
                             }
                         }
                     }
-                    let _guard = TempGuard(delete_after.then(|| audio_path.clone()));
-                    let Ok(settings) = engine.settings() else {
-                        return;
+                    let mut guard = CleanupAndUnlock {
+                        delete_path: delete_after.then(|| audio_path.clone()),
+                        tx: diar_tx,
+                        cid: target_cid.clone().unwrap_or_default(),
+                        sent: false,
                     };
                     let cancel = weft_core::backend::Cancel::default();
                     let models_root = state::shared_models_dir();
-                    let turns = match platform::diarizer::diarize_live_session_file(
+                    let outcome = platform::diarizer::diarize_live_session_checked(
                         &models_root,
                         None,
                         &settings,
@@ -3410,40 +3479,64 @@ impl WeftView {
                         sync_for_diar.as_ref(),
                         origin_ms,
                         &cancel,
-                    ) {
-                        Ok(t) => t,
-                        Err(e) => {
-                            let _ = diar_tx.send((
-                                target_cid.unwrap_or_default(),
+                    );
+                    let turns = match outcome {
+                        platform::diarizer::LiveDiarizeOutcome::Turns(t) => t,
+                        platform::diarizer::LiveDiarizeOutcome::NotInstalled => {
+                            guard.sent = true;
+                            let _ = guard.tx.send((
+                                guard.cid.clone(),
                                 false,
-                                Err(e.to_string()),
+                                DiarizationMsgKind::NotInstalled,
+                            ));
+                            return;
+                        }
+                        platform::diarizer::LiveDiarizeOutcome::UnsupportedAudio(reason) => {
+                            guard.sent = true;
+                            let _ = guard.tx.send((
+                                guard.cid.clone(),
+                                false,
+                                DiarizationMsgKind::UnsupportedAudio(reason),
+                            ));
+                            return;
+                        }
+                        platform::diarizer::LiveDiarizeOutcome::EmptyAudio => return,
+                        platform::diarizer::LiveDiarizeOutcome::ProcessFailed(msg) => {
+                            guard.sent = true;
+                            let _ = guard.tx.send((
+                                guard.cid.clone(),
+                                false,
+                                DiarizationMsgKind::Failed(msg),
                             ));
                             return;
                         }
                     };
-                    if turns.is_empty() {
-                        return;
-                    }
                     let speaker_count = turns
                         .iter()
                         .map(|t| t.speaker_id)
                         .collect::<BTreeSet<_>>()
                         .len();
                     // `engine.stop()` 직후 비동기 저장 완료를 짧게 기다려 대화 ID를 확정한다.
+                    // ID 미확정 시에는 `[origin_ms - 5s, stop_ms + 5s]` 범위에서 가장 가까운 대화만 선택한다.
                     for _ in 0..20 {
                         let resolved_cid = target_cid.clone().or_else(|| {
                             engine
-                                .with_store(|s| s.conversations("", 10, 0))
+                                .with_store(|s| s.conversations("", 15, 0))
                                 .ok()
                                 .and_then(|list| {
                                     list.into_iter()
-                                        .find(|c| c.created_at >= origin_ms - 5_000)
+                                        .filter(|c| {
+                                            c.created_at >= origin_ms - 5_000
+                                                && c.created_at <= stop_ms + 5_000
+                                        })
+                                        .min_by_key(|c| (c.created_at - origin_ms).abs())
                                         .map(|c| c.id)
                                 })
                         });
                         if let Some(cid) = resolved_cid
                             && matches!(engine.with_store(|s| s.conversation(&cid)), Ok(Some(_)))
                         {
+                            guard.sent = true;
                             match engine.apply_speaker_turns(&cid, &turns) {
                                 Ok(changed) => {
                                     log::info!(
@@ -3453,11 +3546,21 @@ impl WeftView {
                                         turns.len(),
                                         changed
                                     );
-                                    let _ =
-                                        diar_tx.send((cid, false, Ok((speaker_count, changed))));
+                                    let _ = guard.tx.send((
+                                        cid,
+                                        false,
+                                        DiarizationMsgKind::Done {
+                                            speaker_count,
+                                            changed_segs: changed,
+                                        },
+                                    ));
                                 }
                                 Err(e) => {
-                                    let _ = diar_tx.send((cid, false, Err(e.to_string())));
+                                    let _ = guard.tx.send((
+                                        cid,
+                                        false,
+                                        DiarizationMsgKind::Failed(e.to_string()),
+                                    ));
                                 }
                             }
                             return;
@@ -11286,6 +11389,7 @@ impl WeftView {
                                 let origin_ms = conv.created_at;
                                 let busy =
                                     self.diarizing_conv_id.as_deref() == Some(conv.id.as_str());
+                                let any_busy = self.diarizing_conv_id.is_some();
                                 row.child(
                                     div()
                                         .px(px(10.))
@@ -11293,12 +11397,21 @@ impl WeftView {
                                         .rounded(px(6.))
                                         .bg(p.elevated)
                                         .text_xs()
-                                        .text_color(if busy { p.muted } else { p.text })
-                                        .when(!busy, |d| d.cursor_pointer())
+                                        .text_color(if any_busy { p.muted } else { p.text })
+                                        .when(!any_busy, |d| d.cursor_pointer())
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
                                             cx.listener(move |this, _, _, cx| {
                                                 if this.diarizing_conv_id.is_some() {
+                                                    this.status_toast = Some(
+                                                        i18n::tr(
+                                                            this.lang,
+                                                            "다른 대화의 화자 구분이 진행 중입니다.",
+                                                            "Speaker diarization is already running.",
+                                                        )
+                                                        .into(),
+                                                    );
+                                                    cx.notify();
                                                     return;
                                                 }
                                                 let Some(engine) = this.engine.clone() else {
@@ -11320,11 +11433,37 @@ impl WeftView {
                                                 );
                                                 cx.notify();
                                                 std::thread::spawn(move || {
+                                                    struct ManualUnlock {
+                                                        tx: mpsc::Sender<DiarizationResultMsg>,
+                                                        cid: String,
+                                                        sent: bool,
+                                                    }
+                                                    impl Drop for ManualUnlock {
+                                                        fn drop(&mut self) {
+                                                            if !self.sent {
+                                                                let _ = self.tx.send((
+                                                                    self.cid.clone(),
+                                                                    true,
+                                                                    DiarizationMsgKind::Failed(
+                                                                        "unexpected exit".into(),
+                                                                    ),
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                    let mut guard = ManualUnlock {
+                                                        tx,
+                                                        cid: cid.clone(),
+                                                        sent: false,
+                                                    };
                                                     let Ok(settings) = engine.settings() else {
-                                                        let _ = tx.send((
+                                                        guard.sent = true;
+                                                        let _ = guard.tx.send((
                                                             cid,
                                                             true,
-                                                            Err("settings unavailable".into()),
+                                                            DiarizationMsgKind::Failed(
+                                                                "settings unavailable".into(),
+                                                            ),
                                                         ));
                                                         return;
                                                     };
@@ -11333,49 +11472,81 @@ impl WeftView {
                                                     let cancel =
                                                         weft_core::backend::Cancel::default();
                                                     let models_root = state::shared_models_dir();
-                                                    let turns = match platform::diarizer::diarize_live_session_file(
-                                                        &models_root,
-                                                        None,
-                                                        &force_settings,
-                                                        &model_id,
-                                                        &audio_path,
-                                                        true,
-                                                        sync.as_ref(),
-                                                        origin_ms,
-                                                        &cancel,
-                                                    ) {
-                                                        Ok(t) => t,
-                                                        Err(e) => {
-                                                            let _ = tx.send((
+                                                    let outcome =
+                                                        platform::diarizer::diarize_live_session_checked(
+                                                            &models_root,
+                                                            None,
+                                                            &force_settings,
+                                                            &model_id,
+                                                            &audio_path,
+                                                            true,
+                                                            sync.as_ref(),
+                                                            origin_ms,
+                                                            &cancel,
+                                                        );
+                                                    let turns = match outcome {
+                                                        platform::diarizer::LiveDiarizeOutcome::Turns(t) => t,
+                                                        platform::diarizer::LiveDiarizeOutcome::NotInstalled => {
+                                                            guard.sent = true;
+                                                            let _ = guard.tx.send((
                                                                 cid,
                                                                 true,
-                                                                Err(e.to_string()),
+                                                                DiarizationMsgKind::NotInstalled,
+                                                            ));
+                                                            return;
+                                                        }
+                                                        platform::diarizer::LiveDiarizeOutcome::UnsupportedAudio(reason) => {
+                                                            guard.sent = true;
+                                                            let _ = guard.tx.send((
+                                                                cid,
+                                                                true,
+                                                                DiarizationMsgKind::UnsupportedAudio(reason),
+                                                            ));
+                                                            return;
+                                                        }
+                                                        platform::diarizer::LiveDiarizeOutcome::EmptyAudio => {
+                                                            guard.sent = true;
+                                                            let _ = guard.tx.send((
+                                                                cid,
+                                                                true,
+                                                                DiarizationMsgKind::EmptyAudio,
+                                                            ));
+                                                            return;
+                                                        }
+                                                        platform::diarizer::LiveDiarizeOutcome::ProcessFailed(msg) => {
+                                                            guard.sent = true;
+                                                            let _ = guard.tx.send((
+                                                                cid,
+                                                                true,
+                                                                DiarizationMsgKind::Failed(msg),
                                                             ));
                                                             return;
                                                         }
                                                     };
-                                                    if turns.is_empty() {
-                                                        let _ = tx.send((cid, true, Ok((0, 0))));
-                                                        return;
-                                                    }
                                                     let speaker_count = turns
                                                         .iter()
                                                         .map(|t| t.speaker_id)
                                                         .collect::<BTreeSet<_>>()
                                                         .len();
+                                                    guard.sent = true;
                                                     match engine.apply_speaker_turns(&cid, &turns) {
                                                         Ok(changed) => {
-                                                            let _ = tx.send((
+                                                            let _ = guard.tx.send((
                                                                 cid,
                                                                 true,
-                                                                Ok((speaker_count, changed)),
+                                                                DiarizationMsgKind::Done {
+                                                                    speaker_count,
+                                                                    changed_segs: changed,
+                                                                },
                                                             ));
                                                         }
                                                         Err(e) => {
-                                                            let _ = tx.send((
+                                                            let _ = guard.tx.send((
                                                                 cid,
                                                                 true,
-                                                                Err(e.to_string()),
+                                                                DiarizationMsgKind::Failed(
+                                                                    e.to_string(),
+                                                                ),
                                                             ));
                                                         }
                                                     }

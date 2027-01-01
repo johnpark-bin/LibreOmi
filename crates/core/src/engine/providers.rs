@@ -335,13 +335,16 @@ impl<B: SttBackend> SttBackend for PostDiarizingStt<B> {
         crate::diarization::compact_speaker_turns(&mut turns);
         let all_absolute = segments
             .iter()
+            .filter(|seg| !seg.is_user)
             .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
         if all_absolute {
-            crate::diarization::assign_speakers_by_overlap(&mut segments, &turns);
-        } else {
-            crate::diarization::assign_speakers_by_relative_overlap(&mut segments, &turns);
+            // `PostDiarizer` 계약은 오디오 파일 기준 상대 ms(`0..duration_ms`)다.
+            for turn in &mut turns {
+                turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
+                turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
+            }
         }
-        crate::diarization::compact_segment_speakers(&mut segments);
+        crate::diarization::apply_turns_preserving_user(&mut segments, &turns, all_absolute);
         Ok(segments)
     }
 }
@@ -736,13 +739,13 @@ mod tests {
         let diarizer: super::super::PostDiarizer = Arc::new(|_, _, _, _| {
             vec![
                 crate::diarization::SpeakerTurn {
-                    start_ms: 1_000,
-                    end_ms: 4_000,
+                    start_ms: 0,
+                    end_ms: 3_000,
                     speaker_id: 3,
                 },
                 crate::diarization::SpeakerTurn {
-                    start_ms: 5_000,
-                    end_ms: 8_000,
+                    start_ms: 4_000,
+                    end_ms: 7_000,
                     speaker_id: 1,
                 },
             ]
