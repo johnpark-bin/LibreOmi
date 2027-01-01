@@ -26,11 +26,13 @@ import org.libreomi.app.session.buttonToggleSourceValue
 import org.libreomi.app.session.parseButtonToggleSource
 import org.libreomi.app.session.resolveToggleOutcome
 import org.libreomi.app.inference.CATALOG
+import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelState
 import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_CATALOG
 import org.libreomi.app.inference.TINYASR_EN_ID
 import org.libreomi.app.inference.TINYASR_JA_ID
@@ -1076,7 +1078,10 @@ class ScreenLogicTest {
         val sttOnly = filterPlatformModels(catalogModels, ModelFilter.STT)
         val llmOnly = filterPlatformModels(catalogModels, ModelFilter.LLM)
         val allFiltered = filterPlatformModels(catalogModels, ModelFilter.ALL)
-        assertEquals(listOf(NEMOTRON_MODEL_ID), sttOnly.map { it.id })
+        assertEquals(
+            listOf(NEMOTRON_MODEL_ID, COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID),
+            sttOnly.map { it.id },
+        )
         assertEquals(listOf("gemma-4-e2b", "gemma-4-e4b"), llmOnly.map { it.id })
         assertEquals("gemma-4-e2b", allFiltered.first().id)
         assertEquals("gemma-4-e2b", featuredLlmModel(catalogModels)?.id)

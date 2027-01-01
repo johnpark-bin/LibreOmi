@@ -312,6 +312,71 @@ class ModelStoreTest {
         assertEquals(listOf("models"), base.list()!!.toList())
     }
 
+    @Test
+    fun `신규 오프라인 STT 카탈로그는 커밋 고정 URL과 유효한 SHA-256 및 메타데이터를 갖는다`() {
+        val hex64 = Regex("^[0-9a-f]{64}$")
+        val hfPinned = Regex("^https://huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/[^/]+$")
+
+        val nemotron = CATALOG.first { it.id == NEMOTRON_MODEL_ID }
+        assertEquals(ModelKind.STT, nemotron.kind)
+        assertEquals(SttEngine.ONLINE_NEMOTRON, nemotron.sttEngine)
+        assertFalse(nemotron.requiresExplicitLanguage)
+
+        val cohere = CATALOG.first { it.id == COHERE_NANO_MODEL_ID }
+        assertEquals(ModelKind.STT, cohere.kind)
+        assertEquals(SttEngine.OFFLINE_COHERE, cohere.sttEngine)
+        assertTrue(cohere.requiresExplicitLanguage)
+        assertEquals(6, cohere.files.size)
+        assertEquals(555_938_197L, cohere.downloadBytes)
+        assertEquals(
+            setOf("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt", "silero_vad.onnx"),
+            cohere.installs.keys,
+        )
+        assertEquals(VAD, cohere.files.last())
+        for (file in cohere.files.dropLast(1)) {
+            assertTrue(file.url, hfPinned.matches(file.url))
+            assertFalse(file.url.contains("/resolve/main/"))
+            assertTrue(file.sha256, hex64.matches(file.sha256))
+            assertTrue(file.bytes > 0L)
+        }
+        assertTrue(cohere.memoryBytes > cohere.downloadBytes)
+
+        val senseVoice = CATALOG.first { it.id == SENSE_VOICE_MODEL_ID }
+        assertEquals(ModelKind.STT, senseVoice.kind)
+        assertEquals(SttEngine.OFFLINE_SENSE_VOICE, senseVoice.sttEngine)
+        assertFalse(senseVoice.requiresExplicitLanguage)
+        assertEquals(3, senseVoice.files.size)
+        assertEquals(240_193_589L, senseVoice.downloadBytes)
+        assertEquals(
+            setOf("model.int8.onnx", "tokens.txt", "silero_vad.onnx"),
+            senseVoice.installs.keys,
+        )
+        assertEquals(VAD, senseVoice.files.last())
+        for (file in senseVoice.files.dropLast(1)) {
+            assertTrue(file.url, hfPinned.matches(file.url))
+            assertFalse(file.url.contains("/resolve/main/"))
+            assertTrue(file.sha256, hex64.matches(file.sha256))
+            assertTrue(file.bytes > 0L)
+        }
+        assertTrue(senseVoice.memoryBytes > senseVoice.downloadBytes)
+
+        // 기존 카탈로그와 ID·파일 무회귀 확인
+        val catalogIds = CATALOG.map { it.id }
+        assertEquals(catalogIds.size, catalogIds.toSet().size)
+        assertEquals(
+            listOf(NEMOTRON_MODEL_ID, COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID, "gemma-4-e2b", "gemma-4-e4b"),
+            catalogIds,
+        )
+        assertEquals(40, TINYASR_CATALOG.size)
+        assertEquals((CATALOG + TINYASR_CATALOG).map { it.id }, DOWNLOAD_CATALOG.map { it.id })
+        assertEquals(DOWNLOAD_CATALOG.size, DOWNLOAD_CATALOG.map { it.id }.toSet().size)
+        for (model in listOf(cohere, senseVoice)) {
+            assertEquals(model.files.size, model.installs.size)
+            assertTrue(model.files.all { it.bytes > 0L && hex64.matches(it.sha256) })
+            assertFalse(isTinyAsrModelId(model.id))
+        }
+    }
+
     /** 응답을 끊거나 멈출 수 있는 작은 HTTP 서버. */
     private class Server : AutoCloseable {
         private val socket = ServerSocket(0)
