@@ -219,15 +219,15 @@ flowchart TD
 
 #### WF-01 — 코어·FFI·서버 기반: `button_toggle_source`, 대화 내 검색 매칭 헬퍼, 공용 ACP 모듈
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `crates/core/src/settings.rs`: `button_toggle_source: String`(기본 `"omi"`), `acp_agent_id: String`, `acp_custom_command: String`, `acp_custom_args: Vec<String>`, `Backend::Acp`(LLM 전용, `stt`/`llm_fallbacks` 정책 규칙 검증) 추가(`#[serde(default)]` 하위 호환).
   - `crates/core/src/search.rs`(신규): 대소문자 무시·유니코드/한글 안전 다중 토큰 매칭 범위(바이트·UTF-16 오프셋), 대화 내 매칭 건수, 목록 스니펫 생성 순수 함수 및 단위 테스트.
   - `crates/core/src/backend/acp.rs`(신규, `acp` feature): `crates/server/src/acp.rs`의 ACP v1 클라이언트를 공용 모듈로 승격해 `Claude Code`·`Codex`·`Antigravity`·**`OpenCode` (`opencode acp`)**·**사용자 지정 커맨드**(셸 우회 없이 `Command::new`, 도구·파일·터미널·허락 전건 거절)를 지원하고 `LlmBackend`를 구현. `crates/server/src/acp.rs`는 공용 모듈을 재사용하도록 리팩터링. `EgressPolicy::PrivateOnly`/`DeviceOnly`에서 `BlockedByPolicy` Fail-Closed 차단 테스트.
   - `crates/ffi/src/{lib.rs,types.rs}`: 신규 `Settings` 필드 노출(`Backend::Acp` Android 노출 여부는 플랫폼 UI에서 필터링).
 - **완료 조건**: `WFAC-2`·`WFAC-7`·`WFAC-11` 코어·서버 부분 충족, `./build.sh test --target core` 및 `--target server` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-core -p weft-ffi -p weft-server -p weft-macos` 통과; `cargo clippy --locked --all-targets -p weft-core -p weft-ffi -p weft-server -- -D warnings` 통과; `cargo test --locked -p weft-core -p weft-ffi -p weft-server` 통과(`weft-core` 392 passed / 2 ignored, `weft-ffi` 5 passed, `weft-server` 89 passed); 단독 `cargo check --locked -p weft-core`, `-p weft-ffi`, `-p weft-macos` 및 `cargo test --locked -p weft-macos`(51 passed) 통과.
+- **남은 쟁점**: Android Kotlin 최소 호환 수정(`Texts.kt`, `Processing.kt`, `strings.xml`, `ScreenLogicTest.kt`)은 UniFFI 바인딩 재생성 후 병합 단계(`./build.sh test --target app --platform android`)에서 최종 검증 필요.
 
 #### WF-02 — Android Omi 버튼 녹음 소스 분리, 백그라운드 FGS 최선 대응 및 버튼 설정 화면 문법 통일
 - **선행**: `WF-01`
@@ -434,3 +434,4 @@ flowchart TD
 | 2027-01-01 | `WF-05` | `build.sh` `install --platform macos [--mode dev\|release]` 배선(`ditto` 스테이징→`osascript`/`pkill` 안전 종료→원자적 교체·롤백→`codesign --verify --deep --strict`), macOS `--device` 및 `install --platform ios` 거부, `WEFT_MACOS_INSTALL_DIR` 오버라이드, `scripts/build_test.sh` 계약 테스트 56건 통과, 스펙·매뉴얼 갱신(실제 `/Applications/Weft.app` 설치는 `WF-15`에서 수행) | `build/2027-01-01-wf05-macos-install` |
 | 2027-01-01 | `WF-04` 완료 | `MainActivity.onConfigurationChanged` 틱 발행 + `rememberWindowAdaptiveInfo()`(`LocalWindowInfo`·`LocalConfiguration`·`WindowMetricsCalculator`·구성 변경/`ON_RESUME` 틱·힌지 경계 정제) + `wasTwoPane` `rememberSaveable` + `AdaptiveTwoPane` `paneStartInWindowDp` 캐시 리셋 + `useLiveTwoColumn(isListening)` 3단계 단일 시선 캔버스(`LiveScreen` 대기 `680dp` 단일 카드 / 녹음 중 Compact·Medium 상단 고정 제어 바 / Expanded·Compact Height 2열) + `docs/04` One UI 안내 + `AdaptiveLayoutTest` 갱신·전이 테스트 추가. `weft-ffi` 빌드 및 Android `:app:testDebugUnitTest`(158건 통과, 실패 0, 기존 스킵 2)·`:app:lintDebug`·`:app:assembleDebug` 통과 | `feat/2027-01-01-wf04-android-fold-live` |
 | 2027-01-01 | `WF-06` 완료 | macOS `Page::Memories`/`Tasks`/`Chat` 빈 입력 포커스·인라인 오류·토스트, IME 조합 가드 `Enter` 제출, `let _ =` 오류 삼킴 제거, `state.rs` `Event::Thinking`/`Answer`/`AnswerFailed` 브리지 및 로딩/중복 전송 방지/LLM 미설정·정책 차단(`Disabled`/`DeviceOnly`/`PrivateOnly`) 배너·바로가기(`처리 구성`/`클라우드 모델`/`자체 서버`), 메모리 인라인 수정(`update_memory`), 태스크 제목·기한(`YYYY-MM-DD[ HH:MM]`, `내일 09:00`, `기한 해제`) 편집·정렬·기한 지남 표시, `source_conversation_id` 원본 대화 이동 보강 (`cargo fmt --check`, `cargo test` 60/60, `cargo clippy --all-targets -- -D warnings` 통과) | `feat/2027-01-01-wf06-macos-memories-tasks-chat` |
+| 2027-01-01 | `WF-01` | 코어·FFI·서버 기반 완료: `Backend::Acp`(LLM 전용)·`button_toggle_source` 정규화(`"omi"`/`"phone_mic"`)·`acp_*` 설정 확장, `crates/core/src/search.rs` 유니코드·UTF-16 안전 매칭·스니펫 헬퍼, `crates/core/src/backend/acp.rs`(`acp` feature, `OpenCode`/`Custom` 셸 미사용·`PrivateOnly`/`DeviceOnly` Fail-Closed) 승격 및 `crates/server/src/acp.rs` 재사용 리팩터링, FFI 노출 및 최소 플랫폼 호환 반영(`weft-core` 392/2 ignored, `weft-ffi` 5, `weft-server` 89, `weft-macos` 51 통과) | `feat/2027-01-01-wf01-core-button-search-acp` |
