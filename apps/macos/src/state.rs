@@ -11,6 +11,7 @@ use weft_core::{
     engine::{Engine, EngineError, Event, Platform},
     platform::OnDevice,
     sdcard::SdError,
+    session::Notice,
 };
 
 use crate::{
@@ -67,7 +68,7 @@ pub enum SdBridgeEvent {
 pub struct EngineEventFeed {
     pub last_error: Option<EngineErrorNotice>,
     pub data_changed: bool,
-    pub notice: Option<String>,
+    pub notice: Option<Notice>,
     pub sd_events: Vec<SdBridgeEvent>,
 }
 
@@ -176,7 +177,7 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
                         f.data_changed = true;
                     }
                     Event::Notice(n) => {
-                        f.notice = Some(format!("{n:?}"));
+                        f.notice = Some(n);
                     }
                     Event::SdCommand(bytes) => {
                         f.sd_events.push(SdBridgeEvent::Command(bytes));
@@ -214,9 +215,45 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     Ok((engine, feed))
 }
 
+/// 코어 세션의 `Notice` 열거형을 사용자 표시용 문구로 변환한다.
+#[allow(dead_code)]
+pub fn format_notice(notice: Notice, lang: Lang) -> &'static str {
+    match notice {
+        Notice::Saving => i18n::tr(lang, "녹음을 저장하는 중입니다.", "Saving recording."),
+        Notice::NothingToSave => i18n::tr(lang, "저장할 녹음이 없습니다.", "Nothing to save."),
+        Notice::QuestionUnheard => i18n::tr(
+            lang,
+            "질문을 듣지 못했습니다. 다시 말씀해 주세요.",
+            "Could not hear the question. Please try again.",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_notice_returns_localized_copy_without_raw_debug() {
+        for notice in [
+            Notice::Saving,
+            Notice::NothingToSave,
+            Notice::QuestionUnheard,
+        ] {
+            let debug = format!("{notice:?}");
+            for lang in [Lang::Ko, Lang::En] {
+                let text = format_notice(notice, lang);
+                assert!(!text.trim().is_empty());
+                assert_ne!(text, debug, "raw debug leaked: {text}");
+                assert!(!text.contains("Notice::"), "raw debug leaked: {text}");
+            }
+            let en = format_notice(notice, Lang::En);
+            assert!(
+                !en.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)),
+                "unexpected hangul in en notice: {en}"
+            );
+        }
+    }
 
     #[test]
     fn shared_models_dir_resolves_to_weft_models() {

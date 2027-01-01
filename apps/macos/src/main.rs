@@ -2075,16 +2075,19 @@ impl WeftView {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        if !can_test_cloud_llm(self.egress_policy, self.cloud_test_running) {
-            if self.egress_policy == EgressPolicy::DeviceOnly {
-                self.status_toast = Some(
-                    i18n::tr(
-                        self.lang,
-                        "기기 내 완결 모드에서는 클라우드 연결 테스트를 실행할 수 없습니다.",
-                        "Cloud connection test is disabled in Device-Only mode.",
-                    )
-                    .into(),
-                );
+        let configured = cloud_llm_configured(
+            self.cloud_llm,
+            &self.custom_llm_url,
+            &self.cloud_secret_status,
+        );
+        if !can_test_cloud_llm(self.egress_policy, self.cloud_test_running, configured) {
+            if let Some(msg) = cloud_test_disabled_reason(
+                self.egress_policy,
+                self.cloud_llm,
+                configured,
+                self.lang,
+            ) {
+                self.status_toast = Some(msg.into());
                 cx.notify();
             }
             return;
@@ -3910,7 +3913,11 @@ impl WeftView {
             .map(|d| d.name.clone())
             .unwrap_or_else(|| i18n::tr(lang, "시스템 기본 입력", "System Default Input").into());
         let tap_status = if process_tap_supported() {
-            i18n::tr(lang, "Process Tap 지원", "Process Tap Supported")
+            i18n::tr(
+                lang,
+                "시스템 소리 캡처 지원",
+                "System audio capture supported",
+            )
         } else {
             i18n::tr(lang, "macOS 14.4+ 필요", "Requires macOS 14.4+")
         };
@@ -8609,8 +8616,8 @@ impl WeftView {
                             speech_language_label(&self.speech_language, lang),
                             i18n::tr(
                                 lang,
-                                "전사 언어 고정 설정은 '처리 구성' 탭으로 이동했습니다.",
-                                "Transcription language pinning moved to the Processing tab.",
+                                "처리 구성 탭에서 관리합니다.",
+                                "Managed in the Processing tab.",
                             ),
                             ui::components::soft_button(
                                 i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
@@ -10725,13 +10732,8 @@ impl WeftView {
                 ),
                 {
                     let mut track = ui::components::segmented_track(p).flex_wrap();
-                    for (code, label) in [
-                        ("", i18n::tr(lang, "자동 감지", "Auto Detect")),
-                        ("ko", i18n::tr(lang, "한국어", "Korean")),
-                        ("en", "English"),
-                        ("ja", "日本語"),
-                        ("zh", "中文"),
-                    ] {
+                    for code in ["", "ko", "en", "ja", "zh"] {
+                        let label = speech_language_label(code, lang);
                         let active = self.speech_language == code;
                         let code_owned = code.to_owned();
                         track = track.child(ui::components::segmented_item(
@@ -11130,6 +11132,7 @@ impl WeftView {
 
     fn render_api_key_controls(
         &self,
+        label: &'static str,
         key: SecretKey,
         input: &Entity<TextInput>,
         p: Palette,
@@ -11156,15 +11159,19 @@ impl WeftView {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(ui::components::soft_button(
-                        i18n::tr(lang, "키 저장", "Save Key"),
-                        None,
-                        false,
-                        p,
-                        cx.listener(move |this, _, _, cx| {
-                            this.save_cloud_secret(key, &input_for_save, cx);
-                        }),
-                    )),
+                    .child(
+                        ui::components::soft_button(
+                            i18n::tr(lang, "키 저장", "Save Key"),
+                            None,
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.save_cloud_secret(key, &input_for_save, cx);
+                            }),
+                        )
+                        .min_w(px(FIELD_ACTION_MIN_W))
+                        .justify_center(),
+                    ),
             );
         if configured {
             if confirming {
@@ -11207,7 +11214,7 @@ impl WeftView {
                 )));
             }
         }
-        row.into_any_element()
+        labeled_field(label, row, p).into_any_element()
     }
 
     fn render_cloud_llm_model_controls(
@@ -11236,7 +11243,8 @@ impl WeftView {
             .w_full()
             .min_w_0()
             .gap(px(8.))
-            .child(
+            .child(labeled_field(
+                i18n::tr(lang, "모델", "Model"),
                 div()
                     .flex()
                     .items_center()
@@ -11250,16 +11258,20 @@ impl WeftView {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "모델 저장", "Save Model"),
-                                None,
-                                false,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    let val = input_for_save.read(cx).value().to_owned();
-                                    this.save_cloud_llm_model(provider, &val, cx);
-                                }),
-                            ))
+                            .child(
+                                ui::components::soft_button(
+                                    i18n::tr(lang, "모델 저장", "Save Model"),
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let val = input_for_save.read(cx).value().to_owned();
+                                        this.save_cloud_llm_model(provider, &val, cx);
+                                    }),
+                                )
+                                .min_w(px(FIELD_ACTION_MIN_W))
+                                .justify_center(),
+                            )
                             .child(ui::components::soft_button(
                                 if loading {
                                     i18n::tr(lang, "불러오는 중…", "Loading…")
@@ -11276,7 +11288,8 @@ impl WeftView {
                                 }),
                             )),
                     ),
-            );
+                p,
+            ));
 
         if let Some(err) = fetch_err {
             block = block.child(div().text_xs().text_color(p.danger).child(match lang {
@@ -11341,7 +11354,15 @@ impl WeftView {
         let lang = self.lang;
         let (route_label, model_label) = self.cloud_test_route_and_model();
         let active_is_cloud = self.llm_backend == Backend::Cloud;
-        let test_enabled = can_test_cloud_llm(self.egress_policy, self.cloud_test_running);
+        let llm_configured = cloud_llm_configured(
+            self.cloud_llm,
+            &self.custom_llm_url,
+            &self.cloud_secret_status,
+        );
+        let test_enabled =
+            can_test_cloud_llm(self.egress_policy, self.cloud_test_running, llm_configured);
+        let disabled_reason =
+            cloud_test_disabled_reason(self.egress_policy, self.cloud_llm, llm_configured, lang);
         let test_button_label = if self.cloud_test_running {
             i18n::tr(lang, "테스트 중…", "Testing…")
         } else {
@@ -11352,25 +11373,28 @@ impl WeftView {
         let mut test_card = ui::components::inset_group(p).child(ui::components::setting_row(
             i18n::tr(lang, "클라우드 연결 테스트", "Cloud Connection Test"),
             match lang {
-                Lang::Ko => format!("선택된 클라우드 제공자: {route_label} · {model_label}"),
-                Lang::En => format!("Selected cloud provider: {route_label} · {model_label}"),
+                Lang::Ko => format!("선택된 LLM 제공자: {route_label} · {model_label}"),
+                Lang::En => format!("Selected LLM provider: {route_label} · {model_label}"),
             },
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .when(!active_is_cloud, |d| {
-                    d.child(ui::components::soft_button(
-                        i18n::tr(lang, "처리 구성", "Processing"),
-                        Some("icons/sliders-horizontal.svg"),
-                        false,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings_tab = SettingsTab::Processing;
-                            cx.notify();
-                        }),
-                    ))
-                })
+                .when(
+                    !active_is_cloud || self.egress_policy != EgressPolicy::Standard,
+                    |d| {
+                        d.child(ui::components::soft_button(
+                            i18n::tr(lang, "처리 구성", "Processing"),
+                            Some("icons/sliders-horizontal.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings_tab = SettingsTab::Processing;
+                                cx.notify();
+                            }),
+                        ))
+                    },
+                )
                 .child(if test_enabled {
                     ui::components::primary_button(
                         test_button_label,
@@ -11385,18 +11409,14 @@ impl WeftView {
                 }),
             p,
         ));
-        if self.egress_policy == EgressPolicy::DeviceOnly {
+        if let Some(reason) = disabled_reason {
             test_card = test_card.child(ui::components::hairline(p)).child(
                 div()
                     .px(px(18.))
                     .py(px(10.))
                     .text_xs()
                     .text_color(p.warn)
-                    .child(i18n::tr(
-                        lang,
-                        "현재 '기기 내 완결' 정책이 켜져 있어 연결 테스트가 비활성화되었습니다. 외부 클라우드 요청을 시험하려면 '저장 · 보안'에서 전송 정책을 변경하세요.",
-                        "Device-Only policy is active, so connection testing is disabled. Change the egress policy under Storage & Security to test an outbound cloud provider.",
-                    )),
+                    .child(reason),
             );
         } else if !active_is_cloud {
             test_card = test_card
@@ -11404,8 +11424,8 @@ impl WeftView {
                 .child(div().px(px(18.)).py(px(10.)).text_xs().text_color(p.muted).child(
                     i18n::tr(
                         lang,
-                        "1순위 LLM 설정을 바꾸지 않고 위에서 선택한 클라우드 제공자에 직접 연결 테스트를 보냅니다. 실제 요약 경로에 쓰려면 '처리 구성'에서 LLM 1순위를 클라우드로 선택하세요.",
-                        "Connection test probes the selected cloud provider directly without changing your primary LLM. To use it for summaries, set primary LLM to Cloud under Processing.",
+                        "1순위 LLM 설정을 바꾸지 않고 위에서 선택한 LLM 제공자에 직접 연결 테스트를 보냅니다. 실제 요약 경로에 쓰려면 '처리 구성'에서 LLM 1순위를 클라우드로 선택하세요.",
+                        "Connection test probes the selected LLM provider directly without changing your primary LLM. To use it for summaries, set primary LLM to Cloud under Processing.",
                     ),
                 ));
         }
@@ -11667,7 +11687,8 @@ impl WeftView {
             .when_some(note, |d, text| {
                 d.child(div().text_xs().text_color(p.subtle).child(text))
             })
-            .child(
+            .child(labeled_field(
+                i18n::tr(lang, "모델", "Model"),
                 div()
                     .flex()
                     .items_center()
@@ -11675,18 +11696,31 @@ impl WeftView {
                     .min_w_0()
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().child(model_input.clone()))
-                    .child(div().flex_shrink_0().child(ui::components::soft_button(
-                        i18n::tr(lang, "모델 저장", "Save Model"),
-                        None,
-                        false,
-                        p,
-                        cx.listener(move |this, _, _, cx| {
-                            let val = model_for_save.read(cx).value().to_owned();
-                            this.save_cloud_stt_model(provider, &val, cx);
-                        }),
-                    ))),
-            )
-            .child(self.render_api_key_controls(key, key_input, p, cx))
+                    .child(
+                        div().flex_shrink_0().child(
+                            ui::components::soft_button(
+                                i18n::tr(lang, "모델 저장", "Save Model"),
+                                None,
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let val = model_for_save.read(cx).value().to_owned();
+                                    this.save_cloud_stt_model(provider, &val, cx);
+                                }),
+                            )
+                            .min_w(px(FIELD_ACTION_MIN_W))
+                            .justify_center(),
+                        ),
+                    ),
+                p,
+            ))
+            .child(self.render_api_key_controls(
+                i18n::tr(lang, "API 키", "API Key"),
+                key,
+                key_input,
+                p,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -11748,7 +11782,13 @@ impl WeftView {
             body = body.child(div().text_xs().text_color(p.subtle).child(text));
         }
         if let Some(input) = key_input {
-            body = body.child(self.render_api_key_controls(key, input, p, cx));
+            body = body.child(self.render_api_key_controls(
+                i18n::tr(lang, "API 키", "API Key"),
+                key,
+                input,
+                p,
+                cx,
+            ));
         }
         body = body.child(self.render_cloud_llm_model_controls(provider, model_input, p, cx));
         ui::components::inset_group(p)
@@ -11940,49 +11980,63 @@ impl WeftView {
                             }),
                         ),
                 )
-                .child(self.custom_llm_url_input.clone())
-                .child(
+                .child(labeled_field(
+                    i18n::tr(lang, "엔드포인트 URL", "Endpoint URL"),
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(8.))
-                        .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
-                            lang,
-                            "모델 목록을 조회하기 전에 엔드포인트 URL을 먼저 저장하세요.",
-                            "Save the endpoint URL before loading available models.",
-                        )))
-                        .child(div().flex_shrink_0().child(ui::components::soft_button(
-                            i18n::tr(lang, "URL 저장", "Save URL"),
-                            None,
-                            false,
-                            p,
-                            cx.listener(|this, _, _, cx| {
-                                let url = this
-                                    .custom_llm_url_input
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .to_owned();
-                                if let Some(engine) = &this.engine
-                                    && let Ok(mut s) = engine.settings()
-                                {
-                                    s.custom_llm_url = url.clone();
-                                    let _ = engine.save_settings(&s);
-                                    this.custom_llm_url = url;
-                                    this.status_toast = Some(
-                                        i18n::tr(
-                                            this.lang,
-                                            "Custom 엔드포인트 URL을 저장했습니다",
-                                            "Saved Custom endpoint URL",
-                                        )
-                                        .into(),
-                                    );
-                                    cx.notify();
-                                }
-                            }),
-                        ))),
-                )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.custom_llm_url_input.clone()),
+                        )
+                        .child(
+                            div().flex_shrink_0().child(
+                                ui::components::soft_button(
+                                    i18n::tr(lang, "URL 저장", "Save URL"),
+                                    None,
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let url = this
+                                            .custom_llm_url_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        if let Some(engine) = &this.engine
+                                            && let Ok(mut s) = engine.settings()
+                                        {
+                                            s.custom_llm_url = url.clone();
+                                            let _ = engine.save_settings(&s);
+                                            this.custom_llm_url = url;
+                                            this.status_toast = Some(
+                                                i18n::tr(
+                                                    this.lang,
+                                                    "Custom 엔드포인트 URL을 저장했습니다",
+                                                    "Saved Custom endpoint URL",
+                                                )
+                                                .into(),
+                                            );
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .min_w(px(FIELD_ACTION_MIN_W))
+                                .justify_center(),
+                            ),
+                        ),
+                    p,
+                ))
+                .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                    lang,
+                    "모델 목록을 조회하기 전에 엔드포인트 URL을 먼저 저장하세요.",
+                    "Save the endpoint URL before loading available models.",
+                )))
                 .child(self.render_cloud_llm_model_controls(
                     CloudLlm::Custom,
                     &self.custom_llm_model_input,
@@ -11990,12 +12044,12 @@ impl WeftView {
                     cx,
                 ))
                 .child(ui::components::hairline(p))
-                .child(div().text_xs().text_color(p.muted).child(i18n::tr(
-                    lang,
-                    "선택 API 키 (로컬 Ollama 등은 비워 둘 수 있습니다)",
-                    "Optional API key (leave empty for local servers like Ollama)",
-                )))
                 .child(self.render_api_key_controls(
+                    i18n::tr(
+                        lang,
+                        "선택 API 키 (로컬 Ollama 등은 비워 둘 수 있습니다)",
+                        "Optional API key (leave empty for local servers like Ollama)",
+                    ),
                     SecretKey::CustomLlm,
                     &self.key_custom_llm_input,
                     p,
@@ -12016,66 +12070,82 @@ impl WeftView {
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .items_end()
                         .w_full()
                         .min_w_0()
                         .gap(px(8.))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.custom_header_name_input.clone()),
+                            div().flex_1().min_w_0().child(labeled_field(
+                                i18n::tr(lang, "헤더 이름", "Header Name"),
+                                self.custom_header_name_input.clone(),
+                                p,
+                            )),
                         )
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.custom_header_value_input.clone()),
+                            div().flex_1().min_w_0().child(labeled_field(
+                                i18n::tr(lang, "헤더 값", "Header Value"),
+                                self.custom_header_value_input.clone(),
+                                p,
+                            )),
                         )
-                        .child(div().flex_shrink_0().child(ui::components::soft_button(
-                            i18n::tr(lang, "헤더 추가", "Add Header"),
-                            Some("icons/plus.svg"),
-                            false,
-                            p,
-                            cx.listener(|this, _, _, cx| {
-                                let name = this.custom_header_name_input.read(cx).value().to_owned();
-                                let value =
-                                    this.custom_header_value_input.read(cx).value().to_owned();
-                                match prefs::upsert_custom_header(
-                                    &this.custom_llm_headers,
-                                    &name,
-                                    &value,
-                                ) {
-                                    Ok(next) => {
-                                        if let Some(engine) = &this.engine
-                                            && let Ok(mut s) = engine.settings()
-                                        {
-                                            s.custom_llm_headers = next.clone();
-                                            let _ = engine.save_settings(&s);
-                                            this.custom_llm_headers = next;
-                                            this.custom_header_error = None;
-                                            this.custom_header_name_input
-                                                .update(cx, |i, cx| i.clear(cx));
-                                            this.custom_header_value_input
-                                                .update(cx, |i, cx| i.clear(cx));
-                                            this.status_toast = Some(
-                                                i18n::tr(
-                                                    this.lang,
-                                                    "커스텀 헤더를 저장했습니다",
-                                                    "Saved custom header",
-                                                )
-                                                .into(),
-                                            );
+                        .child(
+                            div().flex_shrink_0().child(
+                                ui::components::soft_button(
+                                    i18n::tr(lang, "헤더 추가", "Add Header"),
+                                    Some("icons/plus.svg"),
+                                    false,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        let name = this
+                                            .custom_header_name_input
+                                            .read(cx)
+                                            .value()
+                                            .to_owned();
+                                        let value = this
+                                            .custom_header_value_input
+                                            .read(cx)
+                                            .value()
+                                            .to_owned();
+                                        match prefs::upsert_custom_header(
+                                            &this.custom_llm_headers,
+                                            &name,
+                                            &value,
+                                        ) {
+                                            Ok(next) => {
+                                                if let Some(engine) = &this.engine
+                                                    && let Ok(mut s) = engine.settings()
+                                                {
+                                                    s.custom_llm_headers = next.clone();
+                                                    let _ = engine.save_settings(&s);
+                                                    this.custom_llm_headers = next;
+                                                    this.custom_header_error = None;
+                                                    this.custom_header_name_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.custom_header_value_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.status_toast = Some(
+                                                        i18n::tr(
+                                                            this.lang,
+                                                            "커스텀 헤더를 저장했습니다",
+                                                            "Saved custom header",
+                                                        )
+                                                        .into(),
+                                                    );
+                                                }
+                                            }
+                                            Err(err) => {
+                                                this.custom_header_error = Some(
+                                                    this.custom_header_error_text(err).to_owned(),
+                                                );
+                                            }
                                         }
-                                    }
-                                    Err(err) => {
-                                        this.custom_header_error =
-                                            Some(this.custom_header_error_text(err).to_owned());
-                                    }
-                                }
-                                cx.notify();
-                            }),
-                        ))),
+                                        cx.notify();
+                                    }),
+                                )
+                                .min_w(px(FIELD_ACTION_MIN_W))
+                                .justify_center(),
+                            ),
+                        ),
                 ),
         );
 
@@ -12094,22 +12164,33 @@ impl WeftView {
 
     fn render_servers_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let lang = self.lang;
-        let add_card = ui::components::inset_group(p).child(
+        let add_card = ui::components::inset_group(p).flex_shrink_0().child(
             div()
                 .flex()
                 .flex_col()
                 .w_full()
                 .min_w_0()
-                .gap(px(8.))
-                .p(px(18.))
-                .child(self.server_name_input.clone())
-                .child(self.server_url_input.clone())
-                .child(self.server_token_input.clone())
+                .gap(px(10.))
+                .px(px(18.))
+                .py(px(14.))
+                .child(labeled_field(
+                    i18n::tr(lang, "서버 이름", "Server Name"),
+                    self.server_name_input.clone(),
+                    p,
+                ))
+                .child(labeled_field(
+                    i18n::tr(lang, "서버 URL", "Server URL"),
+                    self.server_url_input.clone(),
+                    p,
+                ))
+                .child(labeled_field(
+                    i18n::tr(lang, "토큰", "Token"),
+                    self.server_token_input.clone(),
+                    p,
+                ))
                 .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .child(ui::components::primary_button(
+                    div().flex().justify_end().pt(px(2.)).child(
+                        ui::components::primary_button(
                             i18n::tr(lang, "서버 추가", "Add Server"),
                             Some("icons/plus.svg"),
                             p,
@@ -12135,7 +12216,9 @@ impl WeftView {
                                 {
                                     let scrubbed = prefs::sanitize_secret_error(&err, &[&tok]);
                                     this.status_toast = Some(match this.lang {
-                                        Lang::Ko => format!("토큰 Keychain 저장 실패: {scrubbed}"),
+                                        Lang::Ko => {
+                                            format!("토큰 Keychain 저장 실패: {scrubbed}")
+                                        }
                                         Lang::En => {
                                             format!("Token Keychain save failed: {scrubbed}")
                                         }
@@ -12168,7 +12251,10 @@ impl WeftView {
                                 );
                                 cx.notify();
                             }),
-                        )),
+                        )
+                        .min_w(px(FIELD_ACTION_MIN_W))
+                        .justify_center(),
+                    ),
                 ),
         );
 
@@ -12535,13 +12621,16 @@ impl WeftView {
                             .min_w_0()
                             .gap(px(8.))
                             .p(px(18.))
-                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
-                                lang,
-                                "표시 이름 및 서버 주소",
-                                "Display Name and Server URL",
-                            )))
-                            .child(self.server_edit_name_input.clone())
-                            .child(self.server_edit_url_input.clone())
+                            .child(labeled_field(
+                                i18n::tr(lang, "서버 이름", "Server Name"),
+                                self.server_edit_name_input.clone(),
+                                p,
+                            ))
+                            .child(labeled_field(
+                                i18n::tr(lang, "서버 URL", "Server URL"),
+                                self.server_edit_url_input.clone(),
+                                p,
+                            ))
                             .when_some(self.server_edit_error.clone(), |d, err| {
                                 d.child(div().text_xs().text_color(p.danger).child(err))
                             })
@@ -12653,71 +12742,78 @@ impl WeftView {
                                             .flex()
                                             .items_center()
                                             .gap(px(6.))
-                                            .child(ui::components::soft_button(
-                                                i18n::tr(lang, "토큰 저장", "Save Token"),
-                                                None,
-                                                false,
-                                                p,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    let tok = this
-                                                        .server_edit_token_input
-                                                        .read(cx)
-                                                        .value()
-                                                        .trim()
-                                                        .to_owned();
-                                                    if tok.is_empty() {
-                                                        this.status_toast = Some(
-                                                            i18n::tr(
-                                                                this.lang,
-                                                                "빈 토큰은 저장하지 않습니다.",
-                                                                "Empty tokens are not saved.",
-                                                            )
-                                                            .into(),
-                                                        );
-                                                        cx.notify();
-                                                        return;
-                                                    }
-                                                    match this.secret_store_set(
-                                                        &server_token_key(&sid_tok_save),
-                                                        &tok,
-                                                    ) {
-                                                        Ok(()) => {
-                                                            this.server_edit_token_input
-                                                                .update(cx, |i, cx| i.clear(cx));
-                                                            this.server_token_status.insert(
-                                                                sid_tok_save.clone(),
-                                                                true,
-                                                            );
-                                                            this.server_token_confirm_delete = None;
+                                            .child(
+                                                ui::components::soft_button(
+                                                    i18n::tr(lang, "토큰 저장", "Save Token"),
+                                                    None,
+                                                    false,
+                                                    p,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        let tok = this
+                                                            .server_edit_token_input
+                                                            .read(cx)
+                                                            .value()
+                                                            .trim()
+                                                            .to_owned();
+                                                        if tok.is_empty() {
                                                             this.status_toast = Some(
                                                                 i18n::tr(
                                                                     this.lang,
-                                                                    "서버 토큰을 저장했습니다 (Keychain)",
-                                                                    "Saved server token (Keychain)",
+                                                                    "빈 토큰은 저장하지 않습니다.",
+                                                                    "Empty tokens are not saved.",
                                                                 )
                                                                 .into(),
                                                             );
+                                                            cx.notify();
+                                                            return;
                                                         }
-                                                        Err(err) => {
-                                                            let scrubbed =
-                                                                prefs::sanitize_secret_error(
-                                                                    &err,
-                                                                    &[&tok],
+                                                        match this.secret_store_set(
+                                                            &server_token_key(&sid_tok_save),
+                                                            &tok,
+                                                        ) {
+                                                            Ok(()) => {
+                                                                this.server_edit_token_input
+                                                                    .update(cx, |i, cx| {
+                                                                        i.clear(cx)
+                                                                    });
+                                                                this.server_token_status.insert(
+                                                                    sid_tok_save.clone(),
+                                                                    true,
                                                                 );
-                                                            this.status_toast =
-                                                                Some(match this.lang {
-                                                                    Lang::Ko => format!(
-                                                                        "토큰 저장 실패: {scrubbed}"
-                                                                    ),
-                                                                    Lang::En => format!(
-                                                                        "Token save failed: {scrubbed}"
-                                                                    ),
-                                                                });
+                                                                this.server_token_confirm_delete =
+                                                                    None;
+                                                                this.status_toast = Some(
+                                                                    i18n::tr(
+                                                                        this.lang,
+                                                                        "서버 토큰을 저장했습니다 (Keychain)",
+                                                                        "Saved server token (Keychain)",
+                                                                    )
+                                                                    .into(),
+                                                                );
+                                                            }
+                                                            Err(err) => {
+                                                                let scrubbed =
+                                                                    prefs::sanitize_secret_error(
+                                                                        &err,
+                                                                        &[&tok],
+                                                                    );
+                                                                this.status_toast =
+                                                                    Some(match this.lang {
+                                                                        Lang::Ko => format!(
+                                                                            "토큰 저장 실패: {scrubbed}"
+                                                                        ),
+                                                                        Lang::En => format!(
+                                                                            "Token save failed: {scrubbed}"
+                                                                        ),
+                                                                    });
+                                                            }
                                                         }
-                                                    }
-                                                    cx.notify();
-                                                }),
-                                            ))
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                                .min_w(px(FIELD_ACTION_MIN_W))
+                                                .justify_center(),
+                                            )
                                             .when(has_token && !confirming_tok_delete, |d| {
                                                 d.child(ui::components::soft_button(
                                                     i18n::tr(lang, "토큰 삭제", "Delete Token"),
@@ -13895,8 +13991,79 @@ fn path_rule_error_message(err: &weft_core::path_rule::PathRuleError, lang: Lang
     }
 }
 
-fn can_test_cloud_llm(policy: EgressPolicy, running: bool) -> bool {
-    policy != EgressPolicy::DeviceOnly && !running
+const FIELD_ACTION_MIN_W: f32 = 96.;
+
+fn labeled_field(label: &'static str, control: impl IntoElement, p: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(px(4.))
+        .child(div().text_xs().text_color(p.muted).child(label))
+        .child(control)
+}
+
+fn cloud_llm_configured(
+    provider: CloudLlm,
+    custom_llm_url: &str,
+    secrets: &BTreeMap<&'static str, bool>,
+) -> bool {
+    match provider {
+        CloudLlm::Custom => !custom_llm_url.trim().is_empty(),
+        CloudLlm::Gemini => secrets
+            .get(SecretKey::Gemini.as_str())
+            .copied()
+            .unwrap_or(false),
+        CloudLlm::OpenAi => secrets
+            .get(SecretKey::OpenAi.as_str())
+            .copied()
+            .unwrap_or(false),
+        CloudLlm::Anthropic => secrets
+            .get(SecretKey::Anthropic.as_str())
+            .copied()
+            .unwrap_or(false),
+    }
+}
+
+fn can_test_cloud_llm(policy: EgressPolicy, running: bool, configured: bool) -> bool {
+    policy == EgressPolicy::Standard && !running && configured
+}
+
+fn cloud_test_disabled_reason(
+    policy: EgressPolicy,
+    provider: CloudLlm,
+    configured: bool,
+    lang: Lang,
+) -> Option<&'static str> {
+    match policy {
+        EgressPolicy::DeviceOnly => Some(i18n::tr(
+            lang,
+            "현재 '기기 내 완결' 정책이 켜져 있어 연결 테스트가 비활성화되었습니다. 외부 클라우드 요청을 시험하려면 '처리 구성'에서 전송 정책을 변경하세요.",
+            "Device Only policy is active, so connection testing is disabled. Change the egress policy under Processing to test an outbound cloud provider.",
+        )),
+        EgressPolicy::PrivateOnly => Some(i18n::tr(
+            lang,
+            "현재 '사설망·로컬 전용' 정책이 켜져 있어 클라우드 연결 테스트가 차단되었습니다. 외부 클라우드 요청을 시험하려면 '처리 구성'에서 전송 정책을 '표준'으로 변경하세요.",
+            "Private / Local Only policy is active, so cloud connection testing is blocked. Switch the egress policy to Standard under Processing to test a cloud provider.",
+        )),
+        EgressPolicy::Standard if !configured => {
+            if provider == CloudLlm::Custom {
+                Some(i18n::tr(
+                    lang,
+                    "Custom 엔드포인트 URL이 비어 있어 연결 테스트가 비활성화되었습니다. 아래에서 URL을 입력해 저장하세요.",
+                    "Custom endpoint URL is empty, so connection testing is disabled. Enter and save a URL below.",
+                ))
+            } else {
+                Some(i18n::tr(
+                    lang,
+                    "선택된 LLM 제공자의 API 키가 설정되지 않아 연결 테스트가 비활성화되었습니다. 아래에서 API 키를 저장하세요.",
+                    "No API key is configured for the selected LLM provider, so connection testing is disabled. Save an API key below.",
+                ))
+            }
+        }
+        EgressPolicy::Standard => None,
+    }
 }
 
 fn sd_error_message(err: &weft_core::sdcard::SdError, lang: Lang) -> String {
@@ -14139,31 +14306,16 @@ fn processing_backend_gaps(
             });
         }
     }
-    if llm == Backend::Cloud {
-        match cloud_llm {
-            CloudLlm::Custom => {
-                if custom_llm_url.trim().is_empty() {
-                    out.push(ProcessingGap {
-                        kind: ProcessingGapKind::CustomLlmUrlMissing,
-                        target_tab: SettingsTab::CloudModels,
-                    });
-                }
-            }
-            other => {
-                let sk = match other {
-                    CloudLlm::Gemini => SecretKey::Gemini,
-                    CloudLlm::OpenAi => SecretKey::OpenAi,
-                    CloudLlm::Anthropic => SecretKey::Anthropic,
-                    CloudLlm::Custom => unreachable!(),
-                };
-                if !secrets.get(sk.as_str()).copied().unwrap_or(false) {
-                    out.push(ProcessingGap {
-                        kind: ProcessingGapKind::CloudLlmKeyMissing,
-                        target_tab: SettingsTab::CloudModels,
-                    });
-                }
-            }
-        }
+    if llm == Backend::Cloud && !cloud_llm_configured(cloud_llm, custom_llm_url, secrets) {
+        let kind = if cloud_llm == CloudLlm::Custom {
+            ProcessingGapKind::CustomLlmUrlMissing
+        } else {
+            ProcessingGapKind::CloudLlmKeyMissing
+        };
+        out.push(ProcessingGap {
+            kind,
+            target_tab: SettingsTab::CloudModels,
+        });
     }
     out
 }
@@ -14248,9 +14400,9 @@ fn cloud_llm_label(provider: CloudLlm) -> &'static str {
 fn speech_language_label(code: &str, lang: Lang) -> &'static str {
     match code.trim() {
         "ko" => i18n::tr(lang, "한국어", "Korean"),
-        "en" => "English",
-        "ja" => "日本語",
-        "zh" => "中文",
+        "en" => i18n::tr(lang, "영어", "English"),
+        "ja" => i18n::tr(lang, "일본어", "Japanese"),
+        "zh" => i18n::tr(lang, "중국어", "Chinese"),
         _ => i18n::tr(lang, "자동 감지", "Auto Detect"),
     }
 }
@@ -14349,13 +14501,92 @@ mod tests {
     }
 
     #[test]
-    fn cloud_llm_test_guard_blocks_device_only_and_running() {
-        assert!(!can_test_cloud_llm(EgressPolicy::DeviceOnly, false));
-        assert!(!can_test_cloud_llm(EgressPolicy::DeviceOnly, true));
-        assert!(can_test_cloud_llm(EgressPolicy::PrivateOnly, false));
-        assert!(!can_test_cloud_llm(EgressPolicy::PrivateOnly, true));
-        assert!(can_test_cloud_llm(EgressPolicy::Standard, false));
-        assert!(!can_test_cloud_llm(EgressPolicy::Standard, true));
+    fn cloud_llm_test_guard_requires_standard_idle_and_configured() {
+        for configured in [false, true] {
+            for running in [false, true] {
+                assert!(!can_test_cloud_llm(
+                    EgressPolicy::DeviceOnly,
+                    running,
+                    configured
+                ));
+                assert!(!can_test_cloud_llm(
+                    EgressPolicy::PrivateOnly,
+                    running,
+                    configured
+                ));
+            }
+        }
+        assert!(!can_test_cloud_llm(EgressPolicy::Standard, false, false));
+        assert!(!can_test_cloud_llm(EgressPolicy::Standard, true, false));
+        assert!(!can_test_cloud_llm(EgressPolicy::Standard, true, true));
+        assert!(can_test_cloud_llm(EgressPolicy::Standard, false, true));
+
+        let mut secrets = BTreeMap::new();
+        assert!(!cloud_llm_configured(CloudLlm::Gemini, "", &secrets));
+        assert!(!cloud_llm_configured(CloudLlm::OpenAi, "", &secrets));
+        assert!(!cloud_llm_configured(CloudLlm::Anthropic, "", &secrets));
+        assert!(!cloud_llm_configured(CloudLlm::Custom, "   ", &secrets));
+        assert!(cloud_llm_configured(
+            CloudLlm::Custom,
+            "http://localhost:11434/v1",
+            &secrets
+        ));
+        secrets.insert(SecretKey::OpenAi.as_str(), true);
+        assert!(cloud_llm_configured(CloudLlm::OpenAi, "", &secrets));
+        assert!(!cloud_llm_configured(CloudLlm::Gemini, "", &secrets));
+
+        for lang in [Lang::Ko, Lang::En] {
+            let dev =
+                cloud_test_disabled_reason(EgressPolicy::DeviceOnly, CloudLlm::OpenAi, true, lang)
+                    .unwrap();
+            let priv_only =
+                cloud_test_disabled_reason(EgressPolicy::PrivateOnly, CloudLlm::OpenAi, true, lang)
+                    .unwrap();
+            let no_key =
+                cloud_test_disabled_reason(EgressPolicy::Standard, CloudLlm::OpenAi, false, lang)
+                    .unwrap();
+            let no_url =
+                cloud_test_disabled_reason(EgressPolicy::Standard, CloudLlm::Custom, false, lang)
+                    .unwrap();
+            for msg in [dev, priv_only, no_key, no_url] {
+                assert!(!msg.contains("저장 · 보안"));
+                assert!(!msg.contains("Storage & Security"));
+            }
+            match lang {
+                Lang::Ko => {
+                    assert!(dev.contains("처리 구성"));
+                    assert!(priv_only.contains("처리 구성"));
+                    assert!(priv_only.contains("사설망·로컬 전용"));
+                    assert!(no_key.contains("API 키"));
+                    assert!(no_url.contains("URL"));
+                }
+                Lang::En => {
+                    assert!(dev.contains("Processing"));
+                    assert!(priv_only.contains("Processing"));
+                    assert!(priv_only.contains("Private / Local Only"));
+                    assert!(no_key.contains("API key"));
+                    assert!(no_url.contains("URL"));
+                }
+            }
+        }
+        assert!(
+            cloud_test_disabled_reason(EgressPolicy::Standard, CloudLlm::OpenAi, true, Lang::Ko)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn speech_language_labels_are_localized_consistently() {
+        assert_eq!(speech_language_label("", Lang::En), "Auto Detect");
+        assert_eq!(speech_language_label("ko", Lang::En), "Korean");
+        assert_eq!(speech_language_label("en", Lang::En), "English");
+        assert_eq!(speech_language_label("ja", Lang::En), "Japanese");
+        assert_eq!(speech_language_label("zh", Lang::En), "Chinese");
+        assert_eq!(speech_language_label("", Lang::Ko), "자동 감지");
+        assert_eq!(speech_language_label("ko", Lang::Ko), "한국어");
+        assert_eq!(speech_language_label("en", Lang::Ko), "영어");
+        assert_eq!(speech_language_label("ja", Lang::Ko), "일본어");
+        assert_eq!(speech_language_label("zh", Lang::Ko), "중국어");
     }
 
     #[test]
