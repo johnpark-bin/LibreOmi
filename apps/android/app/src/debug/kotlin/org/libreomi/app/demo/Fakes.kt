@@ -25,6 +25,7 @@ import org.libreomi.app.device.ScanState
 import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
 import org.libreomi.app.device.overviews
+import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
@@ -223,11 +224,21 @@ object DemoModels : ModelManager {
     @Volatile
     var showTinyAsr = false
 
-    override val models = listOf(
+    @Volatile
+    var showOfflineStt = false
+
+    private val defaultModels = listOf(
         ModelInfo("demo-stt", ModelKind.STT, "Demo Transcribe Nano", 516_000_000, true),
         ModelInfo("demo-stt-stream", ModelKind.STT, "Demo Streaming 0.6B", 475_000_000, false),
         ModelInfo("demo-llm", ModelKind.LLM, "Demo Summary 2B", 2_580_000_000, true),
     )
+
+    override val models: List<ModelInfo>
+        get() = if (showOfflineStt) {
+            CATALOG.filter { it.kind == ModelKind.STT }.map { it.info } + defaultModels.filter { it.kind == ModelKind.LLM }
+        } else {
+            defaultModels
+        }
     override val tinyAsrPacks: List<ModelInfo>
         get() = if (showTinyAsr) TINYASR_CATALOG.map { it.info } else emptyList()
     override val states = MutableStateFlow(emptyMap<String, ModelState>())

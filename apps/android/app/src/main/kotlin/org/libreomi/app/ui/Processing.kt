@@ -10,10 +10,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.net.URI
 import java.util.UUID
 import org.libreomi.app.R
+import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.NEMOTRON_MODEL_ID
+import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_EN_ID
 import org.libreomi.app.inference.TINYASR_JA_ID
 import org.libreomi.app.inference.TINYASR_KO_ID
@@ -83,9 +86,18 @@ val SPOKEN_LANGUAGE_CHOICES: List<Pair<String, Int>> = listOf(
     "zh" to R.string.language_chinese,
 )
 
+val KNOWN_PLATFORM_STT_IDS: Set<String> = setOf(
+    NEMOTRON_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
+    SENSE_VOICE_MODEL_ID,
+)
+
 /** 현재 `onDeviceSttModel`이 UI에서 가리키는 실효 모델 ID(`tinyasr` 또는 플랫폼 모델 ID). */
-fun effectiveOnDeviceSttId(platformModels: List<ModelInfo>, id: String): String =
-    if (isTinyAsrModelId(id)) TINYASR_MODEL_ID else platformModels.chosen(ModelKind.STT, id)?.id ?: id
+fun effectiveOnDeviceSttId(platformModels: List<ModelInfo>, id: String): String = when {
+    isTinyAsrModelId(id) -> TINYASR_MODEL_ID
+    id in KNOWN_PLATFORM_STT_IDS -> id
+    else -> platformModels.chosen(ModelKind.STT, id)?.id ?: id
+}
 
 @StringRes
 fun tinyAsrPackDescription(id: String): Int? = when (id) {
@@ -559,7 +571,7 @@ fun canTestCloudLlm(settings: Settings, secrets: Set<SecretKey>): Boolean =
 
 // --- 설정 누락 경고 -----------------------------------------------------------
 
-private fun onDeviceSttGap(
+internal fun onDeviceSttGap(
     modelId: String,
     tinyAsrStatus: TinyAsrStatus?,
     fallback: Boolean,
@@ -674,10 +686,12 @@ fun ModelManager.isReady(
     id: String,
     states: Map<String, ModelState>,
     speechLanguage: String = "",
-): Boolean = if (kind == ModelKind.STT && isTinyAsrModelId(id)) {
-    tinyAsrStatus(speechLanguage, states) == TinyAsrStatus.READY
-} else {
-    models.chosen(kind, id)?.let { states[it.id] } == ModelState.Ready
+): Boolean = when {
+    kind == ModelKind.STT && isTinyAsrModelId(id) ->
+        tinyAsrStatus(speechLanguage, states) == TinyAsrStatus.READY
+    kind == ModelKind.STT && id in KNOWN_PLATFORM_STT_IDS ->
+        states[id] == ModelState.Ready
+    else -> models.chosen(kind, id)?.let { states[it.id] } == ModelState.Ready
 }
 
 /** 불러온 모델 목록. 서버가 알려 주지 않아도 지금 쓰는 모델은 고를 수 있어야 한다. */

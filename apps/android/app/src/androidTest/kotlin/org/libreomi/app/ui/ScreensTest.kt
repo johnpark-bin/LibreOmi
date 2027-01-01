@@ -60,7 +60,9 @@ import org.libreomi.app.demo.DemoDevice
 import org.libreomi.app.demo.DemoModels
 import org.libreomi.app.demo.DemoSession
 import org.libreomi.app.demo.demoBackup
+import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.ModelState
+import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
 import org.libreomi.app.inference.TINYASR_EN_ID
 import org.libreomi.app.inference.TINYASR_KO_ID
 import org.libreomi.app.inference.TINYASR_LID_ID
@@ -1078,8 +1080,10 @@ class ScreensTest {
     }
 
     @Test
-    fun processingScreenSwitchesTinyAsrAndSupportsJaZhAndPendingNotice() {
+    fun processingScreenSwitchesMultiOnDeviceSttAndSupportsJaZh() {
         val before = data.settings.value
+        DemoModels.showOfflineStt = true
+        DemoModels.resetStatesForTest()
         runBlocking {
             data.updateSettings {
                 copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = "", speechLanguage = "")
@@ -1102,22 +1106,39 @@ class ScreensTest {
             compose.onNode(hasText("中文") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { data.settings.value.speechLanguage == "zh" }
 
-            // 온디바이스 전사 모델에서 Telegram TinyASR을 고를 수 있고 Cohere Nano는 대기 안내만 표시한다.
+            // 온디바이스 전사 모델에서 TinyASR·Cohere Nano·SenseVoice·Nemotron을 모두 선택할 수 있고 대기 문구는 없다.
             compose.onNodeWithText("Transcription model").performScrollTo().performClick()
             waitFor(hasText("Telegram TinyASR", substring = true) and hasAnyAncestor(isDialog()))
             compose.onNode(hasText("Telegram TinyASR", substring = true) and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { data.settings.value.onDeviceSttModel == TINYASR_MODEL_ID }
+            compose.onNodeWithText("Not included in this build yet", substring = true).assertDoesNotExist()
 
-            compose.onNodeWithText("Not included in this build yet", substring = true).performScrollTo().assertIsDisplayed()
+            // Cohere Nano 선택 시 명시 언어 권장 안내 및 미설치 다운로드 바로가기가 노출된다.
+            compose.onNodeWithText("Transcription model").performScrollTo().performClick()
+            waitFor(hasText("Cohere Transcribe 2.0 Nano", substring = true) and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("Cohere Transcribe 2.0 Nano", substring = true) and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.onDeviceSttModel == COHERE_NANO_MODEL_ID }
+            compose.onNodeWithText("Explicit spoken language is recommended", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Download transcription model (STT)").performScrollTo().assertIsDisplayed()
+
+            // SenseVoice Small 전환 확인.
+            compose.onNodeWithText("Transcription model").performScrollTo().performClick()
+            waitFor(hasText("SenseVoice Small", substring = true) and hasAnyAncestor(isDialog()))
+            compose.onNode(hasText("SenseVoice Small", substring = true) and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { data.settings.value.onDeviceSttModel == SENSE_VOICE_MODEL_ID }
+            compose.onNodeWithText("Fast utterance-level alternative", substring = true).performScrollTo().assertIsDisplayed()
         } finally {
+            DemoModels.showOfflineStt = false
+            DemoModels.resetStatesForTest()
             runBlocking { data.updateSettings { before } }
         }
     }
 
     @Test
-    fun modelsScreenShowsTinyAsrPacksAuxStatusBundledConfirmAndCoherePending() {
+    fun modelsScreenShowsTinyAsrPacksAuxStatusBundledConfirmAndOfflineSttCards() {
         val before = data.settings.value
         DemoModels.showTinyAsr = true
+        DemoModels.showOfflineStt = true
         DemoModels.resetStatesForTest()
         DemoModels.setStateForTest(TINYASR_KO_ID, ModelState.Ready)
         DemoModels.setStateForTest(TINYASR_EN_ID, ModelState.Ready)
@@ -1140,9 +1161,12 @@ class ScreensTest {
             compose.onNodeWithText("TinyLID (Language ID)").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Silero VAD (TinyASR)").performScrollTo().assertIsDisplayed()
 
-            // Cohere Nano는 가짜 버튼 없이 대기 안내만 표시한다.
-            compose.onNodeWithText("Cohere Transcribe 2 Nano").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Not included in this build yet", substring = true).performScrollTo().assertIsDisplayed()
+            // Cohere Nano·SenseVoice·Nemotron이 대기 안내 없이 실제 설치·선택 가능한 ModelCard로 표시된다.
+            compose.onNodeWithText("Cohere Transcribe 2.0 Nano (int8)").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Explicit spoken language is recommended", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("SenseVoice Small (int8)").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Nemotron 3.5 ASR Streaming 0.6B").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Not included in this build yet", substring = true).assertDoesNotExist()
 
             // 자동 감지 + 언어팩 2개 이상 + VAD/LID 없음 → 일본어 팩 내려받기 확인 창에 보조 파일이 함께 안내된다.
             compose.onAllNodesWithText("Download").onFirst().performScrollTo().performClick()
@@ -1157,6 +1181,7 @@ class ScreensTest {
             waitFor(hasText("Ready (2 language packs installed)"))
         } finally {
             DemoModels.showTinyAsr = false
+            DemoModels.showOfflineStt = false
             DemoModels.resetStatesForTest()
             runBlocking { data.updateSettings { before } }
         }

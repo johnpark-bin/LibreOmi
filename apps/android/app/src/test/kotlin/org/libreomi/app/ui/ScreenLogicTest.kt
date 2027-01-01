@@ -30,6 +30,7 @@ import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
+import org.libreomi.app.inference.ModelManager
 import org.libreomi.app.inference.ModelState
 import org.libreomi.app.inference.NEMOTRON_MODEL_ID
 import org.libreomi.app.inference.SENSE_VOICE_MODEL_ID
@@ -808,9 +809,47 @@ class ScreenLogicTest {
         val platform = CATALOG.map { it.info }
         assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, ""))
         assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, NEMOTRON_MODEL_ID))
+        assertEquals(COHERE_NANO_MODEL_ID, effectiveOnDeviceSttId(platform, COHERE_NANO_MODEL_ID))
+        assertEquals(SENSE_VOICE_MODEL_ID, effectiveOnDeviceSttId(platform, SENSE_VOICE_MODEL_ID))
+        assertEquals(COHERE_NANO_MODEL_ID, effectiveOnDeviceSttId(emptyList(), COHERE_NANO_MODEL_ID))
+        assertEquals(SENSE_VOICE_MODEL_ID, effectiveOnDeviceSttId(emptyList(), SENSE_VOICE_MODEL_ID))
         assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_MODEL_ID))
         assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, TINYASR_KO_ID))
         assertEquals(listOf("", "ko", "en", "ja", "zh"), SPOKEN_LANGUAGE_CHOICES.map { it.first })
+
+        // 신규 오프라인 STT 모델은 TinyASR 상태와 무관하게 각 모델의 실제 설치 여부만 반영한다.
+        val fakeManager = object : ModelManager {
+            override val models = platform
+            override val states = kotlinx.coroutines.flow.MutableStateFlow<Map<String, ModelState>>(emptyMap())
+            override val orphans = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Long>>(emptyMap())
+            override fun download(id: String) = Unit
+            override fun cancel(id: String) = Unit
+            override fun delete(id: String) = Unit
+        }
+        val onlyNemotronReady = mapOf(NEMOTRON_MODEL_ID to ModelState.Ready)
+        assertEquals(true, fakeManager.isReady(ModelKind.STT, NEMOTRON_MODEL_ID, onlyNemotronReady))
+        assertEquals(false, fakeManager.isReady(ModelKind.STT, COHERE_NANO_MODEL_ID, onlyNemotronReady))
+        assertEquals(false, fakeManager.isReady(ModelKind.STT, SENSE_VOICE_MODEL_ID, onlyNemotronReady))
+        assertEquals(Gap.STT_MODEL, onDeviceSttGap(COHERE_NANO_MODEL_ID, TinyAsrStatus.MISSING_PACK, fallback = false) { false })
+        assertEquals(Gap.FALLBACK_STT_MODEL, onDeviceSttGap(SENSE_VOICE_MODEL_ID, TinyAsrStatus.UNSUPPORTED_LANGUAGE, fallback = true) { false })
+        assertNull(onDeviceSttGap(COHERE_NANO_MODEL_ID, TinyAsrStatus.MISSING_PACK, fallback = false) { true })
+        assertNull(onDeviceSttGap(SENSE_VOICE_MODEL_ID, TinyAsrStatus.MISSING_VAD, fallback = true) { true })
+
+        val cohereSelected = settings.copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = COHERE_NANO_MODEL_ID)
+        assertEquals(
+            listOf(Gap.STT_MODEL),
+            gaps(cohereSelected, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_PACK) { kind ->
+                kind == ModelKind.STT && fakeManager.isReady(kind, cohereSelected.onDeviceSttModel, onlyNemotronReady)
+            },
+        )
+        val senseReady = mapOf(SENSE_VOICE_MODEL_ID to ModelState.Ready)
+        val senseSelected = settings.copy(stt = Backend.ON_DEVICE, llm = Backend.CLOUD, onDeviceSttModel = SENSE_VOICE_MODEL_ID)
+        assertEquals(
+            emptyList<Gap>(),
+            gaps(senseSelected, secrets, tinyAsrStatus = TinyAsrStatus.MISSING_PACK) { kind ->
+                kind == ModelKind.STT && fakeManager.isReady(kind, senseSelected.onDeviceSttModel, senseReady)
+            },
+        )
     }
 
     @Test
@@ -1079,7 +1118,7 @@ class ScreenLogicTest {
         val llmOnly = filterPlatformModels(catalogModels, ModelFilter.LLM)
         val allFiltered = filterPlatformModels(catalogModels, ModelFilter.ALL)
         assertEquals(
-            listOf(NEMOTRON_MODEL_ID, COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID),
+            listOf(COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID, NEMOTRON_MODEL_ID),
             sttOnly.map { it.id },
         )
         assertEquals(listOf("gemma-4-e2b", "gemma-4-e4b"), llmOnly.map { it.id })
@@ -1131,6 +1170,18 @@ class ScreenLogicTest {
         assertEquals("Gemma 4 E4B", tinyReadySummary.llmName)
         assertEquals(true, tinyReadySummary.llmReady)
         assertEquals(false, tinyReadySummary.llmRecommended)
+
+        val cohereSummary = buildModelOverviewSummary(
+            models = catalogModels,
+            states = mapOf(COHERE_NANO_MODEL_ID to ModelState.Ready),
+            hasTinyAsr = true,
+            speechLanguage = "ko",
+            selectedSttId = COHERE_NANO_MODEL_ID,
+            selectedLlmId = "",
+        )
+        assertEquals("Cohere Transcribe 2.0 Nano (int8)", cohereSummary.sttName)
+        assertEquals(true, cohereSummary.sttReady)
+        assertEquals(0, cohereSummary.sttPackCount)
     }
 
     @Test
