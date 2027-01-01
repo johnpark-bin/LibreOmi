@@ -165,10 +165,10 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-02 — `crates/core` HTTP(`http.rs`) 및 WebSocket(`live.rs`) 시스템 인증서 배선
 - **선행**: `TLS-01`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `crates/core/src/backend/http.rs`의 `agent()`(외부 통신)에 공용 TLS 빌더를 연결하고(`agent_no_proxy()`의 `proxy(None)` 유지), `crates/core/src/backend/live.rs`의 `tungstenite`를 `rustls-tls-webpki-roots` 단독에서 OS 시스템 인증서 + 추가 CA 기반 `Connector::Rustls`로 전환한다. `transport_error()`에서 인증서 오류 시 원인이 명확히 드러나게 보강한다.
 - **완료 조건**: `TLSAC-1`, `TLSAC-4` 충족, `./build.sh test --target core` 통과.
-- **검증 근거**: (미실행)
+- **검증 근거**: `http.rs`에 `try_agent`·`try_agent_recv_timeout`·`try_agent_no_proxy` 추가 및 `agent`·`agent_no_proxy` OS TLS 연결(`proxy(None)` 유지), `openai.rs`·`anthropic.rs`·`deepgram.rs`·`gemini.rs`·`server.rs` 전 호출부 `try_agent` 전환, `live.rs` `Connector::Rustls(tls::rustls_client_config_with_bundles(...))` 전환 및 `wss://`·HTTPS 미신뢰 CA 거부/번들 허용·오류 힌트 회귀 테스트 추가. `./build.sh test --target core` 통과(`weft-core` 387 passed/1 ignored, `mcp` 11, `replay` 3, `weft-ffi` 7, clippy 무경고).
 - **남은 쟁점**: 없음.
 
 #### TLS-03 — `apps/macos` 모델·런타임·TinyASR 다운로더 시스템 인증서 배선
@@ -258,3 +258,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 |------|------|-------------------|--------|
 | 2027-01-02 | 계획 수립 | `f01897e` 기준 `ureq 3.6`(`webpki-roots`), `tungstenite 0.30`(`rustls-tls-webpki-roots`), Android `network_security_config` 부재 실측을 바탕으로 폐쇄망·Zscaler 시스템 인증서 TLS 대응 및 3회 재귀 검수 계획(`TLS-01`–`TLS-10`) 작성 및 지침·목차 연결 | `docs/2027-01-02-corporate-tls-system-certs-plan` |
 | 2027-01-02 | `TLS-01` | `crates/core/src/backend/tls.rs` 공용 TLS 빌더 구현(`rustls-platform-verifier 0.7`, `rustls-native-certs 0.8`, `rustls-pki-types 1`, macOS `security-framework 3.7`, `tungstenite` `rustls-tls-native-roots` 전환). Android `arm64-v8a`는 `rustls-platform-verifier` JNI 의존성을 피해 시스템 CA 디렉터리 + `set_platform_extra_ca_ders` 경로로 실측·확정. 사설 CA 단위 테스트 5건, Android NDK·iOS `check` 통과 | `feat/2027-01-02-core-tls-builder` |
+| 2027-01-02 | `TLS-02` | `http.rs`(`try_agent`/`try_agent_recv_timeout`/`try_agent_no_proxy`, `agent` 폴백 안전성, `transport_error` TLS 힌트)·`live.rs`(`Connector::Rustls` 전환)·5대 백엔드 배선 및 `wss://`/HTTPS 회귀 테스트. `./build.sh test --target core` 통과 | `feat/2027-01-02-core-http-wss-tls` |
