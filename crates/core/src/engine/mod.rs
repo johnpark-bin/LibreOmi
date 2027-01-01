@@ -1608,7 +1608,7 @@ fn recover(store: &mut Store, recordings: &Path) -> store::Result<()> {
     for entry in fs::read_dir(recordings).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.starts_with(".live-") {
+        if name_str.starts_with(".live-") || name_str.starts_with(".diarize-ffi-") {
             remove_file(&entry.path());
             continue;
         }

@@ -797,21 +797,16 @@ private fun Details(
                                 CircularProgressIndicator(Modifier.size(Sizes.iconSmall), strokeWidth = 2.dp)
                             }
                         } else {
-                            IconAction(R.drawable.ic_rotate_ccw_clock, R.string.speakers_rediarize) {
-                                val runner = ui.services.rediarizeConversation ?: return@IconAction
+                            IconAction(R.drawable.ic_refresh_cw, R.string.speakers_rediarize) {
+                                val runner = ui.services.rediarizeConversation
                                 if (diarizingId != null) {
-                                    ui.act.show(
-                                        if (diarizingId == conversation.id) {
-                                            R.string.speakers_rediarize_busy_self
-                                        } else {
-                                            R.string.speakers_rediarize_busy_other
-                                        },
-                                    )
+                                    ui.act.show(R.string.speakers_rediarize_busy_other)
                                     return@IconAction
                                 }
-                                scope.launch {
-                                    val outcome = runner(conversation.id)
-                                    when (outcome) {
+                                val targetId = conversation.id
+                                // 화면을 벗어나도 결과 스낵바가 유실되지 않도록 Act(ViewModel) 범위에서 실행한다.
+                                ui.act.run {
+                                    when (val outcome = runner(targetId)) {
                                         is RediarizeOutcome.Done -> ui.act.show(
                                             text(
                                                 R.string.speakers_rediarize_done,
@@ -823,7 +818,13 @@ private fun Details(
                                         RediarizeOutcome.NotInstalled -> ui.act.show(R.string.speakers_rediarize_missing)
                                         is RediarizeOutcome.UnsupportedAudio -> ui.act.show(R.string.speakers_rediarize_unsupported)
                                         RediarizeOutcome.EmptyAudio -> ui.act.show(R.string.speakers_rediarize_empty)
-                                        RediarizeOutcome.Busy -> ui.act.show(R.string.speakers_rediarize_busy_other)
+                                        RediarizeOutcome.Busy -> ui.act.show(
+                                            if (ui.services.diarizingConversationId.value == targetId) {
+                                                R.string.speakers_rediarize_busy_self
+                                            } else {
+                                                R.string.speakers_rediarize_busy_other
+                                            },
+                                        )
                                         is RediarizeOutcome.Failed -> ui.act.show(
                                             text(R.string.speakers_rediarize_failed, outcome.reason),
                                         )

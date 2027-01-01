@@ -550,5 +550,77 @@ class SherpaDiarizerTest {
         val ok = diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings())
         assertTrue(ok is DiarizeWavResult.Turns)
         assertEquals(listOf(0L, 1L), (ok as DiarizeWavResult.Turns).turns.map { it.speakerId })
+        assertTrue(readWav16kMonoPcm16(wav, freeMemoryBytes = 1_000L) is WavFloatReadResult.Unsupported)
+    }
+
+    @Test
+    fun `SherpaDiarizer는 processLock으로 동시 네이티브 진입을 차단한다`() = runBlocking {
+        val wav = File(root, "lock.wav").apply {
+            val pcm = ByteArray(640)
+            val bytes = ByteArray(44 + pcm.size)
+            "RIFF".toByteArray().copyInto(bytes, 0)
+            val riffSize = 36 + pcm.size
+            bytes[4] = (riffSize and 0xFF).toByte()
+            bytes[5] = ((riffSize ushr 8) and 0xFF).toByte()
+            "WAVEfmt ".toByteArray().copyInto(bytes, 8)
+            bytes[16] = 16
+            bytes[20] = 1
+            bytes[22] = 1
+            bytes[24] = (16_000 and 0xFF).toByte()
+            bytes[25] = ((16_000 ushr 8) and 0xFF).toByte()
+            bytes[28] = (32_000 and 0xFF).toByte()
+            bytes[29] = ((32_000 ushr 8) and 0xFF).toByte()
+            bytes[32] = 2
+            bytes[34] = 16
+            "data".toByteArray().copyInto(bytes, 36)
+            bytes[40] = (pcm.size and 0xFF).toByte()
+            bytes[41] = ((pcm.size ushr 8) and 0xFF).toByte()
+            writeBytes(bytes)
+        }
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val maxConcurrent = AtomicInteger(0)
+        val current = AtomicInteger(0)
+        val fakePaths = DiarizationModelPaths(
+            segmentationFile = File(root, "seg2.onnx"),
+            embeddingFile = File(root, "emb2.onnx"),
+            embeddingKey = "campplus",
+            memoryBytes = 1024L,
+        )
+        val diarizer = SherpaDiarizer(
+            root = root,
+            freeMemory = { Long.MAX_VALUE },
+            scope = this,
+            factory = DiarizationEngineFactory {
+                object : DiarizationSession {
+                    override fun process(samples: FloatArray): List<SpeakerTurn> {
+                        val c = current.incrementAndGet()
+                        maxConcurrent.updateAndGet { prev -> maxOf(prev, c) }
+                        entered.countDown()
+                        release.await()
+                        current.decrementAndGet()
+                        return listOf(SpeakerTurn(startMs = 0, endMs = 10, speakerId = 3))
+                    }
+                    override fun close() = Unit
+                }
+            },
+            pathsResolver = { _, _ -> fakePaths },
+        )
+
+        val holder = Thread {
+            val res = diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings())
+            assertTrue(res is DiarizeWavResult.Turns)
+        }
+        holder.start()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        try {
+            assertEquals(DiarizeWavResult.Busy, diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings()))
+            val liveSegs = listOf(segment("라이브", start = 0.0, end = 1.0, speakerId = 0))
+            assertEquals(liveSegs, diarizer.diarize(FloatArray(320), liveSegs, SENSE_VOICE_MODEL_ID, testSettings()))
+        } finally {
+            release.countDown()
+            holder.join(5_000)
+        }
+        assertEquals(1, maxConcurrent.get())
     }
 }

@@ -9,6 +9,7 @@ import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationPyannoteModelConfig
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import uniffi.weft.InferenceFailure
@@ -26,6 +27,8 @@ internal const val DIARIZATION_IDLE_MS = 60_000L
 internal const val DEFAULT_MIN_DURATION_ON = 0.25f
 internal const val DEFAULT_MIN_DURATION_OFF = 0.2f
 internal const val DEFAULT_WINDOW_SHIFT_RATIO = 0.1f
+/** 16 kHz 모노 기준 최대 2시간(~460 MB FloatArray)으로 비정상 WAV 메모리 폭주를 차단한다. */
+internal const val MAX_DIARIZATION_WAV_SAMPLES = 2L * 3_600L * 16_000L
 
 /** 설치 확인된 공용 화자 구분 모델 파일 경로(`pyannote-segmentation-3.0` + 임베딩). */
 internal data class DiarizationModelPaths(
@@ -147,6 +150,7 @@ sealed interface DiarizeWavResult {
     data object NotInstalled : DiarizeWavResult
     data class UnsupportedAudio(val reason: String) : DiarizeWavResult
     data object EmptyAudio : DiarizeWavResult
+    data object Busy : DiarizeWavResult
     data class Failed(val reason: String) : DiarizeWavResult
 }
 
@@ -160,7 +164,10 @@ internal sealed interface WavFloatReadResult {
  * 16 kHz 모노 PCM16 WAV 파일을 스트리밍 청크 검증 후 `FloatArray`로 직접 디코딩한다.
  * 비-PCM·다른 샘플레이트·다채널·손상 청크는 `Unsupported`로 돌려준다.
  */
-internal fun readWav16kMonoPcm16(file: File): WavFloatReadResult {
+internal fun readWav16kMonoPcm16(
+    file: File,
+    freeMemoryBytes: Long = Long.MAX_VALUE,
+): WavFloatReadResult {
     if (!file.isFile) return WavFloatReadResult.Unsupported("missing audio file")
     if (!file.extension.equals("wav", ignoreCase = true)) {
         return WavFloatReadResult.Unsupported("only 16kHz mono PCM16 WAV is supported")
@@ -213,7 +220,9 @@ internal fun readWav16kMonoPcm16(file: File): WavFloatReadResult {
                         val dataLen = if (size > 0L && size <= avail) size else avail
                         if (dataLen < 2L) return WavFloatReadResult.Empty
                         val sampleCount = (dataLen / 2L)
-                        if (sampleCount > Int.MAX_VALUE / 4L) {
+                        if (sampleCount > MAX_DIARIZATION_WAV_SAMPLES ||
+                            (freeMemoryBytes < Long.MAX_VALUE && sampleCount * 4L > freeMemoryBytes / 2L)
+                        ) {
                             return WavFloatReadResult.Unsupported("audio file too large")
                         }
                         val out = FloatArray(sampleCount.toInt())
@@ -318,6 +327,8 @@ internal class SherpaDiarizer(
         idleMs = idleMs,
         close = DiarizationSession::close,
     )
+    /** `KeyedIdlePool`이 동일 네이티브 인스턴스를 공유하므로 모든 `process()` 호출을 단일 직렬 락으로 보호한다. */
+    private val processLock = ReentrantLock()
 
     /**
      * 모델이 설치돼 있고 코어 정책상 실행 대상이면 화자 ID가 매핑된 `segments`를 반환한다.
@@ -336,6 +347,7 @@ internal class SherpaDiarizer(
         }
         val activeSettings = settings ?: return segments
         val paths = pathsResolver(root, activeSettings.diarizationEmbeddingModel) ?: return segments
+        if (!processLock.tryLock()) return segments
         val config = buildDiarizationConfig(paths, activeSettings)
         val key = diarizationPoolKey(paths, config)
         return try {
@@ -361,6 +373,8 @@ internal class SherpaDiarizer(
         } catch (e: LinkageError) {
             pool.clear()
             throw InferenceFailure.Permanent("diarization: ${e.javaClass.simpleName}")
+        } finally {
+            processLock.unlock()
         }
     }
 
@@ -377,14 +391,15 @@ internal class SherpaDiarizer(
         val activeSettings = settings ?: return DiarizeWavResult.Disabled
         val paths = pathsResolver(root, activeSettings.diarizationEmbeddingModel)
             ?: return DiarizeWavResult.NotInstalled
-        val samples = when (val read = readWav16kMonoPcm16(wavFile)) {
-            is WavFloatReadResult.Audio -> read.samples
-            WavFloatReadResult.Empty -> return DiarizeWavResult.EmptyAudio
-            is WavFloatReadResult.Unsupported -> return DiarizeWavResult.UnsupportedAudio(read.reason)
-        }
-        val config = buildDiarizationConfig(paths, activeSettings)
-        val key = diarizationPoolKey(paths, config)
+        if (!processLock.tryLock()) return DiarizeWavResult.Busy
         return try {
+            val samples = when (val read = readWav16kMonoPcm16(wavFile, freeMemory())) {
+                is WavFloatReadResult.Audio -> read.samples
+                WavFloatReadResult.Empty -> return DiarizeWavResult.EmptyAudio
+                is WavFloatReadResult.Unsupported -> return DiarizeWavResult.UnsupportedAudio(read.reason)
+            }
+            val config = buildDiarizationConfig(paths, activeSettings)
+            val key = diarizationPoolKey(paths, config)
             val lease = pool.acquire(key) {
                 if (freeMemory() < paths.memoryBytes) {
                     throw InferenceFailure.Retryable("diarization: not enough memory")
@@ -409,6 +424,8 @@ internal class SherpaDiarizer(
         } catch (e: LinkageError) {
             pool.clear()
             DiarizeWavResult.Failed(e.javaClass.simpleName)
+        } finally {
+            processLock.unlock()
         }
     }
 

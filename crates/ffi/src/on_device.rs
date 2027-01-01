@@ -62,11 +62,13 @@ impl InferenceFailure {
 #[uniffi::export(with_foreign)]
 pub trait OnDevice: Send + Sync {
     /// 모델을 읽고 스트림을 연다. 오디오를 받을 수 있으면 `sink.ready()`를 부른다.
+    /// `diarize_live`가 `false`(배치 파일 전사)면 발화별 실시간 화자 구분을 건너뛰고 완료 후 `PostDiarizer` 1회만 실행한다.
     fn open_stt(
         &self,
         model: String,
         language: String,
         sink: Arc<SttSinkHandle>,
+        diarize_live: bool,
     ) -> Result<Arc<dyn SttStream>, InferenceFailure>;
 
     /// 취소되면 되도록 빨리 돌아온다.
@@ -248,7 +250,7 @@ pub(crate) fn wrap_post_diarizer(cb: Arc<dyn PostDiarizer>) -> CorePostDiarizer 
                 }
                 let bytes = pcm_to_bytes(&samples);
                 data_len = data_len.saturating_add(bytes.len() as u64);
-                if data_len > u32::MAX as u64 || file.write_all(&bytes).is_err() {
+                if data_len > u64::from(u32::MAX - 36) || file.write_all(&bytes).is_err() {
                     return Vec::new();
                 }
             }
@@ -330,12 +332,13 @@ impl LiveTranscriber for Live {
 }
 
 impl LocalStt {
-    fn open(&self, options: &SttOptions, sink: SttSink) -> BackendResult<Live> {
+    fn open(&self, options: &SttOptions, sink: SttSink, diarize_live: bool) -> BackendResult<Live> {
         self.platform
             .open_stt(
                 self.model.clone(),
                 options.language.clone(),
                 Arc::new(SttSinkHandle(sink)),
+                diarize_live,
             )
             .map(Live)
             .map_err(|e| e.into_backend("stt model"))
@@ -348,7 +351,7 @@ impl SttBackend for LocalStt {
         options: &SttOptions,
         sink: SttSink,
     ) -> BackendResult<Box<dyn LiveTranscriber>> {
-        Ok(Box::new(self.open(options, sink)?))
+        Ok(Box::new(self.open(options, sink, true)?))
     }
 
     fn transcribe(
@@ -359,7 +362,7 @@ impl SttBackend for LocalStt {
     ) -> BackendResult<Vec<Segment>> {
         let io = |e: std::io::Error| BackendError::Retryable(format!("recording: {}", e.kind()));
         let (tx, events) = mpsc::channel();
-        let stream = self.open(options, Box::new(move |e| drop(tx.send(e))))?;
+        let stream = self.open(options, Box::new(move |e| drop(tx.send(e))), false)?;
         let mut at = recording.started_at;
         let mut samples = Vec::new();
         for pcm in recording.pcm().map_err(io)? {
@@ -523,7 +526,9 @@ mod tests {
             _: String,
             _: String,
             sink: Arc<SttSinkHandle>,
+            diarize_live: bool,
         ) -> Result<Arc<dyn SttStream>, InferenceFailure> {
+            let _ = diarize_live;
             if self.0.ending == Ending::NoModel {
                 return Err(InferenceFailure::ModelMissing);
             }

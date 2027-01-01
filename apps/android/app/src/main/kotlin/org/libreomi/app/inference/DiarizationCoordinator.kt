@@ -2,7 +2,6 @@ package org.libreomi.app.inference
 
 import android.util.Log
 import java.io.File
-import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +33,7 @@ sealed interface RediarizeOutcome {
  * Android 전 경로의 공용 화자 구분 단일 직렬 실행기.
  * - 배치 전사(`TinyASR`, `SD 카드`, 스풀 폴백)의 코어 FFI `PostDiarizer` 콜백을 처리한다.
  * - 실시간 녹음 종료 후 보관 WAV 전체 재화자구분 및 대화 상세 수동 `화자 다시 구분`을 직렬화한다.
+ * - 실제 네이티브 `OfflineSpeakerDiarization` 상호 배제는 `SherpaDiarizer.processLock`이 전담한다.
  */
 internal class DiarizationCoordinator(
     private val core: Core,
@@ -43,7 +43,6 @@ internal class DiarizationCoordinator(
         inference.diarizeWavTurns(wav, modelId, settings)
     },
 ) : PostDiarizer {
-    private val runLock = ReentrantLock()
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
 
@@ -57,31 +56,27 @@ internal class DiarizationCoordinator(
         val settings = settingsProvider() ?: return emptyList()
         val effectiveModelId = modelId.ifBlank { settings.onDeviceSttModel }
         if (!shouldDiarizeOnDevice(settings, effectiveModelId)) return emptyList()
-        if (!runLock.tryLock()) {
-            Log.w(AndroidLog.TAG, "task=diarize.batch result=skipped_busy")
-            return emptyList()
-        }
-        return try {
-            if (cancel.isCancelled()) return emptyList()
-            when (val res = runner(File(wavPath), effectiveModelId, settings)) {
-                is DiarizeWavResult.Turns -> {
-                    if (cancel.isCancelled()) emptyList() else res.turns
-                }
-                DiarizeWavResult.Disabled,
-                DiarizeWavResult.NotInstalled,
-                DiarizeWavResult.EmptyAudio,
-                -> emptyList()
-                is DiarizeWavResult.UnsupportedAudio -> {
-                    Log.w(AndroidLog.TAG, "task=diarize.batch result=unsupported reason=${res.reason}")
-                    emptyList()
-                }
-                is DiarizeWavResult.Failed -> {
-                    Log.w(AndroidLog.TAG, "task=diarize.batch result=failed reason=${res.reason}")
-                    emptyList()
-                }
+        if (cancel.isCancelled()) return emptyList()
+        return when (val res = runner(File(wavPath), effectiveModelId, settings)) {
+            is DiarizeWavResult.Turns -> {
+                if (cancel.isCancelled()) emptyList() else res.turns
             }
-        } finally {
-            runLock.unlock()
+            DiarizeWavResult.Disabled,
+            DiarizeWavResult.NotInstalled,
+            DiarizeWavResult.EmptyAudio,
+            -> emptyList()
+            DiarizeWavResult.Busy -> {
+                Log.w(AndroidLog.TAG, "task=diarize.batch result=skipped_busy")
+                emptyList()
+            }
+            is DiarizeWavResult.UnsupportedAudio -> {
+                Log.w(AndroidLog.TAG, "task=diarize.batch result=unsupported reason=${res.reason}")
+                emptyList()
+            }
+            is DiarizeWavResult.Failed -> {
+                Log.w(AndroidLog.TAG, "task=diarize.batch result=failed reason=${res.reason}")
+                emptyList()
+            }
         }
     }
 
@@ -133,19 +128,21 @@ internal class DiarizationCoordinator(
     ): RediarizeOutcome = withContext(Dispatchers.IO) {
         val settings = settingsProvider()
         val modelId = settings?.onDeviceSttModel.orEmpty()
-        if (!shouldDiarizeOnDevice(settings, modelId)) {
+        if (!isManual && !shouldDiarizeOnDevice(settings, modelId)) {
             return@withContext RediarizeOutcome.Disabled
         }
-        if (!runLock.tryLock()) {
+        if (!_activeConversationId.compareAndSet(null, conversationId)) {
             return@withContext RediarizeOutcome.Busy
         }
-        _activeConversationId.value = conversationId
         try {
             val conv = try {
                 core.conversation(conversationId)
             } catch (e: CoreException) {
                 return@withContext RediarizeOutcome.Failed(e.javaClass.simpleName)
             } ?: return@withContext RediarizeOutcome.UnsupportedAudio("missing conversation")
+            if (conv.segments.none { !it.isUser && it.startAt != null && it.endAt != null }) {
+                return@withContext RediarizeOutcome.UnsupportedAudio("no absolute timestamps")
+            }
             val info = try {
                 core.retainedAudioInfo(conversationId)
             } catch (e: CoreException) {
@@ -155,12 +152,19 @@ internal class DiarizationCoordinator(
             if (!wavFile.isFile || !wavFile.extension.equals("wav", ignoreCase = true)) {
                 return@withContext RediarizeOutcome.UnsupportedAudio("only 16kHz mono PCM16 WAV is supported")
             }
-            val turns = when (val res = runner(wavFile, modelId, settings)) {
+            // 수동 `화자 다시 구분`은 macOS와 동일하게 자동 구분 설정이 꺼져 있어도 1회 실행을 허용한다.
+            val effectiveSettings = if (isManual && settings != null && !settings.diarizationEnabled) {
+                settings.copy(diarizationEnabled = true)
+            } else {
+                settings
+            }
+            val turns = when (val res = runner(wavFile, modelId, effectiveSettings)) {
                 is DiarizeWavResult.Turns -> res.turns
                 DiarizeWavResult.Disabled -> return@withContext RediarizeOutcome.Disabled
                 DiarizeWavResult.NotInstalled -> return@withContext RediarizeOutcome.NotInstalled
                 is DiarizeWavResult.UnsupportedAudio -> return@withContext RediarizeOutcome.UnsupportedAudio(res.reason)
                 DiarizeWavResult.EmptyAudio -> return@withContext RediarizeOutcome.EmptyAudio
+                DiarizeWavResult.Busy -> return@withContext RediarizeOutcome.Busy
                 is DiarizeWavResult.Failed -> return@withContext RediarizeOutcome.Failed(res.reason)
             }
             val originMs = info.startedAtMs ?: conv.createdAt
@@ -175,7 +179,6 @@ internal class DiarizationCoordinator(
             RediarizeOutcome.Done(speakerCount = speakerCount, changedSegments = changed)
         } finally {
             _activeConversationId.value = null
-            runLock.unlock()
         }
     }
 }

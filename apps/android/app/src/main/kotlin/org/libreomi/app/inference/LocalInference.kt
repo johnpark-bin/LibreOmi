@@ -165,10 +165,15 @@ class LocalInference internal constructor(
     /** 엔진 하나는 한 번에 한 대화만 처리한다. */
     private val llmTurn = ReentrantLock()
 
-    override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream =
-        openStt(model, language, sink as SttSinkHandleInterface)
+    override fun openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Boolean): SttStream =
+        openStt(model, language, sink as SttSinkHandleInterface, diarizeLive)
 
-    internal fun openStt(model: String, language: String, sink: SttSinkHandleInterface): SttStream = guarded("stt") {
+    internal fun openStt(
+        model: String,
+        language: String,
+        sink: SttSinkHandleInterface,
+        diarizeLive: Boolean = true,
+    ): SttStream = guarded("stt") {
         val settings = runtimeSettings()
         val chosen = resolveSttModel(model, settings)
         val dir = dirOf(chosen)
@@ -194,7 +199,8 @@ class LocalInference internal constructor(
             lease.close()
             throw e
         }
-        val shouldAutoDiarize = shouldDiarizeOnDevice(settings, chosen.id) &&
+        val shouldAutoDiarize = diarizeLive &&
+            shouldDiarizeOnDevice(settings, chosen.id) &&
             settings != null &&
             resolveDiarizationModelPaths(root, settings.diarizationEmbeddingModel) != null
         val engine: SpeechEngine = if (shouldAutoDiarize) {

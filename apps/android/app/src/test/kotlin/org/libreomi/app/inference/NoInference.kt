@@ -10,7 +10,7 @@ import uniffi.weft.SttStream
 
 /** 받은 모델이 없는 앱. */
 object NoInference : OnDevice {
-    override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream =
+    override fun openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Boolean): SttStream =
         throw InferenceFailure.ModelMissing()
 
     override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =

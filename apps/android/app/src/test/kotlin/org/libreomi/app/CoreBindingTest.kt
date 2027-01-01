@@ -85,7 +85,7 @@ class CoreBindingTest {
 
     /** 1초마다 조각 하나를 낸다. */
     private inner class FakeInference : OnDevice {
-        override fun openStt(model: String, language: String, sink: SttSinkHandle): SttStream {
+        override fun openStt(model: String, language: String, sink: SttSinkHandle, diarizeLive: Boolean): SttStream {
             if (!modelReady) throw InferenceFailure.ModelMissing()
             sink.ready()
             return object : SttStream {

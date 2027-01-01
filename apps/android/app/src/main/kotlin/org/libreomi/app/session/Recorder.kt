@@ -288,14 +288,17 @@ class Recorder(
         startWhenVisible = false
         val source = running
         if (source != null) {
-            val endedConvId = snapshot.value?.conversationId?.takeIf { it.isNotBlank() }
+            val endedConvId = runCatching { data.io { session() }.conversationId }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: snapshot.value?.conversationId?.takeIf { it.isNotBlank() }
             closeInput(source)
             core.stop()
             // 마지막 조각이 저장될 때까지 프로세스를 붙들어 둔다. 코어는 10초 안에 끝낸다.
             withTimeoutOrNull(STOP_MS) { snapshot.first { it == null || it.state == State.IDLE } }
             running = null
             Log.i(AndroidLog.TAG, "task=session.stop result=ok source=$source waiting=$keepService")
-            if (!keepService && endedConvId != null) {
+            // `CONNECTED -> RECONNECTING`(`keepService = true`)에서도 코어 세션은 저장·종료되므로 재화자구분을 빠뜨리지 않는다.
+            if (endedConvId != null) {
                 onSessionEnded(endedConvId)
             }
         }
