@@ -382,9 +382,9 @@
     <string name="processing_preset">Where to process</string>
     <string name="preset_phone_cloud">Phone transcribes, cloud summarizes (recommended)</string>
     <string name="preset_phone_cloud_hint">Audio stays on this phone. Only the transcript goes to OpenAI, Google or Claude, with your own key.</string>
-    <string name="preset_server_cloud">Mac transcribes, cloud summarizes</string>
+    <string name="preset_server_cloud">Own server transcribes, cloud summarizes</string>
     <string name="preset_server_cloud_hint">Audio goes to your own Mac. The transcript goes to the service you choose.</string>
-    <string name="preset_phone_server">Phone transcribes, Mac summarizes</string>
+    <string name="preset_phone_server">Phone transcribes, own server summarizes</string>
     <string name="preset_phone_server_hint">Audio stays on the phone. Only the transcript goes to the Mac you run, which summarizes it with its own model or through Claude Code, Codex or Antigravity.</string>
     <string name="preset_server">All on your Mac</string>
     <string name="preset_cloud">All in the cloud</string>
@@ -440,6 +440,9 @@
     <string name="cloud_header_value">Header value</string>
     <string name="cloud_header_value_hint">Supports {{session_id}} placeholder</string>
     <string name="cloud_header_value_hidden">Value set</string>
+    <string name="cloud_header_value_replace_hint">Enter a new value to replace; leave blank to keep</string>
+    <string name="cloud_header_value_current_public">Current public template: %1$s</string>
+    <string name="cloud_header_value_kept_notice">Set · Leave blank to keep the existing value</string>
     <string name="cloud_header_value_session_badge">{{session_id}} template</string>
     <string name="cloud_header_delete_title">Delete header %1$s?</string>
     <string name="cloud_header_delete_body">This header will no longer be sent with Custom LLM requests.</string>
@@ -451,7 +454,6 @@
     <string name="cloud_models_load_needs_key">Save an API key above to load the model list, or type a model name manually.</string>
     <string name="cloud_models_load_needs_url">Save an address above to load the model list, or type a model name manually.</string>
     <string name="cloud_models_load_failed">Couldn\'t load the model list. You can type a model name manually instead.</string>
-    <string name="cloud_llm_test_requires_cloud">To test cloud LLM connections, set Summaries to Cloud in Processing settings.</string>
     <string name="secret_status_line">%1$s · %2$s</string>
     <string name="gap_open_stt_models">Open STT models</string>
     <string name="gap_open_llm_models">Open LLM models</string>
@@ -1007,6 +1009,7 @@
     <string name="notify_silent_body">Check that Omi is charged, then open the app to see if it is connected.</string>
     <string name="notify_tap_to_record">Tap to start recording</string>
     <string name="notify_tap_to_record_body">Omi is connected, but Android does not let the app start recording in the background.</string>
+    <string name="notify_tap_to_record_phone_body">Android does not let the app start phone microphone recording in the background. Tap to open the app and start.</string>
     <string name="notify_recording_failed">Recording did not start</string>
     <string name="notify_storage_failed">Could not save the recording</string>
     <string name="notify_open_app">Open the app to see why.</string>

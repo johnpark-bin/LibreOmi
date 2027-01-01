@@ -138,7 +138,10 @@ internal fun statusViews(context: Context, state: WidgetState, language: String,
     views.setOnClickPendingIntent(
         button,
         when (state.button) {
-            WidgetState.Button.TURN_ON -> RecordingSwitch.intent(context, on = true, source = state.inputSource)
+            WidgetState.Button.TURN_ON -> when (widgetTurnOnAction(state.inputSource)) {
+                WidgetTurnOnAction.OPEN_APP_AND_START -> startPhoneMic(context)
+                WidgetTurnOnAction.START_IN_BACKGROUND -> RecordingSwitch.intent(context, on = true, source = state.inputSource)
+            }
             WidgetState.Button.TURN_OFF -> RecordingSwitch.intent(context, on = false)
             WidgetState.Button.OPEN_APP -> openApp(context)
         },
@@ -209,5 +212,12 @@ private fun openApp(context: Context, route: String = Routes.LIVE): PendingInten
     // 화면이 다른 것은 요청 번호로 가른다. 덧붙인 값은 같은지 볼 때 치지 않는다.
     if (route == Routes.LIVE) 0 else 1,
     MainActivity.intent(context, route),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+)
+
+private fun startPhoneMic(context: Context): PendingIntent = PendingIntent.getActivity(
+    context,
+    2,
+    MainActivity.startSourceIntent(context, WIDGET_SOURCE_PHONE_MIC),
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )

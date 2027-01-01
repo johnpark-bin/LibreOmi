@@ -1383,4 +1383,36 @@ class ScreenLogicTest {
         assertEquals(setOf("1", "2"), toggleCalendarId(setOf("1"), "2", true))
         assertEquals(setOf("2"), toggleCalendarId(setOf("1", "2"), "1", false))
     }
+
+    @Test
+    fun customHeaderSecretPreservationAndDirectCloudTestRulesWork() {
+        val preset = opencodeGoPreset()
+        assertEquals(true, isPublicCustomHeaderValue(preset.headerValue, preset.headerValue))
+        assertEquals(false, isPublicCustomHeaderValue("secret-token-value", preset.headerValue))
+        assertEquals(false, isPublicCustomHeaderValue("custom-{{session_id}}", preset.headerValue))
+
+        val secretHeader = CustomHeader("X-Api-Token", "saved-secret")
+        assertEquals("saved-secret", resolveCustomHeaderSaveValue(secretHeader, ""))
+        assertEquals("saved-secret", resolveCustomHeaderSaveValue(secretHeader, "   "))
+        assertEquals("new-secret", resolveCustomHeaderSaveValue(secretHeader, "  new-secret  "))
+        assertEquals("", resolveCustomHeaderSaveValue(null, "   "))
+        assertEquals("fresh", resolveCustomHeaderSaveValue(null, " fresh "))
+
+        // 공개 템플릿도 편집 시 빈 입력이면 기존 값을 보존한다.
+        val publicHeader = CustomHeader(preset.headerName, preset.headerValue)
+        assertEquals(preset.headerValue, resolveCustomHeaderSaveValue(publicHeader, ""))
+
+        // 선택 제공자 직접 테스트는 1순위 LLM(DISABLED/ON_DEVICE)과 무관하고 전송 정책만 따른다.
+        val disabledPrimary = settings.copy(llm = Backend.DISABLED, cloudLlm = CloudLlm.OPEN_AI)
+        assertEquals(false, canTestCloudLlm(disabledPrimary, emptySet()))
+        assertEquals(true, canTestCloudLlm(disabledPrimary, setOf(SecretKey.OPEN_AI)))
+        assertEquals(
+            false,
+            canTestCloudLlm(disabledPrimary.copy(egressPolicy = EgressPolicy.PRIVATE_ONLY), setOf(SecretKey.OPEN_AI)),
+        )
+        assertEquals(
+            false,
+            canTestCloudLlm(disabledPrimary.copy(egressPolicy = EgressPolicy.DEVICE_ONLY), setOf(SecretKey.OPEN_AI)),
+        )
+    }
 }

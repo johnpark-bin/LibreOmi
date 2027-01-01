@@ -14,6 +14,13 @@ import org.libreomi.app.widget.widgetInputSourceValue
 import org.libreomi.app.widget.widgetState
 import uniffi.weft.Source
 
+/** 백그라운드에서 휴대폰 마이크 시작 브로드캐스트가 OS에 막혔을 때 앱 열기 안내 알림을 띄워야 하는지. */
+internal fun shouldNotifyPhoneMicBlocked(
+    source: Source,
+    problem: SessionProblem?,
+    inForeground: Boolean,
+): Boolean = source == Source.PHONE_MIC && problem == SessionProblem.ServiceBlocked && !inForeground
+
 /**
  * 알림과 위젯에서 녹음을 켜고 끄거나 입력 소스를 바꾼다. 사용자가 누른 것이라 앱이 뒤에 있어도 서비스를 시작할 수 있다.
  * 처리가 끝날 때까지 방송을 붙들어, 그 전에 프로세스가 얼지 않게 한다.
@@ -55,6 +62,9 @@ class RecordingSwitch : BroadcastReceiver() {
                                 ?: graph.data.settings.value.widgetInputSource
                             val source = parseWidgetInputSource(rawSource)
                             graph.session.switch(on = true, source = source)
+                            if (shouldNotifyPhoneMicBlocked(source, graph.session.problem.value, graph.foreground.value)) {
+                                graph.notifications.tapToRecord(Source.PHONE_MIC)
+                            }
                             graph.widgets.refresh()
                         }
                         OFF -> {

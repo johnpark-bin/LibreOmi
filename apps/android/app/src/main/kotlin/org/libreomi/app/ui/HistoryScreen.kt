@@ -3,18 +3,30 @@ package org.libreomi.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -60,6 +72,22 @@ import org.libreomi.app.platform.queryLocalCalendars
 import org.libreomi.app.platform.rememberAudioImporter
 import uniffi.weft.ConversationSummary
 import uniffi.weft.Topic
+
+internal const val HISTORY_FULL_ACTIONS_MIN_WIDTH_DP = 420f
+
+/**
+ * 2패인 좌측 폭이 좁을 때(예: Medium 세로 또는 실제 패인 폭 < 420dp) 상단 바 액션을
+ * 핵심 버튼 + 더보기 메뉴로 접어 `기록` 제목이 `...`로 잘리지 않게 한다.
+ */
+internal fun shouldCollapseHistoryActions(
+    inTwoPane: Boolean,
+    widthClass: WidthClass,
+    paneWidthDp: Float? = null,
+): Boolean {
+    if (!inTwoPane) return false
+    if (paneWidthDp != null && paneWidthDp > 0f) return paneWidthDp < HISTORY_FULL_ACTIONS_MIN_WIDTH_DP
+    return widthClass != WidthClass.EXPANDED
+}
 
 /** 요약이 비어 있으면 전사 발췌(preview)를 보조 텍스트로 돌려준다. */
 internal fun conversationListSecondaryText(conversation: ConversationSummary): String? =
@@ -135,6 +163,7 @@ fun HistoryScreen(
     if (!twoPane) {
         HistoryListPane(
             highlightedConversationId = null,
+            inTwoPane = false,
             onOpenConversation = openConversation,
             onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
         )
@@ -145,6 +174,7 @@ fun HistoryScreen(
         listPane = {
             HistoryListPane(
                 highlightedConversationId = selectedConversationId,
+                inTwoPane = true,
                 onOpenConversation = openConversation,
                 onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
             )
@@ -157,14 +187,19 @@ fun HistoryScreen(
                     onSplitCreated = { newId -> onSelectConversation(newId) },
                 )
             } else {
-                Screen(stringResource(R.string.conversation_title), canGoBack = false) { padding ->
-                    Column(Modifier.padding(padding).fillMaxSize()) {
-                        Placeholder(
-                            R.drawable.ic_rotate_ccw_clock,
-                            stringResource(R.string.history_select_prompt),
-                            stringResource(R.string.history_select_prompt_hint),
-                        )
-                    }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End),
+                        ),
+                ) {
+                    Placeholder(
+                        R.drawable.ic_rotate_ccw_clock,
+                        stringResource(R.string.history_select_prompt),
+                        stringResource(R.string.history_select_prompt_hint),
+                    )
                 }
             }
         },
@@ -174,11 +209,13 @@ fun HistoryScreen(
 @Composable
 private fun HistoryListPane(
     highlightedConversationId: String?,
+    inTwoPane: Boolean,
     onOpenConversation: (String) -> Unit,
     onDeletedIds: (Set<String>) -> Unit,
 ) {
     val ui = LocalUi.current
     val context = LocalContext.current
+    val adaptive = LocalWindowAdaptiveInfo.current
     val model = viewModel { HistoryModel(ui.data) }
     val list = rememberLoad("history") { model.page }
     val query by model.query.collectAsStateWithLifecycle()
@@ -186,6 +223,7 @@ private fun HistoryListPane(
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var overflowMenu by rememberSaveable { mutableStateOf(false) }
     var viewMode by rememberSaveable { mutableStateOf(HistoryViewMode.LIST) }
     var selectedDateIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var showCalendarFilter by rememberSaveable { mutableStateOf(false) }
@@ -213,36 +251,81 @@ private fun HistoryListPane(
     BackHandler(searching) { stopSearching() }
     BackHandler(selecting) { model.selected.value = null }
 
-    Screen(
-        selected?.let { stringResource(R.string.history_selected, it.size) } ?: stringResource(R.string.tab_history),
-        canGoBack = false,
-        navigation = if (selecting) {
-            { IconAction(R.drawable.ic_x, R.string.common_cancel) { model.selected.value = null } }
-        } else {
-            null
-        },
-        actions = {
-            if (selecting) {
-                IconAction(R.drawable.ic_copy_check, R.string.history_select_all) { ui.act.run { model.selectAll() } }
-                IconAction(R.drawable.ic_trash, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
-                    deleting = true
-                }
-            } else if (viewMode == HistoryViewMode.CALENDAR) {
-                IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
-                IconAction(R.drawable.ic_sliders_horizontal, R.string.calendar_filter) {
-                    showCalendarFilter = true
-                }
-                IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val collapseActions = shouldCollapseHistoryActions(
+            inTwoPane = inTwoPane,
+            widthClass = adaptive.widthClass,
+            paneWidthDp = maxWidth.value,
+        )
+        Screen(
+            selected?.let { stringResource(R.string.history_selected, it.size) } ?: stringResource(R.string.tab_history),
+            canGoBack = false,
+            navigation = if (selecting) {
+                { IconAction(R.drawable.ic_x, R.string.common_cancel) { model.selected.value = null } }
             } else {
-                IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
-                IconAction(R.drawable.ic_search, R.string.common_search) {
-                    if (searching) stopSearching() else searching = true
+                null
+            },
+            actions = {
+                if (selecting) {
+                    IconAction(R.drawable.ic_copy_check, R.string.history_select_all) { ui.act.run { model.selectAll() } }
+                    IconAction(R.drawable.ic_trash, R.string.history_delete_selected, selected.orEmpty().isNotEmpty()) {
+                        deleting = true
+                    }
+                } else if (collapseActions) {
+                    if (viewMode == HistoryViewMode.CALENDAR) {
+                        IconAction(R.drawable.ic_sliders_horizontal, R.string.calendar_filter) {
+                            showCalendarFilter = true
+                        }
+                    } else {
+                        IconAction(R.drawable.ic_search, R.string.common_search) {
+                            if (searching) stopSearching() else searching = true
+                        }
+                    }
+                    IconAction(R.drawable.ic_ellipsis_vertical, R.string.common_more) { overflowMenu = true }
+                    DropdownMenu(overflowMenu, { overflowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.import_audio_action)) },
+                            leadingIcon = { AppIcon(R.drawable.ic_upload, null, Modifier.size(Sizes.iconSmall)) },
+                            onClick = {
+                                overflowMenu = false
+                                importAudio()
+                            },
+                        )
+                        if (viewMode == HistoryViewMode.LIST) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.history_select)) },
+                                leadingIcon = { AppIcon(R.drawable.ic_list_checks, null, Modifier.size(Sizes.iconSmall)) },
+                                onClick = {
+                                    overflowMenu = false
+                                    model.selected.value = emptySet()
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.chat_title)) },
+                            leadingIcon = { AppIcon(R.drawable.ic_message_circle, null, Modifier.size(Sizes.iconSmall)) },
+                            onClick = {
+                                overflowMenu = false
+                                ui.go(Routes.CHAT)
+                            },
+                        )
+                    }
+                } else if (viewMode == HistoryViewMode.CALENDAR) {
+                    IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
+                    IconAction(R.drawable.ic_sliders_horizontal, R.string.calendar_filter) {
+                        showCalendarFilter = true
+                    }
+                    IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
+                } else {
+                    IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
+                    IconAction(R.drawable.ic_search, R.string.common_search) {
+                        if (searching) stopSearching() else searching = true
+                    }
+                    IconAction(R.drawable.ic_list_checks, R.string.history_select) { model.selected.value = emptySet() }
+                    IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
                 }
-                IconAction(R.drawable.ic_list_checks, R.string.history_select) { model.selected.value = emptySet() }
-                IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
-            }
-        },
-    ) { padding ->
+            },
+        ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (!selecting && !searching) {
                 val segmentColors = SegmentedButtonDefaults.colors(
@@ -306,6 +389,7 @@ private fun HistoryListPane(
                 }
             }
         }
+    }
     }
     if (deleting) {
         ConfirmDialog(
@@ -437,7 +521,7 @@ private fun ConversationCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (checked != null) Checkbox(checked, null)
-            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(
                     conversation.title.ifBlank { stringResource(R.string.untitled) },
                     style = MaterialTheme.typography.titleMedium,
@@ -451,15 +535,27 @@ private fun ConversationCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    listOfNotNull(
-                        TimeFormats.formatHistoryItemMeta(conversation.createdAt, conversation.durationMs),
-                        conversation.source?.let { stringResource(it.label()) },
-                        if (conversation.fragment) stringResource(R.string.fragment_label) else null,
-                    ).joinToString(" · "),
-                    color = secondaryColor,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                val metaParts = listOfNotNull(
+                    TimeFormats.formatHistoryItemMeta(conversation.createdAt, conversation.durationMs),
+                    conversation.source?.let { stringResource(it.label()) },
+                    if (conversation.fragment) stringResource(R.string.fragment_label) else null,
                 )
+                val metaStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                    verticalArrangement = Arrangement.spacedBy(Space.hair),
+                ) {
+                    metaParts.forEachIndexed { index, part ->
+                        Text(
+                            text = if (index < metaParts.lastIndex) "$part ·" else part,
+                            color = secondaryColor,
+                            style = metaStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

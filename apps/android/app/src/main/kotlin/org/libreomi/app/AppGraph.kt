@@ -59,7 +59,7 @@ class AppGraph(val context: Application) {
     val data = AppData(core, events, scope)
 
     val language = AppLanguage(context, data)
-    private val foreground = AppForeground(context).visible
+    val foreground = AppForeground(context).visible
     val notifications = Notifications(context, data)
     val reminders = Reminders(context, data, notifications)
 

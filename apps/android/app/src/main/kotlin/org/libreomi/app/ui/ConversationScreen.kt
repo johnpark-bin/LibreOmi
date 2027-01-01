@@ -116,6 +116,7 @@ fun ConversationScreen(
     onSplitCreated: ((String) -> Unit)? = null,
 ) {
     val ui = LocalUi.current
+    val embedded = LocalEmbeddedPane.current
     val model = rememberLoad("conversation:$id") {
         ui.data.watch(Topic.CONVERSATIONS, Topic.JOBS) {
             // 작업을 먼저 읽는다. 거꾸로 하면 그사이 끝난 요약이 없는 것처럼 보일 수 있다.
@@ -135,6 +136,7 @@ fun ConversationScreen(
 
     Screen(
         stringResource(R.string.conversation_title),
+        showTitle = !embedded,
         actions = {
             if (conversation != null) {
                 IconAction(R.drawable.ic_copy, R.string.conversation_copy_transcript) { dialog = "copy" }
@@ -658,7 +660,7 @@ private fun Details(
                                             }
                                         }
                                     }
-                                    TextAction(R.string.segment_edit) { editingSegmentIndex = index }
+                                    IconAction(R.drawable.ic_pencil, R.string.segment_edit) { editingSegmentIndex = index }
                                     IconAction(R.drawable.ic_flag, R.string.marker_add) {
                                         addingMarkerAtMs = item.atMs ?: conversation.createdAt
                                     }

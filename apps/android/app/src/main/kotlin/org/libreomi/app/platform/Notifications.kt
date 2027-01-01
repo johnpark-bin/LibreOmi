@@ -12,9 +12,12 @@ import java.util.UUID
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.libreomi.app.AppData
+import org.libreomi.app.MainActivity
 import org.libreomi.app.R
 import org.libreomi.app.device.BatteryAlert
 import org.libreomi.app.session.RecordingSwitch
+import org.libreomi.app.ui.Routes
+import org.libreomi.app.widget.WIDGET_SOURCE_PHONE_MIC
 import uniffi.weft.Notice
 import uniffi.weft.Source
 import uniffi.weft.Task
@@ -143,8 +146,45 @@ class Notifications(private val context: Context, private val data: AppData) {
     fun clearDisconnected() = manager.cancel("link", 0)
 
     /** 뒤에 있어 녹음을 시작하지 못했다. 누르면 앱이 앞으로 오고 녹음이 시작된다. */
-    fun tapToRecord() = post(RECORDING, builder(DEVICE, text(R.string.notify_tap_to_record), text(R.string.notify_tap_to_record_body)))
-    fun recordingFailed() = post(RECORDING, builder(DEVICE, text(R.string.notify_recording_failed), text(R.string.notify_open_app)))
+    fun tapToRecord(source: Source = Source.OMI) {
+        val body = if (source == Source.PHONE_MIC) {
+            R.string.notify_tap_to_record_phone_body
+        } else {
+            R.string.notify_tap_to_record_body
+        }
+        val intent = if (source == Source.PHONE_MIC) {
+            MainActivity.startSourceIntent(context, WIDGET_SOURCE_PHONE_MIC)
+        } else {
+            MainActivity.intent(context, Routes.LIVE)
+        }
+        post(
+            RECORDING,
+            builder(DEVICE, text(R.string.notify_tap_to_record), text(body))
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context,
+                        if (source == Source.PHONE_MIC) REQ_PHONE_MIC else REQ_LIVE,
+                        intent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                ),
+        )
+    }
+
+    fun recordingFailed(source: Source? = null) {
+        val notification = builder(DEVICE, text(R.string.notify_recording_failed), text(R.string.notify_open_app))
+        if (source == Source.PHONE_MIC) {
+            notification.setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    REQ_PHONE_MIC,
+                    MainActivity.startSourceIntent(context, WIDGET_SOURCE_PHONE_MIC),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        }
+        post(RECORDING, notification)
+    }
     fun storageFailed() = post(RECORDING, builder(DEVICE, text(R.string.notify_storage_failed), text(R.string.notify_open_app)))
     fun clearRecording() = manager.cancel(RECORDING, 0)
 
@@ -195,6 +235,8 @@ class Notifications(private val context: Context, private val data: AppData) {
 
         private const val THINKING = "thinking"
         private const val RECORDING = "recording"
+        private const val REQ_LIVE = 10
+        private const val REQ_PHONE_MIC = 11
         private const val NOTICE_MS = 10_000L
         private const val COLOR = 0xFF6C5CE7.toInt()
     }

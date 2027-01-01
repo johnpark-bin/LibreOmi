@@ -236,13 +236,14 @@ private fun CloudLlmSection(
                 providerLabel = stringResource(provider.label()),
             )
         }
-        val policyBlocked = settings.egressPolicy.backendLockReason(Backend.CLOUD) != null
-        val canTestCloudLlm = settings.llm == Backend.CLOUD && !policyBlocked && cloudLlmComplete(settings, secrets)
-        if (settings.llm != Backend.CLOUD) {
-            Column(Modifier.padding(horizontal = Space.l, vertical = Space.xs), Arrangement.spacedBy(Space.xs)) {
-                Hint(stringResource(R.string.cloud_llm_test_requires_cloud))
-                TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
-            }
+        val lockReason = settings.egressPolicy.backendLockReason(Backend.CLOUD)
+        val canTest = canTestCloudLlm(settings, secrets)
+        if (lockReason != null) {
+            Hint(
+                stringResource(lockReason),
+                Modifier.padding(horizontal = Space.l, vertical = Space.xs),
+                color = MaterialTheme.colorScheme.warn,
+            )
         }
         val inputs = listOf(
             provider,
@@ -250,10 +251,9 @@ private fun CloudLlmSection(
             settings.customLlmUrl,
             settings.customLlmHeaders,
             secrets,
-            settings.llm,
             settings.egressPolicy,
         )
-        ConnectionTest(canTestCloudLlm, inputs, { testLlm() }, R.string.llm_test_hint) {
+        ConnectionTest(canTest, inputs, { testCloudLlm(provider) }, R.string.llm_test_hint) {
             NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.llm_test_ok), MaterialTheme.colorScheme.ok)
         }
     }
@@ -363,7 +363,7 @@ private fun CustomHeadersEditor(
             key(index, header.name) {
                 // 사용자가 넣은 헤더 값 원문(토큰 가능성)은 목록에 노출하지 않는다. 공개 OpenCode Go 템플릿만 그대로 표시한다.
                 val valueSummary = when {
-                    header.value == openCodeTemplateValue -> header.value
+                    isPublicCustomHeaderValue(header.value, openCodeTemplateValue) -> header.value
                     headerUsesSessionTemplate(header.value) ->
                         "${stringResource(R.string.cloud_header_value_hidden)} · ${stringResource(R.string.cloud_header_value_session_badge)}"
                     else -> stringResource(R.string.cloud_header_value_hidden)
@@ -388,6 +388,7 @@ private fun CustomHeadersEditor(
         CustomHeaderDialog(
             title = stringResource(R.string.cloud_header_add_title),
             initial = null,
+            openCodeTemplateValue = openCodeTemplateValue,
             onDismiss = { adding = false },
             onSave = { header ->
                 adding = false
@@ -401,6 +402,7 @@ private fun CustomHeadersEditor(
             CustomHeaderDialog(
                 title = stringResource(R.string.cloud_header_edit_title),
                 initial = current,
+                openCodeTemplateValue = openCodeTemplateValue,
                 onDismiss = { editingIndex = null },
                 onSave = { header ->
                     editingIndex = null
@@ -432,14 +434,18 @@ private fun CustomHeadersEditor(
 private fun CustomHeaderDialog(
     title: String,
     initial: CustomHeader?,
+    openCodeTemplateValue: String,
     onDismiss: () -> Unit,
     onSave: (CustomHeader) -> Unit,
 ) {
-    // 헤더 값은 비밀 토큰을 담을 수 있으므로 rememberSaveable에 절대 넣지 않는다.
+    // 헤더 값은 비밀 토큰을 담을 수 있으므로 rememberSaveable에 절대 넣지 않고,
+    // 편집 모드에서도 기존 값을 TextFieldState에 프리필하거나 평문 보기 토글을 두지 않는다.
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    val valueState = remember(initial) { TextFieldState(initial?.value.orEmpty()) }
-    var visible by remember(initial) { mutableStateOf(false) }
+    val valueState = remember(initial) { TextFieldState() }
     var errorRes by remember(initial) { mutableStateOf<Int?>(null) }
+    val isPublicInitial = initial != null && isPublicCustomHeaderValue(initial.value, openCodeTemplateValue)
+    val isSecretInitial = initial != null && !isPublicInitial
+    val usesSessionTemplate = initial != null && headerUsesSessionTemplate(initial.value)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -459,20 +465,35 @@ private fun CustomHeaderDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 )
+                if (isPublicInitial) {
+                    Hint(stringResource(R.string.cloud_header_value_current_public, openCodeTemplateValue))
+                } else if (isSecretInitial) {
+                    val statusLine = if (usesSessionTemplate) {
+                        "${stringResource(R.string.cloud_header_value_kept_notice)} · ${stringResource(R.string.cloud_header_value_session_badge)}"
+                    } else {
+                        stringResource(R.string.cloud_header_value_kept_notice)
+                    }
+                    Hint(statusLine)
+                }
                 OutlinedSecureTextField(
                     valueState,
                     Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.cloud_header_value)) },
+                    placeholder = if (initial != null) {
+                        { Text(stringResource(R.string.cloud_header_value_replace_hint)) }
+                    } else {
+                        null
+                    },
                     supportingText = {
-                        val message = errorRes ?: R.string.cloud_header_value_hint
+                        val message = errorRes ?: if (initial != null) {
+                            R.string.cloud_header_value_replace_hint
+                        } else {
+                            R.string.cloud_header_value_hint
+                        }
                         Text(stringResource(message))
                     },
                     isError = errorRes != null,
-                    textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                    trailingIcon = {
-                        val icon = if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye
-                        IconAction(icon, if (visible) R.string.secret_hide else R.string.secret_show) { visible = !visible }
-                    },
+                    textObfuscationMode = TextObfuscationMode.Hidden,
                 )
             }
         },
@@ -480,12 +501,12 @@ private fun CustomHeaderDialog(
         confirmButton = {
             TextAction(R.string.common_save) {
                 val trimmedName = name.trim()
-                val trimmedValue = valueState.text.toString().trim()
-                val validationError = validateCustomHeaderError(trimmedName, trimmedValue)
+                val nextValue = resolveCustomHeaderSaveValue(initial, valueState.text.toString())
+                val validationError = validateCustomHeaderError(trimmedName, nextValue)
                 if (validationError != null) {
                     errorRes = validationError
                 } else {
-                    onSave(CustomHeader(name = trimmedName, value = trimmedValue))
+                    onSave(CustomHeader(name = trimmedName, value = nextValue))
                 }
             }
         },
