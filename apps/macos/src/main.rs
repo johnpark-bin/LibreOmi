@@ -564,10 +564,12 @@ struct WeftView {
     permissions_tx: mpsc::Sender<(
         platform::permissions::PermissionKind,
         platform::permissions::PermissionStatus,
+        bool,
     )>,
     permissions_rx: mpsc::Receiver<(
         platform::permissions::PermissionKind,
         platform::permissions::PermissionStatus,
+        bool,
     )>,
     permissions_pending_async: bool,
     server_token_status: BTreeMap<String, bool>,
@@ -1801,7 +1803,7 @@ impl WeftView {
             self.server_test_results.insert(sid, res);
             changed = true;
         }
-        while let Ok((kind, status)) = self.permissions_rx.try_recv() {
+        while let Ok((kind, status, notify_toast)) = self.permissions_rx.try_recv() {
             self.permissions_pending_async = false;
             match kind {
                 platform::permissions::PermissionKind::Notifications => {
@@ -1814,18 +1816,13 @@ impl WeftView {
             }
             self.permission_entries =
                 platform::permissions::query_sync_permissions(self.notification_permission);
-            self.status_toast = Some(match lang {
-                Lang::Ko => format!(
+            if notify_toast {
+                self.status_toast = Some(format!(
                     "{}: {}",
                     platform::permissions::permission_title(kind, lang),
                     platform::permissions::permission_status_label(status, lang)
-                ),
-                Lang::En => format!(
-                    "{}: {}",
-                    platform::permissions::permission_title(kind, lang),
-                    platform::permissions::permission_status_label(status, lang)
-                ),
-            });
+                ));
+            }
             changed = true;
         }
         if self.downloading_pack.is_some()
@@ -2513,7 +2510,7 @@ impl WeftView {
         );
     }
 
-    fn refresh_permissions(&mut self, cx: &mut Context<Self>) {
+    fn refresh_permissions(&mut self, notify_toast: bool, cx: &mut Context<Self>) {
         self.calendar_auth = query_calendar_auth_state();
         self.permission_entries =
             platform::permissions::query_sync_permissions(self.notification_permission);
@@ -2521,7 +2518,11 @@ impl WeftView {
             self.permissions_pending_async = true;
             let tx = self.permissions_tx.clone();
             platform::permissions::query_notification_permission_async(move |status| {
-                let _ = tx.send((platform::permissions::PermissionKind::Notifications, status));
+                let _ = tx.send((
+                    platform::permissions::PermissionKind::Notifications,
+                    status,
+                    notify_toast,
+                ));
             });
         }
         cx.notify();
@@ -2538,13 +2539,13 @@ impl WeftView {
                 self.permissions_pending_async = true;
                 let tx = self.permissions_tx.clone();
                 platform::permissions::request_microphone_permission(move |status| {
-                    let _ = tx.send((PermissionKind::Microphone, status));
+                    let _ = tx.send((PermissionKind::Microphone, status, true));
                 });
                 cx.notify();
             }
             PermissionKind::Bluetooth => {
                 let _ = self.ensure_ble_central();
-                self.refresh_permissions(cx);
+                self.refresh_permissions(false, cx);
                 self.status_toast = Some(
                     i18n::tr(
                         self.lang,
@@ -2557,7 +2558,7 @@ impl WeftView {
             }
             PermissionKind::Calendar => {
                 platform::permissions::request_calendar_permission();
-                self.refresh_permissions(cx);
+                self.refresh_permissions(false, cx);
                 self.status_toast = Some(
                     i18n::tr(
                         self.lang,
@@ -2572,7 +2573,7 @@ impl WeftView {
                 self.permissions_pending_async = true;
                 let tx = self.permissions_tx.clone();
                 platform::permissions::request_notification_permission(move |status| {
-                    let _ = tx.send((PermissionKind::Notifications, status));
+                    let _ = tx.send((PermissionKind::Notifications, status, true));
                 });
                 cx.notify();
             }
@@ -2626,7 +2627,7 @@ impl WeftView {
                 false,
                 p,
                 cx.listener(|this, _, _, cx| {
-                    this.refresh_permissions(cx);
+                    this.refresh_permissions(true, cx);
                     this.status_toast = Some(
                         i18n::tr(
                             this.lang,
@@ -7428,23 +7429,46 @@ impl WeftView {
             list_toolbar = list_toolbar.child(right_actions);
         }
 
-        let mut list_scroll = div()
-            .id("history-list-scroll")
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .overflow_y_scroll();
-        if self.conversations.is_empty() {
-            list_scroll = list_scroll.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child(tr(Key::EmptyHistory)),
-            );
+        let list_body = if self.conversations.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .min_w_0()
+                .rounded(px(14.))
+                .bg(p.surface)
+                .justify_center()
+                .text_center()
+                .child(ui::components::empty_state(
+                    "icons/history.svg",
+                    tr(Key::EmptyHistory),
+                    if self.history_query.is_empty() {
+                        i18n::tr(
+                            lang,
+                            "실시간에서 녹음을 시작하세요.",
+                            "Start recording in Live.",
+                        )
+                    } else {
+                        i18n::tr(
+                            lang,
+                            "다른 검색어로 다시 찾아보세요.",
+                            "Try another search term.",
+                        )
+                    },
+                    p,
+                ))
+                .into_any_element()
         } else {
+            let mut list_scroll = div()
+                .id("history-list-scroll")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .overflow_y_scroll();
             for conv in &self.conversations {
                 let id = conv.id.clone();
                 let title = if conv.title.trim().is_empty() {
@@ -7576,7 +7600,8 @@ impl WeftView {
                         ),
                 );
             }
-        }
+            list_scroll.into_any_element()
+        };
         let list = div()
             .flex()
             .flex_col()
@@ -7585,7 +7610,7 @@ impl WeftView {
             .flex_shrink_0()
             .min_h_0()
             .when(!self.conversations.is_empty(), |d| d.child(list_toolbar))
-            .child(list_scroll);
+            .child(list_body);
 
         let detail = if let Some(conv) = &self.selected_conversation {
             self.render_conversation_detail(
@@ -10203,7 +10228,7 @@ impl WeftView {
                                 this.settings_tab = tab;
                                 this.refresh_data(cx);
                                 if tab == SettingsTab::Permissions {
-                                    this.refresh_permissions(cx);
+                                    this.refresh_permissions(false, cx);
                                 }
                                 cx.notify();
                             }),
@@ -16702,34 +16727,43 @@ impl Render for WeftView {
             main = main.child(
                 div()
                     .absolute()
-                    .top(px(56.))
-                    .right(px(20.))
-                    .max_w(px(520.))
+                    .bottom(px(16.))
+                    .left(px(0.))
+                    .right(px(0.))
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(px(10.))
-                    .bg(p.accent_soft)
-                    .text_xs()
-                    .text_color(p.on_accent_soft)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.status_toast = None;
-                            this.toast_last_text = None;
-                            this.toast_set_at = None;
-                            cx.notify();
-                        }),
-                    )
-                    .child(div().flex_1().min_w_0().child(toast.clone()))
-                    .child(div().flex_shrink_0().child(assets::icon(
-                        "icons/x.svg",
-                        12.,
-                        p.on_accent_soft,
-                    ))),
+                    .justify_center()
+                    .px(px(20.))
+                    .child(
+                        div()
+                            .max_w(px(520.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(16.))
+                            .py(px(8.))
+                            .rounded(px(999.))
+                            .bg(p.accent_soft)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_xs()
+                            .text_color(p.on_accent_soft)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.status_toast = None;
+                                    this.toast_last_text = None;
+                                    this.toast_set_at = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(div().flex_1().min_w_0().child(toast.clone()))
+                            .child(div().flex_shrink_0().child(assets::icon(
+                                "icons/x.svg",
+                                12.,
+                                p.on_accent_soft,
+                            ))),
+                    ),
             );
         }
         root = root.child(main);
