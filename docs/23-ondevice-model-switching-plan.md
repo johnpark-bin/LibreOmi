@@ -315,11 +315,11 @@ flowchart TD
 
 #### OM-12 — 최종 전체 검증·설치 및 소유자 플레이 준비
 - **선행**: `OM-11`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: §6 전체 검증 실행, `./build.sh install --platform macos --mode release`로 `/Applications/Weft.app` 설치·`codesign`·실행 확인, 연결 Android 기기(`SM-F966N` 등) `adb install -r --user 0` 설치, `crates/server` 변경 시 로컬·`darkshire` 서버 재배포(`OMD-4`), 소유자 플레이 체크리스트 정리(`origin/main` `push`는 별도 요청 시에만).
 - **완료 조건**: `OMAC-8`, `OMAC-9` 충족, `git status` 클린, 모든 브랜치 `main` `--no-ff` 병합 완료.
-- **검증 근거**: 미실행
-- **남은 쟁점**: `origin/main` `push`는 소유자 별도 요청 시까지 보류.
+- **검증 근거**: `e131466` 기준 §6 전체 통과 — `git diff c7fabd7..HEAD -- apps/android/app/build.gradle.kts` 0줄(`sherpa-onnx 2.0.4` 유지), `cargo fmt --check`(4크레이트), `./build.sh test`(코어·FFI·서버·Android 단위·린트 통과), `./build.sh test --target app --platform macos`(106 passed), `./scripts/build_test.sh`(56건), `./build.sh install --platform macos --mode release`(`/Applications/Weft.app` 원자적 교체·`codesign --verify --deep --strict`·실행 PID `45913`), Android dev APK, iOS 빌드(`apps/ios/build/Debug-iphoneos/Weft.app`). Android 3대(`TB322FC`, `2412DPC0AG`, `SM_F966N`) `-r --user 0` 설치(`Success`, 데이터 보존). `crates/server` 직접 변경 없음(공용 `OpenAi::without_proxy()` 기본 `false`, `./build.sh test --target server` 통과) → 서버 재배포 불필요. 에뮬레이터 종료 및 임시 `/tmp/weft-om-*` 삭제 완료.
+- **남은 쟁점**: `origin/main` `push`는 소유자 별도 요청 시까지 보류. 소유자 실기기 확인 체크리스트: (1) macOS `Cohere Transcribe 2 2B Q8`·`Whisper large-v3-turbo Q8`·`Gemma 4 12B/26B-A4B` 실모델 녹음/요약/질문·`DeviceOnly` 동작, (2) Android `SM_F966N` `Cohere Transcribe 2.0 Nano`·`SenseVoice Small` 실제 다운로드·전사·메모리(`memoryBytes` 실측)·명시 언어 폴백, (3) `Settings > 온디바이스 모델` `Local Inference Runtimes` 카드 및 `ProcessingScreen` `OnDeviceSection` 최종 육안 점검, (4) 후속 낮음 항목(macOS `Installed` 칩 위치·언어팩 정렬 `ko→en→ja→zh`, `TinyAsrPacksToggleCard` 전용 리소스).
 
 ---
 
@@ -351,3 +351,4 @@ flowchart TD
 | 2027-01-01 | `OM-06` 완료 | `CohereNanoPendingCard` 제거 후 `ModelsScreen`·`ProcessingScreen`에 `TinyASR`·`Cohere Nano`·`SenseVoice`·`Nemotron` 다중 STT 전환 UI, 미설치 바로가기, Cohere 명시 언어/폴백 안내, `Processing.kt` 정밀 ID 판정, 한/영 문자열 및 `ScreenLogicTest`·`ScreensTest` 갱신 완료 | `feat/2027-01-01-om05-06-android` |
 | 2027-01-01 | `OM-03` | macOS `MacOnDevice` 실연결(`CohereLlamaStt`/`WhisperCliStt`/`GemmaLlamaLlm`·`has_llm`·재기동 선택 보존·종료 시 `shutdown()`), 준비 상태 헬퍼·`has_any_on_device_stt_model()` 확장, `Models`/`Processing`/`Live` 선택·배지·`llama.cpp` 1클릭 설치·`whisper-cli` 복사 UI, `processing_backend_gaps`/`chat_llm_blocker` 연동(`weft-macos` fmt·clippy 0경고·`98 passed; 0 failed`) | `feat/2027-01-01-om03-macos-wiring-ui` |
 | 2027-01-01 | `OM-08` 완료 | 9개 문서(`docs/11`·`13`·`16`·`18`·`23`·`specs/processing-backends.md`·`manual/macos.md`·`README.md`·`SUMMARY.ko.md`)를 `OM-01`–`OM-06` 실구현(`llama.cpp b13678` `/v1/audio/transcriptions` multipart·`.dylib` 동일 디렉터리 상대 심볼릭 링크 제한 허용, `whisper-cli` 외부 서브프로세스, `MerriWit` `8c220d85`·`csukuangfj` `2365baeacb` int8 개별 파일, `KeyedIdlePool`)과 정합 갱신. `ModelCatalog.kt` URL·크기·SHA-256 100% 일치, 상대 링크 262건 깨짐 0건, `README.md` 144줄 확인(`OM-07` 미변경) | `docs/2027-01-01-om08-doc-alignment` |
+| 2027-01-01 | `OM-07`·`OM-09`–`OM-12` 완료 | `OM-07` 통합 검증, 3회 독립 재귀 검수(Cycle 1 치명 1건 `.proxy(None)` 등 수정, Cycle 2–3 치명 0건 통과) 및 `e131466` 기준 §6 전체 검증(`build.gradle.kts` 0줄 diff, `fmt`, `./build.sh test`, macOS 106 passed, `build_test.sh` 56건, `./build.sh install --platform macos --mode release` PID `45913`, Android dev APK, iOS 빌드) 통과. Android 3대(`TB322FC`, `2412DPC0AG`, `SM_F966N`) 설치(`Success`) 완료 | `docs/2027-01-01-om12-complete` |
