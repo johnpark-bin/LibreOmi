@@ -730,21 +730,21 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
             }
             let diarizer =
                 crate::platform::diarizer::SherpaDiarizer::new(diar_models_dir.clone(), None);
-            let Ok(mut turns) = diarizer.diarize_pcm(
+            // `PostDiarizer` 계약은 오디오 파일 기준 상대 ms(`0..duration_ms`)다.
+            match diarizer.diarize_pcm(
                 &pcm,
                 &settings.diarization_embedding_model,
                 settings.diarization_threshold,
                 settings.diarization_max_speakers,
                 settings.diarization_threads,
                 cancel,
-            ) else {
-                return Vec::new();
-            };
-            for turn in &mut turns {
-                turn.start_ms = recording.started_at.saturating_add(turn.start_ms);
-                turn.end_ms = recording.started_at.saturating_add(turn.end_ms);
+            ) {
+                Ok(turns) => turns,
+                Err(err) => {
+                    log::warn!("event=macos_tinyasr_post_diarize_failed err={err}");
+                    Vec::new()
+                }
             }
-            turns
         },
     )));
 

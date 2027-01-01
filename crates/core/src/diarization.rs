@@ -107,6 +107,93 @@ pub fn compact_segment_speakers(segments: &mut [Segment]) {
     }
 }
 
+/// `is_user == true` 조각을 건드리지 않고 나머지 조각에 화자 구간을 겹침 배정·압축한다.
+/// `all_absolute`가 `true`이면 절대 시각(`start_at`/`end_at`), `false`이면 상대 시각(`start`/`end`, 초)으로 매핑한다.
+pub fn apply_turns_preserving_user(
+    segments: &mut [Segment],
+    turns: &[SpeakerTurn],
+    all_absolute: bool,
+) {
+    if segments.is_empty() || turns.is_empty() {
+        return;
+    }
+    let non_user_indices: Vec<usize> = segments
+        .iter()
+        .enumerate()
+        .filter_map(|(i, seg)| (!seg.is_user).then_some(i))
+        .collect();
+    if non_user_indices.is_empty() {
+        return;
+    }
+    let mut target: Vec<Segment> = non_user_indices
+        .iter()
+        .map(|&i| segments[i].clone())
+        .collect();
+    if all_absolute {
+        assign_speakers_by_overlap(&mut target, turns);
+    } else {
+        assign_speakers_by_relative_overlap(&mut target, turns);
+    }
+    for (&i, seg) in non_user_indices.iter().zip(target) {
+        segments[i].speaker_id = seg.speaker_id;
+    }
+    compact_segment_speakers(segments);
+}
+
+/// 화자 ID 재할당/압축 시 기존 수동 `speaker_names`를 세그먼트 다수결 겹침으로 안전하게 재매핑한다.
+/// 충돌(서로 다른 기존 이름이 같은 새 화자 ID를 최다 점유)하거나 대응 세그먼트가 사라진 이름은
+/// 잘못된 화자에게 붙지 않도록 버린다.
+pub fn remap_speaker_names_by_segments(
+    old_ids: &[i64],
+    new_segments: &[Segment],
+    old_names: &HashMap<i64, String>,
+) -> HashMap<i64, String> {
+    if old_names.is_empty() || old_ids.len() != new_segments.len() {
+        return HashMap::new();
+    }
+    // (old_id, new_id) -> count
+    let mut counts: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    for (&old_id, seg) in old_ids.iter().zip(new_segments.iter()) {
+        if old_names.contains_key(&old_id) {
+            *counts.entry((old_id, seg.speaker_id)).or_default() += 1;
+        }
+    }
+    // old_id별 최다 득표 new_id 산출.
+    let mut old_to_new: BTreeMap<i64, (i64, usize)> = BTreeMap::new();
+    for ((old_id, new_id), cnt) in counts {
+        match old_to_new.get(&old_id) {
+            Some(&(_, best_cnt)) if cnt <= best_cnt => {}
+            _ => {
+                old_to_new.insert(old_id, (new_id, cnt));
+            }
+        }
+    }
+    // 같은 new_id로 여러 named old_id가 몰리면 가장 많은 조각을 가진 쪽만 채택한다(동률이면 폐기).
+    let mut new_candidates: BTreeMap<i64, Vec<(i64, usize)>> = BTreeMap::new();
+    for (old_id, (new_id, cnt)) in old_to_new {
+        new_candidates
+            .entry(new_id)
+            .or_default()
+            .push((old_id, cnt));
+    }
+    let mut out = HashMap::new();
+    for (new_id, mut cands) in new_candidates {
+        cands.sort_by_key(|a| std::cmp::Reverse(a.1));
+        if cands.len() > 1 && cands[0].1 == cands[1].1 {
+            continue;
+        }
+        if let Some((winner_old, _)) = cands.first()
+            && let Some(name) = old_names.get(winner_old)
+        {
+            let clean = normalize_speaker_name(name);
+            if !clean.is_empty() {
+                out.insert(new_id, clean);
+            }
+        }
+    }
+    out
+}
+
 /// `MicAndSystem` 모드에서 시스템 채널의 화자 ID에 오프셋(+1)을 적용해 본인(0)과 충돌하지 않게 한다.
 pub fn apply_channel_offset(turns: &mut [SpeakerTurn], offset: i64) {
     for turn in turns {
@@ -381,6 +468,25 @@ mod tests {
             segs.iter().map(|s| s.speaker_id).collect::<Vec<_>>(),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn remaps_speaker_names_without_swapping_or_keeping_orphans() {
+        let mut names = HashMap::new();
+        names.insert(0, "김PM".into());
+        names.insert(2, "박개발".into());
+        names.insert(9, "사라진화자".into());
+        let old_ids = vec![0, 0, 2];
+        // old 0 -> new 1, old 2 -> new 0, old 9 -> 없음(고아 제거)
+        let new_segs = vec![seg(0, 1_000, 1), seg(1_000, 2_000, 1), seg(2_000, 3_000, 0)];
+        let remapped = remap_speaker_names_by_segments(&old_ids, &new_segs, &names);
+        assert_eq!(remapped.get(&1).map(String::as_str), Some("김PM"));
+        assert_eq!(remapped.get(&0).map(String::as_str), Some("박개발"));
+        assert!(!remapped.contains_key(&9));
+        // 동률 충돌 시 잘못된 이름 스왑을 막기 위해 해당 new_id는 버린다.
+        let tie_segs = vec![seg(0, 1_000, 0), seg(1_000, 2_000, 0)];
+        let tie_remapped = remap_speaker_names_by_segments(&[0, 2], &tie_segs, &names);
+        assert!(tie_remapped.is_empty());
     }
 }
 

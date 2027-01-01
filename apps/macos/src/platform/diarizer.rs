@@ -19,7 +19,7 @@ use weft_core::{
     backend::{BackendError, BackendResult, Cancel},
     diarization::{
         SpeakerTurn, assign_speakers_by_overlap, assign_speakers_by_relative_overlap,
-        compact_speaker_turns, should_run_on_device_diarization,
+        compact_segment_speakers, compact_speaker_turns, should_run_on_device_diarization,
     },
     model::Segment,
     settings::{
@@ -181,6 +181,161 @@ pub fn stream_ms_to_wall_ms(
     origin_ms.saturating_add(clamped)
 }
 
+/// 실시간·수동 화자 구분 실행 결과(오류·미설치·미지원 오디오를 정직하게 구분한다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveDiarizeOutcome {
+    Turns(Vec<SpeakerTurn>),
+    NotInstalled,
+    UnsupportedAudio(&'static str),
+    EmptyAudio,
+    ProcessFailed(String),
+}
+
+/// 앵커 목록을 기준으로 단일 구간 `(start_ms, end_ms)`을 일시중지 공백에서 분할해 `wall_ms`로 변환한다.
+pub fn map_turns_to_wall_ms(
+    turns: &[SpeakerTurn],
+    sync: Option<&crate::platform::retention::AudioTimelineSync>,
+    origin_ms: i64,
+) -> Vec<SpeakerTurn> {
+    let mut out = Vec::new();
+    for t in turns {
+        let raw_s = t.start_ms.max(0);
+        let raw_e = t.end_ms.max(0);
+        if raw_e <= raw_s {
+            continue;
+        }
+        let Some(sync) = sync.filter(|s| !s.anchors.is_empty()) else {
+            out.push(SpeakerTurn {
+                start_ms: origin_ms.saturating_add(raw_s),
+                end_ms: origin_ms.saturating_add(raw_e),
+                speaker_id: t.speaker_id,
+            });
+            continue;
+        };
+        let mut cursor = raw_s;
+        while cursor < raw_e {
+            let idx = sync.anchors.partition_point(|&(s, _)| s <= cursor);
+            let (anchor_s, anchor_w) = if idx == 0 {
+                sync.anchors[0]
+            } else {
+                sync.anchors[idx - 1]
+            };
+            let next_boundary = sync
+                .anchors
+                .get(idx)
+                .map(|&(s, _)| s)
+                .unwrap_or(raw_e)
+                .min(raw_e);
+            if next_boundary <= cursor {
+                break;
+            }
+            let ws = anchor_w.saturating_add(cursor.saturating_sub(anchor_s));
+            let we = anchor_w.saturating_add(next_boundary.saturating_sub(anchor_s));
+            if we > ws {
+                out.push(SpeakerTurn {
+                    start_ms: ws,
+                    end_ms: we,
+                    speaker_id: t.speaker_id,
+                });
+            }
+            cursor = next_boundary;
+        }
+    }
+    compact_speaker_turns(&mut out);
+    out
+}
+
+/// 파일로 저장된 실시간 녹음(`.pcm` 원본 16kHz mono i16 LE 또는 16kHz mono PCM16 `.wav`)에
+/// 공용 화자 구분을 실행하고 원인을 구분해 돌려준다.
+#[allow(clippy::too_many_arguments)]
+pub fn diarize_live_session_checked(
+    models_root: &Path,
+    runtime_override: Option<PathBuf>,
+    settings: &Settings,
+    model_id: &str,
+    audio_path: &Path,
+    is_wav: bool,
+    sync: Option<&crate::platform::retention::AudioTimelineSync>,
+    origin_ms: i64,
+    cancel: &Cancel,
+) -> LiveDiarizeOutcome {
+    if !should_run_on_device_diarization(settings, model_id) {
+        return LiveDiarizeOutcome::EmptyAudio;
+    }
+    if !audio_path.is_file() {
+        return LiveDiarizeOutcome::UnsupportedAudio("missing audio file");
+    }
+    let rt_root = match runtime_override.clone().or_else(find_sherpa_runtime_dir) {
+        Some(r) => r,
+        None => return LiveDiarizeOutcome::NotInstalled,
+    };
+    let Some(paths) = resolve_sherpa_paths(&rt_root) else {
+        return LiveDiarizeOutcome::NotInstalled;
+    };
+    if paths.diarization_bin.is_none()
+        || diarization_models_paths(models_root, &settings.diarization_embedding_model).is_none()
+    {
+        return LiveDiarizeOutcome::NotInstalled;
+    }
+    if is_wav
+        && !audio_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        return LiveDiarizeOutcome::UnsupportedAudio("only 16kHz mono PCM16 WAV is supported");
+    }
+    let bytes = match std::fs::read(audio_path) {
+        Ok(b) => b,
+        Err(_) => return LiveDiarizeOutcome::ProcessFailed("audio read failed".into()),
+    };
+    let pcm: Vec<i16> = if is_wav {
+        match weft_core::audio::parse_wav(&bytes) {
+            Ok(wav) => {
+                if wav.sample_rate != 16_000 || wav.channels != 1 || wav.bits_per_sample != 16 {
+                    return LiveDiarizeOutcome::UnsupportedAudio("expected 16kHz mono PCM16 WAV");
+                }
+                wav.pcm
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| i16::from_le_bytes(*c))
+                    .collect()
+            }
+            Err(_) => return LiveDiarizeOutcome::UnsupportedAudio("invalid WAV format"),
+        }
+    } else {
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
+            .collect()
+    };
+    if pcm.is_empty() {
+        return LiveDiarizeOutcome::EmptyAudio;
+    }
+    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), Some(rt_root));
+    match diarizer.diarize_pcm(
+        &pcm,
+        &settings.diarization_embedding_model,
+        settings.diarization_threshold,
+        settings.diarization_max_speakers,
+        settings.diarization_threads,
+        cancel,
+    ) {
+        Ok(raw_turns) => {
+            let mapped = map_turns_to_wall_ms(&raw_turns, sync, origin_ms);
+            if mapped.is_empty() {
+                LiveDiarizeOutcome::EmptyAudio
+            } else {
+                LiveDiarizeOutcome::Turns(mapped)
+            }
+        }
+        Err(e) => LiveDiarizeOutcome::ProcessFailed(e.to_string()),
+    }
+}
+
 /// 파일로 저장된 실시간 녹음(`.pcm` 원본 i16 LE 또는 `.wav`)에 공용 화자 구분을 실행하고
 /// `wall_ms` 기준으로 정렬·압축(`0, 1, 2, …`)된 화자 구간을 돌려준다.
 #[allow(clippy::too_many_arguments)]
@@ -195,56 +350,23 @@ pub fn diarize_live_session_file(
     origin_ms: i64,
     cancel: &Cancel,
 ) -> BackendResult<Vec<SpeakerTurn>> {
-    if !should_run_on_device_diarization(settings, model_id) || !audio_path.is_file() {
-        return Ok(Vec::new());
-    }
-    let bytes = std::fs::read(audio_path)
-        .map_err(|_| BackendError::Retryable("live diarization audio read failed".into()))?;
-    let pcm: Vec<i16> = if is_wav {
-        match weft_core::audio::parse_wav(&bytes) {
-            Ok(wav) => wav
-                .pcm
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| i16::from_le_bytes(*c))
-                .collect(),
-            Err(_) => return Ok(Vec::new()),
-        }
-    } else {
-        bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| i16::from_le_bytes(*c))
-            .collect()
-    };
-    if pcm.is_empty() {
-        return Ok(Vec::new());
-    }
-    let diarizer = SherpaDiarizer::new(models_root.to_path_buf(), runtime_override);
-    let raw_turns = diarizer.diarize_pcm(
-        &pcm,
-        &settings.diarization_embedding_model,
-        settings.diarization_threshold,
-        settings.diarization_max_speakers,
-        settings.diarization_threads,
+    match diarize_live_session_checked(
+        models_root,
+        runtime_override,
+        settings,
+        model_id,
+        audio_path,
+        is_wav,
+        sync,
+        origin_ms,
         cancel,
-    )?;
-    let mut mapped: Vec<SpeakerTurn> = raw_turns
-        .into_iter()
-        .filter_map(|t| {
-            let start_ms = stream_ms_to_wall_ms(sync, origin_ms, t.start_ms);
-            let end_ms = stream_ms_to_wall_ms(sync, origin_ms, t.end_ms);
-            (end_ms > start_ms).then_some(SpeakerTurn {
-                start_ms,
-                end_ms,
-                speaker_id: t.speaker_id,
-            })
-        })
-        .collect();
-    compact_speaker_turns(&mut mapped);
-    Ok(mapped)
+    ) {
+        LiveDiarizeOutcome::Turns(turns) => Ok(turns),
+        LiveDiarizeOutcome::ProcessFailed(msg) => Err(BackendError::Retryable(msg)),
+        LiveDiarizeOutcome::NotInstalled
+        | LiveDiarizeOutcome::UnsupportedAudio(_)
+        | LiveDiarizeOutcome::EmptyAudio => Ok(Vec::new()),
+    }
 }
 
 /// 화자 구간(`turns`, 상대 ms 기준)을 전사 조각에 시간 겹침으로 배정한다.
@@ -379,11 +501,11 @@ impl SherpaDiarizer {
             })
             .unwrap_or_default();
         if !status.success() {
-            log::warn!(
-                "event=macos_diarizer_failed code={}",
-                status.code().unwrap_or(-1)
-            );
-            return Ok(Vec::new());
+            let code = status.code().unwrap_or(-1);
+            log::warn!("event=macos_diarizer_failed code={code}");
+            return Err(BackendError::Retryable(format!(
+                "diarizer exited with code {code}"
+            )));
         }
         Ok(parse_diarization_output(&String::from_utf8_lossy(
             &stdout_bytes,
@@ -420,6 +542,7 @@ pub fn maybe_diarize_segments(
         cancel,
     )?;
     apply_turns_to_segments(segments, &turns, recording_started_at);
+    compact_segment_speakers(segments);
     Ok(turns)
 }
 
@@ -465,6 +588,27 @@ mod tests {
         assert_eq!(stream_ms_to_wall_ms(Some(&sync), 0, 2_000), 12_000);
         assert_eq!(stream_ms_to_wall_ms(Some(&sync), 0, 6_000), 21_000);
         assert_eq!(stream_ms_to_wall_ms(None, 50_000, 1_200), 51_200);
+        // 일시중지 앵커 경계(5_000ms)를 걸친 발화는 두 구간으로 분할돼 공백(15_000..20_000)으로 팽창하지 않는다.
+        let split_turns = map_turns_to_wall_ms(
+            &[SpeakerTurn {
+                start_ms: 4_000,
+                end_ms: 6_000,
+                speaker_id: 2,
+            }],
+            Some(&sync),
+            0,
+        );
+        assert_eq!(split_turns.len(), 2);
+        assert_eq!(
+            (split_turns[0].start_ms, split_turns[0].end_ms),
+            (14_000, 15_000)
+        );
+        assert_eq!(
+            (split_turns[1].start_ms, split_turns[1].end_ms),
+            (20_000, 21_000)
+        );
+        assert_eq!(split_turns[0].speaker_id, 0);
+        assert_eq!(split_turns[1].speaker_id, 0);
         assert!(
             auto_args
                 .iter()
