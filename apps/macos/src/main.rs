@@ -41,8 +41,11 @@ use weft_core::{
     replacements::{CorrectionSuggestion, ReplacementRule},
     sdcard::Pending as SdPending,
     settings::{
-        ButtonAction, CloudLlm, CloudStt, CustomHeader, EgressPolicy, SecretKey, ServerProfile,
-        server_token_key,
+        ButtonAction, CloudLlm, CloudStt, CustomHeader, DIARIZATION_EMBEDDING_CAMPPLUS,
+        DIARIZATION_EMBEDDING_TITANET, EgressPolicy, OnDeviceModelOptions, SecretKey,
+        ServerProfile, clamp_diarization_max_speakers, clamp_diarization_threshold,
+        clamp_llm_context_size, clamp_qwen_chunk_seconds, normalize_diarization_embedding,
+        normalize_nemotron_latency_ms, server_token_key,
     },
     store::Job,
     transcript_format::{
@@ -90,12 +93,16 @@ use crate::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
         offline_models::{
-            COHERE_STT_MODEL_ID, DownloadProgress, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID,
+            COHERE_NANO_MODEL_ID, COHERE_STT_MODEL_ID, DIAR_CAMPPLUS_MODEL_ID,
+            DIAR_PYANNOTE_SEG_MODEL_ID, DIAR_TITANET_LARGE_MODEL_ID, DownloadProgress,
             HIGH_ACCURACY_OFFLINE_MODELS, LLAMA_RUNTIME_ID, LLAMA_RUNTIME_MACOS_ARM64,
-            LocalRuntimeStatus, OfflineModelSpec, OfflineRole, WHISPER_TURBO_MODEL_ID,
-            delete_offline_model, detect_local_runtimes, download_llama_runtime_verified,
-            download_offline_model_verified, format_gb, offline_model_installed,
-            offline_model_partial,
+            LocalRuntimeStatus, OfflineFamily, OfflineModelSpec, OfflineRole, OfflineRuntimeKind,
+            QWEN3_ASR_0_6B_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID, SENSEVOICE_MODEL_ID,
+            SHERPA_RUNTIME_ID, SHERPA_RUNTIME_MACOS_ARM64, WHISPER_SMALL_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID, delete_offline_model, detect_local_runtimes,
+            download_llama_runtime_verified, download_offline_model_verified,
+            download_sherpa_runtime_verified, find_offline_model, format_gb,
+            nemotron_model_id_for_latency, offline_model_installed, offline_model_partial,
         },
         retention::{
             AudioTimelineSync, RECOVERY_PCM_FILE, RecoveryMeta, RecoveryOutcome,
@@ -536,6 +543,14 @@ struct WeftView {
     on_device_stt_model: String,
     on_device_llm_model: String,
     tinyasr_threads: u8,
+    model_options: OnDeviceModelOptions,
+    diarization_enabled: bool,
+    diarization_embedding_model: String,
+    diarization_threshold: f32,
+    diarization_max_speakers: u8,
+    diarization_threads: u8,
+    models_filter: prefs::ModelFilter,
+    toggled_model_cards: BTreeMap<&'static str, bool>,
     button_single_tap: ButtonAction,
     button_double_tap: ButtonAction,
     llm_disabled: bool,
@@ -678,6 +693,7 @@ struct WeftView {
     repl_from_input: Entity<TextInput>,
     repl_to_input: Entity<TextInput>,
     model_search_input: Entity<TextInput>,
+    qwen_hotwords_input: Entity<TextInput>,
     speaker_profile_name_input: Entity<TextInput>,
     note_rule_input: Entity<TextInput>,
     daily_rule_input: Entity<TextInput>,
@@ -706,6 +722,12 @@ impl WeftView {
             on_device_stt_model,
             on_device_llm_model,
             tinyasr_threads,
+            model_options,
+            diarization_enabled,
+            diarization_embedding_model,
+            diarization_threshold,
+            diarization_max_speakers,
+            diarization_threads,
             button_single_tap,
             button_double_tap,
             cloud_stt,
@@ -756,6 +778,12 @@ impl WeftView {
                     s.on_device_stt_model,
                     s.on_device_llm_model,
                     s.tinyasr_threads,
+                    s.model_options,
+                    s.diarization_enabled,
+                    s.diarization_embedding_model,
+                    s.diarization_threshold,
+                    s.diarization_max_speakers,
+                    s.diarization_threads,
                     s.button_single_tap,
                     s.button_double_tap,
                     s.cloud_stt,
@@ -796,6 +824,12 @@ impl WeftView {
                 Vec::new(),
                 weft_core::backend::tinyasr::MODEL_ID.to_owned(),
                 String::new(),
+                0u8,
+                OnDeviceModelOptions::default(),
+                true,
+                DIARIZATION_EMBEDDING_CAMPPLUS.to_owned(),
+                weft_core::settings::DEFAULT_DIARIZATION_THRESHOLD,
+                weft_core::settings::DEFAULT_DIARIZATION_MAX_SPEAKERS,
                 0u8,
                 prefs::DEFAULT_SINGLE_TAP_ACTION,
                 prefs::DEFAULT_DOUBLE_TAP_ACTION,
@@ -1299,6 +1333,22 @@ impl WeftView {
                 cx,
             )
         });
+        let qwen_hotwords_init = model_options.qwen_asr.hotwords.clone();
+        let qwen_hotwords_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                i18n::tr(
+                    lang,
+                    "용어 힌트 (쉼표 구분, 예: Weft, Omi)…",
+                    "Hotwords (comma-separated, e.g., Weft, Omi)…",
+                ),
+                false,
+                cx,
+            );
+            if !qwen_hotwords_init.is_empty() {
+                input.set_value(qwen_hotwords_init, cx);
+            }
+            input
+        });
         let speaker_profile_name_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(
@@ -1472,6 +1522,14 @@ impl WeftView {
             on_device_stt_model,
             on_device_llm_model,
             tinyasr_threads,
+            model_options,
+            diarization_enabled,
+            diarization_embedding_model,
+            diarization_threshold,
+            diarization_max_speakers,
+            diarization_threads,
+            models_filter: prefs::ModelFilter::All,
+            toggled_model_cards: BTreeMap::new(),
             button_single_tap,
             button_double_tap,
             llm_disabled,
@@ -1612,6 +1670,7 @@ impl WeftView {
             repl_from_input,
             repl_to_input,
             model_search_input,
+            qwen_hotwords_input,
             speaker_profile_name_input,
             note_rule_input,
             daily_rule_input,
@@ -1716,6 +1775,17 @@ impl WeftView {
                             ),
                             Lang::En => format!(
                                 "Installed and SHA-256 verified llama.cpp b13678 runtime ({pack_id})"
+                            ),
+                        });
+                    } else if pack_id == SHERPA_RUNTIME_ID {
+                        self.local_runtimes = detect_local_runtimes();
+                        self.whisper_cli_path = whisper_cli_path();
+                        self.status_toast = Some(match lang {
+                            Lang::Ko => format!(
+                                "sherpa-onnx v2.0.4 런타임({pack_id}) 설치 및 SHA-256 검증 완료"
+                            ),
+                            Lang::En => format!(
+                                "Installed and SHA-256 verified sherpa-onnx v2.0.4 runtime ({pack_id})"
                             ),
                         });
                     } else {
@@ -2198,13 +2268,20 @@ impl WeftView {
             Ok(())
         });
         if let Ok(s) = engine.settings() {
+            state::update_shared_on_device_config(&s);
             self.stt_backend = s.stt;
             self.llm_backend = s.llm;
             self.stt_fallbacks = s.stt_fallbacks;
             self.llm_fallbacks = s.llm_fallbacks;
-            self.on_device_stt_model = s.on_device_stt_model;
-            self.on_device_llm_model = s.on_device_llm_model;
+            self.on_device_stt_model = s.on_device_stt_model.clone();
+            self.on_device_llm_model = s.on_device_llm_model.clone();
             self.tinyasr_threads = s.tinyasr_threads;
+            self.model_options = s.model_options.normalized();
+            self.diarization_enabled = s.diarization_enabled;
+            self.diarization_embedding_model = s.diarization_embedding_model.clone();
+            self.diarization_threshold = s.diarization_threshold;
+            self.diarization_max_speakers = s.diarization_max_speakers;
+            self.diarization_threads = s.diarization_threads;
             self.local_runtimes = detect_local_runtimes();
             self.whisper_cli_path = whisper_cli_path();
             self.button_single_tap = s.button_single_tap;
@@ -3891,11 +3968,14 @@ impl WeftView {
     fn save_tinyasr_threads(&mut self, threads: u8, cx: &mut Context<Self>) {
         let clamped = prefs::clamp_tinyasr_threads(threads);
         self.tinyasr_threads = clamped;
+        self.model_options.tinyasr.threads = clamped;
         if let Some(engine) = &self.engine
             && let Ok(mut s) = engine.settings()
         {
             s.tinyasr_threads = clamped;
+            s.model_options.tinyasr.threads = clamped;
             let _ = engine.save_settings(&s);
+            state::update_shared_on_device_config(&s);
         }
         self.status_toast = Some(if clamped == 0 {
             i18n::tr(self.lang, "TinyASR 스레드: 자동", "TinyASR threads: Auto").into()
@@ -3905,6 +3985,72 @@ impl WeftView {
                 Lang::En => format!("TinyASR threads: {clamped}"),
             }
         });
+        cx.notify();
+    }
+
+    fn update_model_options(
+        &mut self,
+        mutate: impl FnOnce(&mut OnDeviceModelOptions),
+        toast: String,
+        cx: &mut Context<Self>,
+    ) {
+        mutate(&mut self.model_options);
+        self.model_options = self.model_options.normalized();
+        self.tinyasr_threads = self.model_options.tinyasr.threads;
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.model_options = self.model_options.clone();
+            s.tinyasr_threads = self.tinyasr_threads;
+            let _ = engine.save_settings(&s);
+            state::update_shared_on_device_config(&s);
+        }
+        self.status_toast = Some(toast);
+        cx.notify();
+    }
+
+    fn update_diarization_settings(
+        &mut self,
+        mutate: impl FnOnce(&mut weft_core::settings::Settings),
+        toast: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mut snapshot = weft_core::settings::Settings {
+            diarization_enabled: self.diarization_enabled,
+            diarization_embedding_model: self.diarization_embedding_model.clone(),
+            diarization_threshold: self.diarization_threshold,
+            diarization_max_speakers: self.diarization_max_speakers,
+            diarization_threads: self.diarization_threads,
+            model_options: self.model_options.clone(),
+            ..weft_core::settings::Settings::default()
+        };
+        mutate(&mut snapshot);
+        snapshot.diarization_embedding_model =
+            normalize_diarization_embedding(&snapshot.diarization_embedding_model).to_owned();
+        snapshot.diarization_threshold =
+            clamp_diarization_threshold(snapshot.diarization_threshold);
+        snapshot.diarization_max_speakers =
+            clamp_diarization_max_speakers(snapshot.diarization_max_speakers);
+        snapshot.diarization_threads = snapshot.diarization_threads.min(8);
+
+        self.diarization_enabled = snapshot.diarization_enabled;
+        self.diarization_embedding_model = snapshot.diarization_embedding_model.clone();
+        self.diarization_threshold = snapshot.diarization_threshold;
+        self.diarization_max_speakers = snapshot.diarization_max_speakers;
+        self.diarization_threads = snapshot.diarization_threads;
+
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.diarization_enabled = self.diarization_enabled;
+            s.diarization_embedding_model = self.diarization_embedding_model.clone();
+            s.diarization_threshold = self.diarization_threshold;
+            s.diarization_max_speakers = self.diarization_max_speakers;
+            s.diarization_threads = self.diarization_threads;
+            let _ = engine.save_settings(&s);
+            state::update_shared_on_device_config(&s);
+        }
+        self.status_toast = Some(toast);
         cx.notify();
     }
 
@@ -6006,6 +6152,14 @@ impl WeftView {
                 ),
             ),
             (
+                &self.qwen_hotwords_input,
+                i18n::tr(
+                    lang,
+                    "용어 힌트 (쉼표 구분, 예: Weft, Omi)…",
+                    "Hotwords (comma-separated, e.g., Weft, Omi)…",
+                ),
+            ),
+            (
                 &self.speaker_profile_name_input,
                 i18n::tr(
                     lang,
@@ -6354,6 +6508,50 @@ impl WeftView {
         cx.notify();
     }
 
+    fn start_sherpa_runtime_download(&mut self, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        if self.downloading_pack.is_some() {
+            return;
+        }
+        let app_data = state::app_data_dir();
+        let tx = self.download_tx.clone();
+        let policy = self.egress_policy;
+        let pack_id = SHERPA_RUNTIME_ID.to_owned();
+        let total = SHERPA_RUNTIME_MACOS_ARM64.size;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0u64, total)));
+        self.download_cancel = cancel.clone();
+        self.download_progress = progress.clone();
+        self.downloading_pack = Some(pack_id.clone());
+        let size_text = format!("{:.1} MB", total as f64 / 1e6);
+        self.status_toast = Some(if policy == EgressPolicy::DeviceOnly {
+            match lang {
+                Lang::Ko => format!(
+                    "sherpa-onnx v2.0.4 런타임 ({size_text}) 다운로드 시작 (음성 전송 없이 공개 런타임만 SHA-256 검증)…"
+                ),
+                Lang::En => format!(
+                    "Downloading sherpa-onnx v2.0.4 runtime ({size_text}, public runtime only, SHA-256 verified, no audio sent)…"
+                ),
+            }
+        } else {
+            match lang {
+                Lang::Ko => format!(
+                    "sherpa-onnx v2.0.4 런타임 ({size_text}) 다운로드 시작 (이어받기 · SHA-256 검증)…"
+                ),
+                Lang::En => format!(
+                    "Downloading sherpa-onnx v2.0.4 runtime ({size_text}, resumable, SHA-256 verified)…"
+                ),
+            }
+        });
+        std::thread::spawn(move || {
+            let res =
+                download_sherpa_runtime_verified(&app_data, policy, true, &cancel, Some(&progress))
+                    .map(|_| ());
+            let _ = tx.send((pack_id, res));
+        });
+        cx.notify();
+    }
+
     fn refresh_local_runtimes(&mut self, cx: &mut Context<Self>) {
         self.local_runtimes = detect_local_runtimes();
         self.whisper_cli_path = whisper_cli_path();
@@ -6375,6 +6573,7 @@ impl WeftView {
             &root,
             self.local_runtimes.llama_server.is_some(),
             self.whisper_cli_path.is_some(),
+            self.local_runtimes.sherpa_runtime.is_some(),
         )
     }
 
@@ -6389,6 +6588,2052 @@ impl WeftView {
 
     fn has_any_on_device_stt_model(&self) -> bool {
         self.on_device_stt_readiness().is_ready()
+    }
+
+    fn model_family_expanded(&self, key: &'static str, default_open: bool) -> bool {
+        self.toggled_model_cards
+            .get(key)
+            .copied()
+            .unwrap_or(default_open)
+    }
+
+    fn render_thread_selector(
+        &self,
+        current: u8,
+        lang: Lang,
+        p: Palette,
+        on_select: impl Fn(&mut Self, u8, &mut Context<Self>) + 'static + Clone,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut track = ui::components::segmented_track(p).flex_wrap();
+        for n in prefs::TINYASR_THREAD_OPTIONS {
+            let label = if n == 0 {
+                i18n::tr(lang, "자동(0)", "Auto(0)").to_owned()
+            } else {
+                n.to_string()
+            };
+            let cb = on_select.clone();
+            track = track.child(ui::components::segmented_item(
+                label,
+                None,
+                current == n,
+                p,
+                cx.listener(move |this, _, _, cx| cb(this, n, cx)),
+            ));
+        }
+        track
+    }
+
+    fn render_lang_selector(
+        &self,
+        options: &[&'static str],
+        current: &str,
+        lang: Lang,
+        p: Palette,
+        on_select: impl Fn(&mut Self, &'static str, &mut Context<Self>) + 'static + Clone,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut track = ui::components::segmented_track(p).flex_wrap();
+        for &code in options {
+            let label = if code == "yue" {
+                i18n::tr(lang, "광둥어", "Cantonese")
+            } else {
+                speech_language_label(code, lang)
+            };
+            let active = current.trim() == code;
+            let cb = on_select.clone();
+            track = track.child(ui::components::segmented_item(
+                label,
+                None,
+                active,
+                p,
+                cx.listener(move |this, _, _, cx| cb(this, code, cx)),
+            ));
+        }
+        track
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_offline_model_row(
+        &self,
+        spec: &'static OfflineModelSpec,
+        models_root: &std::path::Path,
+        llama_present: bool,
+        whisper_present: bool,
+        sherpa_present: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let lang = self.lang;
+        let installed = offline_model_installed(models_root, spec);
+        let partial = offline_model_partial(models_root, spec);
+        let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+        let is_confirming = self.confirm_offline_download == Some(spec.id);
+        let total_bytes = spec.total_bytes();
+        let size_text = format_gb(total_bytes);
+        let needs_confirm = total_bytes >= 2_000_000_000 && !partial;
+        let dl_progress = self.download_progress.lock().ok().map(|g| *g);
+        let (done_bytes, dl_total) = dl_progress.unwrap_or((0, total_bytes));
+        let pct_u8 = (done_bytes.min(dl_total) * 100)
+            .checked_div(dl_total)
+            .unwrap_or(0) as u8;
+        let pct_f = if dl_total > 0 {
+            (done_bytes as f32 / dl_total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let desc: String = if is_downloading {
+            match lang {
+                Lang::Ko => format!(
+                    "다운로드 중: {} / {} ({pct_u8}%) · 완료 시 SHA-256 검증",
+                    format_gb(done_bytes),
+                    format_gb(dl_total.max(total_bytes)),
+                ),
+                Lang::En => format!(
+                    "Downloading: {} / {} ({pct_u8}%) · SHA-256 verified on completion",
+                    format_gb(done_bytes),
+                    format_gb(dl_total.max(total_bytes)),
+                ),
+            }
+        } else if is_confirming {
+            match lang {
+                Lang::Ko => format!(
+                    "대용량 모델({size_text})입니다. 디스크 여유 공간을 확인하고 내려받을까요?"
+                ),
+                Lang::En => {
+                    format!("Large download ({size_text}). Check available disk space and proceed?")
+                }
+            }
+        } else if installed {
+            offline_model_installed_desc(spec.id, llama_present, sherpa_present, lang).into()
+        } else if partial {
+            i18n::tr(
+                lang,
+                "일부 파일만 설치됨 · 이어받기를 눌러 나머지 파일을 검증 후 받으세요.",
+                "Partially installed · Click Resume to fetch and verify remaining files.",
+            )
+            .into()
+        } else {
+            spec.localized_description(lang).into()
+        };
+
+        let is_selected = match spec.role {
+            OfflineRole::Stt => {
+                prefs::is_on_device_stt_selected(&self.on_device_stt_model, spec.id)
+            }
+            OfflineRole::Llm => {
+                prefs::is_on_device_llm_selected(&self.on_device_llm_model, spec.id)
+            }
+            OfflineRole::Diarization => match spec.id {
+                DIAR_PYANNOTE_SEG_MODEL_ID => self.diarization_enabled,
+                DIAR_CAMPPLUS_MODEL_ID => {
+                    normalize_diarization_embedding(&self.diarization_embedding_model)
+                        == DIARIZATION_EMBEDDING_CAMPPLUS
+                }
+                DIAR_TITANET_LARGE_MODEL_ID => {
+                    normalize_diarization_embedding(&self.diarization_embedding_model)
+                        == DIARIZATION_EMBEDDING_TITANET
+                }
+                _ => false,
+            },
+        };
+        let spec_readiness = match spec.role {
+            OfflineRole::Stt => state::on_device_stt_readiness(
+                spec.id,
+                models_root,
+                llama_present,
+                whisper_present,
+                sherpa_present,
+            ),
+            OfflineRole::Llm => state::on_device_llm_readiness(spec.id, models_root, llama_present),
+            OfflineRole::Diarization => {
+                if !installed {
+                    state::OnDeviceReadiness::ModelMissing
+                } else if !sherpa_present {
+                    state::OnDeviceReadiness::RuntimeMissing
+                } else {
+                    state::OnDeviceReadiness::Ready
+                }
+            }
+        };
+
+        let select_action =
+            if spec.role == OfflineRole::Diarization && spec.id == DIAR_PYANNOTE_SEG_MODEL_ID {
+                status_chip(
+                    if self.diarization_enabled {
+                        i18n::tr(lang, "자동 적용", "Auto Enabled")
+                    } else {
+                        i18n::tr(lang, "꺼짐", "Off")
+                    },
+                    if self.diarization_enabled && spec_readiness.is_ready() {
+                        p.on_ok
+                    } else {
+                        p.muted
+                    },
+                    if self.diarization_enabled && spec_readiness.is_ready() {
+                        p.ok
+                    } else {
+                        p.elevated
+                    },
+                )
+                .into_any_element()
+            } else if is_selected {
+                selected_on_device_badge(spec_readiness, lang, p).into_any_element()
+            } else {
+                let role = spec.role;
+                let model_id = spec.id;
+                ui::components::soft_button(
+                    i18n::tr(lang, "선택", "Select"),
+                    Some("icons/check.svg"),
+                    false,
+                    p,
+                    cx.listener(move |this, _, _, cx| match role {
+                        OfflineRole::Stt => this.save_on_device_stt_model(model_id, cx),
+                        OfflineRole::Llm => this.save_on_device_llm_model(model_id, cx),
+                        OfflineRole::Diarization => {
+                            let emb = if model_id == DIAR_TITANET_LARGE_MODEL_ID {
+                                DIARIZATION_EMBEDDING_TITANET
+                            } else {
+                                DIARIZATION_EMBEDDING_CAMPPLUS
+                            };
+                            let toast = match this.lang {
+                                Lang::Ko => format!("화자 구분 임베딩: {emb}"),
+                                Lang::En => format!("Diarization embedding: {emb}"),
+                            };
+                            this.update_diarization_settings(
+                                |s| s.diarization_embedding_model = emb.to_owned(),
+                                toast,
+                                cx,
+                            );
+                        }
+                    }),
+                )
+                .into_any_element()
+            };
+
+        let control = if is_downloading {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(select_action)
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "취소", "Cancel"),
+                    Some("icons/x.svg"),
+                    true,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.download_cancel.store(true, Ordering::Relaxed);
+                        this.status_toast = Some(
+                            i18n::tr(
+                                this.lang,
+                                "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
+                                "Cancellation requested (partial progress is kept for resume)",
+                            )
+                            .into(),
+                        );
+                        cx.notify();
+                    }),
+                ))
+                .into_any_element()
+        } else if is_confirming {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(ui::components::primary_button(
+                    i18n::tr(lang, "확인", "Confirm"),
+                    Some("icons/download.svg"),
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.start_offline_model_download(spec, cx);
+                    }),
+                ))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "취소", "Cancel"),
+                    None,
+                    false,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.confirm_offline_download = None;
+                        cx.notify();
+                    }),
+                ))
+                .into_any_element()
+        } else if installed {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(select_action)
+                .child(status_chip(
+                    i18n::tr(lang, "설치됨", "Installed"),
+                    p.on_ok,
+                    p.ok,
+                ))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "삭제", "Delete"),
+                    Some("icons/trash.svg"),
+                    true,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.delete_offline_model_pack(spec, cx);
+                    }),
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(select_action)
+                .child(ui::components::soft_button(
+                    if partial {
+                        i18n::tr(lang, "이어받기", "Resume")
+                    } else {
+                        i18n::tr(lang, "설치", "Install")
+                    },
+                    Some("icons/download.svg"),
+                    false,
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        if needs_confirm {
+                            this.confirm_offline_download = Some(spec.id);
+                            cx.notify();
+                        } else {
+                            this.start_offline_model_download(spec, cx);
+                        }
+                    }),
+                ))
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(6.))
+            .px(px(18.))
+            .py(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.text)
+                            .child(spec.localized_label(lang)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(999.))
+                            .bg(if spec.recommended {
+                                p.accent_soft
+                            } else {
+                                p.elevated
+                            })
+                            .text_xs()
+                            .text_color(if spec.recommended {
+                                p.on_accent_soft
+                            } else {
+                                p.muted
+                            })
+                            .child(spec.localized_badge(lang)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.subtle)
+                            .child(size_text),
+                    )
+                    .when(spec.high_ram, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(7.))
+                                .py(px(2.))
+                                .rounded(px(999.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.warn)
+                                .child(match lang {
+                                    Lang::Ko => format!("고메모리 주의 ({})", spec.ram_hint),
+                                    Lang::En => format!("High RAM ({})", spec.ram_hint),
+                                }),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(desc),
+                    )
+                    .child(div().flex_shrink_0().child(control)),
+            )
+            .when(is_downloading, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .rounded(px(999.))
+                        .bg(p.elevated)
+                        .child(
+                            div()
+                                .h(px(4.))
+                                .w(gpui::relative(pct_f))
+                                .rounded(px(999.))
+                                .bg(p.accent),
+                        ),
+                )
+            })
+    }
+
+    fn render_family_header(
+        &self,
+        key: &'static str,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        expanded: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let lang = self.lang;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .min_w_0()
+            .gap(px(12.))
+            .px(px(18.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(div().text_sm().text_color(p.text).child(title.into()))
+                    .child(div().text_xs().text_color(p.subtle).child(subtitle.into())),
+            )
+            .child(div().flex_shrink_0().child(ui::components::soft_button(
+                if expanded {
+                    i18n::tr(lang, "세부 설정 숨기기", "Hide Settings")
+                } else {
+                    i18n::tr(lang, "세부 설정", "Settings")
+                },
+                Some(if expanded {
+                    "icons/arrow-up.svg"
+                } else {
+                    "icons/arrow-down.svg"
+                }),
+                false,
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    this.toggled_model_cards.insert(key, !expanded);
+                    cx.notify();
+                }),
+            )))
+    }
+
+    fn render_models_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let models_root = state::shared_models_dir();
+        let home_prefix = std::env::var("HOME").ok();
+        let short_path = |path: &std::path::Path| {
+            let s = path.display().to_string();
+            if let Some(h) = &home_prefix
+                && !h.is_empty()
+                && let Some(rest) = s.strip_prefix(h.as_str())
+                && (rest.is_empty() || rest.starts_with('/'))
+            {
+                return format!("~{rest}");
+            }
+            s
+        };
+        let llama_present = self.local_runtimes.llama_server.is_some();
+        let whisper_present = self.whisper_cli_path.is_some();
+        let sherpa_present = self.local_runtimes.sherpa_runtime.is_some();
+        let stt_readiness = self.on_device_stt_readiness();
+        let llm_readiness = self.on_device_llm_readiness();
+        let diar_ready = crate::platform::diarizer::diarization_ready(
+            &models_root,
+            &self.diarization_embedding_model,
+            sherpa_present,
+        );
+
+        let query = self.model_search_input.read(cx).value().trim().to_owned();
+        let installed_lang_count = TINYASR_LANGUAGE_PACKS
+            .iter()
+            .filter(|s| pack_installed(&models_root, s))
+            .count();
+        let mut filtered_langs: Vec<_> = TINYASR_LANGUAGE_PACKS
+            .iter()
+            .filter(|s| s.matches_query(&query))
+            .collect();
+        filtered_langs.sort_by_key(|s| (!pack_installed(&models_root, s), !s.is_primary, s.key));
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .when(self.egress_policy == EgressPolicy::DeviceOnly, |d| {
+                d.child(
+                    div()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(10.))
+                        .bg(p.accent_soft)
+                        .text_xs()
+                        .text_color(p.on_accent_soft)
+                        .child(i18n::tr(
+                            lang,
+                            "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델·런타임 파일만 사용자 요청 시 SHA-256 검증 후 내려받습니다.",
+                            "Device Only mode: audio and transcript uploads remain blocked; only public model and runtime files are downloaded on request with SHA-256 verification.",
+                        )),
+                )
+            })
+            .child(div().text_xs().text_color(p.subtle).child(match lang {
+                Lang::Ko => format!("공용 저장 위치: {}", short_path(&models_root)),
+                Lang::En => format!("Shared store: {}", short_path(&models_root)),
+            }))
+            .child(
+                ui::components::inset_group(p)
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "현재 선택 요약", "Active Selection"),
+                        match lang {
+                            Lang::Ko => format!(
+                                "전사: {} ({}) · 추론: {} · 화자 구분: {}",
+                                prefs::on_device_stt_model_label(&self.on_device_stt_model, lang),
+                                on_device_readiness_hint(stt_readiness, lang),
+                                on_device_llm_summary_text(
+                                    &self.on_device_llm_model,
+                                    llm_readiness,
+                                    lang
+                                ),
+                                if !self.diarization_enabled {
+                                    "꺼짐"
+                                } else if diar_ready {
+                                    "준비됨"
+                                } else {
+                                    "모델/런타임 필요"
+                                },
+                            ),
+                            Lang::En => format!(
+                                "STT: {} ({}) · LLM: {} · Diarization: {}",
+                                prefs::on_device_stt_model_label(&self.on_device_stt_model, lang),
+                                on_device_readiness_hint(stt_readiness, lang),
+                                on_device_llm_summary_text(
+                                    &self.on_device_llm_model,
+                                    llm_readiness,
+                                    lang
+                                ),
+                                if !self.diarization_enabled {
+                                    "Off"
+                                } else if diar_ready {
+                                    "Ready"
+                                } else {
+                                    "Setup Needed"
+                                },
+                            ),
+                        },
+                        ui::components::soft_button(
+                            i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
+                            Some("icons/sliders-horizontal.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings_tab = SettingsTab::Processing;
+                                cx.notify();
+                            }),
+                        ),
+                        p,
+                    )),
+            )
+            .child(
+                div().flex().items_center().justify_between().w_full().min_w_0().child(
+                    {
+                        let mut track = ui::components::segmented_track(p).flex_wrap();
+                        for filter in prefs::ModelFilter::ALL {
+                            track = track.child(ui::components::segmented_item(
+                                filter.label(lang),
+                                None,
+                                self.models_filter == filter,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.models_filter = filter;
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                ),
+            );
+
+        // --- 그룹 1: 전사 모델 (STT) ------------------------------------------
+        if self.models_filter.shows_stt() {
+            col = col.child(ui::components::section_label(
+                i18n::tr(lang, "전사 모델 (STT)", "Transcription Models (STT)"),
+                p,
+            ));
+
+            // 1) TinyASR 카드 (언어팩·스레드·언어 고정을 TinyASR 카드 하위로 귀속)
+            let tinyasr_selected = prefs::is_on_device_stt_selected(
+                &self.on_device_stt_model,
+                weft_core::backend::tinyasr::MODEL_ID,
+            );
+            let tinyasr_readiness = state::on_device_stt_readiness(
+                weft_core::backend::tinyasr::MODEL_ID,
+                &models_root,
+                llama_present,
+                whisper_present,
+                sherpa_present,
+            );
+            let tinyasr_open = self.model_family_expanded("tinyasr", tinyasr_selected);
+            let mut tinyasr_card = ui::components::inset_group(p)
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
+                    if tinyasr_readiness.is_ready() {
+                        match lang {
+                            Lang::Ko => format!(
+                                "설치된 언어팩 {installed_lang_count}개 · 초경량 실시간 전사 준비됨"
+                            ),
+                            Lang::En => format!(
+                                "{installed_lang_count} language pack(s) installed · Ready for lightweight live STT"
+                            ),
+                        }
+                    } else {
+                        match lang {
+                            Lang::Ko => format!(
+                                "설치된 언어팩 {installed_lang_count}개 · 세부 설정에서 보조 모델과 언어팩을 설치하세요"
+                            ),
+                            Lang::En => format!(
+                                "{installed_lang_count} language pack(s) installed · Open settings to install helpers and language packs"
+                            ),
+                        }
+                    },
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(if tinyasr_selected {
+                            selected_on_device_badge(tinyasr_readiness, lang, p).into_any_element()
+                        } else {
+                            ui::components::soft_button(
+                                i18n::tr(lang, "선택", "Select"),
+                                Some("icons/check.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_on_device_stt_model(
+                                        weft_core::backend::tinyasr::MODEL_ID,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .into_any_element()
+                        })
+                        .child(ui::components::soft_button(
+                            if tinyasr_open {
+                                i18n::tr(lang, "숨기기", "Hide")
+                            } else {
+                                i18n::tr(lang, "세부 설정", "Settings")
+                            },
+                            Some(if tinyasr_open {
+                                "icons/arrow-up.svg"
+                            } else {
+                                "icons/arrow-down.svg"
+                            }),
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggled_model_cards.insert("tinyasr", !tinyasr_open);
+                                cx.notify();
+                            }),
+                        )),
+                    p,
+                ));
+            if tinyasr_open {
+                let tiny_lang = self.model_options.tinyasr.language.clone();
+                let tiny_threads = self.model_options.tinyasr.threads;
+                tinyasr_card = tinyasr_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "TinyASR 추론에 사용할 CPU 스레드 수입니다(0=자동).",
+                            "CPU threads for TinyASR inference (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            tiny_threads,
+                            lang,
+                            p,
+                            |this, n, cx| this.save_tinyasr_threads(n, cx),
+                            cx,
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "언어 고정", "Language Pin"),
+                        i18n::tr(
+                            lang,
+                            "TinyASR 전용 언어 고정(비우면 자동 감지).",
+                            "Pin language for TinyASR (leave Auto to detect).",
+                        ),
+                        self.render_lang_selector(
+                            &prefs::MODEL_LANGUAGE_OPTIONS,
+                            &tiny_lang,
+                            lang,
+                            p,
+                            |this, code, cx| {
+                                let label = speech_language_label(code, this.lang);
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("TinyASR 언어: {label}"),
+                                    Lang::En => format!("TinyASR language: {label}"),
+                                };
+                                this.update_model_options(
+                                    |o| o.tinyasr.language = code.to_owned(),
+                                    toast,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+                for spec in TINYASR_HELPER_PACKS.iter() {
+                    let installed = pack_installed(&models_root, spec);
+                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+                    tinyasr_card = tinyasr_card.child(ui::components::hairline(p)).child(
+                        ui::components::setting_row(
+                            spec.localized_label(lang),
+                            if is_downloading {
+                                i18n::tr(
+                                    lang,
+                                    "SHA-256 검증하며 내려받는 중…",
+                                    "Downloading with SHA-256 verification…",
+                                )
+                            } else if installed {
+                                i18n::tr(lang, "설치됨", "Installed")
+                            } else {
+                                spec.localized_description(lang)
+                            },
+                            ui::components::soft_button(
+                                if is_downloading {
+                                    i18n::tr(lang, "받는 중…", "Downloading…")
+                                } else if installed {
+                                    i18n::tr(lang, "재설치", "Reinstall")
+                                } else {
+                                    i18n::tr(lang, "설치", "Install")
+                                },
+                                Some(if installed && !is_downloading {
+                                    "icons/refresh-cw.svg"
+                                } else {
+                                    "icons/download.svg"
+                                }),
+                                false,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.start_pack_download(spec, cx);
+                                }),
+                            ),
+                            p,
+                        ),
+                    );
+                }
+                tinyasr_card = tinyasr_card.child(ui::components::hairline(p)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .px(px(18.))
+                        .py(px(12.))
+                        .child(div().text_xs().text_color(p.subtle).child(match lang {
+                            Lang::Ko => format!(
+                                "언어팩 ({installed_lang_count} / {}개 설치됨)",
+                                TINYASR_LANGUAGE_PACKS.len()
+                            ),
+                            Lang::En => format!(
+                                "Language Packs ({installed_lang_count} / {} installed)",
+                                TINYASR_LANGUAGE_PACKS.len()
+                            ),
+                        }))
+                        .child(self.model_search_input.clone()),
+                );
+                if filtered_langs.is_empty() {
+                    tinyasr_card = tinyasr_card.child(ui::components::empty_state(
+                        "icons/search.svg",
+                        i18n::tr(
+                            lang,
+                            "일치하는 언어팩이 없습니다",
+                            "No matching language packs",
+                        ),
+                        i18n::tr(
+                            lang,
+                            "다른 언어 이름이나 ISO 코드(예: ko, en, de, fr, ar)로 검색해 보세요.",
+                            "Try another language name or ISO code (e.g., ko, en, de, fr, ar).",
+                        ),
+                        p,
+                    ));
+                } else {
+                    for spec in filtered_langs.into_iter() {
+                        let installed = pack_installed(&models_root, spec);
+                        let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
+                        tinyasr_card = tinyasr_card.child(ui::components::hairline(p)).child(
+                            ui::components::setting_row(
+                                spec.localized_label(lang),
+                                if is_downloading {
+                                    i18n::tr(
+                                        lang,
+                                        "SHA-256 검증하며 내려받는 중…",
+                                        "Downloading with SHA-256 verification…",
+                                    )
+                                } else if installed {
+                                    i18n::tr(
+                                        lang,
+                                        "설치됨 · 기기 안에서 바로 사용 가능",
+                                        "Installed · Ready for offline use",
+                                    )
+                                } else {
+                                    spec.localized_description(lang)
+                                },
+                                ui::components::soft_button(
+                                    if is_downloading {
+                                        i18n::tr(lang, "받는 중…", "Downloading…")
+                                    } else if installed {
+                                        i18n::tr(lang, "재설치", "Reinstall")
+                                    } else {
+                                        i18n::tr(lang, "설치", "Install")
+                                    },
+                                    Some(if installed && !is_downloading {
+                                        "icons/refresh-cw.svg"
+                                    } else {
+                                        "icons/download.svg"
+                                    }),
+                                    false,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.start_pack_download(spec, cx);
+                                    }),
+                                ),
+                                p,
+                            ),
+                        );
+                    }
+                }
+            }
+            col = col.child(tinyasr_card);
+
+            // 2) SenseVoice Small 카드
+            let sv_selected =
+                prefs::is_on_device_stt_selected(&self.on_device_stt_model, SENSEVOICE_MODEL_ID);
+            let sv_open = self.model_family_expanded("sensevoice", sv_selected);
+            let mut sv_card = ui::components::inset_group(p).child(self.render_family_header(
+                "sensevoice",
+                "SenseVoice Small",
+                i18n::tr(
+                    lang,
+                    "한·영·일·중·광둥어 자동 감지 고속 전사 · SenseVoice-Large 공식 가중치 미공개",
+                    "Fast ko/en/ja/zh/yue auto-detect STT · SenseVoice-Large official weights unreleased",
+                ),
+                sv_open,
+                p,
+                cx,
+            ));
+            if let Some(spec) = find_offline_model(SENSEVOICE_MODEL_ID) {
+                sv_card = sv_card.child(ui::components::hairline(p)).child(
+                    self.render_offline_model_row(
+                        spec,
+                        &models_root,
+                        llama_present,
+                        whisper_present,
+                        sherpa_present,
+                        p,
+                        cx,
+                    ),
+                );
+            }
+            if sv_open {
+                let sv_lang = self.model_options.sense_voice.language.clone();
+                let sv_itn = self.model_options.sense_voice.use_itn;
+                let sv_threads = self.model_options.sense_voice.threads;
+                sv_card = sv_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "언어", "Language"),
+                        i18n::tr(
+                            lang,
+                            "SenseVoice 인식 언어(자동 권장).",
+                            "Recognition language (Auto recommended).",
+                        ),
+                        self.render_lang_selector(
+                            &prefs::SENSEVOICE_LANGUAGE_OPTIONS,
+                            &sv_lang,
+                            lang,
+                            p,
+                            |this, code, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!(
+                                        "SenseVoice 언어: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                    Lang::En => format!(
+                                        "SenseVoice language: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                };
+                                this.update_model_options(
+                                    |o| o.sense_voice.language = code.to_owned(),
+                                    toast,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(
+                            lang,
+                            "역텍스트 정규화 (ITN)",
+                            "Inverse Text Normalization (ITN)",
+                        ),
+                        i18n::tr(
+                            lang,
+                            "숫자·구두점을 표기형으로 자동 변환합니다.",
+                            "Automatically formats spoken numbers and punctuation.",
+                        ),
+                        ui::components::toggle_switch(
+                            sv_itn,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !sv_itn;
+                                let toast = i18n::tr(
+                                    this.lang,
+                                    "SenseVoice ITN 설정 저장됨",
+                                    "Saved SenseVoice ITN setting",
+                                )
+                                .to_owned();
+                                this.update_model_options(
+                                    |o| o.sense_voice.use_itn = next,
+                                    toast,
+                                    cx,
+                                );
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "추론에 사용할 CPU 스레드 수(0=자동).",
+                            "CPU threads for inference (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            sv_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("SenseVoice 스레드: {n}"),
+                                    Lang::En => format!("SenseVoice threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.sense_voice.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            col = col.child(sv_card);
+
+            // 3) Cohere Transcribe 카드 (2B GGUF + Nano ONNX)
+            let cohere_selected =
+                prefs::is_on_device_stt_selected(&self.on_device_stt_model, COHERE_STT_MODEL_ID)
+                    || prefs::is_on_device_stt_selected(
+                        &self.on_device_stt_model,
+                        COHERE_NANO_MODEL_ID,
+                    );
+            let cohere_open = self.model_family_expanded("cohere", cohere_selected);
+            let mut cohere_card = ui::components::inset_group(p).child(self.render_family_header(
+                "cohere",
+                "Cohere Transcribe",
+                i18n::tr(
+                    lang,
+                    "한국어·한영 혼용 고정확도 2B(llama-server) 및 경량 Nano(sherpa-onnx)",
+                    "High-accuracy 2B (llama-server) and compact Nano (sherpa-onnx)",
+                ),
+                cohere_open,
+                p,
+                cx,
+            ));
+            for id in [COHERE_STT_MODEL_ID, COHERE_NANO_MODEL_ID] {
+                if let Some(spec) = find_offline_model(id) {
+                    cohere_card = cohere_card.child(ui::components::hairline(p)).child(
+                        self.render_offline_model_row(
+                            spec,
+                            &models_root,
+                            llama_present,
+                            whisper_present,
+                            sherpa_present,
+                            p,
+                            cx,
+                        ),
+                    );
+                }
+            }
+            if cohere_open {
+                let coh_lang = self.model_options.cohere.language.clone();
+                let coh_punct = self.model_options.cohere.use_punct;
+                let coh_itn = self.model_options.cohere.use_itn;
+                let coh_threads = self.model_options.cohere.threads;
+                cohere_card = cohere_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "언어", "Language"),
+                        i18n::tr(
+                            lang,
+                            "Nano 모델은 명시 언어를 권장합니다(미지정 시 영어 폴백).",
+                            "Explicit language is recommended for Nano (falls back to English).",
+                        ),
+                        self.render_lang_selector(
+                            &prefs::MODEL_LANGUAGE_OPTIONS,
+                            &coh_lang,
+                            lang,
+                            p,
+                            |this, code, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!(
+                                        "Cohere 언어: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                    Lang::En => format!(
+                                        "Cohere language: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                };
+                                this.update_model_options(
+                                    |o| o.cohere.language = code.to_owned(),
+                                    toast,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "자동 구두점", "Punctuation"),
+                        i18n::tr(
+                            lang,
+                            "전사문에 쉼표·마침표를 자동 삽입합니다.",
+                            "Automatically inserts punctuation in transcripts.",
+                        ),
+                        ui::components::toggle_switch(
+                            coh_punct,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !coh_punct;
+                                let toast = i18n::tr(
+                                    this.lang,
+                                    "Cohere 구두점 설정 저장됨",
+                                    "Saved Cohere punctuation setting",
+                                )
+                                .to_owned();
+                                this.update_model_options(|o| o.cohere.use_punct = next, toast, cx);
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(
+                            lang,
+                            "역텍스트 정규화 (ITN)",
+                            "Inverse Text Normalization (ITN)",
+                        ),
+                        i18n::tr(
+                            lang,
+                            "숫자·단위를 표기형으로 변환합니다.",
+                            "Converts spoken numbers and units to written form.",
+                        ),
+                        ui::components::toggle_switch(
+                            coh_itn,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !coh_itn;
+                                let toast = i18n::tr(
+                                    this.lang,
+                                    "Cohere ITN 설정 저장됨",
+                                    "Saved Cohere ITN setting",
+                                )
+                                .to_owned();
+                                this.update_model_options(|o| o.cohere.use_itn = next, toast, cx);
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "추론에 사용할 CPU 스레드 수(0=자동).",
+                            "CPU threads for inference (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            coh_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("Cohere 스레드: {n}"),
+                                    Lang::En => format!("Cohere threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.cohere.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            col = col.child(cohere_card);
+
+            // 4) Qwen3-ASR 카드 (0.6B ONNX + 1.7B GGUF)
+            let qwen_selected = prefs::is_on_device_stt_selected(
+                &self.on_device_stt_model,
+                QWEN3_ASR_0_6B_MODEL_ID,
+            ) || prefs::is_on_device_stt_selected(
+                &self.on_device_stt_model,
+                QWEN3_ASR_1_7B_MODEL_ID,
+            );
+            let qwen_open = self.model_family_expanded("qwen_asr", qwen_selected);
+            let mut qwen_card = ui::components::inset_group(p).child(self.render_family_header(
+                "qwen_asr",
+                "Qwen3-ASR",
+                i18n::tr(
+                    lang,
+                    "VAD 청킹 기반 시뮬레이션 스트리밍 · 고메모리 사용량 주의",
+                    "Simulated streaming via VAD chunking · High RAM usage notice",
+                ),
+                qwen_open,
+                p,
+                cx,
+            ));
+            for id in [QWEN3_ASR_0_6B_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID] {
+                if let Some(spec) = find_offline_model(id) {
+                    qwen_card = qwen_card.child(ui::components::hairline(p)).child(
+                        self.render_offline_model_row(
+                            spec,
+                            &models_root,
+                            llama_present,
+                            whisper_present,
+                            sherpa_present,
+                            p,
+                            cx,
+                        ),
+                    );
+                }
+            }
+            if qwen_open {
+                let qw_lang = self.model_options.qwen_asr.language.clone();
+                let qw_chunk = clamp_qwen_chunk_seconds(self.model_options.qwen_asr.chunk_seconds);
+                let qw_threads = self.model_options.qwen_asr.threads;
+                qwen_card = qwen_card
+                    .child(ui::components::hairline(p))
+                    .child(
+                        div()
+                            .px(px(18.))
+                            .py(px(10.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.warn)
+                            .child(i18n::tr(
+                                lang,
+                                "주의: Qwen3-ASR는 공식 스트리밍 가중치가 없어 VAD 청크 단위로 처리하며, 메모리를 많이 사용합니다(0.6B ~1.9 GB / 1.7B ~3.2 GB).",
+                                "Note: Qwen3-ASR uses VAD chunking (no official streaming weights) and consumes high RAM (0.6B ~1.9 GB / 1.7B ~3.2 GB).",
+                            )),
+                    )
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "언어", "Language"),
+                        i18n::tr(lang, "전사 대상 언어(비우면 전역 설정).", "Target language (Auto uses global setting)."),
+                        self.render_lang_selector(
+                            &prefs::MODEL_LANGUAGE_OPTIONS,
+                            &qw_lang,
+                            lang,
+                            p,
+                            |this, code, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("Qwen3-ASR 언어: {}", speech_language_label(code, this.lang)),
+                                    Lang::En => format!("Qwen3-ASR language: {}", speech_language_label(code, this.lang)),
+                                };
+                                this.update_model_options(|o| o.qwen_asr.language = code.to_owned(), toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "청크 최대 길이", "Max Chunk Length"),
+                        i18n::tr(lang, "VAD로 자를 발화 청크 상한(초).", "Maximum VAD speech chunk duration (seconds)."),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for secs in prefs::QWEN_CHUNK_SECONDS_OPTIONS {
+                                track = track.child(ui::components::segmented_item(
+                                    format!("{secs}s"),
+                                    None,
+                                    qw_chunk == secs,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let toast = match this.lang {
+                                            Lang::Ko => format!("Qwen3-ASR 청크: {secs}초"),
+                                            Lang::En => format!("Qwen3-ASR chunk: {secs}s"),
+                                        };
+                                        this.update_model_options(|o| o.qwen_asr.chunk_seconds = secs, toast, cx);
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "용어 힌트 (Hotwords)", "Hotwords"),
+                        i18n::tr(lang, "고유명사·전문 용어를 쉼표로 구분해 전달합니다.", "Comma-separated proper nouns or domain terms."),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .w(px(280.))
+                            .child(div().flex_1().min_w_0().child(self.qwen_hotwords_input.clone()))
+                            .child(ui::components::soft_button(
+                                i18n::tr(lang, "저장", "Save"),
+                                None,
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    let val = this.qwen_hotwords_input.read(cx).value().trim().to_owned();
+                                    let toast = i18n::tr(this.lang, "Qwen3-ASR 용어 힌트 저장됨", "Saved Qwen3-ASR hotwords").to_owned();
+                                    this.update_model_options(|o| o.qwen_asr.hotwords = val, toast, cx);
+                                }),
+                            )),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(lang, "추론에 사용할 CPU 스레드 수(0=자동).", "CPU threads for inference (0 = Auto)."),
+                        self.render_thread_selector(
+                            qw_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("Qwen3-ASR 스레드: {n}"),
+                                    Lang::En => format!("Qwen3-ASR threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.qwen_asr.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            col = col.child(qwen_card);
+
+            // 5) Whisper 카드 (small Q8 + large-v3-turbo Q8)
+            let wh_selected =
+                prefs::is_on_device_stt_selected(&self.on_device_stt_model, WHISPER_SMALL_MODEL_ID)
+                    || prefs::is_on_device_stt_selected(
+                        &self.on_device_stt_model,
+                        WHISPER_TURBO_MODEL_ID,
+                    );
+            let wh_open = self.model_family_expanded("whisper", wh_selected);
+            let mut wh_card = ui::components::inset_group(p).child(self.render_family_header(
+                "whisper",
+                "Whisper",
+                i18n::tr(
+                    lang,
+                    "whisper-cli 외부 실행 기반 경량 small 및 large-v3-turbo (Metal 가속)",
+                    "whisper-cli powered small and large-v3-turbo (Metal accelerated)",
+                ),
+                wh_open,
+                p,
+                cx,
+            ));
+            for id in [WHISPER_SMALL_MODEL_ID, WHISPER_TURBO_MODEL_ID] {
+                if let Some(spec) = find_offline_model(id) {
+                    wh_card = wh_card.child(ui::components::hairline(p)).child(
+                        self.render_offline_model_row(
+                            spec,
+                            &models_root,
+                            llama_present,
+                            whisper_present,
+                            sherpa_present,
+                            p,
+                            cx,
+                        ),
+                    );
+                }
+            }
+            if wh_open {
+                let wh_lang = self.model_options.whisper.language.clone();
+                let wh_threads = self.model_options.whisper.threads;
+                wh_card = wh_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "언어", "Language"),
+                        i18n::tr(
+                            lang,
+                            "Whisper 인식 언어(비우면 자동 감지).",
+                            "Whisper language (Auto detects speech).",
+                        ),
+                        self.render_lang_selector(
+                            &prefs::MODEL_LANGUAGE_OPTIONS,
+                            &wh_lang,
+                            lang,
+                            p,
+                            |this, code, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!(
+                                        "Whisper 언어: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                    Lang::En => format!(
+                                        "Whisper language: {}",
+                                        speech_language_label(code, this.lang)
+                                    ),
+                                };
+                                this.update_model_options(
+                                    |o| o.whisper.language = code.to_owned(),
+                                    toast,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "whisper-cli CPU 스레드 수(0=자동).",
+                            "CPU threads for whisper-cli (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            wh_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("Whisper 스레드: {n}"),
+                                    Lang::En => format!("Whisper threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.whisper.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            col = col.child(wh_card);
+
+            // 6) Nemotron 3.5 Streaming 카드
+            let nem_latency = normalize_nemotron_latency_ms(self.model_options.nemotron.latency_ms);
+            let active_nem_id = nemotron_model_id_for_latency(nem_latency);
+            let nem_selected = prefs::is_nemotron_model_id(&self.on_device_stt_model);
+            let nem_open = self.model_family_expanded("nemotron", nem_selected);
+            let mut nem_card = ui::components::inset_group(p).child(self.render_family_header(
+                "nemotron",
+                "Nemotron 3.5 Streaming",
+                i18n::tr(
+                    lang,
+                    "저지연 스트리밍 청크 전사 (160/320/560/1120ms · sherpa-onnx)",
+                    "Low-latency streaming chunk STT (160/320/560/1120ms · sherpa-onnx)",
+                ),
+                nem_open,
+                p,
+                cx,
+            ));
+            if let Some(spec) = find_offline_model(active_nem_id) {
+                nem_card = nem_card.child(ui::components::hairline(p)).child(
+                    self.render_offline_model_row(
+                        spec,
+                        &models_root,
+                        llama_present,
+                        whisper_present,
+                        sherpa_present,
+                        p,
+                        cx,
+                    ),
+                );
+            }
+            if nem_open {
+                let nem_threads = self.model_options.nemotron.threads;
+                nem_card = nem_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "지연 청크 (ms)", "Latency Chunk (ms)"),
+                        i18n::tr(
+                            lang,
+                            "낮을수록 반응이 빠르고 높을수록 정확도와 처리량이 올라갑니다.",
+                            "Lower responds faster; higher improves accuracy and throughput.",
+                        ),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for ms in prefs::NEMOTRON_LATENCY_OPTIONS {
+                                track = track.child(ui::components::segmented_item(
+                                    format!("{ms}ms"),
+                                    None,
+                                    nem_latency == ms,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let target_id = nemotron_model_id_for_latency(ms);
+                                        let toast = match this.lang {
+                                            Lang::Ko => format!("Nemotron 청크: {ms}ms"),
+                                            Lang::En => format!("Nemotron chunk: {ms}ms"),
+                                        };
+                                        this.update_model_options(
+                                            |o| o.nemotron.latency_ms = ms,
+                                            toast,
+                                            cx,
+                                        );
+                                        if prefs::is_nemotron_model_id(&this.on_device_stt_model) {
+                                            this.save_on_device_stt_model(target_id, cx);
+                                        }
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "추론에 사용할 CPU 스레드 수(0=자동).",
+                            "CPU threads for inference (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            nem_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("Nemotron 스레드: {n}"),
+                                    Lang::En => format!("Nemotron threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.nemotron.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            col = col.child(nem_card);
+        }
+
+        // --- 그룹 2: 추론 · 번역 모델 (LLM) -----------------------------------
+        if self.models_filter.shows_llm() {
+            col = col.child(ui::components::section_label(
+                i18n::tr(
+                    lang,
+                    "추론 · 번역 모델 (LLM)",
+                    "Reasoning & Translation Models (LLM)",
+                ),
+                p,
+            ));
+            let llm_open =
+                self.model_family_expanded("llm", !self.on_device_llm_model.trim().is_empty());
+            let mut llm_card = ui::components::inset_group(p).child(self.render_family_header(
+                "llm",
+                i18n::tr(
+                    lang,
+                    "로컬 LLM 공통 설정 (Gemma · Qwen · Hy-MT)",
+                    "Shared Local LLM Options (Gemma · Qwen · Hy-MT)",
+                ),
+                i18n::tr(
+                    lang,
+                    "llama-server 단일 감독기로 메모리를 보호하며 STT와 순차 전환됩니다.",
+                    "Managed by a single llama-server supervisor switching sequentially with STT.",
+                ),
+                llm_open,
+                p,
+                cx,
+            ));
+            if llm_open {
+                let llm_threads = self.model_options.llm.threads;
+                let llm_no_think = self.model_options.llm.disable_thinking;
+                let llm_gpu = self.model_options.llm.use_gpu;
+                let llm_ctx = clamp_llm_context_size(self.model_options.llm.context_size);
+                llm_card = llm_card
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "사고 모드 끄기", "Disable Thinking Mode"),
+                        i18n::tr(
+                            lang,
+                            "요약·JSON 추출 속도 향상을 위해 불필요한 사고 토큰을 끕니다.",
+                            "Passes --reasoning off to speed up summaries and JSON output.",
+                        ),
+                        ui::components::toggle_switch(
+                            llm_no_think,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !llm_no_think;
+                                let toast = i18n::tr(
+                                    this.lang,
+                                    "사고 모드 설정 저장됨",
+                                    "Saved thinking mode setting",
+                                )
+                                .to_owned();
+                                this.update_model_options(
+                                    |o| o.llm.disable_thinking = next,
+                                    toast,
+                                    cx,
+                                );
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "GPU / Metal 가속", "GPU / Metal Acceleration"),
+                        i18n::tr(
+                            lang,
+                            "끄면 CPU 전용(-ngl 0)으로 실행해 VRAM 부족을 회피합니다.",
+                            "Disable to run CPU-only (-ngl 0) when memory is tight.",
+                        ),
+                        ui::components::toggle_switch(
+                            llm_gpu,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !llm_gpu;
+                                let toast = i18n::tr(
+                                    this.lang,
+                                    "GPU 가속 설정 저장됨",
+                                    "Saved GPU acceleration setting",
+                                )
+                                .to_owned();
+                                this.update_model_options(|o| o.llm.use_gpu = next, toast, cx);
+                            }),
+                        ),
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "컨텍스트 길이", "Context Size"),
+                        i18n::tr(
+                            lang,
+                            "긴 회의록 처리량과 메모리 점유율 사이의 균형을 조절합니다.",
+                            "Balances long-transcript capacity against memory usage.",
+                        ),
+                        {
+                            let mut track = ui::components::segmented_track(p).flex_wrap();
+                            for ctx in prefs::LLM_CONTEXT_OPTIONS {
+                                track = track.child(ui::components::segmented_item(
+                                    format!("{}K", ctx / 1_024),
+                                    None,
+                                    llm_ctx == ctx,
+                                    p,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let toast = match this.lang {
+                                            Lang::Ko => format!("LLM 컨텍스트: {ctx}"),
+                                            Lang::En => format!("LLM context: {ctx}"),
+                                        };
+                                        this.update_model_options(
+                                            |o| o.llm.context_size = ctx,
+                                            toast,
+                                            cx,
+                                        );
+                                    }),
+                                ));
+                            }
+                            track
+                        },
+                        p,
+                    ))
+                    .child(ui::components::hairline(p))
+                    .child(ui::components::setting_row(
+                        i18n::tr(lang, "스레드 수", "Thread Count"),
+                        i18n::tr(
+                            lang,
+                            "llama-server CPU 스레드 수(0=자동).",
+                            "CPU threads for llama-server (0 = Auto).",
+                        ),
+                        self.render_thread_selector(
+                            llm_threads,
+                            lang,
+                            p,
+                            |this, n, cx| {
+                                let toast = match this.lang {
+                                    Lang::Ko => format!("LLM 스레드: {n}"),
+                                    Lang::En => format!("LLM threads: {n}"),
+                                };
+                                this.update_model_options(|o| o.llm.threads = n, toast, cx);
+                            },
+                            cx,
+                        ),
+                        p,
+                    ));
+            }
+            for (family_label, family) in [
+                ("Gemma 4", OfflineFamily::Gemma),
+                ("Qwen3 / Qwen3.5", OfflineFamily::Qwen),
+                ("Hy-MT3", OfflineFamily::HyMt),
+            ] {
+                llm_card = llm_card.child(ui::components::hairline(p)).child(
+                    div()
+                        .px(px(18.))
+                        .pt(px(10.))
+                        .pb(px(2.))
+                        .text_xs()
+                        .text_color(p.subtle)
+                        .child(family_label),
+                );
+                for spec in HIGH_ACCURACY_OFFLINE_MODELS
+                    .iter()
+                    .filter(|m| m.role == OfflineRole::Llm && m.family == family)
+                {
+                    llm_card = llm_card.child(self.render_offline_model_row(
+                        spec,
+                        &models_root,
+                        llama_present,
+                        whisper_present,
+                        sherpa_present,
+                        p,
+                        cx,
+                    ));
+                }
+            }
+            col = col.child(llm_card);
+        }
+
+        // --- 그룹 3: 공용 화자 구분 모델 (Diarization) ------------------------
+        if self.models_filter.shows_diarization() {
+            col = col.child(ui::components::section_label(
+                i18n::tr(
+                    lang,
+                    "공용 화자 구분 모델 (Diarization)",
+                    "Shared Speaker Diarization Models",
+                ),
+                p,
+            ));
+            let diar_emb = normalize_diarization_embedding(&self.diarization_embedding_model);
+            let diar_th = clamp_diarization_threshold(self.diarization_threshold);
+            let diar_max = clamp_diarization_max_speakers(self.diarization_max_speakers);
+            let diar_threads = self.diarization_threads;
+            let mut diar_card = ui::components::inset_group(p)
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "공용 화자 구분 자동 적용", "Auto Speaker Diarization"),
+                    i18n::tr(
+                        lang,
+                        "자체 화자 분리가 없는 모든 온디바이스 STT 결과에 자동으로 화자 ID를 부여합니다(미설치 시 안전 건너뜀).",
+                        "Automatically assigns speaker IDs for all on-device STT engines without native diarization (skips safely if missing).",
+                    ),
+                    ui::components::toggle_switch(
+                        self.diarization_enabled,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            let next = !this.diarization_enabled;
+                            let toast = if next {
+                                i18n::tr(this.lang, "공용 화자 구분 켜짐", "Shared diarization enabled")
+                            } else {
+                                i18n::tr(this.lang, "공용 화자 구분 꺼짐", "Shared diarization disabled")
+                            }
+                            .to_owned();
+                            this.update_diarization_settings(|s| s.diarization_enabled = next, toast, cx);
+                        }),
+                    ),
+                    p,
+                ))
+                .child(ui::components::hairline(p))
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "화자 임베딩 모델", "Speaker Embedding"),
+                    i18n::tr(lang, "경량 기본 CAM++ 또는 고정밀 대안 TitaNet Large 중 선택합니다.", "Choose lightweight default CAM++ or high-precision TitaNet Large."),
+                    {
+                        let mut track = ui::components::segmented_track(p);
+                        for (val, label) in [
+                            (DIARIZATION_EMBEDDING_CAMPPLUS, "CAM++"),
+                            (DIARIZATION_EMBEDDING_TITANET, "TitaNet Large"),
+                        ] {
+                            track = track.child(ui::components::segmented_item(
+                                label,
+                                None,
+                                diar_emb == val,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let toast = match this.lang {
+                                        Lang::Ko => format!("임베딩 모델: {label}"),
+                                        Lang::En => format!("Embedding model: {label}"),
+                                    };
+                                    this.update_diarization_settings(
+                                        |s| s.diarization_embedding_model = val.to_owned(),
+                                        toast,
+                                        cx,
+                                    );
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                    p,
+                ))
+                .child(ui::components::hairline(p))
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "클러스터링 임계값", "Clustering Threshold"),
+                    i18n::tr(lang, "낮을수록 화자를 더 잘게 나누고, 높을수록 보수적으로 묶습니다.", "Lower splits more speakers; higher merges more conservatively."),
+                    {
+                        let mut track = ui::components::segmented_track(p).flex_wrap();
+                        for th in prefs::DIARIZATION_THRESHOLD_OPTIONS {
+                            let active = (diar_th - th).abs() < 0.025;
+                            track = track.child(ui::components::segmented_item(
+                                format!("{th:.2}"),
+                                None,
+                                active,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let toast = match this.lang {
+                                        Lang::Ko => format!("임계값: {th:.2}"),
+                                        Lang::En => format!("Threshold: {th:.2}"),
+                                    };
+                                    this.update_diarization_settings(|s| s.diarization_threshold = th, toast, cx);
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                    p,
+                ))
+                .child(ui::components::hairline(p))
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "최대 화자 수", "Max Speakers"),
+                    i18n::tr(lang, "0이면 음성에서 자동으로 화자 수를 추정합니다.", "0 estimates speaker count automatically."),
+                    {
+                        let mut track = ui::components::segmented_track(p).flex_wrap();
+                        for count in prefs::DIARIZATION_MAX_SPEAKER_OPTIONS {
+                            let label = if count == 0 {
+                                i18n::tr(lang, "자동(0)", "Auto(0)").to_owned()
+                            } else {
+                                count.to_string()
+                            };
+                            track = track.child(ui::components::segmented_item(
+                                label,
+                                None,
+                                diar_max == count,
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    let toast = match this.lang {
+                                        Lang::Ko => format!("최대 화자 수: {count}"),
+                                        Lang::En => format!("Max speakers: {count}"),
+                                    };
+                                    this.update_diarization_settings(|s| s.diarization_max_speakers = count, toast, cx);
+                                }),
+                            ));
+                        }
+                        track
+                    },
+                    p,
+                ))
+                .child(ui::components::hairline(p))
+                .child(ui::components::setting_row(
+                    i18n::tr(lang, "스레드 수", "Thread Count"),
+                    i18n::tr(lang, "화자 분할·임베딩 CPU 스레드 수(0=자동).", "CPU threads for segmentation and embedding (0 = Auto)."),
+                    self.render_thread_selector(
+                        diar_threads,
+                        lang,
+                        p,
+                        |this, n, cx| {
+                            let toast = match this.lang {
+                                Lang::Ko => format!("화자 구분 스레드: {n}"),
+                                Lang::En => format!("Diarization threads: {n}"),
+                            };
+                            this.update_diarization_settings(|s| s.diarization_threads = n, toast, cx);
+                        },
+                        cx,
+                    ),
+                    p,
+                ));
+            for id in [
+                DIAR_PYANNOTE_SEG_MODEL_ID,
+                DIAR_CAMPPLUS_MODEL_ID,
+                DIAR_TITANET_LARGE_MODEL_ID,
+            ] {
+                if let Some(spec) = find_offline_model(id) {
+                    diar_card = diar_card.child(ui::components::hairline(p)).child(
+                        self.render_offline_model_row(
+                            spec,
+                            &models_root,
+                            llama_present,
+                            whisper_present,
+                            sherpa_present,
+                            p,
+                            cx,
+                        ),
+                    );
+                }
+            }
+            col = col.child(diar_card);
+        }
+
+        // --- 로컬 추론 런타임 (항상 하단에 배치) -------------------------------
+        let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
+        let sherpa_status = self
+            .local_runtimes
+            .sherpa_runtime
+            .as_deref()
+            .map(short_path);
+        let whisper_status = self.whisper_cli_path.as_deref().map(short_path);
+        let server_status = self.local_runtimes.weft_server.as_deref().map(short_path);
+        let llama_downloading = self.downloading_pack.as_deref() == Some(LLAMA_RUNTIME_ID);
+        let sherpa_downloading = self.downloading_pack.as_deref() == Some(SHERPA_RUNTIME_ID);
+        let (dl_done, dl_total) = self
+            .download_progress
+            .lock()
+            .ok()
+            .map(|g| *g)
+            .unwrap_or((0, 0));
+
+        let runtime_card = ui::components::inset_group(p)
+            .child(ui::components::setting_row(
+                "llama.cpp b13678 (llama-server)",
+                if llama_downloading {
+                    let tot = dl_total.max(LLAMA_RUNTIME_MACOS_ARM64.size);
+                    let pct = (dl_done.min(tot) * 100).checked_div(tot).unwrap_or(0);
+                    match lang {
+                        Lang::Ko => format!("다운로드 중 ({pct}%) · SHA-256 검증"),
+                        Lang::En => format!("Downloading ({pct}%) · SHA-256 verified"),
+                    }
+                } else if let Some(path) = &llama_status {
+                    match lang {
+                        Lang::Ko => format!("감지됨: {path} (Cohere 2B · Qwen3-ASR 1.7B · LLM 3계열 공용)"),
+                        Lang::En => format!("Detected: {path} (Cohere 2B / Qwen3-ASR 1.7B / LLM models)"),
+                    }
+                } else {
+                    i18n::tr(
+                        lang,
+                        "미설치 · Cohere 2B, Qwen3-ASR 1.7B 및 LLM 모델 실행에 필요합니다 (17.9 MB).",
+                        "Not installed · Required for Cohere 2B, Qwen3-ASR 1.7B, and LLM models (17.9 MB).",
+                    )
+                    .into()
+                },
+                if llama_downloading {
+                    ui::components::soft_button(
+                        i18n::tr(lang, "취소", "Cancel"),
+                        Some("icons/x.svg"),
+                        true,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.download_cancel.store(true, Ordering::Relaxed);
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element()
+                } else if llama_status.is_some() {
+                    ui::components::soft_button(
+                        i18n::tr(lang, "새로고침", "Refresh"),
+                        Some("icons/refresh-cw.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| this.refresh_local_runtimes(cx)),
+                    )
+                    .into_any_element()
+                } else {
+                    ui::components::primary_button(
+                        i18n::tr(lang, "런타임 설치", "Install Runtime"),
+                        Some("icons/download.svg"),
+                        p,
+                        cx.listener(|this, _, _, cx| this.start_llama_runtime_download(cx)),
+                    )
+                    .into_any_element()
+                },
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                "sherpa-onnx v2.0.4",
+                if sherpa_downloading {
+                    let tot = dl_total.max(SHERPA_RUNTIME_MACOS_ARM64.size);
+                    let pct = (dl_done.min(tot) * 100).checked_div(tot).unwrap_or(0);
+                    match lang {
+                        Lang::Ko => format!("다운로드 중 ({pct}%) · SHA-256 검증"),
+                        Lang::En => format!("Downloading ({pct}%) · SHA-256 verified"),
+                    }
+                } else if let Some(path) = &sherpa_status {
+                    match lang {
+                        Lang::Ko => format!("감지됨: {path} (SenseVoice · Nano · Qwen 0.6B · Nemotron · 화자 구분)"),
+                        Lang::En => format!("Detected: {path} (SenseVoice / Nano / Qwen 0.6B / Nemotron / Diarization)"),
+                    }
+                } else {
+                    i18n::tr(
+                        lang,
+                        "미설치 · SenseVoice, Cohere Nano, Qwen3-ASR 0.6B, Nemotron 및 화자 구분에 필요합니다 (30.1 MB).",
+                        "Not installed · Required for SenseVoice, Cohere Nano, Qwen3-ASR 0.6B, Nemotron, and diarization (30.1 MB).",
+                    )
+                    .into()
+                },
+                if sherpa_downloading {
+                    ui::components::soft_button(
+                        i18n::tr(lang, "취소", "Cancel"),
+                        Some("icons/x.svg"),
+                        true,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.download_cancel.store(true, Ordering::Relaxed);
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element()
+                } else if sherpa_status.is_some() {
+                    ui::components::soft_button(
+                        i18n::tr(lang, "새로고침", "Refresh"),
+                        Some("icons/refresh-cw.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| this.refresh_local_runtimes(cx)),
+                    )
+                    .into_any_element()
+                } else {
+                    ui::components::primary_button(
+                        i18n::tr(lang, "런타임 설치", "Install Runtime"),
+                        Some("icons/download.svg"),
+                        p,
+                        cx.listener(|this, _, _, cx| this.start_sherpa_runtime_download(cx)),
+                    )
+                    .into_any_element()
+                },
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                "Whisper (whisper-cli)",
+                if let Some(path) = &whisper_status {
+                    match lang {
+                        Lang::Ko => format!("감지됨: {path} (Whisper small / large-v3-turbo Q8)"),
+                        Lang::En => format!("Detected: {path} (Whisper small / large-v3-turbo Q8)"),
+                    }
+                } else {
+                    match lang {
+                        Lang::Ko => format!(
+                            "미설치 · 터미널에서 `{WHISPER_INSTALL_HINT}` 실행 후 새로고침하세요."
+                        ),
+                        Lang::En => format!(
+                            "Not installed · Run `{WHISPER_INSTALL_HINT}` in Terminal, then click Refresh."
+                        ),
+                    }
+                },
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(whisper_status.is_none(), |d| {
+                        d.child(ui::components::soft_button(
+                            i18n::tr(lang, "명령 복사", "Copy Command"),
+                            Some("icons/copy.svg"),
+                            false,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    WHISPER_INSTALL_HINT.to_owned(),
+                                ));
+                                this.status_toast = Some(match this.lang {
+                                    Lang::Ko => format!("복사됨: {WHISPER_INSTALL_HINT}"),
+                                    Lang::En => format!("Copied: {WHISPER_INSTALL_HINT}"),
+                                });
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(ui::components::soft_button(
+                        i18n::tr(lang, "새로고침", "Refresh"),
+                        Some("icons/refresh-cw.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| this.refresh_local_runtimes(cx)),
+                    )),
+                p,
+            ))
+            .child(ui::components::hairline(p))
+            .child(ui::components::setting_row(
+                "weft-server",
+                if let Some(path) = &server_status {
+                    match lang {
+                        Lang::Ko => format!("감지됨: {path} (공용 모델 자동 공유)"),
+                        Lang::En => format!("Detected: {path} (shares models automatically)"),
+                    }
+                } else {
+                    i18n::tr(
+                        lang,
+                        "미감지 (선택 사항 · 설치 시 공용 모델 저장소를 공유합니다)",
+                        "Not detected (optional · shares the model store when installed)",
+                    )
+                    .into()
+                },
+                status_chip(
+                    if server_status.is_some() {
+                        i18n::tr(lang, "감지됨", "Detected")
+                    } else {
+                        i18n::tr(lang, "미감지", "Not Detected")
+                    },
+                    if server_status.is_some() { p.on_ok } else { p.subtle },
+                    if server_status.is_some() { p.ok } else { p.elevated },
+                ),
+                p,
+            ));
+
+        col.child(ui::components::section_label(
+            i18n::tr(lang, "로컬 추론 런타임", "Local Inference Runtimes"),
+            p,
+        ))
+        .child(runtime_card)
+        .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+            lang,
+            "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다. 오픈소스 라이선스: SenseVoice(FunASR), Nemotron(OpenMDW-1.1), NeMo TitaNet(CC-BY-4.0).",
+            "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server. Licenses: SenseVoice (FunASR), Nemotron (OpenMDW-1.1), NeMo TitaNet (CC-BY-4.0).",
+        )))
     }
 
     fn render_live(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -6446,6 +8691,9 @@ impl WeftView {
             }
             LiveOnDeviceBanner::CohereRuntimeMissing => {
                 self.downloading_pack.as_deref() == Some(LLAMA_RUNTIME_ID)
+            }
+            LiveOnDeviceBanner::SherpaRuntimeMissing => {
+                self.downloading_pack.as_deref() == Some(SHERPA_RUNTIME_ID)
             }
             _ => false,
         };
@@ -6741,8 +8989,38 @@ impl WeftView {
                         .into(),
                         i18n::tr(
                             lang,
-                            "'온디바이스 모델' 탭에서 Whisper large-v3-turbo Q8 모델을 내려받으세요.",
-                            "Download Whisper large-v3-turbo Q8 in the On-Device Models tab.",
+                            "'온디바이스 모델' 탭에서 Whisper 모델을 내려받으세요.",
+                            "Download a Whisper model in the On-Device Models tab.",
+                        )
+                        .into(),
+                    ),
+                    LiveOnDeviceBanner::SherpaRuntimeMissing => (
+                        i18n::tr(
+                            lang,
+                            "선택한 모델 실행을 위한 sherpa-onnx v2.0.4 런타임이 필요합니다",
+                            "sherpa-onnx v2.0.4 runtime is required for the selected model",
+                        )
+                        .into(),
+                        i18n::tr(
+                            lang,
+                            "모델 파일은 준비됐습니다. sherpa-onnx v2.0.4 런타임(30.1 MB)을 설치하세요.",
+                            "Model files are ready. Install the sherpa-onnx v2.0.4 runtime (30.1 MB).",
+                        )
+                        .into(),
+                    ),
+                    LiveOnDeviceBanner::SherpaModelMissing => (
+                        match lang {
+                            Lang::Ko => format!(
+                                "온디바이스 전사 모델({active_stt_label})이 설치되지 않았습니다"
+                            ),
+                            Lang::En => format!(
+                                "On-device STT model ({active_stt_label}) is not installed"
+                            ),
+                        },
+                        i18n::tr(
+                            lang,
+                            "'온디바이스 모델' 탭에서 해당 모델을 내려받으세요.",
+                            "Download this model in the On-Device Models tab.",
                         )
                         .into(),
                     ),
@@ -6828,8 +9106,27 @@ impl WeftView {
                             .bg(p.thumb),
                         );
                     }
+                    LiveOnDeviceBanner::SherpaRuntimeMissing => {
+                        actions = actions.child(
+                            ui::components::soft_button(
+                                if target_downloading {
+                                    i18n::tr(lang, "받는 중…", "Downloading…")
+                                } else {
+                                    i18n::tr(lang, "런타임 설치", "Install Runtime")
+                                },
+                                Some("icons/download.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.start_sherpa_runtime_download(cx);
+                                }),
+                            )
+                            .bg(p.thumb),
+                        );
+                    }
                     LiveOnDeviceBanner::CohereModelMissing
                     | LiveOnDeviceBanner::WhisperModelMissing
+                    | LiveOnDeviceBanner::SherpaModelMissing
                     | LiveOnDeviceBanner::Unsupported
                     | LiveOnDeviceBanner::None => {}
                 }
@@ -11681,960 +13978,7 @@ impl WeftView {
                         }))
                     })
             }
-            SettingsTab::Models => {
-                let models_root = state::shared_models_dir();
-                let home_prefix = std::env::var("HOME").ok();
-                let short_path = |path: &std::path::Path| {
-                    let s = path.display().to_string();
-                    if let Some(h) = &home_prefix
-                        && !h.is_empty()
-                        && let Some(rest) = s.strip_prefix(h.as_str())
-                        && (rest.is_empty() || rest.starts_with('/'))
-                    {
-                        return format!("~{rest}");
-                    }
-                    s
-                };
-                let query = self.model_search_input.read(cx).value().trim().to_owned();
-                let installed_lang_count = TINYASR_LANGUAGE_PACKS
-                    .iter()
-                    .filter(|s| pack_installed(&models_root, s))
-                    .count();
-                let mut filtered_langs: Vec<_> = TINYASR_LANGUAGE_PACKS
-                    .iter()
-                    .filter(|s| s.matches_query(&query))
-                    .collect();
-                filtered_langs
-                    .sort_by_key(|s| (!pack_installed(&models_root, s), !s.is_primary, s.key));
-
-                let mut col = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(14.))
-                    .when(self.egress_policy == EgressPolicy::DeviceOnly, |d| {
-                        d.child(
-                            div()
-                                .px(px(14.))
-                                .py(px(10.))
-                                .rounded(px(10.))
-                                .bg(p.accent_soft)
-                                .text_xs()
-                                .text_color(p.on_accent_soft)
-                                .child(i18n::tr(
-                                    lang,
-                                    "기기 내 완결 모드: 음성·전사문 전송은 계속 차단되며, 공개 모델 파일만 SHA-256 검증 후 내려받습니다.",
-                                    "Device Only mode: audio and transcript uploads remain blocked; only public model files are downloaded with SHA-256 verification.",
-                                )),
-                        )
-                    })
-                    .child(div().text_xs().text_color(p.subtle).child(match lang {
-                        Lang::Ko => format!("공용 저장 위치: {}", short_path(&models_root)),
-                        Lang::En => format!("Shared store: {}", short_path(&models_root)),
-                    }))
-                    .child(ui::components::section_label(
-                        i18n::tr(lang, "활성 온디바이스 모델", "Active On-Device Models"),
-                        p,
-                    ))
-                    .child({
-                        let stt_readiness = self.on_device_stt_readiness();
-                        let llm_readiness = self.on_device_llm_readiness();
-                        ui::components::inset_group(p)
-                            .child(ui::components::setting_row(
-                                i18n::tr(lang, "온디바이스 전사 (STT)", "On-Device STT"),
-                                format!(
-                                    "{} · {}",
-                                    prefs::on_device_stt_model_label(
-                                        &self.on_device_stt_model,
-                                        lang
-                                    ),
-                                    on_device_readiness_hint(stt_readiness, lang)
-                                ),
-                                {
-                                    let mut track = ui::components::segmented_track(p).flex_wrap();
-                                    for id in prefs::ON_DEVICE_STT_MODELS {
-                                        let selected = prefs::is_on_device_stt_selected(
-                                            &self.on_device_stt_model,
-                                            id,
-                                        );
-                                        track = track.child(ui::components::segmented_item(
-                                            prefs::on_device_stt_model_short_label(id),
-                                            None,
-                                            selected,
-                                            p,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.save_on_device_stt_model(id, cx);
-                                            }),
-                                        ));
-                                    }
-                                    track
-                                },
-                                p,
-                            ))
-                            .child(ui::components::hairline(p))
-                            .child(ui::components::setting_row(
-                                i18n::tr(lang, "온디바이스 요약 (LLM)", "On-Device LLM"),
-                                on_device_llm_summary_text(
-                                    &self.on_device_llm_model,
-                                    llm_readiness,
-                                    lang,
-                                ),
-                                {
-                                    let mut track = ui::components::segmented_track(p).flex_wrap();
-                                    for id in prefs::ON_DEVICE_LLM_OPTIONS {
-                                        let selected = prefs::is_on_device_llm_selected(
-                                            &self.on_device_llm_model,
-                                            id,
-                                        );
-                                        let label = if id.is_empty() {
-                                            i18n::tr(lang, "미선택", "None")
-                                        } else {
-                                            prefs::on_device_llm_model_short_label(id)
-                                        };
-                                        track = track.child(ui::components::segmented_item(
-                                            label,
-                                            None,
-                                            selected,
-                                            p,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.save_on_device_llm_model(id, cx);
-                                            }),
-                                        ));
-                                    }
-                                    track
-                                },
-                                p,
-                            ))
-                    })
-                    .child(ui::components::section_label(
-                        i18n::tr(lang, "전사 언어", "Transcription Language"),
-                        p,
-                    ))
-                    .child(ui::components::inset_group(p)
-                        .child(ui::components::setting_row(
-                            speech_language_label(&self.speech_language, lang),
-                            i18n::tr(
-                                lang,
-                                "처리 구성 탭에서 관리합니다.",
-                                "Managed in the Processing tab.",
-                            ),
-                            ui::components::soft_button(
-                                i18n::tr(lang, "처리 구성으로 이동", "Open Processing"),
-                                Some("icons/sliders-horizontal.svg"),
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings_tab = SettingsTab::Processing;
-                                    cx.notify();
-                                }),
-                            ),
-                            p,
-                        ))
-                        .child(ui::components::hairline(p))
-                        .child(ui::components::setting_row(
-                            i18n::tr(lang, "TinyASR 스레드 수", "TinyASR Thread Count"),
-                            i18n::tr(
-                                lang,
-                                "온디바이스 TinyASR 추론에 사용할 CPU 스레드 수입니다(0=자동).",
-                                "Number of CPU threads for on-device TinyASR inference (0 = Auto).",
-                            ),
-                            {
-                                let mut track = ui::components::segmented_track(p).flex_wrap();
-                                for n in prefs::TINYASR_THREAD_OPTIONS {
-                                    let label = if n == 0 {
-                                        i18n::tr(lang, "자동(0)", "Auto(0)").to_owned()
-                                    } else {
-                                        n.to_string()
-                                    };
-                                    track = track.child(ui::components::segmented_item(
-                                        label,
-                                        None,
-                                        self.tinyasr_threads == n,
-                                        p,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.save_tinyasr_threads(n, cx);
-                                        }),
-                                    ));
-                                }
-                                track
-                            },
-                            p,
-                        )))
-                    .child(ui::components::section_label(
-                        i18n::tr(lang, "온디바이스 전사·요약 모델", "On-Device STT & LLM Models"),
-                        p,
-                    ));
-
-                let llama_present = self.local_runtimes.llama_server.is_some();
-                let whisper_present = self.whisper_cli_path.is_some();
-                let tinyasr_selected = prefs::is_on_device_stt_selected(
-                    &self.on_device_stt_model,
-                    weft_core::backend::tinyasr::MODEL_ID,
-                );
-                let tinyasr_readiness = state::on_device_stt_readiness(
-                    weft_core::backend::tinyasr::MODEL_ID,
-                    &models_root,
-                    llama_present,
-                    whisper_present,
-                );
-                let tinyasr_ready = tinyasr_readiness.is_ready();
-                let mut offline_card = ui::components::inset_group(p).child(
-                    ui::components::setting_row(
-                        i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
-                        if tinyasr_ready {
-                            match lang {
-                                Lang::Ko => format!(
-                                    "설치된 언어팩 {installed_lang_count}개 · 초경량 실시간 전사 준비됨"
-                                ),
-                                Lang::En => format!(
-                                    "{installed_lang_count} language pack(s) installed · Ready for lightweight live STT"
-                                ),
-                            }
-                        } else {
-                            match lang {
-                                Lang::Ko => format!(
-                                    "설치된 언어팩 {installed_lang_count}개 · 아래 Silero VAD와 언어팩 설치 필요"
-                                ),
-                                Lang::En => format!(
-                                    "{installed_lang_count} language pack(s) installed · Install Silero VAD and a language pack below"
-                                ),
-                            }
-                        },
-                        if tinyasr_selected {
-                            selected_on_device_badge(tinyasr_readiness, lang, p).into_any_element()
-                        } else {
-                            ui::components::soft_button(
-                                i18n::tr(lang, "선택", "Select"),
-                                Some("icons/check.svg"),
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.save_on_device_stt_model(
-                                        weft_core::backend::tinyasr::MODEL_ID,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .into_any_element()
-                        },
-                        p,
-                    ),
-                );
-                let dl_progress = self.download_progress.lock().ok().map(|g| *g);
-                for spec in HIGH_ACCURACY_OFFLINE_MODELS.iter() {
-                    let installed = offline_model_installed(&models_root, spec);
-                    let partial = offline_model_partial(&models_root, spec);
-                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
-                    let is_confirming = self.confirm_offline_download == Some(spec.id);
-                    let total_bytes = spec.total_bytes();
-                    let size_text = format_gb(total_bytes);
-                    let needs_confirm = total_bytes >= 2_000_000_000 && !partial;
-                    offline_card = offline_card.child(ui::components::hairline(p));
-                    let (done_bytes, dl_total) = dl_progress.unwrap_or((0, total_bytes));
-                    let pct_u8 = (done_bytes.min(dl_total) * 100)
-                        .checked_div(dl_total)
-                        .unwrap_or(0) as u8;
-                    let pct_f = if dl_total > 0 {
-                        (done_bytes as f32 / dl_total as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let desc = if is_downloading {
-                        match lang {
-                            Lang::Ko => format!(
-                                "다운로드 중: {} / {} ({pct_u8}%) · 완료 시 SHA-256 검증",
-                                format_gb(done_bytes),
-                                format_gb(dl_total.max(total_bytes)),
-                            ),
-                            Lang::En => format!(
-                                "Downloading: {} / {} ({pct_u8}%) · SHA-256 verified on completion",
-                                format_gb(done_bytes),
-                                format_gb(dl_total.max(total_bytes)),
-                            ),
-                        }
-                    } else if is_confirming {
-                        match lang {
-                            Lang::Ko => format!(
-                                "대용량 모델({size_text})입니다. 디스크 여유 공간을 확인하고 내려받을까요?"
-                            ),
-                            Lang::En => format!(
-                                "Large download ({size_text}). Check available disk space and proceed?"
-                            ),
-                        }
-                    } else if installed {
-                        offline_model_installed_desc(spec.id, llama_present, lang).into()
-                    } else if partial {
-                        i18n::tr(
-                            lang,
-                            "일부 파일만 설치됨 · 이어받기를 눌러 나머지 파일을 검증 후 받으세요.",
-                            "Partially installed · Click Resume to fetch and verify remaining files.",
-                        )
-                        .into()
-                    } else {
-                        spec.localized_description(lang).into()
-                    };
-                    let is_selected = match spec.role {
-                        OfflineRole::Stt => {
-                            prefs::is_on_device_stt_selected(&self.on_device_stt_model, spec.id)
-                        }
-                        OfflineRole::Llm => {
-                            prefs::is_on_device_llm_selected(&self.on_device_llm_model, spec.id)
-                        }
-                    };
-                    let spec_readiness = match spec.role {
-                        OfflineRole::Stt => state::on_device_stt_readiness(
-                            spec.id,
-                            &models_root,
-                            llama_present,
-                            whisper_present,
-                        ),
-                        OfflineRole::Llm => {
-                            state::on_device_llm_readiness(spec.id, &models_root, llama_present)
-                        }
-                    };
-                    let select_action = if is_selected {
-                        selected_on_device_badge(spec_readiness, lang, p).into_any_element()
-                    } else {
-                        let role = spec.role;
-                        let model_id = spec.id;
-                        ui::components::soft_button(
-                            i18n::tr(lang, "선택", "Select"),
-                            Some("icons/check.svg"),
-                            false,
-                            p,
-                            cx.listener(move |this, _, _, cx| match role {
-                                OfflineRole::Stt => this.save_on_device_stt_model(model_id, cx),
-                                OfflineRole::Llm => this.save_on_device_llm_model(model_id, cx),
-                            }),
-                        )
-                        .into_any_element()
-                    };
-                    let control = if is_downloading {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(select_action)
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "취소", "Cancel"),
-                                Some("icons/x.svg"),
-                                true,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.download_cancel.store(true, Ordering::Relaxed);
-                                    this.status_toast = Some(
-                                        i18n::tr(
-                                            this.lang,
-                                            "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
-                                            "Cancellation requested (partial progress is kept for resume)",
-                                        )
-                                        .into(),
-                                    );
-                                    cx.notify();
-                                }),
-                            ))
-                            .into_any_element()
-                    } else if is_confirming {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(ui::components::primary_button(
-                                i18n::tr(lang, "확인", "Confirm"),
-                                Some("icons/download.svg"),
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.start_offline_model_download(spec, cx);
-                                }),
-                            ))
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "취소", "Cancel"),
-                                None,
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.confirm_offline_download = None;
-                                    cx.notify();
-                                }),
-                            ))
-                            .into_any_element()
-                    } else if installed {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(select_action)
-                            .child(status_chip(
-                                i18n::tr(lang, "설치됨", "Installed"),
-                                p.on_ok,
-                                p.ok,
-                            ))
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "삭제", "Delete"),
-                                Some("icons/trash.svg"),
-                                true,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.delete_offline_model_pack(spec, cx);
-                                }),
-                            ))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(select_action)
-                            .child(ui::components::soft_button(
-                                if partial {
-                                    i18n::tr(lang, "이어받기", "Resume")
-                                } else {
-                                    i18n::tr(lang, "설치", "Install")
-                                },
-                                Some("icons/download.svg"),
-                                false,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    if needs_confirm {
-                                        this.confirm_offline_download = Some(spec.id);
-                                        cx.notify();
-                                    } else {
-                                        this.start_offline_model_download(spec, cx);
-                                    }
-                                }),
-                            ))
-                            .into_any_element()
-                    };
-                    offline_card = offline_card.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .px(px(18.))
-                            .py(px(14.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .w_full()
-                                    .min_w_0()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(p.text)
-                                            .child(spec.localized_label(lang)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .px(px(7.))
-                                            .py(px(2.))
-                                            .rounded(px(999.))
-                                            .bg(if spec.recommended {
-                                                p.accent_soft
-                                            } else {
-                                                p.elevated
-                                            })
-                                            .text_xs()
-                                            .text_color(if spec.recommended {
-                                                p.on_accent_soft
-                                            } else {
-                                                p.muted
-                                            })
-                                            .child(spec.localized_badge(lang)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .px(px(7.))
-                                            .py(px(2.))
-                                            .rounded(px(999.))
-                                            .bg(p.elevated)
-                                            .text_xs()
-                                            .text_color(p.subtle)
-                                            .child(size_text),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .w_full()
-                                    .min_w_0()
-                                    .gap(px(12.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .text_color(p.muted)
-                                            .child(desc),
-                                    )
-                                    .child(div().flex_shrink_0().child(control)),
-                            )
-                            .when(is_downloading, |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .h(px(4.))
-                                        .rounded(px(999.))
-                                        .bg(p.elevated)
-                                        .child(
-                                            div()
-                                                .h(px(4.))
-                                                .w(gpui::relative(pct_f))
-                                                .rounded(px(999.))
-                                                .bg(p.accent),
-                                        ),
-                                )
-                            }),
-                    );
-                }
-                let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
-                let whisper_status = self.whisper_cli_path.as_deref().map(short_path);
-                let server_status = self.local_runtimes.weft_server.as_deref().map(short_path);
-                let llama_downloading = self.downloading_pack.as_deref() == Some(LLAMA_RUNTIME_ID);
-                let (llama_done, llama_total) = self
-                    .download_progress
-                    .lock()
-                    .ok()
-                    .map(|g| *g)
-                    .unwrap_or((0, LLAMA_RUNTIME_MACOS_ARM64.size));
-                let llama_total = llama_total.max(LLAMA_RUNTIME_MACOS_ARM64.size);
-                let llama_pct_u8 = (llama_done.min(llama_total) * 100)
-                    .checked_div(llama_total)
-                    .unwrap_or(0) as u8;
-                let llama_pct_f = if llama_total > 0 {
-                    (llama_done as f32 / llama_total as f32).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let llama_desc = if llama_downloading {
-                    match lang {
-                        Lang::Ko => format!(
-                            "다운로드 중: {:.1} MB / {:.1} MB ({llama_pct_u8}%) · SHA-256 검증",
-                            llama_done as f64 / 1e6,
-                            llama_total as f64 / 1e6,
-                        ),
-                        Lang::En => format!(
-                            "Downloading: {:.1} MB / {:.1} MB ({llama_pct_u8}%) · SHA-256 verified",
-                            llama_done as f64 / 1e6,
-                            llama_total as f64 / 1e6,
-                        ),
-                    }
-                } else if let Some(path) = &llama_status {
-                    match lang {
-                        Lang::Ko => format!("감지됨: {path} (Cohere Transcribe 2 · Gemma 4 공용)"),
-                        Lang::En => format!("Detected: {path} (shared by Cohere Transcribe 2 & Gemma 4)"),
-                    }
-                } else {
-                    i18n::tr(
-                        lang,
-                        "미설치 · Cohere Transcribe 2 및 Gemma 4 실행에 필요합니다 (17.9 MB, SHA-256 검증).",
-                        "Not installed · Required for Cohere Transcribe 2 and Gemma 4 (17.9 MB, SHA-256 verified).",
-                    )
-                    .into()
-                };
-                let runtime_card = ui::components::inset_group(p)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(16.))
-                            .px(px(18.))
-                            .py(px(14.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(p.text)
-                                                    .child("llama.cpp b13678 (llama-server)"),
-                                            )
-                                            .child(status_chip(
-                                                if llama_status.is_some() {
-                                                    i18n::tr(lang, "설치됨", "Installed")
-                                                } else {
-                                                    i18n::tr(lang, "미설치", "Not Installed")
-                                                },
-                                                if llama_status.is_some() {
-                                                    p.on_ok
-                                                } else {
-                                                    p.muted
-                                                },
-                                                if llama_status.is_some() {
-                                                    p.ok
-                                                } else {
-                                                    p.elevated
-                                                },
-                                            )),
-                                    )
-                                    .child(div().text_xs().text_color(p.muted).child(llama_desc))
-                                    .when(llama_downloading, |d| {
-                                        d.child(
-                                            div()
-                                                .w_full()
-                                                .h(px(4.))
-                                                .rounded(px(999.))
-                                                .bg(p.elevated)
-                                                .child(
-                                                    div()
-                                                        .h(px(4.))
-                                                        .w(gpui::relative(llama_pct_f))
-                                                        .rounded(px(999.))
-                                                        .bg(p.accent),
-                                                ),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .flex_shrink_0()
-                                    .child(if llama_downloading {
-                                        ui::components::soft_button(
-                                            i18n::tr(lang, "취소", "Cancel"),
-                                            Some("icons/x.svg"),
-                                            true,
-                                            p,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.download_cancel.store(true, Ordering::Relaxed);
-                                                this.status_toast = Some(
-                                                    i18n::tr(
-                                                        this.lang,
-                                                        "다운로드 취소를 요청했습니다 (받은 부분은 이어받을 수 있습니다)",
-                                                        "Cancellation requested (partial progress is kept for resume)",
-                                                    )
-                                                    .into(),
-                                                );
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .into_any_element()
-                                    } else if llama_status.is_some() {
-                                        ui::components::soft_button(
-                                            i18n::tr(lang, "새로고침", "Refresh"),
-                                            Some("icons/refresh-cw.svg"),
-                                            false,
-                                            p,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.refresh_local_runtimes(cx);
-                                            }),
-                                        )
-                                        .into_any_element()
-                                    } else {
-                                        ui::components::primary_button(
-                                            i18n::tr(lang, "런타임 설치", "Install Runtime"),
-                                            Some("icons/download.svg"),
-                                            p,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.start_llama_runtime_download(cx);
-                                            }),
-                                        )
-                                        .into_any_element()
-                                    }),
-                            ),
-                    )
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        "Whisper (whisper-cli)",
-                        if let Some(path) = &whisper_status {
-                            match lang {
-                                Lang::Ko => format!("감지됨: {path} (Whisper large-v3-turbo Q8)"),
-                                Lang::En => format!("Detected: {path} (Whisper large-v3-turbo Q8)"),
-                            }
-                        } else {
-                            match lang {
-                                Lang::Ko => format!(
-                                    "미설치 · 터미널에서 `{WHISPER_INSTALL_HINT}` 실행 후 새로고침하세요."
-                                ),
-                                Lang::En => format!(
-                                    "Not installed · Run `{WHISPER_INSTALL_HINT}` in Terminal, then click Refresh."
-                                ),
-                            }
-                        },
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(status_chip(
-                                if whisper_status.is_some() {
-                                    i18n::tr(lang, "설치됨", "Installed")
-                                } else {
-                                    i18n::tr(lang, "미설치", "Not Installed")
-                                },
-                                if whisper_status.is_some() {
-                                    p.on_ok
-                                } else {
-                                    p.muted
-                                },
-                                if whisper_status.is_some() {
-                                    p.ok
-                                } else {
-                                    p.elevated
-                                },
-                            ))
-                            .when(whisper_status.is_none(), |d| {
-                                d.child(ui::components::soft_button(
-                                    i18n::tr(lang, "명령 복사", "Copy Command"),
-                                    Some("icons/copy.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            WHISPER_INSTALL_HINT.to_owned(),
-                                        ));
-                                        this.status_toast = Some(match this.lang {
-                                            Lang::Ko => format!("복사됨: {WHISPER_INSTALL_HINT}"),
-                                            Lang::En => format!("Copied: {WHISPER_INSTALL_HINT}"),
-                                        });
-                                        cx.notify();
-                                    }),
-                                ))
-                            })
-                            .child(ui::components::soft_button(
-                                i18n::tr(lang, "새로고침", "Refresh"),
-                                Some("icons/refresh-cw.svg"),
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.refresh_local_runtimes(cx);
-                                }),
-                            )),
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        "weft-server",
-                        if let Some(path) = &server_status {
-                            match lang {
-                                Lang::Ko => format!("감지됨: {path} (공용 모델 자동 공유)"),
-                                Lang::En => format!("Detected: {path} (shares models automatically)"),
-                            }
-                        } else {
-                            i18n::tr(
-                                lang,
-                                "미감지 (선택 사항 · 설치 시 공용 모델 저장소를 공유합니다)",
-                                "Not detected (optional · shares the model store when installed)",
-                            )
-                            .into()
-                        },
-                        status_chip(
-                            if server_status.is_some() {
-                                i18n::tr(lang, "감지됨", "Detected")
-                            } else {
-                                i18n::tr(lang, "미감지", "Not Detected")
-                            },
-                            if server_status.is_some() {
-                                p.on_ok
-                            } else {
-                                p.subtle
-                            },
-                            if server_status.is_some() {
-                                p.ok
-                            } else {
-                                p.elevated
-                            },
-                        ),
-                        p,
-                    ));
-                col = col
-                    .child(offline_card)
-                    .child(ui::components::section_label(
-                        i18n::tr(lang, "로컬 추론 런타임", "Local Inference Runtimes"),
-                        p,
-                    ))
-                    .child(runtime_card)
-                    .child(ui::components::section_label(
-                        i18n::tr(
-                            lang,
-                            "필수 · 보조 기능성 모델 (언어팩 아님)",
-                            "Required · Helper Models (Not Language Packs)",
-                        ),
-                        p,
-                    ));
-
-                let mut helper_card = ui::components::inset_group(p);
-                for (i, spec) in TINYASR_HELPER_PACKS.iter().enumerate() {
-                    let installed = pack_installed(&models_root, spec);
-                    let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
-                    if i > 0 {
-                        helper_card = helper_card.child(ui::components::hairline(p));
-                    }
-                    helper_card = helper_card.child(ui::components::setting_row(
-                        spec.localized_label(lang),
-                        if is_downloading {
-                            i18n::tr(lang, "SHA-256 검증하며 내려받는 중…", "Downloading with SHA-256 verification…")
-                        } else if installed {
-                            i18n::tr(lang, "설치됨", "Installed")
-                        } else {
-                            spec.localized_description(lang)
-                        },
-                        if installed && !is_downloading {
-                            ui::components::soft_button(
-                                i18n::tr(lang, "재설치", "Reinstall"),
-                                Some("icons/refresh-cw.svg"),
-                                false,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.start_pack_download(spec, cx);
-                                }),
-                            )
-                            .into_any_element()
-                        } else {
-                            ui::components::soft_button(
-                                if is_downloading {
-                                    i18n::tr(lang, "받는 중…", "Downloading…")
-                                } else {
-                                    i18n::tr(lang, "설치", "Install")
-                                },
-                                Some("icons/download.svg"),
-                                false,
-                                p,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.start_pack_download(spec, cx);
-                                }),
-                            )
-                            .into_any_element()
-                        },
-                        p,
-                    ));
-                }
-                col = col
-                    .child(helper_card)
-                    .child(ui::components::section_label(
-                        match lang { Lang::Ko => format!("언어 전사 모델 (설치 {installed_lang_count} / 전체 {}개)",
-                            TINYASR_LANGUAGE_PACKS.len()
-                        ), Lang::En => format!("Language Models ({installed_lang_count} / {} installed)",
-                            TINYASR_LANGUAGE_PACKS.len()
-                        ) },
-                        p,
-                    ))
-                    .child(self.model_search_input.clone());
-
-                let mut lang_card = ui::components::inset_group(p);
-                if filtered_langs.is_empty() {
-                    lang_card = lang_card.child(ui::components::empty_state(
-                        "icons/search.svg",
-                        i18n::tr(lang, "일치하는 언어팩이 없습니다", "No matching language packs"),
-                        i18n::tr(lang, "다른 언어 이름이나 ISO 코드(예: ko, en, de, fr, ar)로 검색해 보세요.", "Try another language name or ISO code (e.g., ko, en, de, fr, ar)."),
-                        p,
-                    ));
-                } else {
-                    for (i, spec) in filtered_langs.into_iter().enumerate() {
-                        let installed = pack_installed(&models_root, spec);
-                        let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
-                        if i > 0 {
-                            lang_card = lang_card.child(ui::components::hairline(p));
-                        }
-                        lang_card = lang_card.child(ui::components::setting_row(
-                            spec.localized_label(lang),
-                            if is_downloading {
-                                i18n::tr(lang, "SHA-256 검증하며 내려받는 중…", "Downloading with SHA-256 verification…")
-                            } else if installed {
-                                i18n::tr(lang, "설치됨 · 기기 안에서 바로 사용 가능", "Installed · Ready for offline use")
-                            } else {
-                                spec.localized_description(lang)
-                            },
-                            if installed && !is_downloading {
-                                ui::components::soft_button(
-                                    i18n::tr(lang, "재설치", "Reinstall"),
-                                    Some("icons/refresh-cw.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.start_pack_download(spec, cx);
-                                    }),
-                                )
-                                .into_any_element()
-                            } else {
-                                ui::components::soft_button(
-                                    if is_downloading {
-                                        i18n::tr(lang, "받는 중…", "Downloading…")
-                                    } else {
-                                        i18n::tr(lang, "설치", "Install")
-                                    },
-                                    Some("icons/download.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.start_pack_download(spec, cx);
-                                    }),
-                                )
-                                .into_any_element()
-                            },
-                            p,
-                        ));
-                    }
-                }
-                let extra_models = ui::components::inset_group(p)
-                    .child(ui::components::setting_row(
-                        "Cohere Transcribe 2 Nano (INT8)",
-                        i18n::tr(
-                            lang,
-                            "Android(sherpa-onnx 2.0.4) 전용 경량 모델입니다. macOS는 위 Cohere Transcribe 2 (2B, Q8 GGUF)를 llama-server로 실행합니다.",
-                            "Lightweight model for Android (sherpa-onnx 2.0.4). macOS runs Cohere Transcribe 2 (2B, Q8 GGUF) above via llama-server.",
-                        ),
-                        div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(999.))
-                            .bg(p.elevated)
-                            .text_xs()
-                            .text_color(p.subtle)
-                            .child(i18n::tr(lang, "Android 전용", "Android Only")),
-                        p,
-                    ))
-                    .child(ui::components::hairline(p))
-                    .child(ui::components::setting_row(
-                        "Nemotron 3.5 Streaming (0.6B)",
-                        i18n::tr(lang, "모바일 전용 구버전 호환 모델입니다. macOS는 TinyASR 및 위 고정확도 모델을 사용합니다.", "Legacy mobile-only compatibility model. macOS uses TinyASR and the high-accuracy models above."),
-                        div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(999.))
-                            .bg(p.elevated)
-                            .text_xs()
-                            .text_color(p.subtle)
-                            .child(i18n::tr(lang, "모바일 전용", "Mobile Only")),
-                        p,
-                    ));
-                col.child(lang_card)
-                    .child(ui::components::section_label(
-                        i18n::tr(lang, "기타 모델 안내", "Other Model Notes"),
-                        p,
-                    ))
-                    .child(extra_models)
-                    .child(div().text_xs().text_color(p.subtle).child(
-                        i18n::tr(
-                            lang,
-                            "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다. llama-server는 앱에 번들하지 않으며, 위 런타임 카드에서 SHA-256 검증 설치(llama.cpp b13678) 또는 로컬 설치본을 감지해 127.0.0.1 loopback으로 직접 실행·관리합니다.",
-                            "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server. llama-server is not bundled; install llama.cpp b13678 with SHA-256 verification above or use a local install, and Weft launches and manages it directly over 127.0.0.1 loopback.",
-                        ),
-                    ))
-            }
+            SettingsTab::Models => self.render_models_tab(p, cx),
             SettingsTab::Calendar => {
                 let auth_label = match self.calendar_auth {
                     CalendarAuthState::Authorized => i18n::tr(lang, "허용됨 (읽기 전용)", "Authorized (read-only)"),
@@ -14361,8 +15705,8 @@ impl WeftView {
                     match llm_readiness {
                         state::OnDeviceReadiness::Ready => i18n::tr(
                             lang,
-                            "선택한 Gemma 4 모델과 llama-server 런타임이 준비됐습니다.",
-                            "Selected Gemma 4 model and llama-server runtime are ready.",
+                            "선택한 추론 모델과 llama-server 런타임이 준비됐습니다.",
+                            "Selected LLM model and llama-server runtime are ready.",
                         ),
                         state::OnDeviceReadiness::ModelMissing => i18n::tr(
                             lang,
@@ -14376,8 +15720,8 @@ impl WeftView {
                         ),
                         state::OnDeviceReadiness::Unsupported => i18n::tr(
                             lang,
-                            "Gemma 4 12B 또는 26B-A4B 모델을 선택하세요.",
-                            "Select Gemma 4 12B or 26B-A4B.",
+                            "Gemma 4, Qwen 또는 Hy-MT 모델을 선택하세요.",
+                            "Select a Gemma 4, Qwen, or Hy-MT model.",
                         ),
                     },
                     {
@@ -18280,6 +19624,8 @@ enum LiveOnDeviceBanner {
     CohereRuntimeMissing,
     WhisperModelMissing,
     WhisperRuntimeMissing,
+    SherpaModelMissing,
+    SherpaRuntimeMissing,
     Unsupported,
 }
 
@@ -18293,15 +19639,20 @@ fn live_on_device_banner_state(
     let trimmed = model_id.trim();
     if weft_core::backend::tinyasr::is_tinyasr_model(trimmed) {
         LiveOnDeviceBanner::TinyAsrModelMissing
-    } else if trimmed == COHERE_STT_MODEL_ID {
+    } else if matches!(trimmed, COHERE_STT_MODEL_ID | QWEN3_ASR_1_7B_MODEL_ID) {
         match readiness {
             state::OnDeviceReadiness::RuntimeMissing => LiveOnDeviceBanner::CohereRuntimeMissing,
             _ => LiveOnDeviceBanner::CohereModelMissing,
         }
-    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+    } else if matches!(trimmed, WHISPER_TURBO_MODEL_ID | WHISPER_SMALL_MODEL_ID) {
         match readiness {
             state::OnDeviceReadiness::RuntimeMissing => LiveOnDeviceBanner::WhisperRuntimeMissing,
             _ => LiveOnDeviceBanner::WhisperModelMissing,
+        }
+    } else if crate::platform::sherpa_runtime::SherpaSttKind::from_model_id(trimmed).is_some() {
+        match readiness {
+            state::OnDeviceReadiness::RuntimeMissing => LiveOnDeviceBanner::SherpaRuntimeMissing,
+            _ => LiveOnDeviceBanner::SherpaModelMissing,
         }
     } else {
         LiveOnDeviceBanner::Unsupported
@@ -18373,22 +19724,30 @@ fn on_device_stt_processing_desc(
     }
 }
 
-fn offline_model_installed_desc(model_id: &str, llama_present: bool, lang: Lang) -> &'static str {
-    let uses_llama = matches!(
-        model_id,
-        COHERE_STT_MODEL_ID | GEMMA_12B_MODEL_ID | GEMMA_26B_MODEL_ID
-    );
-    if uses_llama && !llama_present {
+fn offline_model_installed_desc(
+    model_id: &str,
+    llama_present: bool,
+    sherpa_present: bool,
+    lang: Lang,
+) -> &'static str {
+    let runtime = find_offline_model(model_id).map(|m| m.runtime);
+    if runtime == Some(OfflineRuntimeKind::LlamaServer) && !llama_present {
         i18n::tr(
             lang,
             "모델 설치 완료. 아래에서 llama.cpp 런타임을 설치하면 바로 실행됩니다.",
             "Model installed. Install llama.cpp runtime below to run.",
         )
+    } else if runtime == Some(OfflineRuntimeKind::SherpaOnnx) && !sherpa_present {
+        i18n::tr(
+            lang,
+            "모델 설치 완료. 아래에서 sherpa-onnx v2.0.4 런타임을 설치하면 바로 실행됩니다.",
+            "Model installed. Install sherpa-onnx v2.0.4 runtime below to run.",
+        )
     } else {
         i18n::tr(
             lang,
-            "설치됨 (공용 저장소) · weft-server / llama-server에서 바로 공유해 쓸 수 있습니다.",
-            "Installed (shared store) · Ready to share with weft-server / llama-server.",
+            "설치됨 (공용 저장소) · weft-server와 공유할 수 있습니다.",
+            "Installed (shared store) · Ready to share with weft-server.",
         )
     }
 }
@@ -20270,6 +21629,25 @@ mod tests {
             LiveOnDeviceBanner::WhisperRuntimeMissing
         );
         assert_eq!(
+            live_on_device_banner_state(SENSEVOICE_MODEL_ID, OnDeviceReadiness::ModelMissing),
+            LiveOnDeviceBanner::SherpaModelMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(SENSEVOICE_MODEL_ID, OnDeviceReadiness::RuntimeMissing),
+            LiveOnDeviceBanner::SherpaRuntimeMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(
+                crate::platform::offline_models::NEMOTRON_560MS_MODEL_ID,
+                OnDeviceReadiness::RuntimeMissing
+            ),
+            LiveOnDeviceBanner::SherpaRuntimeMissing
+        );
+        assert_eq!(
+            live_on_device_banner_state(QWEN3_ASR_1_7B_MODEL_ID, OnDeviceReadiness::RuntimeMissing),
+            LiveOnDeviceBanner::CohereRuntimeMissing
+        );
+        assert_eq!(
             live_on_device_banner_state("", OnDeviceReadiness::Unsupported),
             LiveOnDeviceBanner::Unsupported
         );
@@ -20299,7 +21677,7 @@ mod tests {
         );
         assert!(
             on_device_llm_summary_text(
-                GEMMA_12B_MODEL_ID,
+                crate::platform::offline_models::GEMMA_12B_MODEL_ID,
                 OnDeviceReadiness::RuntimeMissing,
                 Lang::En
             )
@@ -20326,24 +21704,37 @@ mod tests {
             "Selected model and runtime are ready."
         );
         assert_eq!(
-            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, Lang::En),
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, false, Lang::En),
             "Model installed. Install llama.cpp runtime below to run."
         );
         assert_eq!(
-            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, Lang::Ko),
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, false, Lang::Ko),
             "모델 설치 완료. 아래에서 llama.cpp 런타임을 설치하면 바로 실행됩니다."
         );
         assert_eq!(
-            offline_model_installed_desc(GEMMA_12B_MODEL_ID, false, Lang::En),
+            offline_model_installed_desc(
+                crate::platform::offline_models::GEMMA_12B_MODEL_ID,
+                false,
+                false,
+                Lang::En
+            ),
             "Model installed. Install llama.cpp runtime below to run."
         );
         assert_eq!(
-            offline_model_installed_desc(COHERE_STT_MODEL_ID, true, Lang::En),
-            "Installed (shared store) · Ready to share with weft-server / llama-server."
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, true, false, Lang::En),
+            "Installed (shared store) · Ready to share with weft-server."
         );
         assert_eq!(
-            offline_model_installed_desc(WHISPER_TURBO_MODEL_ID, false, Lang::En),
-            "Installed (shared store) · Ready to share with weft-server / llama-server."
+            offline_model_installed_desc(WHISPER_TURBO_MODEL_ID, false, false, Lang::En),
+            "Installed (shared store) · Ready to share with weft-server."
+        );
+        assert_eq!(
+            offline_model_installed_desc(SENSEVOICE_MODEL_ID, true, false, Lang::En),
+            "Model installed. Install sherpa-onnx v2.0.4 runtime below to run."
+        );
+        assert_eq!(
+            offline_model_installed_desc(SENSEVOICE_MODEL_ID, false, true, Lang::Ko),
+            "설치됨 (공용 저장소) · weft-server와 공유할 수 있습니다."
         );
     }
 

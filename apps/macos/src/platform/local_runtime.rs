@@ -32,12 +32,14 @@ use weft_core::{
     },
     model::{Segment, new_id},
     recording::RecordingFile,
+    settings::{LocalLlmOptions, clamp_llm_context_size, clamp_qwen_chunk_seconds},
 };
 
 use crate::{
     platform::offline_models::{
-        COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, find_llama_server,
-        offline_model_paths,
+        COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, HY_MT3_1_8B_MODEL_ID,
+        QWEN3_4B_MODEL_ID, QWEN3_5_4B_MODEL_ID, QWEN3_5_9B_MODEL_ID, QWEN3_8B_MODEL_ID,
+        QWEN3_14B_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID, find_llama_server, offline_model_paths,
     },
     state::shared_models_dir,
     vad_chunker::{AudioChunk, VadChunkConfig, map_deduped_segment},
@@ -69,16 +71,38 @@ exit $code"#;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LlamaModel {
     CohereStt,
+    Qwen3Asr1_7bStt,
     Gemma12b,
     Gemma26b,
+    Qwen3_4b,
+    Qwen3_8b,
+    Qwen3_14b,
+    Qwen3_5_4b,
+    Qwen3_5_9b,
+    HyMt3_1_8b,
 }
 
 impl LlamaModel {
     pub fn model_id(self) -> &'static str {
         match self {
             Self::CohereStt => COHERE_STT_MODEL_ID,
+            Self::Qwen3Asr1_7bStt => QWEN3_ASR_1_7B_MODEL_ID,
             Self::Gemma12b => GEMMA_12B_MODEL_ID,
             Self::Gemma26b => GEMMA_26B_MODEL_ID,
+            Self::Qwen3_4b => QWEN3_4B_MODEL_ID,
+            Self::Qwen3_8b => QWEN3_8B_MODEL_ID,
+            Self::Qwen3_14b => QWEN3_14B_MODEL_ID,
+            Self::Qwen3_5_4b => QWEN3_5_4B_MODEL_ID,
+            Self::Qwen3_5_9b => QWEN3_5_9B_MODEL_ID,
+            Self::HyMt3_1_8b => HY_MT3_1_8B_MODEL_ID,
+        }
+    }
+
+    pub fn from_stt_id(id: &str) -> Option<Self> {
+        match id.trim() {
+            COHERE_STT_MODEL_ID => Some(Self::CohereStt),
+            QWEN3_ASR_1_7B_MODEL_ID => Some(Self::Qwen3Asr1_7bStt),
+            _ => None,
         }
     }
 
@@ -86,12 +110,18 @@ impl LlamaModel {
         match id.trim() {
             GEMMA_12B_MODEL_ID => Some(Self::Gemma12b),
             GEMMA_26B_MODEL_ID => Some(Self::Gemma26b),
+            QWEN3_4B_MODEL_ID => Some(Self::Qwen3_4b),
+            QWEN3_8B_MODEL_ID => Some(Self::Qwen3_8b),
+            QWEN3_14B_MODEL_ID => Some(Self::Qwen3_14b),
+            QWEN3_5_4B_MODEL_ID => Some(Self::Qwen3_5_4b),
+            QWEN3_5_9B_MODEL_ID => Some(Self::Qwen3_5_9b),
+            HY_MT3_1_8B_MODEL_ID => Some(Self::HyMt3_1_8b),
             _ => None,
         }
     }
 
     fn is_llm(self) -> bool {
-        !matches!(self, Self::CohereStt)
+        !matches!(self, Self::CohereStt | Self::Qwen3Asr1_7bStt)
     }
 
     fn not_configured_label(self) -> &'static str {
@@ -99,6 +129,46 @@ impl LlamaModel {
             "macOS LLM model"
         } else {
             "macOS STT model"
+        }
+    }
+}
+
+/// `llama-server` 기동 시 모델 하위 설정에서 전달되는 인자 묶음.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LlamaLaunchOptions {
+    pub threads: u8,
+    pub disable_thinking: bool,
+    pub use_gpu: bool,
+    pub context_size: u32,
+}
+
+impl Default for LlamaLaunchOptions {
+    fn default() -> Self {
+        Self {
+            threads: 0,
+            disable_thinking: true,
+            use_gpu: true,
+            context_size: 16_384,
+        }
+    }
+}
+
+impl LlamaLaunchOptions {
+    pub fn from_llm_options(opts: &LocalLlmOptions) -> Self {
+        Self {
+            threads: opts.threads.min(8),
+            disable_thinking: opts.disable_thinking,
+            use_gpu: opts.use_gpu,
+            context_size: clamp_llm_context_size(opts.context_size),
+        }
+    }
+
+    pub fn for_stt_threads(threads: u8) -> Self {
+        Self {
+            threads: threads.min(8),
+            disable_thinking: true,
+            use_gpu: true,
+            context_size: 16_384,
         }
     }
 }
@@ -181,6 +251,7 @@ fn process_group_alive(pgid: u32) -> bool {
 
 struct RunningChild {
     model: LlamaModel,
+    launch_opts: LlamaLaunchOptions,
     port: u16,
     token: String,
     child: Child,
@@ -491,7 +562,12 @@ impl LlamaSupervisor {
         });
     }
 
-    fn acquire_ready(&self, model: LlamaModel, cancel: &Cancel) -> BackendResult<BusyLease> {
+    fn acquire_ready(
+        &self,
+        model: LlamaModel,
+        launch_opts: LlamaLaunchOptions,
+        cancel: &Cancel,
+    ) -> BackendResult<BusyLease> {
         cancel.check()?;
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         while state.busy {
@@ -505,10 +581,10 @@ impl LlamaSupervisor {
         }
         state.busy = true;
 
-        // 이미 같은 모델이 살아 있으면 재사용한다.
+        // 이미 같은 모델과 동일 기동 옵션이 살아 있으면 재사용한다.
         let mut stale = None;
         if let Some(active) = state.active.as_mut() {
-            if active.model == model && active.is_alive() {
+            if active.model == model && active.launch_opts == launch_opts && active.is_alive() {
                 active.last_used = Instant::now();
                 let lease = BusyLease {
                     inner: self.inner.clone(),
@@ -521,7 +597,7 @@ impl LlamaSupervisor {
         }
         drop(state);
 
-        // 다른 모델(STT <-> LLM)로 바꾸기 전에 기존 프로세스를 완전히 종료해 메모리 중복을 막는다.
+        // 다른 모델(STT <-> LLM) 또는 변경된 옵션으로 바꾸기 전에 기존 프로세스를 완전히 종료해 메모리 중복을 막는다.
         if let Some(mut prev) = stale {
             prev.stop();
         }
@@ -530,7 +606,14 @@ impl LlamaSupervisor {
             let paths = self.inner.resolve_model_paths(model)?;
             let program = self.inner.resolve_runtime()?;
             self.ensure_reaper_started();
-            spawn_and_wait_ready(model, program, paths, self.inner.health_timeout, cancel)
+            spawn_and_wait_ready(
+                model,
+                launch_opts,
+                program,
+                paths,
+                self.inner.health_timeout,
+                cancel,
+            )
         })();
 
         match spawn_result {
@@ -555,17 +638,28 @@ impl LlamaSupervisor {
     }
 
     /// 16 kHz 모노 PCM16 청크를 로컬 `llama-server` `/v1/audio/transcriptions`에 전송해 전사한다.
-    /// (`crates/server/src/infer.rs`와 동일하게 multipart `language` + `file` audio/wav 사용)
     pub fn transcribe_chunk(
         &self,
         pcm: &[i16],
         language: &str,
         cancel: &Cancel,
     ) -> BackendResult<String> {
+        self.transcribe_chunk_for(LlamaModel::CohereStt, pcm, language, 0, cancel)
+    }
+
+    pub fn transcribe_chunk_for(
+        &self,
+        model: LlamaModel,
+        pcm: &[i16],
+        language: &str,
+        threads: u8,
+        cancel: &Cancel,
+    ) -> BackendResult<String> {
         if pcm.is_empty() {
             return Ok(String::new());
         }
-        let lease = self.acquire_ready(LlamaModel::CohereStt, cancel)?;
+        let lease =
+            self.acquire_ready(model, LlamaLaunchOptions::for_stt_threads(threads), cancel)?;
         let url = format!("{}/v1/audio/transcriptions", lease.base_url());
         validate_loopback_base_url(&lease.base_url())?;
 
@@ -616,8 +710,46 @@ impl LlamaSupervisor {
     }
 }
 
+pub(crate) fn build_llama_server_args(
+    model: LlamaModel,
+    launch_opts: LlamaLaunchOptions,
+    model_paths: &[PathBuf],
+    port: u16,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = Vec::new();
+    for (flag, path) in ["-m", "--mmproj"].iter().zip(model_paths.iter()) {
+        args.extend([(*flag).into(), path.as_os_str().to_owned()]);
+    }
+    args.extend(
+        ["-np", "1", "--cache-ram", "0", "--no-ui", "--offline"]
+            .iter()
+            .map(Into::into),
+    );
+    if model.is_llm() {
+        let ctx = clamp_llm_context_size(launch_opts.context_size).to_string();
+        args.extend(["-c".into(), ctx.into()]);
+        if launch_opts.disable_thinking {
+            args.extend(["--reasoning".into(), "off".into()]);
+        }
+        if !launch_opts.use_gpu {
+            args.extend(["-ngl".into(), "0".into()]);
+        }
+    }
+    if launch_opts.threads > 0 {
+        let threads = launch_opts.threads.clamp(1, 8).to_string();
+        args.extend(["-t".into(), threads.into()]);
+    }
+    args.extend(
+        ["--host", "127.0.0.1", "--port", &port.to_string()]
+            .iter()
+            .map(Into::into),
+    );
+    args
+}
+
 fn spawn_and_wait_ready(
     model: LlamaModel,
+    launch_opts: LlamaLaunchOptions,
     program: PathBuf,
     model_paths: Vec<PathBuf>,
     health_timeout: Duration,
@@ -631,23 +763,7 @@ fn spawn_and_wait_ready(
     validate_loopback_base_url(&base_url)?;
     let token = random_local_token();
 
-    let mut args: Vec<OsString> = Vec::new();
-    for (flag, path) in ["-m", "--mmproj"].iter().zip(model_paths.iter()) {
-        args.extend([(*flag).into(), path.as_os_str().to_owned()]);
-    }
-    args.extend(
-        ["-np", "1", "--cache-ram", "0", "--no-ui", "--offline"]
-            .iter()
-            .map(Into::into),
-    );
-    if model.is_llm() {
-        args.extend(["-c", "16384", "--reasoning", "off"].iter().map(Into::into));
-    }
-    args.extend(
-        ["--host", "127.0.0.1", "--port", &port.to_string()]
-            .iter()
-            .map(Into::into),
-    );
+    let args = build_llama_server_args(model, launch_opts, &model_paths, port);
 
     let mut child = Command::new("/bin/sh")
         .args(["-c", WRAPPER, "llama"])
@@ -682,6 +798,7 @@ fn spawn_and_wait_ready(
 
     let mut running = RunningChild {
         model,
+        launch_opts,
         port,
         token,
         child,
@@ -926,6 +1043,9 @@ fn frame_rms(frame: &[i16]) -> f32 {
 
 pub struct CohereLlamaStt {
     supervisor: Arc<LlamaSupervisor>,
+    model: LlamaModel,
+    language_override: String,
+    threads: u8,
     live_vad: VadChunkConfig,
     file_vad: VadChunkConfig,
 }
@@ -938,6 +1058,9 @@ impl CohereLlamaStt {
     pub fn new(supervisor: Arc<LlamaSupervisor>) -> Self {
         Self {
             supervisor,
+            model: LlamaModel::CohereStt,
+            language_override: String::new(),
+            threads: 0,
             live_vad: VadChunkConfig {
                 silence_ms: 500,
                 max_chunk_ms: 25_000,
@@ -953,11 +1076,38 @@ impl CohereLlamaStt {
         }
     }
 
+    pub fn with_model_options(
+        supervisor: Arc<LlamaSupervisor>,
+        model: LlamaModel,
+        language_override: String,
+        chunk_seconds: Option<u8>,
+        threads: u8,
+    ) -> Self {
+        let mut stt = Self::new(supervisor);
+        stt.model = model;
+        stt.language_override = language_override.trim().to_owned();
+        stt.threads = threads.min(8);
+        if let Some(secs) = chunk_seconds {
+            let max_ms = u64::from(clamp_qwen_chunk_seconds(secs)) * 1_000;
+            stt.live_vad.max_chunk_ms = max_ms;
+            stt.file_vad.max_chunk_ms = max_ms;
+        }
+        stt
+    }
+
     #[cfg(test)]
     pub(crate) fn with_vad(mut self, live_vad: VadChunkConfig, file_vad: VadChunkConfig) -> Self {
         self.live_vad = live_vad;
         self.file_vad = file_vad;
         self
+    }
+
+    fn effective_language(&self, options_lang: &str) -> String {
+        if !self.language_override.is_empty() {
+            self.language_override.clone()
+        } else {
+            options_lang.trim().to_owned()
+        }
     }
 }
 
@@ -1005,12 +1155,14 @@ impl SttBackend for CohereLlamaStt {
         options: &SttOptions,
         sink: SttSink,
     ) -> BackendResult<Box<dyn LiveTranscriber>> {
-        self.supervisor.check_configured(LlamaModel::CohereStt)?;
+        self.supervisor.check_configured(self.model)?;
         let (tx, rx) = mpsc::channel();
         let cancel = Cancel::default();
         let worker_cancel = cancel.clone();
         let supervisor = self.supervisor.clone();
-        let language = options.language.clone();
+        let model = self.model;
+        let threads = self.threads;
+        let language = self.effective_language(&options.language);
         let vad_cfg = self.live_vad;
 
         let worker = thread::spawn(move || {
@@ -1025,7 +1177,13 @@ impl SttBackend for CohereLlamaStt {
                         if worker_cancel.is_cancelled() {
                             return Err(());
                         }
-                        match supervisor.transcribe_chunk(&chunk.pcm, &language, &worker_cancel) {
+                        match supervisor.transcribe_chunk_for(
+                            model,
+                            &chunk.pcm,
+                            &language,
+                            threads,
+                            &worker_cancel,
+                        ) {
                             Ok(text) if !text.is_empty() => {
                                 if let Some(seg) = map_deduped_segment(
                                     text,
@@ -1088,7 +1246,8 @@ impl SttBackend for CohereLlamaStt {
         cancel: &Cancel,
     ) -> BackendResult<Vec<Segment>> {
         cancel.check()?;
-        self.supervisor.check_configured(LlamaModel::CohereStt)?;
+        self.supervisor.check_configured(self.model)?;
+        let language = self.effective_language(&options.language);
         let frames = recording.pcm().map_err(|e| http::file_error(&e))?;
         let mut vad = StreamingVad::new(self.file_vad);
         let mut cursor_samples = 0usize;
@@ -1105,9 +1264,13 @@ impl SttBackend for CohereLlamaStt {
             cursor_samples = cursor_samples.saturating_add(pcm.len());
             for chunk in vad.push(&pcm, at_ms) {
                 cancel.check()?;
-                let text =
-                    self.supervisor
-                        .transcribe_chunk(&chunk.pcm, &options.language, cancel)?;
+                let text = self.supervisor.transcribe_chunk_for(
+                    self.model,
+                    &chunk.pcm,
+                    &language,
+                    self.threads,
+                    cancel,
+                )?;
                 if !text.is_empty()
                     && let Some(seg) = map_deduped_segment(
                         text,
@@ -1123,9 +1286,13 @@ impl SttBackend for CohereLlamaStt {
         }
         for chunk in vad.finish() {
             cancel.check()?;
-            let text = self
-                .supervisor
-                .transcribe_chunk(&chunk.pcm, &options.language, cancel)?;
+            let text = self.supervisor.transcribe_chunk_for(
+                self.model,
+                &chunk.pcm,
+                &language,
+                self.threads,
+                cancel,
+            )?;
             if !text.is_empty()
                 && let Some(seg) = map_deduped_segment(
                     text,
@@ -1142,11 +1309,12 @@ impl SttBackend for CohereLlamaStt {
     }
 }
 
-// --- Gemma 4 (llama-server) LLM 백엔드 ----------------------------------------
+// --- 로컬 LLM (Gemma 4 / Qwen3 / Qwen3.5 / Hy-MT3, `llama-server`) -------------
 
 pub struct GemmaLlamaLlm {
     supervisor: Arc<LlamaSupervisor>,
     model: LlamaModel,
+    launch_opts: LlamaLaunchOptions,
 }
 
 impl GemmaLlamaLlm {
@@ -1157,14 +1325,34 @@ impl GemmaLlamaLlm {
     pub fn new(supervisor: Arc<LlamaSupervisor>, model_id: &str) -> BackendResult<Self> {
         let model = LlamaModel::from_llm_id(model_id)
             .ok_or(BackendError::NotConfigured("macOS LLM model"))?;
-        Ok(Self { supervisor, model })
+        Ok(Self {
+            supervisor,
+            model,
+            launch_opts: LlamaLaunchOptions::default(),
+        })
+    }
+
+    pub fn with_llm_options(
+        supervisor: Arc<LlamaSupervisor>,
+        model_id: &str,
+        opts: &LocalLlmOptions,
+    ) -> BackendResult<Self> {
+        let model = LlamaModel::from_llm_id(model_id)
+            .ok_or(BackendError::NotConfigured("macOS LLM model"))?;
+        Ok(Self {
+            supervisor,
+            model,
+            launch_opts: LlamaLaunchOptions::from_llm_options(opts),
+        })
     }
 }
 
 impl LlmBackend for GemmaLlamaLlm {
     fn complete(&self, request: &LlmRequest, cancel: &Cancel) -> BackendResult<LlmReply> {
         cancel.check()?;
-        let lease = self.supervisor.acquire_ready(self.model, cancel)?;
+        let lease = self
+            .supervisor
+            .acquire_ready(self.model, self.launch_opts, cancel)?;
         let base_url = format!("{}/v1", lease.base_url());
         validate_loopback_base_url(&base_url)?;
         let client = OpenAi::custom(&base_url, &lease.token, self.model.model_id()).without_proxy();
@@ -1850,5 +2038,58 @@ http.server.HTTPServer((arg("--host"), int(arg("--port"))), Handler).serve_forev
         let segments = stt.transcribe(&rec, &opts, &Cancel::default()).unwrap();
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].text, "겹치는 문장");
+    }
+
+    #[test]
+    fn builds_llama_server_args_for_new_llms_and_thinking_context_options() {
+        let paths = vec![PathBuf::from("/models/Qwen3.5-4B-Q4_K_M.gguf")];
+        let opts_no_think = LlamaLaunchOptions {
+            threads: 4,
+            disable_thinking: true,
+            use_gpu: true,
+            context_size: 8_192,
+        };
+        let args: Vec<String> =
+            build_llama_server_args(LlamaModel::Qwen3_5_4b, opts_no_think, &paths, 9999)
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert!(args.windows(2).any(|w| w == ["-c", "8192"]));
+        assert!(args.windows(2).any(|w| w == ["--reasoning", "off"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "4"]));
+        assert!(!args.iter().any(|a| a == "-ngl"));
+
+        let opts_think_cpu = LlamaLaunchOptions {
+            threads: 0,
+            disable_thinking: false,
+            use_gpu: false,
+            context_size: 4_096,
+        };
+        let args2: Vec<String> =
+            build_llama_server_args(LlamaModel::HyMt3_1_8b, opts_think_cpu, &paths, 9999)
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert!(args2.windows(2).any(|w| w == ["-c", "4096"]));
+        assert!(!args2.iter().any(|a| a == "--reasoning"));
+        assert!(args2.windows(2).any(|w| w == ["-ngl", "0"]));
+        assert!(!args2.iter().any(|a| a == "-t"));
+
+        assert_eq!(
+            LlamaModel::from_stt_id(QWEN3_ASR_1_7B_MODEL_ID),
+            Some(LlamaModel::Qwen3Asr1_7bStt)
+        );
+        for id in [
+            GEMMA_12B_MODEL_ID,
+            GEMMA_26B_MODEL_ID,
+            QWEN3_4B_MODEL_ID,
+            QWEN3_8B_MODEL_ID,
+            QWEN3_14B_MODEL_ID,
+            QWEN3_5_4B_MODEL_ID,
+            QWEN3_5_9B_MODEL_ID,
+            HY_MT3_1_8B_MODEL_ID,
+        ] {
+            assert!(LlamaModel::from_llm_id(id).is_some(), "missing LLM {id}");
+        }
     }
 }

@@ -3,31 +3,39 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
 use weft_core::{
-    backend::{BackendError, BackendResult, LlmBackend, SttBackend, tinyasr},
+    backend::{
+        BackendError, BackendResult, Cancel, LiveTranscriber, LlmBackend, SttBackend, SttOptions,
+        SttSink, tinyasr,
+    },
     engine::{Engine, EngineError, Event, Platform},
+    model::Segment,
     platform::OnDevice,
+    recording::RecordingFile,
     sdcard::SdError,
     session::Notice,
-    settings::Settings,
+    settings::{OnDeviceModelOptions, Settings},
 };
 
 use crate::{
     i18n::{self, Lang},
     platform::{
+        diarizer::maybe_diarize_segments,
         keychain::KeychainSecrets,
         local_runtime::{
             CohereLlamaStt, GemmaLlamaLlm, LlamaModel, LlamaSupervisor, shared_llama_supervisor,
         },
         offline_models::{
-            COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, WHISPER_TURBO_MODEL_ID,
+            COHERE_STT_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID, WHISPER_SMALL_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID, find_offline_model, offline_model_installed,
             offline_model_paths,
         },
+        sherpa_runtime::{SherpaCliStt, SherpaSttKind, sherpa_model_ready},
         vault::LocalVault,
-        whisper_stt::{WhisperCliStt, whisper_cli_path, whisper_model_path},
+        whisper_stt::{WhisperCliStt, whisper_cli_path, whisper_model_path_for},
     },
     transcribe,
 };
@@ -215,8 +223,117 @@ impl OnDeviceReadiness {
     }
 }
 
-/// 순수 헬퍼: 선택된 온디바이스 STT 모델의 파일·런타임 준비 상태를 판정한다.
-/// 코어 `providers::stt_for_candidate` 라우팅과 1:1 일치하도록 빈 ID는 `Unsupported`로 분류한다.
+/// 온디바이스 모델 하위 설정과 공용 화자 구분 설정을 런타임(`MacOnDevice`)에 실시간 반영하는 스냅샷.
+#[derive(Debug, Clone)]
+pub struct OnDeviceRuntimeConfig {
+    pub model_options: OnDeviceModelOptions,
+    pub diarization_enabled: bool,
+    pub diarization_embedding_model: String,
+    pub diarization_threshold: f32,
+    pub diarization_max_speakers: u8,
+    pub diarization_threads: u8,
+}
+
+impl Default for OnDeviceRuntimeConfig {
+    fn default() -> Self {
+        let s = Settings::default();
+        Self::from_settings(&s)
+    }
+}
+
+impl OnDeviceRuntimeConfig {
+    pub fn from_settings(s: &Settings) -> Self {
+        Self {
+            model_options: s.model_options.normalized(),
+            diarization_enabled: s.diarization_enabled,
+            diarization_embedding_model: s.diarization_embedding_model.clone(),
+            diarization_threshold: s.diarization_threshold,
+            diarization_max_speakers: s.diarization_max_speakers,
+            diarization_threads: s.diarization_threads,
+        }
+    }
+
+    pub fn to_settings(&self) -> Settings {
+        Settings {
+            model_options: self.model_options.clone(),
+            diarization_enabled: self.diarization_enabled,
+            diarization_embedding_model: self.diarization_embedding_model.clone(),
+            diarization_threshold: self.diarization_threshold,
+            diarization_max_speakers: self.diarization_max_speakers,
+            diarization_threads: self.diarization_threads,
+            ..Settings::default()
+        }
+    }
+}
+
+pub fn shared_on_device_config() -> Arc<RwLock<OnDeviceRuntimeConfig>> {
+    static CONFIG: OnceLock<Arc<RwLock<OnDeviceRuntimeConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| Arc::new(RwLock::new(OnDeviceRuntimeConfig::default())))
+        .clone()
+}
+
+pub fn update_shared_on_device_config(settings: &Settings) {
+    if let Ok(mut g) = shared_on_device_config().write() {
+        *g = OnDeviceRuntimeConfig::from_settings(settings);
+    }
+}
+
+/// 자체 화자 분리가 없는 온디바이스 STT 결과에 공용 화자 구분(`pyannote-segmentation-3.0`)을
+/// 자동 배선하는 래퍼(미설치·비활성 시 오류 없이 건너뛴다).
+struct DiarizingStt<B> {
+    inner: B,
+    models_root: PathBuf,
+    sherpa_runtime_override: Option<PathBuf>,
+    config: Arc<RwLock<OnDeviceRuntimeConfig>>,
+    model_id: String,
+}
+
+impl<B: SttBackend> SttBackend for DiarizingStt<B> {
+    fn open_live(
+        &self,
+        options: &SttOptions,
+        sink: SttSink,
+    ) -> BackendResult<Box<dyn LiveTranscriber>> {
+        self.inner.open_live(options, sink)
+    }
+
+    fn transcribe(
+        &self,
+        recording: &RecordingFile,
+        options: &SttOptions,
+        cancel: &Cancel,
+    ) -> BackendResult<Vec<Segment>> {
+        let mut segments = self.inner.transcribe(recording, options, cancel)?;
+        let cfg = self.config.read().map(|g| g.clone()).unwrap_or_default();
+        if !cfg.diarization_enabled || segments.is_empty() {
+            return Ok(segments);
+        }
+        let Ok(frames) = recording.pcm() else {
+            return Ok(segments);
+        };
+        let mut pcm = Vec::new();
+        for frame in frames.flatten() {
+            pcm.extend_from_slice(&frame);
+        }
+        let settings = cfg.to_settings();
+        let _ = maybe_diarize_segments(
+            &self.models_root,
+            self.sherpa_runtime_override.clone(),
+            &settings,
+            &self.model_id,
+            &pcm,
+            recording.started_at,
+            &mut segments,
+            cancel,
+        )?;
+        Ok(segments)
+    }
+}
+
+/// 순수 헬퍼: 선택된 온디바이스 STT 모델(6대 군 전체)의 파일·런타임 준비 상태를 판정한다.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn on_device_stt_readiness_with(
     model: &str,
     tinyasr_installed: bool,
@@ -225,6 +342,29 @@ pub fn on_device_stt_readiness_with(
     whisper_model_installed: bool,
     whisper_runtime_installed: bool,
 ) -> OnDeviceReadiness {
+    on_device_stt_readiness_full(
+        model,
+        tinyasr_installed,
+        cohere_model_installed,
+        llama_runtime_installed,
+        whisper_model_installed,
+        whisper_runtime_installed,
+        false,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn on_device_stt_readiness_full(
+    model: &str,
+    tinyasr_installed: bool,
+    llama_model_installed: bool,
+    llama_runtime_installed: bool,
+    whisper_model_installed: bool,
+    whisper_runtime_installed: bool,
+    sherpa_model_installed: bool,
+    sherpa_runtime_installed: bool,
+) -> OnDeviceReadiness {
     let trimmed = model.trim();
     if tinyasr::is_tinyasr_model(trimmed) {
         if tinyasr_installed {
@@ -232,18 +372,26 @@ pub fn on_device_stt_readiness_with(
         } else {
             OnDeviceReadiness::ModelMissing
         }
-    } else if trimmed == COHERE_STT_MODEL_ID {
-        if !cohere_model_installed {
+    } else if matches!(trimmed, COHERE_STT_MODEL_ID | QWEN3_ASR_1_7B_MODEL_ID) {
+        if !llama_model_installed {
             OnDeviceReadiness::ModelMissing
         } else if !llama_runtime_installed {
             OnDeviceReadiness::RuntimeMissing
         } else {
             OnDeviceReadiness::Ready
         }
-    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+    } else if matches!(trimmed, WHISPER_TURBO_MODEL_ID | WHISPER_SMALL_MODEL_ID) {
         if !whisper_model_installed {
             OnDeviceReadiness::ModelMissing
         } else if !whisper_runtime_installed {
+            OnDeviceReadiness::RuntimeMissing
+        } else {
+            OnDeviceReadiness::Ready
+        }
+    } else if SherpaSttKind::from_model_id(trimmed).is_some() {
+        if !sherpa_model_installed {
+            OnDeviceReadiness::ModelMissing
+        } else if !sherpa_runtime_installed {
             OnDeviceReadiness::RuntimeMissing
         } else {
             OnDeviceReadiness::Ready
@@ -259,27 +407,43 @@ pub fn on_device_stt_readiness(
     models_root: &Path,
     llama_runtime_present: bool,
     whisper_runtime_present: bool,
+    sherpa_runtime_present: bool,
 ) -> OnDeviceReadiness {
-    on_device_stt_readiness_with(
-        model,
+    let trimmed = model.trim();
+    let cfg = shared_on_device_config()
+        .read()
+        .map(|g| g.model_options.clone())
+        .unwrap_or_default();
+    let llama_model_installed = matches!(trimmed, COHERE_STT_MODEL_ID | QWEN3_ASR_1_7B_MODEL_ID)
+        && offline_model_paths(models_root, trimmed).is_some();
+    let whisper_model_installed =
+        matches!(trimmed, WHISPER_TURBO_MODEL_ID | WHISPER_SMALL_MODEL_ID)
+            && whisper_model_path_for(models_root, trimmed).is_some();
+    let sherpa_installed = sherpa_model_ready(models_root, trimmed, &cfg);
+    on_device_stt_readiness_full(
+        trimmed,
         transcribe::tinyasr_installed(models_root),
-        offline_model_paths(models_root, COHERE_STT_MODEL_ID).is_some(),
+        llama_model_installed,
         llama_runtime_present,
-        whisper_model_path(models_root).is_some(),
+        whisper_model_installed,
         whisper_runtime_present,
+        sherpa_installed,
+        sherpa_runtime_present,
     )
 }
 
-/// 순수 헬퍼: 선택된 온디바이스 LLM(`Gemma 4`)의 파일·`llama-server` 런타임 준비 상태를 판정한다.
+/// 순수 헬퍼: 선택된 온디바이스 LLM(Gemma / Qwen / Hy-MT)의 파일·`llama-server` 런타임 준비 상태를 판정한다.
+#[cfg(test)]
 pub fn on_device_llm_readiness_with(
     model: &str,
-    gemma_12b_installed: bool,
-    gemma_26b_installed: bool,
+    model_installed_a: bool,
+    model_installed_b: bool,
     llama_runtime_installed: bool,
 ) -> OnDeviceReadiness {
-    let model_installed = match model.trim() {
-        GEMMA_12B_MODEL_ID => gemma_12b_installed,
-        GEMMA_26B_MODEL_ID => gemma_26b_installed,
+    let trimmed = model.trim();
+    let model_installed = match trimmed {
+        crate::platform::offline_models::GEMMA_12B_MODEL_ID => model_installed_a,
+        crate::platform::offline_models::GEMMA_26B_MODEL_ID => model_installed_b,
         _ => return OnDeviceReadiness::Unsupported,
     };
     if !model_installed {
@@ -297,12 +461,19 @@ pub fn on_device_llm_readiness(
     models_root: &Path,
     llama_runtime_present: bool,
 ) -> OnDeviceReadiness {
-    on_device_llm_readiness_with(
-        model,
-        offline_model_paths(models_root, GEMMA_12B_MODEL_ID).is_some(),
-        offline_model_paths(models_root, GEMMA_26B_MODEL_ID).is_some(),
-        llama_runtime_present,
-    )
+    let trimmed = model.trim();
+    if LlamaModel::from_llm_id(trimmed).is_none() {
+        return OnDeviceReadiness::Unsupported;
+    }
+    let model_installed =
+        find_offline_model(trimmed).is_some_and(|spec| offline_model_installed(models_root, spec));
+    if !model_installed {
+        OnDeviceReadiness::ModelMissing
+    } else if !llama_runtime_present {
+        OnDeviceReadiness::RuntimeMissing
+    } else {
+        OnDeviceReadiness::Ready
+    }
 }
 
 /// `on_device_stt_model`이 비어 있을 때만 기본값 `tinyasr`로 채우고, 사용자가 고른 모델 ID는 보존한다.
@@ -315,14 +486,18 @@ pub fn ensure_default_on_device_stt_model(settings: &mut Settings) -> bool {
     }
 }
 
-/// macOS 온디바이스 추론 공급자(OM-03):
-/// - `cohere-transcribe-2.0-q8` → `CohereLlamaStt` (`llama-server` 단일 감독기 공유)
-/// - `whisper-large-v3-turbo-q8` → `WhisperCliStt` (`whisper-cli` 외부 서브프로세스)
-/// - `gemma-4-12b-qat-q4` / `gemma-4-26b-a4b-qat-q4` → `GemmaLlamaLlm` (`llama-server` 단일 감독기 공유)
+/// macOS 온디바이스 추론 공급자(UM-06):
+/// - `cohere-transcribe-2.0-q8`, `qwen3-asr-1.7b-q8` → `CohereLlamaStt` (`llama-server` 감독기 공유)
+/// - `whisper-small-q8`, `whisper-large-v3-turbo-q8` → `WhisperCliStt` (`whisper-cli` 서브프로세스)
+/// - `sense-voice-small-int8`, `cohere-transcribe-2.0-nano-int8`, `qwen3-asr-0.6b-int8`, `nemotron-3.5-streaming-*` → `SherpaCliStt` (`sherpa-onnx v2.0.4` CLI)
+/// - `gemma-4-*`, `qwen3-*`, `qwen3.5-*`, `hy-mt3-1.8b-q4` → `GemmaLlamaLlm` (`llama-server` 감독기 공유)
+/// - 자체 화자 분리가 없는 모든 STT 출력에 `DiarizingStt`로 공용 `pyannote-segmentation-3.0` 화자 구분 자동 배선.
 pub struct MacOnDevice {
     supervisor: Arc<LlamaSupervisor>,
     models_root: Option<PathBuf>,
     whisper_cli_override: Option<Option<PathBuf>>,
+    sherpa_runtime_override: Option<PathBuf>,
+    config: Arc<RwLock<OnDeviceRuntimeConfig>>,
 }
 
 impl MacOnDevice {
@@ -331,6 +506,8 @@ impl MacOnDevice {
             supervisor: shared_llama_supervisor(),
             models_root: None,
             whisper_cli_override: None,
+            sherpa_runtime_override: None,
+            config: shared_on_device_config(),
         }
     }
 
@@ -344,6 +521,25 @@ impl MacOnDevice {
             supervisor,
             models_root: Some(models_root),
             whisper_cli_override: Some(whisper_cli_override),
+            sherpa_runtime_override: None,
+            config: Arc::new(RwLock::new(OnDeviceRuntimeConfig::default())),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_sherpa(
+        supervisor: Arc<LlamaSupervisor>,
+        models_root: PathBuf,
+        whisper_cli_override: Option<PathBuf>,
+        sherpa_runtime_override: Option<PathBuf>,
+        config: OnDeviceRuntimeConfig,
+    ) -> Self {
+        Self {
+            supervisor,
+            models_root: Some(models_root),
+            whisper_cli_override: Some(whisper_cli_override),
+            sherpa_runtime_override,
+            config: Arc::new(RwLock::new(config)),
         }
     }
 
@@ -356,6 +552,10 @@ impl MacOnDevice {
             Some(override_path) => override_path.clone().filter(|p| p.is_file()),
             None => whisper_cli_path(),
         }
+    }
+
+    fn runtime_config(&self) -> OnDeviceRuntimeConfig {
+        self.config.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     /// 지정한 온디바이스 LLM 모델 파일과 `llama-server` 런타임이 모두 준비됐는지 확인한다.
@@ -371,27 +571,100 @@ impl MacOnDevice {
 impl OnDevice for MacOnDevice {
     fn stt(&self, model: &str) -> BackendResult<Box<dyn SttBackend>> {
         let trimmed = model.trim();
-        if trimmed == COHERE_STT_MODEL_ID {
-            self.supervisor.check_configured(LlamaModel::CohereStt)?;
-            return Ok(Box::new(CohereLlamaStt::new(self.supervisor.clone())));
+        let root = self.models_root();
+        let cfg = self.runtime_config();
+        let opts = &cfg.model_options;
+
+        if let Some(llama_stt) = LlamaModel::from_stt_id(trimmed) {
+            self.supervisor.check_configured(llama_stt)?;
+            let (lang_override, chunk_secs, threads) = match llama_stt {
+                LlamaModel::Qwen3Asr1_7bStt => (
+                    opts.qwen_asr.language.clone(),
+                    Some(opts.qwen_asr.chunk_seconds),
+                    opts.qwen_asr.threads,
+                ),
+                _ => (opts.cohere.language.clone(), None, opts.cohere.threads),
+            };
+            let inner = CohereLlamaStt::with_model_options(
+                self.supervisor.clone(),
+                llama_stt,
+                lang_override,
+                chunk_secs,
+                threads,
+            );
+            return Ok(Box::new(DiarizingStt {
+                inner,
+                models_root: root,
+                sherpa_runtime_override: self.sherpa_runtime_override.clone(),
+                config: self.config.clone(),
+                model_id: trimmed.to_owned(),
+            }));
         }
-        if trimmed == WHISPER_TURBO_MODEL_ID {
-            let root = self.models_root();
+
+        if matches!(trimmed, WHISPER_TURBO_MODEL_ID | WHISPER_SMALL_MODEL_ID) {
             let Some(cli_path) = self.resolve_whisper_cli() else {
-                log::warn!("event=macos_on_device_stt_unconfigured model={WHISPER_TURBO_MODEL_ID}");
+                log::warn!("event=macos_on_device_stt_unconfigured model={trimmed}");
                 return Err(BackendError::NotConfigured("whisper runtime"));
             };
-            let Some(model_path) = whisper_model_path(&root) else {
-                log::warn!("event=macos_on_device_stt_unconfigured model={WHISPER_TURBO_MODEL_ID}");
+            let Some(model_path) = whisper_model_path_for(&root, trimmed) else {
+                log::warn!("event=macos_on_device_stt_unconfigured model={trimmed}");
                 return Err(BackendError::NotConfigured("whisper model"));
             };
-            let backend = if self.whisper_cli_override.is_some() {
-                WhisperCliStt::with_paths(Some(cli_path), Some(model_path))
+            let inner = if self.whisper_cli_override.is_some() {
+                WhisperCliStt::new_for_model(
+                    root.clone(),
+                    trimmed,
+                    opts.whisper.language.clone(),
+                    opts.whisper.threads,
+                    Some(Some(cli_path)),
+                )
             } else {
-                WhisperCliStt::new(root)
+                let _ = (cli_path, model_path);
+                WhisperCliStt::new_for_model(
+                    root.clone(),
+                    trimmed,
+                    opts.whisper.language.clone(),
+                    opts.whisper.threads,
+                    None,
+                )
             };
-            return Ok(Box::new(backend));
+            return Ok(Box::new(DiarizingStt {
+                inner,
+                models_root: root,
+                sherpa_runtime_override: self.sherpa_runtime_override.clone(),
+                config: self.config.clone(),
+                model_id: trimmed.to_owned(),
+            }));
         }
+
+        if let Some(kind) = SherpaSttKind::from_model_id(trimmed) {
+            let effective_id = kind.effective_model_id(trimmed, opts);
+            let inner = SherpaCliStt::new(
+                root.clone(),
+                self.sherpa_runtime_override.clone(),
+                effective_id.to_owned(),
+                opts.clone(),
+            )?;
+            let rt_ok = self
+                .sherpa_runtime_override
+                .clone()
+                .or_else(crate::platform::offline_models::find_sherpa_runtime_dir)
+                .is_some();
+            if !rt_ok {
+                return Err(BackendError::NotConfigured("sherpa-onnx runtime"));
+            }
+            if !sherpa_model_ready(&root, effective_id, opts) {
+                return Err(BackendError::NotConfigured("sherpa STT model"));
+            }
+            return Ok(Box::new(DiarizingStt {
+                inner,
+                models_root: root,
+                sherpa_runtime_override: self.sherpa_runtime_override.clone(),
+                config: self.config.clone(),
+                model_id: effective_id.to_owned(),
+            }));
+        }
+
         log::warn!("event=macos_on_device_stt_unsupported");
         Err(BackendError::NotConfigured("macOS STT model"))
     }
@@ -402,9 +675,11 @@ impl OnDevice for MacOnDevice {
             return Err(BackendError::NotConfigured("macOS LLM model"));
         };
         self.supervisor.check_configured(llama_model)?;
-        Ok(Box::new(GemmaLlamaLlm::new(
+        let cfg = self.runtime_config();
+        Ok(Box::new(GemmaLlamaLlm::with_llm_options(
             self.supervisor.clone(),
             llama_model.model_id(),
+            &cfg.model_options.llm,
         )?))
     }
 }
@@ -430,11 +705,12 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     link_legacy_models_into_shared(&models_dir);
     engine.set_tinyasr_dir(Some(models_dir));
 
-    // macOS 기본 온디바이스 STT가 비어 있을 때만 TinyASR로 지정하고 사용자 선택(Cohere/Whisper)은 보존한다.
-    if let Ok(mut s) = engine.settings()
-        && ensure_default_on_device_stt_model(&mut s)
-    {
-        let _ = engine.save_settings(&s);
+    // macOS 기본 온디바이스 STT가 비어 있을 때만 TinyASR로 지정하고 사용자 선택(Cohere/Whisper/SenseVoice 등)은 보존한다.
+    if let Ok(mut s) = engine.settings() {
+        if ensure_default_on_device_stt_model(&mut s) {
+            let _ = engine.save_settings(&s);
+        }
+        update_shared_on_device_config(&s);
     }
 
     Ok((engine, feed))
@@ -457,6 +733,7 @@ pub fn format_notice(notice: Notice, lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::offline_models::{GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID};
 
     #[test]
     fn format_notice_returns_localized_copy_without_raw_debug() {
@@ -737,11 +1014,11 @@ mod tests {
             }
         }
         assert_eq!(
-            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, false, false),
+            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, false, false, false),
             OnDeviceReadiness::RuntimeMissing
         );
         assert_eq!(
-            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, false, false),
+            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, false, false, false),
             OnDeviceReadiness::RuntimeMissing
         );
         assert_eq!(
@@ -773,11 +1050,11 @@ mod tests {
         ));
         let ready = MacOnDevice::for_test(ready_sup, models.clone(), Some(fake_whisper));
         assert_eq!(
-            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, true, true),
+            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, true, true, false),
             OnDeviceReadiness::Ready
         );
         assert_eq!(
-            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, true, true),
+            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, true, true, false),
             OnDeviceReadiness::Ready
         );
         assert_eq!(
@@ -887,5 +1164,143 @@ mod tests {
         drop(eng);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mac_on_device_routes_all_6_stt_and_3_llm_families_and_keeps_device_only_offline() {
+        use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+        use crate::platform::offline_models::{
+            COHERE_NANO_MODEL_ID, COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID,
+            HY_MT3_1_8B_MODEL_ID, LLAMA_RUNTIME_ID, NEMOTRON_160MS_MODEL_ID,
+            NEMOTRON_320MS_MODEL_ID, NEMOTRON_560MS_MODEL_ID, NEMOTRON_1120MS_MODEL_ID,
+            QWEN3_4B_MODEL_ID, QWEN3_5_4B_MODEL_ID, QWEN3_5_9B_MODEL_ID, QWEN3_8B_MODEL_ID,
+            QWEN3_14B_MODEL_ID, QWEN3_ASR_0_6B_MODEL_ID, QWEN3_ASR_1_7B_MODEL_ID,
+            SENSEVOICE_MODEL_ID, SHERPA_RUNTIME_ID, WHISPER_SMALL_MODEL_ID, WHISPER_TURBO_MODEL_ID,
+        };
+
+        let base = std::env::temp_dir().join(format!("weft-um06-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let models = base.join("models");
+        let llama_dir = base.join("runtime").join(LLAMA_RUNTIME_ID);
+        let sherpa_dir = base.join("runtime").join(SHERPA_RUNTIME_ID);
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&llama_dir).unwrap();
+        fs::create_dir_all(sherpa_dir.join("bin")).unwrap();
+        let fake_llama = llama_dir.join("llama-server");
+        let fake_whisper = base.join("whisper-cli");
+        let fake_sherpa = sherpa_dir.join("bin/sherpa-onnx-offline");
+        for bin in [&fake_llama, &fake_whisper, &fake_sherpa] {
+            fs::write(bin, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        // 모든 다운로드 모델 더미 파일 배치
+        for id in [
+            SENSEVOICE_MODEL_ID,
+            COHERE_STT_MODEL_ID,
+            COHERE_NANO_MODEL_ID,
+            QWEN3_ASR_0_6B_MODEL_ID,
+            QWEN3_ASR_1_7B_MODEL_ID,
+            WHISPER_SMALL_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID,
+            GEMMA_12B_MODEL_ID,
+            GEMMA_26B_MODEL_ID,
+            QWEN3_4B_MODEL_ID,
+            QWEN3_8B_MODEL_ID,
+            QWEN3_14B_MODEL_ID,
+            QWEN3_5_4B_MODEL_ID,
+            QWEN3_5_9B_MODEL_ID,
+            HY_MT3_1_8B_MODEL_ID,
+        ] {
+            let spec = find_offline_model(id).unwrap();
+            for f in spec.files {
+                let p = if spec.use_subdir {
+                    models.join(spec.id).join(f.name)
+                } else {
+                    models.join(f.name)
+                };
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(&p, b"stub").unwrap();
+            }
+        }
+        // Nemotron 아카이브 마커 배치
+        for nem_id in [
+            NEMOTRON_160MS_MODEL_ID,
+            NEMOTRON_320MS_MODEL_ID,
+            NEMOTRON_560MS_MODEL_ID,
+            NEMOTRON_1120MS_MODEL_ID,
+        ] {
+            fs::create_dir_all(models.join(nem_id)).unwrap();
+            fs::write(models.join(nem_id).join("tokens.txt"), b"tok").unwrap();
+        }
+
+        let sup = Arc::new(LlamaSupervisor::for_test(
+            fake_llama,
+            models.clone(),
+            Duration::from_secs(5),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        ));
+        let mut settings = Settings::default();
+        settings.egress_policy = weft_core::settings::EgressPolicy::DeviceOnly;
+        settings.model_options.llm.disable_thinking = true;
+        settings.model_options.llm.context_size = 8_192;
+        let on_dev = MacOnDevice::for_test_with_sherpa(
+            sup,
+            models.clone(),
+            Some(fake_whisper),
+            Some(sherpa_dir),
+            OnDeviceRuntimeConfig::from_settings(&settings),
+        );
+
+        for stt_id in [
+            SENSEVOICE_MODEL_ID,
+            COHERE_STT_MODEL_ID,
+            COHERE_NANO_MODEL_ID,
+            QWEN3_ASR_0_6B_MODEL_ID,
+            QWEN3_ASR_1_7B_MODEL_ID,
+            WHISPER_SMALL_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID,
+            NEMOTRON_560MS_MODEL_ID,
+        ] {
+            assert_eq!(
+                on_device_stt_readiness(stt_id, &models, true, true, true),
+                OnDeviceReadiness::Ready,
+                "STT not ready: {stt_id}"
+            );
+            assert!(on_dev.stt(stt_id).is_ok(), "STT dispatch failed: {stt_id}");
+        }
+        for llm_id in [
+            GEMMA_12B_MODEL_ID,
+            GEMMA_26B_MODEL_ID,
+            QWEN3_4B_MODEL_ID,
+            QWEN3_8B_MODEL_ID,
+            QWEN3_14B_MODEL_ID,
+            QWEN3_5_4B_MODEL_ID,
+            QWEN3_5_9B_MODEL_ID,
+            HY_MT3_1_8B_MODEL_ID,
+        ] {
+            assert_eq!(
+                on_device_llm_readiness(llm_id, &models, true),
+                OnDeviceReadiness::Ready,
+                "LLM not ready: {llm_id}"
+            );
+            assert!(on_dev.llm(llm_id).is_ok(), "LLM dispatch failed: {llm_id}");
+        }
+
+        // DeviceOnly에서 자동 모델/런타임 다운로드는 계속 0회 차단
+        let err = crate::platform::offline_models::download_offline_model_verified(
+            find_offline_model(HY_MT3_1_8B_MODEL_ID).unwrap(),
+            &models,
+            weft_core::settings::EgressPolicy::DeviceOnly,
+            false,
+            &std::sync::atomic::AtomicBool::new(false),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("blocked"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
