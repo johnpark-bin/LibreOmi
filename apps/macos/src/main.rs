@@ -15953,7 +15953,7 @@ fn chat_llm_blocker(
         .filter(|b| *b != Backend::Disabled)
         .filter(|b| match policy {
             EgressPolicy::Standard => true,
-            EgressPolicy::PrivateOnly => *b != Backend::Cloud,
+            EgressPolicy::PrivateOnly => !matches!(*b, Backend::Cloud | Backend::Acp),
             EgressPolicy::DeviceOnly => *b == Backend::OnDevice,
         })
         .collect();
@@ -15962,6 +15962,7 @@ fn chat_llm_blocker(
     let any_usable = allowed.iter().any(|b| match b {
         Backend::Cloud => cloud_ready,
         Backend::Server => has_active_server,
+        Backend::Acp => true,
         Backend::OnDevice | Backend::Disabled => false,
     });
     if any_usable {
@@ -15969,21 +15970,23 @@ fn chat_llm_blocker(
     }
 
     match (policy, llm_backend) {
-        (EgressPolicy::DeviceOnly, Backend::Cloud | Backend::Server) => Some(chat_notice(
-            ChatNoticeKind::BlockedByDeviceOnly,
-            i18n::tr(
-                lang,
-                "기기 내 완결 정책이 질문을 차단했습니다",
-                "Device-Only policy blocks chat requests",
-            ),
-            i18n::tr(
-                lang,
-                "현재 '기기 내 완결' 정책이 켜져 있어 클라우드·자체 서버로 질문을 보낼 수 없습니다. '처리 구성'에서 전송 정책을 확인하세요.",
-                "Device-Only policy prevents sending questions to cloud or self-hosted servers. Review your egress policy under Processing.",
-            ),
-            vec![ChatShortcut::Processing],
-        )),
-        (EgressPolicy::PrivateOnly, Backend::Cloud) => Some(chat_notice(
+        (EgressPolicy::DeviceOnly, Backend::Cloud | Backend::Server | Backend::Acp) => {
+            Some(chat_notice(
+                ChatNoticeKind::BlockedByDeviceOnly,
+                i18n::tr(
+                    lang,
+                    "기기 내 완결 정책이 질문을 차단했습니다",
+                    "Device-Only policy blocks chat requests",
+                ),
+                i18n::tr(
+                    lang,
+                    "현재 '기기 내 완결' 정책이 켜져 있어 클라우드·자체 서버로 질문을 보낼 수 없습니다. '처리 구성'에서 전송 정책을 확인하세요.",
+                    "Device-Only policy prevents sending questions to cloud or self-hosted servers. Review your egress policy under Processing.",
+                ),
+                vec![ChatShortcut::Processing],
+            ))
+        }
+        (EgressPolicy::PrivateOnly, Backend::Cloud | Backend::Acp) => Some(chat_notice(
             ChatNoticeKind::BlockedByPrivateOnly,
             i18n::tr(
                 lang,
@@ -15997,6 +16000,7 @@ fn chat_llm_blocker(
             ),
             vec![ChatShortcut::Processing, ChatShortcut::Servers],
         )),
+        (EgressPolicy::Standard, Backend::Acp) => None,
         (_, Backend::Cloud) => Some(chat_notice(
             ChatNoticeKind::CloudNotConfigured,
             i18n::tr(
