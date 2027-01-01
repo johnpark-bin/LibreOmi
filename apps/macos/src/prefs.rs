@@ -31,7 +31,9 @@ pub const ON_DEVICE_STT_MODELS: [&str; 3] = [
     WHISPER_TURBO_MODEL_ID,
 ];
 
+#[cfg(test)]
 pub const ON_DEVICE_LLM_MODELS: [&str; 2] = [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID];
+pub const ON_DEVICE_LLM_OPTIONS: [&str; 3] = ["", GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID];
 
 /// 현재 설정된 `on_device_stt_model`이 후보 모델 ID와 일치하는지 판정한다.
 pub fn is_on_device_stt_selected(selected: &str, candidate: &str) -> bool {
@@ -82,7 +84,7 @@ pub fn on_device_llm_model_label(model_id: &str, lang: Lang) -> &'static str {
     match model_id.trim() {
         GEMMA_12B_MODEL_ID => "Gemma 4 12B QAT Q4",
         GEMMA_26B_MODEL_ID => "Gemma 4 26B-A4B QAT Q4",
-        "" => i18n::tr(lang, "미선택", "Not Selected"),
+        "" => i18n::tr(lang, "미선택", "None"),
         _ => i18n::tr(lang, "미지원 모델", "Unsupported Model"),
     }
 }
@@ -1281,6 +1283,14 @@ mod tests {
             ON_DEVICE_LLM_MODELS,
             [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID]
         );
+        assert_eq!(
+            ON_DEVICE_LLM_OPTIONS,
+            ["", GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID]
+        );
+        assert!(is_on_device_llm_selected("", ""));
+        assert!(!is_on_device_llm_selected(GEMMA_12B_MODEL_ID, ""));
+        assert_eq!(on_device_llm_model_label("", Lang::Ko), "미선택");
+        assert_eq!(on_device_llm_model_label("", Lang::En), "None");
 
         assert!(is_on_device_stt_selected(
             tinyasr::MODEL_ID,

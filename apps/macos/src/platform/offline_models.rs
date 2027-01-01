@@ -363,7 +363,7 @@ pub fn download_offline_model_verified(
         }
         let already = candidate_file_paths(models_root, spec.id, file.name)
             .iter()
-            .any(|p| p.is_file());
+            .any(|p| p.is_file() && fs::metadata(p).is_ok_and(|m| m.len() == file.size));
         if !already {
             fetch_file_resumable(file, models_root, cancel, before, total, progress)?;
         }
@@ -656,6 +656,14 @@ fn verify_extracted_dir_safe(root: &Path) -> Result<(), String> {
                 stack.push(path);
             } else if !file_type.is_file() {
                 return Err("unsafe non-regular file in extracted runtime".into());
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if meta.nlink() > 1 {
+                        return Err("unsafe hardlink in extracted runtime".into());
+                    }
+                }
             }
         }
     }
@@ -1195,6 +1203,88 @@ lrwxr-xr-x  0 root wheel     0 Dec 24 08:35 llama-b13678/libggml-base.1.dylib ->
                 .contains("symlink")
         );
         assert!(!runtime_root.join("evil-runtime").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redownloads_size_mismatched_model_and_skips_matching_size() {
+        let dir = std::env::temp_dir().join(format!("weft-offline-size-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let payload: Vec<u8> = (0..4_096u32).map(|i| (i * 7 % 251) as u8).collect();
+        let sha = hex_sha256(&payload);
+        let url = serve_once(payload.clone());
+        let file = OfflineFileSpec {
+            name: "sizecheck.gguf",
+            url: Box::leak(url.into_boxed_str()),
+            size: payload.len() as u64,
+            sha256: Box::leak(sha.clone().into_boxed_str()),
+        };
+        let spec = OfflineModelSpec {
+            id: "test-sizecheck",
+            role: OfflineRole::Stt,
+            label: "test",
+            label_en: "test",
+            badge: "STT",
+            badge_en: "STT",
+            description: "test",
+            description_en: "test",
+            recommended: false,
+            files: Box::leak(vec![file].into_boxed_slice()),
+        };
+        let cancel = AtomicBool::new(false);
+
+        // 크기가 다른 손상 파일은 건너뛰지 않고 재다운로드 + SHA-256 검증 후 덮어쓴다.
+        fs::write(dir.join("sizecheck.gguf"), b"corrupt").unwrap();
+        download_offline_model_verified(&spec, &dir, EgressPolicy::DeviceOnly, true, &cancel, None)
+            .unwrap();
+        assert_eq!(fs::read(dir.join("sizecheck.gguf")).unwrap(), payload);
+
+        // 크기가 일치하면 이미 설치된 것으로 보고 네트워크 호출 없이 건너뛴다(죽은 URL).
+        let skip_file = OfflineFileSpec {
+            name: "sizecheck.gguf",
+            url: "http://127.0.0.1:1/unreachable.gguf",
+            size: payload.len() as u64,
+            sha256: Box::leak(sha.into_boxed_str()),
+        };
+        let skip_spec = OfflineModelSpec {
+            id: "test-sizecheck",
+            role: OfflineRole::Stt,
+            label: "test",
+            label_en: "test",
+            badge: "STT",
+            badge_en: "STT",
+            description: "test",
+            description_en: "test",
+            recommended: false,
+            files: Box::leak(vec![skip_file].into_boxed_slice()),
+        };
+        download_offline_model_verified(
+            &skip_spec,
+            &dir,
+            EgressPolicy::DeviceOnly,
+            true,
+            &cancel,
+            None,
+        )
+        .unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_extracted_dir_safe_rejects_hardlinks() {
+        let dir = std::env::temp_dir().join(format!("weft-offline-hlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("llama-server"), b"bin").unwrap();
+        fs::hard_link(dir.join("llama-server"), dir.join("alias")).unwrap();
+
+        let err = verify_extracted_dir_safe(&dir).unwrap_err();
+        assert!(err.contains("hardlink"), "unexpected error: {err}");
 
         let _ = fs::remove_dir_all(&dir);
     }

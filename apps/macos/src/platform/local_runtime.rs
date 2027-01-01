@@ -11,6 +11,7 @@ use std::{
     ffi::OsString,
     io::{BufRead, BufReader},
     net::{Ipv4Addr, TcpListener},
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -39,7 +40,7 @@ use crate::{
         offline_model_paths,
     },
     state::shared_models_dir,
-    vad_chunker::{AudioChunk, VadChunkConfig},
+    vad_chunker::{AudioChunk, VadChunkConfig, map_deduped_segment},
 };
 
 /// 유휴 상태가 이만큼 이어지면 `llama-server` 자식 프로세스를 종료해 메모리를 회수한다.
@@ -52,11 +53,16 @@ const ANCHOR_DRIFT_MS: i64 = 250;
 const LLM_CONTEXT_CHARS: usize = 16_000;
 
 /// 부모가 SIGKILL로 죽어도 stdin 파이프가 닫히면 셸 워치독이 `llama-server`를 종료한다.
+/// 그룹 TERM 시에도 `$child`가 종료될 때까지 대기해 리더 조기 회수와 PID 재사용 오폭을 막는다.
 const WRAPPER: &str = r#"exec 3<&0
 "$@" </dev/null 3<&- & child=$!
+trap 'kill $child 2>/dev/null' TERM
 { cat <&3; kill $child; sleep 5; kill -9 $child; } >/dev/null 2>&1 & watch=$!
 exec 3<&-
-wait $child; code=$?
+while :; do
+    wait $child; code=$?
+    kill -0 $child 2>/dev/null || break
+done
 kill $watch 2>/dev/null
 exit $code"#;
 
@@ -150,6 +156,17 @@ fn loopback_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+fn signal_process_group(pgid: u32, signal: &str) {
+    if pgid <= 1 {
+        return;
+    }
+    let _ = Command::new("/bin/kill")
+        .args(["-s", signal, "--", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 struct RunningChild {
     model: LlamaModel,
     port: u16,
@@ -159,6 +176,7 @@ struct RunningChild {
     stderr_reader: Option<JoinHandle<()>>,
     last_error: Arc<Mutex<Option<String>>>,
     last_used: Instant,
+    reaped: bool,
     stopped: bool,
 }
 
@@ -172,7 +190,17 @@ impl RunningChild {
     }
 
     fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        if self.reaped {
+            return false;
+        }
+        match self.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(_)) => {
+                self.reaped = true;
+                false
+            }
+            Err(_) => false,
+        }
     }
 
     fn stop(&mut self) {
@@ -180,17 +208,28 @@ impl RunningChild {
             return;
         }
         self.stopped = true;
-        // stdin 파이프를 닫으면 셸 워치독이 즉시 자식 종료 절차(TERM -> 5s -> KILL)를 시작한다.
+        let pgid = self.child.id();
+        // stdin 파이프를 닫고 프로세스 그룹 전체에 TERM을 보내 래퍼·실서버·손자 프로세스를 함께 종료한다.
         self.stdin.take();
-        let deadline = Instant::now() + STOP_GRACE;
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-                _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
-                    break;
+        if !self.reaped {
+            signal_process_group(pgid, "TERM");
+            let deadline = Instant::now() + STOP_GRACE;
+            loop {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => {
+                        self.reaped = true;
+                        break;
+                    }
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    _ => {
+                        // 리더를 회수하기 전에 그룹 전체에 KILL을 보내 PID 재사용 오폭과 고아를 막는다.
+                        signal_process_group(pgid, "KILL");
+                        let _ = self.child.wait();
+                        self.reaped = true;
+                        break;
+                    }
                 }
             }
         }
@@ -379,6 +418,11 @@ impl LlamaSupervisor {
             .map(|c| c.port)
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_busy(&self) -> bool {
+        self.inner.state.lock().is_ok_and(|s| s.busy)
+    }
+
     pub fn shutdown(&self) {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         let old = state.active.take();
@@ -531,6 +575,8 @@ impl LlamaSupervisor {
         let timeout = self.inner.request_timeout;
 
         let reply: Value = http::cancellable(cancel, move || {
+            // 취소 후에도 분리된 HTTP 스레드가 끝날 때까지 lease를 유지해 조기 모델 교체 경합을 막는다.
+            let _lease = lease;
             let mut response = loopback_agent(timeout)
                 .post(&url)
                 .header("Authorization", format!("Bearer {token}"))
@@ -547,7 +593,6 @@ impl LlamaSupervisor {
                 _ => Err(BackendError::Retryable("local STT unavailable".into())),
             }
         })?;
-        drop(lease);
         let text = reply["text"]
             .as_str()
             .ok_or_else(|| BackendError::Retryable("local STT missing text".into()))?;
@@ -594,6 +639,7 @@ fn spawn_and_wait_ready(
         .args(&args)
         // 인자로 넘기면 `ps`에 노출되므로 환경변수로만 전달한다.
         .env("LLAMA_API_KEY", &token)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -627,6 +673,7 @@ fn spawn_and_wait_ready(
         stderr_reader,
         last_error,
         last_used: Instant::now(),
+        reaped: false,
         stopped: false,
     };
     log::info!("event=macos_llama_started model={}", model.model_id());
@@ -642,6 +689,7 @@ fn spawn_and_wait_ready(
         match running.child.try_wait() {
             Ok(None) => {}
             Ok(Some(_)) => {
+                running.reaped = true;
                 running.stop();
                 let reason = running
                     .last_error
@@ -858,22 +906,6 @@ fn frame_rms(frame: &[i16]) -> f32 {
     (sum_sq / frame.len() as f64).sqrt() as f32
 }
 
-fn chunk_to_segment(text: String, chunk: &AudioChunk, recording_started_at: i64) -> Segment {
-    let start = (chunk.start_ms - recording_started_at).max(0) as f64 / 1_000.0;
-    let end = (chunk.end_ms - recording_started_at).max(0) as f64 / 1_000.0;
-    Segment {
-        text,
-        speaker_id: 0,
-        start,
-        end: end.max(start),
-        is_user: false,
-        start_at: Some(chunk.start_ms),
-        end_at: Some(chunk.end_ms.max(chunk.start_ms)),
-        raw_text: None,
-        user_edited: false,
-    }
-}
-
 // --- Cohere Transcribe 2 (llama-server) STT 백엔드 ----------------------------
 
 pub struct CohereLlamaStt {
@@ -968,27 +1000,37 @@ impl SttBackend for CohereLlamaStt {
         let worker = thread::spawn(move || {
             let mut vad = StreamingVad::new(vad_cfg);
             let mut first_started_at: Option<i64> = None;
+            let mut last_emitted: Option<Segment> = None;
             sink(SttEvent::Ready);
 
-            let transcribe_and_emit = |chunks: Vec<AudioChunk>, base_at: i64| -> Result<(), ()> {
-                for chunk in chunks {
-                    if worker_cancel.is_cancelled() {
-                        return Err(());
-                    }
-                    match supervisor.transcribe_chunk(&chunk.pcm, &language, &worker_cancel) {
-                        Ok(text) if !text.is_empty() => {
-                            sink(SttEvent::Segment(chunk_to_segment(text, &chunk, base_at)));
-                        }
-                        Ok(_) => {}
-                        Err(BackendError::Cancelled) => return Err(()),
-                        Err(err) => {
-                            sink(SttEvent::Failed(err));
+            let mut transcribe_and_emit =
+                |chunks: Vec<AudioChunk>, base_at: i64| -> Result<(), ()> {
+                    for chunk in chunks {
+                        if worker_cancel.is_cancelled() {
                             return Err(());
                         }
+                        match supervisor.transcribe_chunk(&chunk.pcm, &language, &worker_cancel) {
+                            Ok(text) if !text.is_empty() => {
+                                if let Some(seg) = map_deduped_segment(
+                                    text,
+                                    chunk.start_ms,
+                                    chunk.end_ms,
+                                    base_at,
+                                    &mut last_emitted,
+                                ) {
+                                    sink(SttEvent::Segment(seg));
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(BackendError::Cancelled) => return Err(()),
+                            Err(err) => {
+                                sink(SttEvent::Failed(err));
+                                return Err(());
+                            }
+                        }
                     }
-                }
-                Ok(())
-            };
+                    Ok(())
+                };
 
             while let Ok(msg) = rx.recv() {
                 match msg {
@@ -1035,6 +1077,7 @@ impl SttBackend for CohereLlamaStt {
         let mut vad = StreamingVad::new(self.file_vad);
         let mut cursor_samples = 0usize;
         let mut segments = Vec::new();
+        let mut last_emitted: Option<Segment> = None;
 
         for frame in frames {
             cancel.check()?;
@@ -1049,8 +1092,16 @@ impl SttBackend for CohereLlamaStt {
                 let text =
                     self.supervisor
                         .transcribe_chunk(&chunk.pcm, &options.language, cancel)?;
-                if !text.is_empty() {
-                    segments.push(chunk_to_segment(text, &chunk, recording.started_at));
+                if !text.is_empty()
+                    && let Some(seg) = map_deduped_segment(
+                        text,
+                        chunk.start_ms,
+                        chunk.end_ms,
+                        recording.started_at,
+                        &mut last_emitted,
+                    )
+                {
+                    segments.push(seg);
                 }
             }
         }
@@ -1059,8 +1110,16 @@ impl SttBackend for CohereLlamaStt {
             let text = self
                 .supervisor
                 .transcribe_chunk(&chunk.pcm, &options.language, cancel)?;
-            if !text.is_empty() {
-                segments.push(chunk_to_segment(text, &chunk, recording.started_at));
+            if !text.is_empty()
+                && let Some(seg) = map_deduped_segment(
+                    text,
+                    chunk.start_ms,
+                    chunk.end_ms,
+                    recording.started_at,
+                    &mut last_emitted,
+                )
+            {
+                segments.push(seg);
             }
         }
         Ok(segments)
@@ -1092,7 +1151,7 @@ impl LlmBackend for GemmaLlamaLlm {
         let lease = self.supervisor.acquire_ready(self.model, cancel)?;
         let base_url = format!("{}/v1", lease.base_url());
         validate_loopback_base_url(&base_url)?;
-        let client = OpenAi::custom(&base_url, &lease.token, self.model.model_id());
+        let client = OpenAi::custom(&base_url, &lease.token, self.model.model_id()).without_proxy();
         client.complete(request, cancel)
     }
 
@@ -1135,7 +1194,7 @@ mod tests {
 
     /// `/health`, `/v1/audio/transcriptions`, `/v1/chat/completions`를 처리하고 실행 인자와 동시 실행 여부를 기록하는 가짜 `llama-server`.
     const FAKE_LLAMA_SERVER: &str = r#"#!/usr/bin/env python3
-import http.server, json, os, signal, sys, time
+import http.server, json, os, signal, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 def arg(name):
@@ -1165,6 +1224,16 @@ if os.path.exists(pid_file):
 with open(pid_file, "a") as f:
     f.write(f"{os.getpid()}\n")
 
+if os.path.exists(os.path.join(here, "ignore_term")):
+    grandchild = subprocess.Popen(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 60"])
+    with open(os.path.join(here, "grandchild.pid"), "w") as f:
+        f.write(f"{grandchild.pid}\n")
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+else:
+    def handle_term(signum, frame):
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, handle_term)
+
 with open(os.path.join(here, "runs.jsonl"), "a") as f:
     f.write(json.dumps({
         "pid": os.getpid(),
@@ -1179,10 +1248,6 @@ with open(os.path.join(here, "runs.jsonl"), "a") as f:
         "ctx_ok": ctx_ok,
         "alive_before": alive_pids,
     }) + "\n")
-
-def handle_term(signum, frame):
-    sys.exit(0)
-signal.signal(signal.SIGTERM, handle_term)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -1206,6 +1271,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if os.path.exists(os.path.join(here, "slow")):
             time.sleep(2.0)
         if self.path == "/v1/audio/transcriptions":
+            if os.path.exists(os.path.join(here, "slow_stt")):
+                with open(os.path.join(here, "stt_started"), "w") as f:
+                    f.write("1")
+                time.sleep(0.7)
+            reply_path = os.path.join(here, "reply_text")
+            if os.path.exists(reply_path):
+                with open(reply_path) as f:
+                    return self.reply(200, {"text": f.read()})
             wav_idx = body.index(b"RIFF")
             wav_data_len = int.from_bytes(body[wav_idx + 40:wav_idx + 44], "little")
             lang_ko = b"\r\n\r\nko\r\n" in body
@@ -1502,5 +1575,216 @@ http.server.HTTPServer((arg("--host"), int(arg("--port"))), Handler).serve_forev
         wait_until("idle unload", || {
             sup.active_pid().is_none() && !pid_alive(pid)
         });
+    }
+
+    #[test]
+    fn gemma_llm_and_cohere_stt_bypass_env_proxy() {
+        if std::env::var_os("WEFT_TEST_PROXY_CHILD").is_some() {
+            let (_dir, _runtime_dir, _models_dir, sup) = setup_fixture(Duration::from_secs(30));
+            let llm = GemmaLlamaLlm::new(sup.clone(), GEMMA_12B_MODEL_ID).unwrap();
+            let req = LlmRequest {
+                system: "sys".into(),
+                messages: vec![LlmMessage {
+                    from_user: true,
+                    text: "ping".into(),
+                }],
+                max_tokens: 16,
+                json_schema: None,
+                session_id: None,
+            };
+            let reply = llm.complete(&req, &Cancel::default()).unwrap();
+            assert_eq!(reply.text, format!("summary:{GEMMA_12B_MODEL_ID}"));
+
+            let pcm = vec![4_000i16; SAMPLE_RATE as usize / 2];
+            let text = sup
+                .transcribe_chunk(&pcm, "ko", &Cancel::default())
+                .unwrap();
+            assert!(text.contains("ko=True"));
+            return;
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let trap_addr = listener.local_addr().unwrap();
+        let trap_url = format!("http://{trap_addr}");
+        listener.set_nonblocking(true).unwrap();
+
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_bg = hits.clone();
+        let stop_bg = stop.clone();
+        let trap = thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((_stream, _)) => {
+                        hits_bg.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let test_path = module_path!()
+            .split_once("::")
+            .map(|(_, rest)| format!("{rest}::gemma_llm_and_cohere_stt_bypass_env_proxy"))
+            .unwrap_or_else(|| "gemma_llm_and_cohere_stt_bypass_env_proxy".to_owned());
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_path, "--nocapture"])
+            .env("WEFT_TEST_PROXY_CHILD", "1")
+            .env("HTTP_PROXY", &trap_url)
+            .env("http_proxy", &trap_url)
+            .env("ALL_PROXY", &trap_url)
+            .env("all_proxy", &trap_url)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+
+        stop.store(true, Ordering::Relaxed);
+        trap.join().unwrap();
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "proxy bypass child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "expected child test to execute\nstdout:\n{stdout}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "local loopback inference leaked to proxy trap"
+        );
+    }
+
+    #[test]
+    fn stop_kills_entire_process_group_including_term_ignoring_grandchild() {
+        let (_dir, runtime_dir, _models_dir, sup) = setup_fixture(Duration::from_secs(30));
+        fs::write(runtime_dir.join("ignore_term"), b"1").unwrap();
+
+        let llm = GemmaLlamaLlm::new(sup.clone(), GEMMA_12B_MODEL_ID).unwrap();
+        let req = LlmRequest {
+            system: "sys".into(),
+            messages: vec![LlmMessage {
+                from_user: true,
+                text: "hi".into(),
+            }],
+            max_tokens: 16,
+            json_schema: None,
+            session_id: None,
+        };
+        assert_eq!(
+            llm.complete(&req, &Cancel::default()).unwrap().text,
+            format!("summary:{GEMMA_12B_MODEL_ID}")
+        );
+        let wrapper_pid = sup.active_pid().unwrap();
+        let runs = read_runs(&runtime_dir);
+        let inner_pid = runs[0]["pid"].as_u64().unwrap() as u32;
+        wait_until("grandchild pid recorded", || {
+            runtime_dir.join("grandchild.pid").is_file()
+        });
+        let grandchild_pid: u32 = fs::read_to_string(runtime_dir.join("grandchild.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(pid_alive(wrapper_pid));
+        assert!(pid_alive(inner_pid));
+        assert!(pid_alive(grandchild_pid));
+
+        sup.shutdown();
+        wait_until("wrapper exit", || !pid_alive(wrapper_pid));
+        wait_until("inner server exit", || !pid_alive(inner_pid));
+        wait_until("grandchild exit", || !pid_alive(grandchild_pid));
+    }
+
+    #[test]
+    fn transcribe_chunk_cancel_holds_busy_lease_until_worker_finishes() {
+        let (_dir, runtime_dir, _models_dir, sup) = setup_fixture(Duration::from_secs(30));
+        let pcm = vec![4_000i16; SAMPLE_RATE as usize / 2];
+        // 먼저 서버를 띄워 기동 시간과 HTTP 요청 취소 타이밍을 분리한다.
+        let _ = sup
+            .transcribe_chunk(&pcm, "ko", &Cancel::default())
+            .unwrap();
+        fs::write(runtime_dir.join("slow_stt"), b"1").unwrap();
+
+        let cancel = Cancel::default();
+        let worker_cancel = cancel.clone();
+        let worker_sup = sup.clone();
+        let worker_pcm = pcm.clone();
+        let handle =
+            thread::spawn(move || worker_sup.transcribe_chunk(&worker_pcm, "ko", &worker_cancel));
+
+        wait_until("slow stt request reached server", || {
+            runtime_dir.join("stt_started").is_file()
+        });
+        cancel.cancel();
+        let res = handle.join().unwrap();
+        assert_eq!(res, Err(BackendError::Cancelled));
+        // 취소 직후에도 분리된 HTTP 스레드가 끝날 때까지 lease가 유지돼야 한다.
+        assert!(sup.is_busy());
+
+        wait_until("busy lease released after worker completes", || {
+            !sup.is_busy()
+        });
+        let _ = fs::remove_file(runtime_dir.join("slow_stt"));
+
+        // lease 해제 뒤에는 LLM으로 정상 전환된다.
+        let llm = GemmaLlamaLlm::new(sup.clone(), GEMMA_12B_MODEL_ID).unwrap();
+        let req = LlmRequest {
+            system: "sys".into(),
+            messages: vec![LlmMessage {
+                from_user: true,
+                text: "after-cancel".into(),
+            }],
+            max_tokens: 16,
+            json_schema: None,
+            session_id: None,
+        };
+        assert_eq!(
+            llm.complete(&req, &Cancel::default()).unwrap().text,
+            format!("summary:{GEMMA_12B_MODEL_ID}")
+        );
+    }
+
+    #[test]
+    fn cohere_stt_deduplicates_overlapping_chunk_text() {
+        let (dir, runtime_dir, _models_dir, sup) = setup_fixture(Duration::from_secs(30));
+        fs::write(runtime_dir.join("reply_text"), "겹치는 문장").unwrap();
+
+        let rec_path = dir.path().join("overlap.rec");
+        let mut writer = RecordingWriter::create(&rec_path).unwrap();
+        let sr = SAMPLE_RATE as usize;
+        // 3초 연속 발화를 2초 상한 + 500ms 겹침으로 분할해 겹치는 동일 문장이 중복 제거되는지 확인한다.
+        let pcm = vec![4_000i16; 3 * sr];
+        for chunk in pcm.chunks(320) {
+            writer.write(&pcm_to_bytes(chunk)).unwrap();
+        }
+        writer.finish().unwrap();
+        let rec = RecordingFile {
+            path: rec_path,
+            format: AudioFormat::Pcm16,
+            started_at: 5_000,
+        };
+        let opts = SttOptions {
+            input: AudioFormat::Pcm16,
+            language: "ko".into(),
+            terms: vec![],
+        };
+        let vad = VadChunkConfig {
+            silence_ms: 500,
+            max_chunk_ms: 2_000,
+            overlap_ms: 500,
+            energy_threshold: 0.015,
+        };
+        let stt = CohereLlamaStt::new(sup).with_vad(vad, vad);
+        let segments = stt.transcribe(&rec, &opts, &Cancel::default()).unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].text, "겹치는 문장");
     }
 }

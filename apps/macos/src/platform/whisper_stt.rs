@@ -587,31 +587,15 @@ fn map_chunk_segments(
     for item in parsed {
         let start_at = chunk_start_ms.saturating_add(item.from_ms);
         let end_at = chunk_start_ms.saturating_add(item.to_ms).max(start_at);
-        if let Some(prev) = last_emitted.as_ref()
-            && prev.text == item.text
-            && start_at < prev.end_at.unwrap_or(i64::MIN)
-        {
-            continue;
+        if let Some(seg) = crate::vad_chunker::map_deduped_segment(
+            item.text,
+            start_at,
+            end_at,
+            base_at_ms,
+            last_emitted,
+        ) {
+            out.push(seg);
         }
-        let start = start_at.saturating_sub(base_at_ms).max(0) as f64 / 1_000.0;
-        let end = end_at
-            .saturating_sub(base_at_ms)
-            .max(0)
-            .max(start_at.saturating_sub(base_at_ms)) as f64
-            / 1_000.0;
-        let seg = Segment {
-            text: item.text,
-            speaker_id: 0,
-            start,
-            end,
-            is_user: false,
-            start_at: Some(start_at),
-            end_at: Some(end_at),
-            raw_text: None,
-            user_edited: false,
-        };
-        *last_emitted = Some(seg.clone());
-        out.push(seg);
     }
     out
 }

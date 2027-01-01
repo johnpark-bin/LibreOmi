@@ -6285,9 +6285,6 @@ impl WeftView {
 
     fn save_on_device_llm_model(&mut self, model_id: &str, cx: &mut Context<Self>) {
         let model_id = model_id.trim().to_owned();
-        if model_id.is_empty() {
-            return;
-        }
         self.on_device_llm_model = model_id.clone();
         if let Some(engine) = &self.engine
             && let Ok(mut s) = engine.settings()
@@ -6297,7 +6294,7 @@ impl WeftView {
         }
         let label = prefs::on_device_llm_model_label(&model_id, self.lang);
         let readiness = self.on_device_llm_readiness();
-        self.status_toast = Some(if readiness.is_ready() {
+        self.status_toast = Some(if model_id.is_empty() || readiness.is_ready() {
             match self.lang {
                 Lang::Ko => format!("온디바이스 요약 모델: {label}"),
                 Lang::En => format!("On-device LLM model: {label}"),
@@ -11685,6 +11682,18 @@ impl WeftView {
             }
             SettingsTab::Models => {
                 let models_root = state::shared_models_dir();
+                let home_prefix = std::env::var("HOME").ok();
+                let short_path = |path: &std::path::Path| {
+                    let s = path.display().to_string();
+                    if let Some(h) = &home_prefix
+                        && !h.is_empty()
+                        && let Some(rest) = s.strip_prefix(h.as_str())
+                        && (rest.is_empty() || rest.starts_with('/'))
+                    {
+                        return format!("~{rest}");
+                    }
+                    s
+                };
                 let query = self.model_search_input.read(cx).value().trim().to_owned();
                 let installed_lang_count = TINYASR_LANGUAGE_PACKS
                     .iter()
@@ -11720,8 +11729,8 @@ impl WeftView {
                         )
                     })
                     .child(div().text_xs().text_color(p.subtle).child(match lang {
-                        Lang::Ko => format!("공용 저장 위치: {}", models_root.display()),
-                        Lang::En => format!("Shared store: {}", models_root.display()),
+                        Lang::Ko => format!("공용 저장 위치: {}", short_path(&models_root)),
+                        Lang::En => format!("Shared store: {}", short_path(&models_root)),
                     }))
                     .child(ui::components::section_label(
                         i18n::tr(lang, "활성 온디바이스 모델", "Active On-Device Models"),
@@ -11730,31 +11739,17 @@ impl WeftView {
                     .child({
                         let stt_readiness = self.on_device_stt_readiness();
                         let llm_readiness = self.on_device_llm_readiness();
-                        let tinyasr_selected = prefs::is_on_device_stt_selected(
-                            &self.on_device_stt_model,
-                            weft_core::backend::tinyasr::MODEL_ID,
-                        );
                         ui::components::inset_group(p)
                             .child(ui::components::setting_row(
                                 i18n::tr(lang, "온디바이스 전사 (STT)", "On-Device STT"),
-                                match lang {
-                                    Lang::Ko => format!(
-                                        "{} · {}",
-                                        prefs::on_device_stt_model_label(
-                                            &self.on_device_stt_model,
-                                            lang
-                                        ),
-                                        on_device_readiness_hint(stt_readiness, lang)
+                                format!(
+                                    "{} · {}",
+                                    prefs::on_device_stt_model_label(
+                                        &self.on_device_stt_model,
+                                        lang
                                     ),
-                                    Lang::En => format!(
-                                        "{} · {}",
-                                        prefs::on_device_stt_model_label(
-                                            &self.on_device_stt_model,
-                                            lang
-                                        ),
-                                        on_device_readiness_hint(stt_readiness, lang)
-                                    ),
-                                },
+                                    on_device_readiness_hint(stt_readiness, lang)
+                                ),
                                 {
                                     let mut track = ui::components::segmented_track(p).flex_wrap();
                                     for id in prefs::ON_DEVICE_STT_MODELS {
@@ -11763,7 +11758,7 @@ impl WeftView {
                                             id,
                                         );
                                         track = track.child(ui::components::segmented_item(
-                                            prefs::on_device_stt_model_label(id, lang),
+                                            prefs::on_device_stt_model_short_label(id),
                                             None,
                                             selected,
                                             p,
@@ -11779,33 +11774,28 @@ impl WeftView {
                             .child(ui::components::hairline(p))
                             .child(ui::components::setting_row(
                                 i18n::tr(lang, "온디바이스 요약 (LLM)", "On-Device LLM"),
-                                match lang {
-                                    Lang::Ko => format!(
-                                        "{} · {}",
-                                        prefs::on_device_llm_model_label(
-                                            &self.on_device_llm_model,
-                                            lang
-                                        ),
-                                        on_device_readiness_hint(llm_readiness, lang)
+                                format!(
+                                    "{} · {}",
+                                    prefs::on_device_llm_model_label(
+                                        &self.on_device_llm_model,
+                                        lang
                                     ),
-                                    Lang::En => format!(
-                                        "{} · {}",
-                                        prefs::on_device_llm_model_label(
-                                            &self.on_device_llm_model,
-                                            lang
-                                        ),
-                                        on_device_readiness_hint(llm_readiness, lang)
-                                    ),
-                                },
+                                    on_device_readiness_hint(llm_readiness, lang)
+                                ),
                                 {
                                     let mut track = ui::components::segmented_track(p).flex_wrap();
-                                    for id in prefs::ON_DEVICE_LLM_MODELS {
+                                    for id in prefs::ON_DEVICE_LLM_OPTIONS {
                                         let selected = prefs::is_on_device_llm_selected(
                                             &self.on_device_llm_model,
                                             id,
                                         );
+                                        let label = if id.is_empty() {
+                                            i18n::tr(lang, "미선택", "None")
+                                        } else {
+                                            prefs::on_device_llm_model_short_label(id)
+                                        };
                                         track = track.child(ui::components::segmented_item(
-                                            prefs::on_device_llm_model_label(id, lang),
+                                            label,
                                             None,
                                             selected,
                                             p,
@@ -11815,41 +11805,6 @@ impl WeftView {
                                         ));
                                     }
                                     track
-                                },
-                                p,
-                            ))
-                            .child(ui::components::hairline(p))
-                            .child(ui::components::setting_row(
-                                i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
-                                match lang {
-                                    Lang::Ko => format!(
-                                        "설치된 언어팩 {installed_lang_count}개 · 초경량 실시간 전사"
-                                    ),
-                                    Lang::En => format!(
-                                        "{installed_lang_count} language pack(s) installed · Lightweight live STT"
-                                    ),
-                                },
-                                if tinyasr_selected {
-                                    status_chip(
-                                        i18n::tr(lang, "사용 중", "In Use"),
-                                        p.on_accent_soft,
-                                        p.accent_soft,
-                                    )
-                                    .into_any_element()
-                                } else {
-                                    ui::components::soft_button(
-                                        i18n::tr(lang, "선택", "Select"),
-                                        Some("icons/check.svg"),
-                                        false,
-                                        p,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.save_on_device_stt_model(
-                                                weft_core::backend::tinyasr::MODEL_ID,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .into_any_element()
                                 },
                                 p,
                             ))
@@ -11917,9 +11872,63 @@ impl WeftView {
                         p,
                     ));
 
-                let mut offline_card = ui::components::inset_group(p);
+                let llama_present = self.local_runtimes.llama_server.is_some();
+                let whisper_present = self.whisper_cli_path.is_some();
+                let tinyasr_selected = prefs::is_on_device_stt_selected(
+                    &self.on_device_stt_model,
+                    weft_core::backend::tinyasr::MODEL_ID,
+                );
+                let tinyasr_ready = state::on_device_stt_readiness(
+                    weft_core::backend::tinyasr::MODEL_ID,
+                    &models_root,
+                    llama_present,
+                    whisper_present,
+                )
+                .is_ready();
+                let mut offline_card = ui::components::inset_group(p).child(
+                    ui::components::setting_row(
+                        i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
+                        if tinyasr_ready {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "설치된 언어팩 {installed_lang_count}개 · 초경량 실시간 전사 준비됨"
+                                ),
+                                Lang::En => format!(
+                                    "{installed_lang_count} language pack(s) installed · Ready for lightweight live STT"
+                                ),
+                            }
+                        } else {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "설치된 언어팩 {installed_lang_count}개 · 아래 Silero VAD와 언어팩 설치 필요"
+                                ),
+                                Lang::En => format!(
+                                    "{installed_lang_count} language pack(s) installed · Install Silero VAD and a language pack below"
+                                ),
+                            }
+                        },
+                        if tinyasr_selected {
+                            selected_on_device_badge(tinyasr_ready, lang, p).into_any_element()
+                        } else {
+                            ui::components::soft_button(
+                                i18n::tr(lang, "선택", "Select"),
+                                Some("icons/check.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_on_device_stt_model(
+                                        weft_core::backend::tinyasr::MODEL_ID,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .into_any_element()
+                        },
+                        p,
+                    ),
+                );
                 let dl_progress = self.download_progress.lock().ok().map(|g| *g);
-                for (i, spec) in HIGH_ACCURACY_OFFLINE_MODELS.iter().enumerate() {
+                for spec in HIGH_ACCURACY_OFFLINE_MODELS.iter() {
                     let installed = offline_model_installed(&models_root, spec);
                     let partial = offline_model_partial(&models_root, spec);
                     let is_downloading = self.downloading_pack.as_deref() == Some(spec.id);
@@ -11927,9 +11936,7 @@ impl WeftView {
                     let total_bytes = spec.total_bytes();
                     let size_text = format_gb(total_bytes);
                     let needs_confirm = total_bytes >= 2_000_000_000 && !partial;
-                    if i > 0 {
-                        offline_card = offline_card.child(ui::components::hairline(p));
-                    }
+                    offline_card = offline_card.child(ui::components::hairline(p));
                     let (done_bytes, dl_total) = dl_progress.unwrap_or((0, total_bytes));
                     let pct_u8 = (done_bytes.min(dl_total) * 100)
                         .checked_div(dl_total)
@@ -11986,13 +11993,21 @@ impl WeftView {
                             prefs::is_on_device_llm_selected(&self.on_device_llm_model, spec.id)
                         }
                     };
-                    let select_action = if is_selected {
-                        status_chip(
-                            i18n::tr(lang, "사용 중", "In Use"),
-                            p.on_accent_soft,
-                            p.accent_soft,
+                    let spec_ready = match spec.role {
+                        OfflineRole::Stt => state::on_device_stt_readiness(
+                            spec.id,
+                            &models_root,
+                            llama_present,
+                            whisper_present,
                         )
-                        .into_any_element()
+                        .is_ready(),
+                        OfflineRole::Llm => {
+                            state::on_device_llm_readiness(spec.id, &models_root, llama_present)
+                                .is_ready()
+                        }
+                    };
+                    let select_action = if is_selected {
+                        selected_on_device_badge(spec_ready, lang, p).into_any_element()
                     } else {
                         let role = spec.role;
                         let model_id = spec.id;
@@ -12188,17 +12203,6 @@ impl WeftView {
                             .child(div().flex_shrink_0().child(control)),
                     );
                 }
-                let home_prefix = std::env::var("HOME").ok();
-                let short_path = |path: &std::path::Path| {
-                    let s = path.display().to_string();
-                    if let Some(h) = &home_prefix
-                        && !h.is_empty()
-                        && let Some(rest) = s.strip_prefix(h.as_str())
-                    {
-                        return format!("~{rest}");
-                    }
-                    s
-                };
                 let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
                 let whisper_status = self.whisper_cli_path.as_deref().map(short_path);
                 let server_status = self.local_runtimes.weft_server.as_deref().map(short_path);
@@ -12595,7 +12599,11 @@ impl WeftView {
                 let extra_models = ui::components::inset_group(p)
                     .child(ui::components::setting_row(
                         "Cohere Transcribe 2 Nano (INT8)",
-                        i18n::tr(lang, "공식 배포 런타임 업데이트 대기 중이며, macOS 앱 내 직접 실행은 추후 지원 예정입니다.", "Awaiting upstream runtime release; direct macOS in-app execution is planned."),
+                        i18n::tr(
+                            lang,
+                            "Android(sherpa-onnx 2.0.4) 전용 경량 모델입니다. macOS는 위 Cohere Transcribe 2 (2B, Q8 GGUF)를 llama-server로 실행합니다.",
+                            "Lightweight model for Android (sherpa-onnx 2.0.4). macOS runs Cohere Transcribe 2 (2B, Q8 GGUF) above via llama-server.",
+                        ),
                         div()
                             .px(px(10.))
                             .py(px(4.))
@@ -12603,7 +12611,7 @@ impl WeftView {
                             .bg(p.elevated)
                             .text_xs()
                             .text_color(p.subtle)
-                            .child(i18n::tr(lang, "준비 중", "Planned")),
+                            .child(i18n::tr(lang, "Android 전용", "Android Only")),
                         p,
                     ))
                     .child(ui::components::hairline(p))
@@ -12627,7 +12635,11 @@ impl WeftView {
                     ))
                     .child(extra_models)
                     .child(div().text_xs().text_color(p.subtle).child(
-                        i18n::tr(lang, "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다. llama-server는 앱에 번들하지 않으며 로컬 설치본을 감지해 연동 안내만 제공합니다.", "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server. llama-server is not bundled; Weft detects local installs for guidance only."),
+                        i18n::tr(
+                            lang,
+                            "공용 모델 저장소는 환경 변수 WEFT_MODELS_DIR로 변경할 수 있으며, 기본 경로(~/.local/share/weft/models)는 Weft.app과 weft-server가 함께 공유합니다. llama-server는 앱에 번들하지 않으며, 위 런타임 카드에서 SHA-256 검증 설치(llama.cpp b13678) 또는 로컬 설치본을 감지해 127.0.0.1 loopback으로 직접 실행·관리합니다.",
+                            "Override the shared model store with WEFT_MODELS_DIR; the default (~/.local/share/weft/models) is shared by Weft.app and weft-server. llama-server is not bundled; install llama.cpp b13678 with SHA-256 verification above or use a local install, and Weft launches and manages it directly over 127.0.0.1 loopback.",
+                        ),
                     ))
             }
             SettingsTab::Calendar => {
@@ -14394,11 +14406,16 @@ impl WeftView {
                     },
                     {
                         let mut track = ui::components::segmented_track(p).flex_wrap();
-                        for id in prefs::ON_DEVICE_LLM_MODELS {
+                        for id in prefs::ON_DEVICE_LLM_OPTIONS {
                             let selected =
                                 prefs::is_on_device_llm_selected(&self.on_device_llm_model, id);
+                            let label = if id.is_empty() {
+                                i18n::tr(lang, "미선택", "None")
+                            } else {
+                                prefs::on_device_llm_model_short_label(id)
+                            };
                             track = track.child(ui::components::segmented_item(
-                                prefs::on_device_llm_model_short_label(id),
+                                label,
                                 None,
                                 selected,
                                 p,
@@ -18576,6 +18593,35 @@ fn processing_backend_gaps(
     out
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectedBadgeState {
+    InUse,
+    InstallRequired,
+}
+
+fn selected_on_device_badge_state(is_ready: bool) -> SelectedBadgeState {
+    if is_ready {
+        SelectedBadgeState::InUse
+    } else {
+        SelectedBadgeState::InstallRequired
+    }
+}
+
+fn selected_on_device_badge(is_ready: bool, lang: Lang, p: Palette) -> gpui::Div {
+    match selected_on_device_badge_state(is_ready) {
+        SelectedBadgeState::InUse => status_chip(
+            i18n::tr(lang, "사용 중", "In Use"),
+            p.on_accent_soft,
+            p.accent_soft,
+        ),
+        SelectedBadgeState::InstallRequired => status_chip(
+            i18n::tr(lang, "선택됨 (설치 필요)", "Selected (install required)"),
+            p.warn,
+            p.elevated,
+        ),
+    }
+}
+
 fn status_chip(label: impl Into<String>, fg: gpui::Rgba, bg: gpui::Rgba) -> gpui::Div {
     div()
         .flex_shrink_0()
@@ -20164,6 +20210,14 @@ mod tests {
         assert_eq!(
             live_on_device_banner_state("", OnDeviceReadiness::Unsupported),
             LiveOnDeviceBanner::Unsupported
+        );
+        assert_eq!(
+            selected_on_device_badge_state(true),
+            SelectedBadgeState::InUse
+        );
+        assert_eq!(
+            selected_on_device_badge_state(false),
+            SelectedBadgeState::InstallRequired
         );
     }
 
