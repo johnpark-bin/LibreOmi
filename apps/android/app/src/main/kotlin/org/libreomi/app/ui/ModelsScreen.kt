@@ -666,7 +666,11 @@ private fun TinyAsrOverviewCard(
             Hint(stringResource(R.string.models_tinyasr_specs))
             Hint(statusText, color = statusColor)
             if (selected) {
-                Hint(stringResource(R.string.models_selected_for_stt), color = MaterialTheme.colorScheme.ok)
+                val ready = status == TinyAsrStatus.READY
+                Hint(
+                    stringResource(if (ready) R.string.models_selected_for_stt else R.string.models_selected_for_stt_missing),
+                    color = if (ready) MaterialTheme.colorScheme.ok else MaterialTheme.colorScheme.warn,
+                )
             } else {
                 SideButton(R.string.models_use_for_stt, onClick = onSelect)
             }
