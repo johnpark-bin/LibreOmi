@@ -50,8 +50,8 @@ def snapshot(state):
         model("haiku", "Claude Haiku", "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다", 0, "Llm", True, "ACP", "Llm", None, "acp"),
         model("codex", "OpenAI GPT-6 Luna", "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다", 0, "Llm", False, "ACP", "Llm", None, "acp"),
         model("pyannote-segmentation-3.0", "pyannote-segmentation-3.0", "화자 구간 분할", 1_540_506, None, has, "pyannote", "Diarization", "diarization", "sherpa_onnx"),
-        model("speaker-embedding-campplus", "3D-Speaker CAM++", "화자 임베딩 (기본)", 28_281_165, None, has, "CAM++", "Diarization", "diarization", "sherpa_onnx"),
-        model("speaker-embedding-titanet-large", "NeMo TitaNet Large", "화자 임베딩 (고정밀 대안)", 101_405_493, None, False, "NeMo TitaNet", "Diarization", "diarization", "sherpa_onnx"),
+        model("speaker-embedding-campplus", "3D-Speaker CAM++", "화자 임베딩 (기본)", 28_281_165, None, has, "CAM++", "Diarization", None, "sherpa_onnx"),
+        model("speaker-embedding-titanet-large", "NeMo TitaNet Large", "화자 임베딩 (고정밀 대안)", 101_405_493, None, False, "NeMo TitaNet", "Diarization", None, "sherpa_onnx"),
         model("llama.cpp-b13678", "llama.cpp b13678", "GGUF 추론 프로그램", 17_906_539, None, has, "런타임", "Runtime", None, "llama_server"),
         model("sherpa-onnx-v2.0.4", "sherpa-onnx v2.0.4", "ONNX 전사·화자 구분 프로그램", 30_081_908, None, has, "런타임", "Runtime", None, "sherpa_onnx"),
     ]

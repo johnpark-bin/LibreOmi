@@ -228,8 +228,8 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
         ),
         SettingsTab::Models => i18n::tr(
             lang,
-            "TinyASR 언어팩(38개)·기능성 모델과 고정확도 오프라인 STT/LLM(Cohere 2B, Whisper turbo, Gemma 4)을 공용 저장소에 설치합니다.",
-            "Install TinyASR language packs (38), helper models, and high-accuracy offline STT/LLM (Cohere 2B, Whisper turbo, Gemma 4) into the shared store.",
+            "6대 전사(TinyASR·SenseVoice·Cohere·Qwen3-ASR·Whisper·Nemotron), 3대 추론(Gemma·Qwen·Hy-MT), 공용 화자 구분(pyannote·CAM++·TitaNet) 모델을 공용 저장소에 관리합니다.",
+            "Manage 6 STT (TinyASR, SenseVoice, Cohere, Qwen3-ASR, Whisper, Nemotron), 3 LLM (Gemma, Qwen, Hy-MT), and shared diarization (pyannote, CAM++, TitaNet) models in the shared store.",
         ),
         SettingsTab::CloudModels => i18n::tr(
             lang,
