@@ -5,6 +5,7 @@ mod i18n;
 mod menus;
 mod platform;
 mod prefs;
+mod search_nav;
 mod state;
 mod theme;
 mod transcribe;
@@ -22,9 +23,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle,
+    StatefulInteractiveElement, Styled, StyledText, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::FluentBuilder, px, size,
 };
 use weft_core::{
     audio::AudioLevel,
@@ -54,8 +56,8 @@ use crate::{
     i18n::{Key, Lang, t},
     menus::{
         About, AddBookmark, BringAllToFront, CloseWindow, CopyTranscript, EditConversation,
-        ExportBackup, Find, HideApp, HideOthers, ImportBackup, ImportFile, Minimize,
-        OpenMainWindow, OpenSettings, PauseResume, PolicyDeviceOnly, PolicyPrivateOnly,
+        ExportBackup, Find, FindInConversation, HideApp, HideOthers, ImportBackup, ImportFile,
+        Minimize, OpenMainWindow, OpenSettings, PauseResume, PolicyDeviceOnly, PolicyPrivateOnly,
         PolicyStandard, Quit, ShowAll, ShowLicenses, ShowPrivacy, ShowShortcuts,
         SourceMicAndSystem, SourceMicOnly, SourceOmiBle, SourceSystemOnly, ToggleFullscreen,
         ToggleRecording, ToggleScreenShareHide, ToggleSidebar, ViewCalendar, ViewChat, ViewHistory,
@@ -583,11 +585,20 @@ struct WeftView {
     ble: OmiBleAdapter,
     metrics: LiveMetrics,
     conversations: Vec<ConversationSummary>,
+    history_query: String,
+    history_search_snippets: BTreeMap<String, weft_core::search::Snippet>,
     selected_conversation: Option<Conversation>,
     selected_markers: Vec<Marker>,
     editing_segment: Option<(String, usize)>,
     editing_conversation_id: Option<String>,
     conv_edit_error: Option<String>,
+    conv_search_open: bool,
+    conv_search_query: String,
+    conv_search_active_match: usize,
+    conv_search_scroll_token: u64,
+    conv_search_last_scrolled_token: std::cell::Cell<u64>,
+    history_detail_scroll: ScrollHandle,
+    calendar_detail_scroll: ScrollHandle,
     cal_conversations: Vec<ConversationSummary>,
     cal_selected_conversation_id: Option<String>,
     memories: Vec<Memory>,
@@ -619,6 +630,7 @@ struct WeftView {
     toast_set_at: Option<std::time::Instant>,
     // 실제 GPUI EntityInputHandler 입력 위젯들
     search_input: Entity<TextInput>,
+    conv_search_input: Entity<TextInput>,
     marker_input: Entity<TextInput>,
     speaker_input: Entity<TextInput>,
     segment_edit_input: Entity<TextInput>,
@@ -898,6 +910,13 @@ impl WeftView {
         let search_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(lang, "대화 검색… (⌘F)", "Search conversations… (⌘F)"),
+                false,
+                cx,
+            )
+        });
+        let conv_search_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "대화 내 검색… (⌘F)", "Find in conversation… (⌘F)"),
                 false,
                 cx,
             )
@@ -1484,11 +1503,20 @@ impl WeftView {
             ble: OmiBleAdapter::default(),
             metrics: LiveMetrics::default(),
             conversations: Vec::new(),
+            history_query: String::new(),
+            history_search_snippets: BTreeMap::new(),
             selected_conversation: None,
             selected_markers: Vec::new(),
             editing_segment: None,
             editing_conversation_id: None,
             conv_edit_error: None,
+            conv_search_open: false,
+            conv_search_query: String::new(),
+            conv_search_active_match: 0,
+            conv_search_scroll_token: 0,
+            conv_search_last_scrolled_token: std::cell::Cell::new(0),
+            history_detail_scroll: ScrollHandle::new(),
+            calendar_detail_scroll: ScrollHandle::new(),
             cal_conversations: Vec::new(),
             cal_selected_conversation_id: None,
             memories: Vec::new(),
@@ -1526,6 +1554,7 @@ impl WeftView {
             toast_last_text: None,
             toast_set_at: None,
             search_input,
+            conv_search_input,
             marker_input,
             speaker_input,
             segment_edit_input,
@@ -1593,6 +1622,27 @@ impl WeftView {
         cx.observe(&ci, |this, inp, cx| {
             if this.chat_input_error.is_some() && !inp.read(cx).value().trim().is_empty() {
                 this.chat_input_error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let si = view.search_input.clone();
+        cx.observe(&si, |this, inp, cx| {
+            let next = inp.read(cx).value().trim().to_owned();
+            if this.history_query != next {
+                this.history_query = next;
+                this.refresh_data(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        let csi = view.conv_search_input.clone();
+        cx.observe(&csi, |this, inp, cx| {
+            let next = inp.read(cx).value().trim().to_owned();
+            if this.conv_search_query != next {
+                this.conv_search_query = next;
+                this.conv_search_active_match = search_nav::reset_match_index();
+                this.conv_search_scroll_token = this.conv_search_scroll_token.wrapping_add(1);
                 cx.notify();
             }
         })
@@ -2047,12 +2097,56 @@ impl WeftView {
 
     fn refresh_data(&mut self, cx: &App) {
         let query = self.search_input.read(cx).value().trim().to_owned();
+        self.history_query = query.clone();
+        let query_tokens = weft_core::search::tokenize_query(&query);
         let Some(engine) = &self.engine else {
+            self.history_search_snippets.clear();
             return;
         };
         let (grid_start, grid_end, _mid_tz) = self.calendar_grid_range_ms();
+        let mut next_snippets = BTreeMap::new();
         let _ = engine.with_store(|s| {
-            if let Ok(list) = s.conversations(&query, 100, 0) {
+            if query_tokens.len() > 1 {
+                if let Ok(candidates) = s.conversations("", 200, 0) {
+                    let mut matched = Vec::new();
+                    for summary in candidates {
+                        if let Ok(Some(conv)) = s.conversation(&summary.id) {
+                            let markers = s.markers_for(&summary.id).unwrap_or_default();
+                            if search_nav::conversation_matches_all_tokens(&conv, &markers, &query)
+                            {
+                                if let Some(snip) = search_nav::best_search_snippet(
+                                    &conv,
+                                    &markers,
+                                    &query,
+                                    search_nav::LIST_SNIPPET_MAX_CHARS,
+                                ) {
+                                    next_snippets.insert(summary.id.clone(), snip);
+                                }
+                                matched.push(summary);
+                                if matched.len() >= 100 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    self.conversations = matched;
+                }
+            } else if let Ok(list) = s.conversations(&query, 100, 0) {
+                if !query_tokens.is_empty() {
+                    for summary in &list {
+                        if let Ok(Some(conv)) = s.conversation(&summary.id) {
+                            let markers = s.markers_for(&summary.id).unwrap_or_default();
+                            if let Some(snip) = search_nav::best_search_snippet(
+                                &conv,
+                                &markers,
+                                &query,
+                                search_nav::LIST_SNIPPET_MAX_CHARS,
+                            ) {
+                                next_snippets.insert(summary.id.clone(), snip);
+                            }
+                        }
+                    }
+                }
                 self.conversations = list;
             }
             if let Ok(mems) = s.memories() {
@@ -2108,6 +2202,7 @@ impl WeftView {
             self.acp_custom_command = s.acp_custom_command;
             self.acp_custom_args = s.acp_custom_args;
         }
+        self.history_search_snippets = next_snippets;
         if let Some(cid) = self.selected_conversation.as_ref().map(|c| c.id.clone()) {
             self.selected_correction_suggestions =
                 engine.correction_suggestions(&cid).unwrap_or_default();
@@ -3506,6 +3601,85 @@ impl WeftView {
                 });
             }
         }
+    }
+
+    fn current_conv_search_index(&self) -> search_nav::ConversationSearchIndex {
+        let Some(conv) = &self.selected_conversation else {
+            return search_nav::ConversationSearchIndex::default();
+        };
+        let include_summary = self.editing_conversation_id.as_deref() != Some(conv.id.as_str());
+        search_nav::build_conversation_search_index(
+            conv,
+            &self.selected_markers,
+            &self.show_raw_segments,
+            include_summary,
+            &self.conv_search_query,
+        )
+    }
+
+    fn open_conversation_from_history(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.select_conversation(id, cx);
+        if !self.history_query.is_empty() {
+            let q = self.history_query.clone();
+            self.conv_search_open = true;
+            self.conv_search_query = q.clone();
+            self.conv_search_input
+                .update(cx, |inp, cx| inp.set_value(q, cx));
+            self.conv_search_active_match = search_nav::reset_match_index();
+            self.conv_search_scroll_token = self.conv_search_scroll_token.wrapping_add(1);
+            cx.notify();
+        } else if self.conv_search_open && !self.conv_search_query.is_empty() {
+            self.conv_search_active_match = search_nav::reset_match_index();
+            self.conv_search_scroll_token = self.conv_search_scroll_token.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn open_conversation_in_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.cal_selected_conversation_id = Some(id.to_owned());
+        self.select_conversation(id, cx);
+        if self.conv_search_open && !self.conv_search_query.is_empty() {
+            self.conv_search_active_match = search_nav::reset_match_index();
+            self.conv_search_scroll_token = self.conv_search_scroll_token.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn toggle_conv_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.conv_search_open {
+            self.close_conv_search(window, cx);
+        } else {
+            self.open_and_focus_conv_search(window, cx);
+        }
+    }
+
+    fn open_and_focus_conv_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.conv_search_open = true;
+        if !self.conv_search_query.is_empty() {
+            self.conv_search_scroll_token = self.conv_search_scroll_token.wrapping_add(1);
+        }
+        let fh = self.conv_search_input.read(cx).focus_handle(cx);
+        fh.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_conv_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.conv_search_open = false;
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn step_conv_search_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let index = self.current_conv_search_index();
+        if index.total == 0 {
+            self.conv_search_active_match = 0;
+            cx.notify();
+            return;
+        }
+        self.conv_search_active_match =
+            search_nav::step_match_index(self.conv_search_active_match, index.total, forward);
+        self.conv_search_scroll_token = self.conv_search_scroll_token.wrapping_add(1);
+        cx.notify();
     }
 
     fn select_conversation(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -5564,6 +5738,10 @@ impl WeftView {
                 i18n::tr(lang, "대화 검색… (⌘F)", "Search conversations… (⌘F)"),
             ),
             (
+                &self.conv_search_input,
+                i18n::tr(lang, "대화 내 검색… (⌘F)", "Find in conversation… (⌘F)"),
+            ),
+            (
                 &self.marker_input,
                 i18n::tr(lang, "북마크/메모 내용…", "Bookmark or note text…"),
             ),
@@ -7281,7 +7459,22 @@ impl WeftView {
                     .as_ref()
                     .is_some_and(|c| c.id == conv.id);
                 let checked = self.history_selected_ids.contains(&conv.id);
-                let excerpt = prefs::history_list_preview(&conv.summary, &conv.preview);
+                let excerpt = if !self.history_query.is_empty() {
+                    None
+                } else {
+                    prefs::history_list_preview(&conv.summary, &conv.preview)
+                };
+                let search_snippet = if !self.history_query.is_empty() {
+                    self.history_search_snippets.get(&conv.id).cloned()
+                } else {
+                    None
+                };
+                let title_spans = if !self.history_query.is_empty() {
+                    let t_ranges = weft_core::search::find_matches(&title, &self.history_query);
+                    search_nav::build_highlight_spans(&title, &t_ranges, 0, None)
+                } else {
+                    Vec::new()
+                };
                 list_scroll = list_scroll.child(
                     div()
                         .flex()
@@ -7312,7 +7505,7 @@ impl WeftView {
                                     this.history_confirm_bulk_delete = false;
                                     cx.notify();
                                 } else {
-                                    this.select_conversation(&id, cx);
+                                    this.open_conversation_from_history(&id, cx);
                                 }
                             }),
                         )
@@ -7342,7 +7535,28 @@ impl WeftView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(3.))
-                                .child(div().text_sm().text_color(p.text).child(title))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(render_highlighted_text(title, title_spans, p)),
+                                )
+                                .when_some(search_snippet, |d, snip| {
+                                    let spans = search_nav::build_highlight_spans(
+                                        &snip.text,
+                                        &snip.matches,
+                                        0,
+                                        None,
+                                    );
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(render_highlighted_text(snip.text, spans, p)),
+                                    )
+                                })
                                 .when_some(excerpt, |d, text| {
                                     d.child(
                                         div()
@@ -7376,7 +7590,14 @@ impl WeftView {
             .child(list_scroll);
 
         let detail = if let Some(conv) = &self.selected_conversation {
-            self.render_conversation_detail(conv, p, "history-detail-scroll", None, cx)
+            self.render_conversation_detail(
+                conv,
+                p,
+                "history-detail-scroll",
+                &self.history_detail_scroll,
+                None,
+                cx,
+            )
         } else {
             div()
                 .flex()
@@ -7486,12 +7707,31 @@ impl WeftView {
         conv: &Conversation,
         p: Palette,
         scroll_id: &'static str,
+        scroll_handle: &ScrollHandle,
         header_prefix: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let lang = self.lang;
         let conv_id = conv.id.clone();
         let conv_id_sp = conv.id.clone();
+        let is_editing_conv = self.editing_conversation_id.as_deref() == Some(conv.id.as_str());
+        let search_index = search_nav::build_conversation_search_index(
+            conv,
+            &self.selected_markers,
+            &self.show_raw_segments,
+            !is_editing_conv,
+            &self.conv_search_query,
+        );
+        let active_global = if search_index.total == 0 {
+            0
+        } else {
+            self.conv_search_active_match.min(search_index.total - 1)
+        };
+        let active_target = search_index
+            .active_occurrence(active_global)
+            .map(|o| o.target.clone());
+        let counter_text = search_nav::format_match_counter(active_global, search_index.total);
+        let search_query_non_empty = !search_index.query.is_empty();
         // 구간마다 SQLite/파일 시스템을 반복 조회하지 않도록 선택된 대화의 원음 메타를 한 번만 읽는다.
         let retained_audio = self
             .selected_audio
@@ -7504,8 +7744,152 @@ impl WeftView {
             .as_ref()
             .filter(|(cid, _)| cid == &conv.id)
             .map(|(_, idx)| *idx);
+
+        let mut outer = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .rounded(px(14.))
+            .bg(p.surface);
+        if let Some(prefix) = header_prefix {
+            outer = outer.child(div().px(px(18.)).pt(px(12.)).child(prefix));
+        }
+        if self.conv_search_open {
+            let search_bar = div()
+                .flex()
+                .items_center()
+                .w_full()
+                .min_w_0()
+                .gap(px(6.))
+                .px(px(18.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(p.border)
+                .bg(p.elevated)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    let composing = this.conv_search_input.read(cx).buffer.marked.is_some();
+                    if composing {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "enter" if !event.keystroke.modifiers.platform => {
+                            this.step_conv_search_match(!event.keystroke.modifiers.shift, cx);
+                        }
+                        "escape" => {
+                            this.close_conv_search(window, cx);
+                        }
+                        _ => {}
+                    }
+                }))
+                .child(assets::icon("icons/search.svg", 14., p.muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.conv_search_input.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(p.surface)
+                        .text_xs()
+                        .text_color(if search_query_non_empty && search_index.total == 0 {
+                            p.danger
+                        } else {
+                            p.muted
+                        })
+                        .child(if search_query_non_empty && search_index.total == 0 {
+                            match lang {
+                                Lang::Ko => format!("{counter_text} · 결과 없음"),
+                                Lang::En => format!("{counter_text} · No matches"),
+                            }
+                        } else {
+                            counter_text
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(3.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(p.surface)
+                        .text_xs()
+                        .text_color(if search_index.total > 0 {
+                            p.text
+                        } else {
+                            p.subtle
+                        })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_conv_search_match(false, cx);
+                            }),
+                        )
+                        .child(assets::icon("icons/arrow-up.svg", 12., p.muted))
+                        .child(i18n::tr(lang, "이전", "Prev")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(3.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(p.surface)
+                        .text_xs()
+                        .text_color(if search_index.total > 0 {
+                            p.text
+                        } else {
+                            p.subtle
+                        })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_conv_search_match(true, cx);
+                            }),
+                        )
+                        .child(assets::icon("icons/arrow-down.svg", 12., p.muted))
+                        .child(i18n::tr(lang, "다음", "Next")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .rounded(px(6.))
+                        .bg(p.surface)
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.close_conv_search(window, cx);
+                            }),
+                        )
+                        .child(assets::icon("icons/x.svg", 13., p.muted)),
+                );
+            outer = outer.child(search_bar);
+        }
+
         let mut panel = div()
             .id(scroll_id)
+            .track_scroll(scroll_handle)
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -7514,65 +7898,139 @@ impl WeftView {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(18.))
-            .rounded(px(14.))
-            .bg(p.surface);
-        if let Some(prefix) = header_prefix {
-            panel = panel.child(prefix);
+            .p(px(18.));
+        let mut child_idx = 0usize;
+        let mut scroll_target_child: Option<usize> = None;
+        if active_target.as_ref() == Some(&search_nav::MatchTarget::Title) {
+            scroll_target_child = Some(child_idx);
         }
-        panel = panel
-            .child({
-                    let title_empty = conv.title.trim().is_empty();
-                    let is_editing_conv =
-                        self.editing_conversation_id.as_deref() == Some(conv.id.as_str());
-                    let mut header = div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(8.))
-                        .child(
-                            div().text_lg().text_color(p.text).child(if title_empty {
-                                i18n::tr(lang, "(제목 없음)", "(Untitled)").into()
-                            } else {
-                                conv.title.clone()
-                            }),
-                        );
-                    if title_empty && !is_editing_conv {
-                        header = header.child(
-                            ui::components::primary_button(
-                                i18n::tr(lang, "제목 입력", "Enter Title"),
-                                Some("icons/pencil.svg"),
-                                p,
-                                cx.listener(|this, _, window, cx| {
-                                    this.open_conversation_editor(true, window, cx);
-                                }),
-                            )
-                            .flex_shrink_0(),
-                        );
-                        if self.llm_disabled {
-                            header = header.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(999.))
-                                    .bg(p.elevated)
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .child(i18n::tr(
-                                        lang,
-                                        "자동 요약 꺼짐",
-                                        "Auto-summary off",
-                                    )),
-                            );
-                        }
-                    }
-                    header
+        panel = panel.child({
+            let title_empty = conv.title.trim().is_empty();
+            let title_str = if title_empty {
+                i18n::tr(lang, "(제목 없음)", "(Untitled)").to_owned()
+            } else {
+                conv.title.clone()
+            };
+            let title_spans = if title_empty {
+                Vec::new()
+            } else {
+                search_nav::build_highlight_spans(
+                    &title_str,
+                    &search_index.title_ranges,
+                    0,
+                    search_index.active_local_for(active_global, &search_nav::MatchTarget::Title),
+                )
+            };
+            let mut title_group = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_lg()
+                        .text_color(p.text)
+                        .child(render_highlighted_text(title_str, title_spans, p)),
+                );
+            if title_empty && !is_editing_conv {
+                title_group = title_group.child(
+                    ui::components::primary_button(
+                        i18n::tr(lang, "제목 입력", "Enter Title"),
+                        Some("icons/pencil.svg"),
+                        p,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_conversation_editor(true, window, cx);
+                        }),
+                    )
+                    .flex_shrink_0(),
+                );
+                if self.llm_disabled {
+                    title_group = title_group.child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(999.))
+                            .bg(p.elevated)
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(i18n::tr(lang, "자동 요약 꺼짐", "Auto-summary off")),
+                    );
+                }
+            }
+            let search_toggle = div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .bg(if self.conv_search_open {
+                    p.accent_soft
+                } else {
+                    p.elevated
                 })
-                .when(
-                    self.editing_conversation_id.as_deref() == Some(conv.id.as_str()),
+                .text_xs()
+                .text_color(if self.conv_search_open {
+                    p.on_accent_soft
+                } else {
+                    p.muted
+                })
+                .cursor_pointer()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.toggle_conv_search(window, cx);
+                    }),
+                )
+                .child(assets::icon(
+                    "icons/search.svg",
+                    13.,
+                    if self.conv_search_open {
+                        p.on_accent_soft
+                    } else {
+                        p.muted
+                    },
+                ))
+                .child(i18n::tr(lang, "찾기", "Find"));
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .w_full()
+                .min_w_0()
+                .gap(px(8.))
+                .child(title_group)
+                .child(search_toggle)
+        });
+        child_idx += 1;
+        if is_editing_conv {
+            child_idx += 1;
+        } else if !conv.summary.trim().is_empty() {
+            if active_target.as_ref() == Some(&search_nav::MatchTarget::Summary) {
+                scroll_target_child = Some(child_idx);
+            }
+            child_idx += 1;
+        }
+        // 날짜 범위, 툴바, 오디오 재생 바, 마커 입력, 화자 이름 변경 행(고정 5개)
+        child_idx += 5;
+        let show_summary_box = !is_editing_conv && !conv.summary.trim().is_empty();
+        let summary_spans = if show_summary_box {
+            search_nav::build_highlight_spans(
+                &conv.summary,
+                &search_index.summary_ranges,
+                0,
+                search_index.active_local_for(active_global, &search_nav::MatchTarget::Summary),
+            )
+        } else {
+            Vec::new()
+        };
+        panel = panel
+            .when(
+                self.editing_conversation_id.as_deref() == Some(conv.id.as_str()),
                     |d| {
                         d.child(
                             div()
@@ -7672,24 +8130,24 @@ impl WeftView {
                         )
                     },
                 )
-                .when(
-                    self.editing_conversation_id.as_deref() != Some(conv.id.as_str())
-                        && !conv.summary.trim().is_empty(),
-                    |d| {
-                        d.child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .px(px(12.))
-                                .py(px(10.))
-                                .rounded(px(8.))
-                                .bg(p.elevated)
-                                .text_sm()
-                                .text_color(p.text)
-                                .child(conv.summary.clone()),
-                        )
-                    },
-                )
+                .when(show_summary_box, |d| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .text_sm()
+                            .text_color(p.text)
+                            .child(render_highlighted_text(
+                                conv.summary.clone(),
+                                summary_spans,
+                                p,
+                            )),
+                    )
+                })
                 .child({
                     let dur_ms = weft_core::model::duration_ms(&conv.segments);
                     let end_ms = conv
@@ -8560,19 +9018,39 @@ impl WeftView {
                 );
             }
             panel = panel.child(card);
+            child_idx += 1;
         }
-        for m in &self.selected_markers {
+        for (mi, m) in self.selected_markers.iter().enumerate() {
             let mid = m.id;
             let cid = conv.id.clone();
+            let marker_prefix = format!("[{}] ", m.kind.as_str());
+            let marker_text = format!("{marker_prefix}{}", m.note);
+            let marker_spans = search_index
+                .marker_ranges
+                .get(mi)
+                .map(|ranges| {
+                    search_nav::build_highlight_spans(
+                        &marker_text,
+                        ranges,
+                        marker_prefix.len(),
+                        search_index
+                            .active_local_for(active_global, &search_nav::MatchTarget::Marker(mi)),
+                    )
+                })
+                .unwrap_or_default();
+            if active_target.as_ref() == Some(&search_nav::MatchTarget::Marker(mi)) {
+                scroll_target_child = Some(child_idx);
+            }
             panel = panel.child(
                 div()
                     .flex()
                     .justify_between()
                     .text_xs()
                     .text_color(p.warn)
-                    .child(format!("[{}] {}", m.kind.as_str(), m.note))
+                    .child(render_highlighted_text(marker_text, marker_spans, p))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_color(p.danger)
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
@@ -8588,6 +9066,7 @@ impl WeftView {
                             .child(i18n::tr(lang, "삭제", "Delete")),
                     ),
             );
+            child_idx += 1;
         }
         for (idx, seg) in conv.segments.iter().enumerate() {
             let cid = conv.id.clone();
@@ -8817,23 +9296,42 @@ impl WeftView {
                                                 }),
                                         )
                                     })
-                                    .child(
+                                    .child({
+                                        let seg_prefix = if showing_raw {
+                                            match lang {
+                                                Lang::Ko => format!("{speaker} (원문): "),
+                                                Lang::En => format!("{speaker} (original): "),
+                                            }
+                                        } else {
+                                            format!("{speaker}: ")
+                                        };
+                                        let seg_full = format!("{seg_prefix}{displayed_text}");
+                                        let seg_target = search_nav::MatchTarget::Segment {
+                                            index: idx,
+                                            showing_raw,
+                                        };
+                                        let seg_spans = search_index
+                                            .segment_ranges
+                                            .get(idx)
+                                            .map(|ranges| {
+                                                search_nav::build_highlight_spans(
+                                                    &seg_full,
+                                                    ranges,
+                                                    seg_prefix.len(),
+                                                    search_index
+                                                        .active_local_for(active_global, &seg_target),
+                                                )
+                                            })
+                                            .unwrap_or_default();
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(if showing_raw {
-                                                match lang {
-                                                    Lang::Ko => {
-                                                        format!("{speaker} (원문): {displayed_text}")
-                                                    }
-                                                    Lang::En => format!(
-                                                        "{speaker} (original): {displayed_text}"
-                                                    ),
-                                                }
-                                            } else {
-                                                format!("{speaker}: {displayed_text}")
-                                            }),
-                                    ),
+                                            .child(render_highlighted_text(
+                                                seg_full,
+                                                seg_spans,
+                                                p,
+                                            ))
+                                    }),
                             )
                             .child(
                                 div()
@@ -8970,8 +9468,22 @@ impl WeftView {
                             ),
                     );
             }
+            if matches!(
+                active_target.as_ref(),
+                Some(search_nav::MatchTarget::Segment { index, .. }) if *index == idx
+            ) {
+                scroll_target_child = Some(child_idx);
+            }
+            child_idx += 1;
         }
-        panel.into_any_element()
+        if self.conv_search_last_scrolled_token.get() != self.conv_search_scroll_token
+            && let Some(target_ix) = scroll_target_child
+        {
+            scroll_handle.scroll_to_item(target_ix);
+            self.conv_search_last_scrolled_token
+                .set(self.conv_search_scroll_token);
+        }
+        outer.child(panel).into_any_element()
     }
 
     fn render_calendar(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -9299,8 +9811,7 @@ impl WeftView {
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.cal_selected_conversation_id = Some(cid.clone());
-                                this.select_conversation(&cid, cx);
+                                this.open_conversation_in_calendar(&cid, cx);
                             }),
                         )
                         .child(
@@ -9542,6 +10053,7 @@ impl WeftView {
                                 conv,
                                 p,
                                 "calendar-detail-scroll",
+                                &self.calendar_detail_scroll,
                                 Some(back_bar),
                                 cx,
                             )
@@ -15967,10 +16479,51 @@ impl Render for WeftView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
-                this.page = Page::History;
-                let fh = this.search_input.read(cx).focus_handle(cx);
-                fh.focus(window, cx);
-                cx.notify();
+                match search_nav::resolve_find_target(
+                    this.page == Page::History,
+                    this.selected_conversation.is_some(),
+                    this.page == Page::Calendar,
+                    this.cal_selected_conversation_id.is_some(),
+                ) {
+                    search_nav::FindTarget::ConversationSearch => {
+                        if !this.conv_search_open {
+                            this.open_and_focus_conv_search(window, cx);
+                        } else if this
+                            .conv_search_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window)
+                        {
+                            this.close_conv_search(window, cx);
+                        } else {
+                            let fh = this.conv_search_input.read(cx).focus_handle(cx);
+                            fh.focus(window, cx);
+                            cx.notify();
+                        }
+                    }
+                    search_nav::FindTarget::HistoryListSearch => {
+                        this.page = Page::History;
+                        let fh = this.search_input.read(cx).focus_handle(cx);
+                        fh.focus(window, cx);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FindInConversation, window, cx| {
+                if search_nav::resolve_find_target(
+                    this.page == Page::History,
+                    this.selected_conversation.is_some(),
+                    this.page == Page::Calendar,
+                    this.cal_selected_conversation_id.is_some(),
+                ) == search_nav::FindTarget::ConversationSearch
+                {
+                    this.toggle_conv_search(window, cx);
+                } else {
+                    this.page = Page::History;
+                    let fh = this.search_input.read(cx).focus_handle(cx);
+                    fh.focus(window, cx);
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &EditConversation, window, cx| {
                 if this.page == Page::Calendar && this.cal_selected_conversation_id.is_some() {
@@ -16275,6 +16828,37 @@ impl Render for WeftView {
 
         root
     }
+}
+
+/// Catppuccin AA 4.5:1 대비 토큰으로 매칭 구간을 강조한 텍스트 요소를 만든다.
+fn render_highlighted_text(
+    text: String,
+    spans: Vec<(std::ops::Range<usize>, bool)>,
+    p: Palette,
+) -> gpui::AnyElement {
+    if spans.is_empty() {
+        return text.into_any_element();
+    }
+    let highlights = spans.into_iter().map(|(range, active)| {
+        let style = if active {
+            HighlightStyle {
+                background_color: Some(p.search_active_bg.into()),
+                color: Some(p.on_search_active.into()),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..HighlightStyle::default()
+            }
+        } else {
+            HighlightStyle {
+                background_color: Some(p.search_match_bg.into()),
+                color: Some(p.on_search_match.into()),
+                ..HighlightStyle::default()
+            }
+        };
+        (range, style)
+    });
+    StyledText::new(text)
+        .with_highlights(highlights)
+        .into_any_element()
 }
 
 fn main() {
