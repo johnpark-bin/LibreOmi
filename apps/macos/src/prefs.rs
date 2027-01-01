@@ -276,18 +276,32 @@ fn is_secret_arg_name(raw: &str) -> bool {
     }
     matches!(
         normalized.as_str(),
-        "token" | "key" | "api-key" | "apikey" | "secret" | "password" | "auth"
+        "token"
+            | "key"
+            | "api-key"
+            | "apikey"
+            | "secret"
+            | "password"
+            | "auth"
+            | "authorization"
+            | "bearer"
+            | "cookie"
+            | "credential"
     ) || normalized.ends_with("-token")
         || normalized.ends_with("-key")
         || normalized.ends_with("-apikey")
         || normalized.ends_with("-secret")
         || normalized.ends_with("-password")
+        || normalized.ends_with("-authorization")
+        || normalized.ends_with("-bearer")
+        || normalized.ends_with("-cookie")
+        || normalized.ends_with("-credential")
 }
 
 /// 사용자 지정 ACP 인자 목록에서 마스킹할 비밀성 높은 값만 추린다.
-/// `"acp"`, `"1"`, `"-m"` 같은 짧은 일반 인자와 플래그 이름 자체는 제외해 오류 문구 훼손을 막는다.
+/// `"acp"`, `"1"`, `"opencode"`, `"standard"`, `"antigravity"` 같은 일반 인자와 플래그 이름은 제외해 오류 문구 훼손을 막는다.
 pub fn acp_arg_redactions(args: &[String]) -> Vec<&str> {
-    const MIN_GENERAL_SECRET_LEN: usize = 8;
+    const MIN_GENERAL_SECRET_LEN: usize = 12;
     let mut redacts = Vec::new();
     let mut expect_secret = false;
     for arg in args {
@@ -1101,6 +1115,11 @@ mod tests {
             "-m",
             "1",
             "--mode=acp",
+            "opencode",
+            "standard",
+            "antigravity",
+            "--mode=opencode",
+            "--profile=antigravity",
             "--verbose-logging",
             "--token",
             "ab12",
@@ -1110,6 +1129,16 @@ mod tests {
             "s9",
             "--secret",
             "pw",
+            "--authorization",
+            "Bearer abc",
+            "--bearer",
+            "b1",
+            "--cookie=c1",
+            "--session-cookie=c2",
+            "--credential",
+            "cred1",
+            "APP_CREDENTIAL=cred2",
+            "--proxy-authorization=pa1",
             "--api-key=xy3",
             "--access-token=tk7",
             "API_KEY=env1",
@@ -1133,21 +1162,27 @@ mod tests {
                 "k1",
                 "s9",
                 "pw",
+                "Bearer abc",
+                "b1",
+                "c1",
+                "c2",
+                "cred1",
+                "cred2",
+                "pa1",
                 "xy3",
                 "tk7",
                 "env1",
                 "very-long-config-val",
                 "YWJjZA==",
                 "sk-1234567890",
-                "YWJjZGVm==",
             ]
         );
 
-        let err = "acp process exited with code 1 (-m 1, --mode=acp, --after-empty): bad ab12 and xy3 and sk-1234567890";
+        let err = "exit 1 (opencode, standard, antigravity, -m 1, --mode=acp, --after-empty): ab12 xy3 Bearer abc c2 cred2 sk-1234567890";
         let scrubbed = sanitize_secret_error(err, &redacts);
         assert_eq!(
             scrubbed,
-            "acp process exited with code 1 (-m 1, --mode=acp, --after-empty): bad [redacted] and [redacted] and [redacted]"
+            "exit 1 (opencode, standard, antigravity, -m 1, --mode=acp, --after-empty): [redacted] [redacted] [redacted] [redacted] [redacted] [redacted]"
         );
     }
 }
