@@ -190,7 +190,8 @@ impl CloudFactory for RealCloud {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())?;
                 let key = store.secret(SecretKey::CustomLlm).unwrap_or_default();
-                let client = OpenAi::custom(url, &key, model_name);
+                let client = OpenAi::custom(url, &key, model_name)
+                    .with_headers(config.custom_llm_headers.clone());
                 let model = client.model().to_owned();
                 Some((model, Box::new(client)))
             }
@@ -344,11 +345,25 @@ pub fn to_llm_request(body: &Value) -> Result<LlmRequest, &'static str> {
             }
         }
     };
+    let session_id = match body.get("session_id") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let sid = value.as_str().ok_or("bad_request")?.trim();
+            if sid.is_empty() {
+                None
+            } else if !weft_core::settings::is_valid_header_value(sid) {
+                return Err("bad_request");
+            } else {
+                Some(sid.to_owned())
+            }
+        }
+    };
     Ok(LlmRequest {
         system: system_parts.join("\n"),
         messages,
         max_tokens,
         json_schema,
+        session_id,
     })
 }
 
@@ -487,6 +502,103 @@ mod tests {
                 "HTTP 400 invalid sk-secret".into()
             )),
             InferError::Rejected("bad_request")
+        );
+    }
+
+    #[test]
+    fn real_cloud_custom_llm_forwards_custom_headers_and_session_id() {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+            sync::{Arc, Mutex},
+            thread,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = seen.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut headers = String::new();
+                while reader.read_line(&mut headers).unwrap() > 2 {}
+                let len: usize = headers
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(": ")?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.parse().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; len];
+                let _ = reader.read_exact(&mut body);
+                seen_clone.lock().unwrap().push(headers.to_lowercase());
+                let reply = r#"{"choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#;
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        let config = Config {
+            custom_llm_url: Some(format!("http://{addr}/v1")),
+            custom_llm_model: Some("go-model".into()),
+            custom_llm_headers: vec![
+                weft_core::settings::opencode_go_header(),
+                weft_core::settings::CustomHeader {
+                    name: "x-static".into(),
+                    value: "team-1".into(),
+                },
+            ],
+            ..Config::default()
+        };
+        let (model, backend) = RealCloud.llm(LlmProvider::Custom, &config, &store).unwrap();
+        assert_eq!(model, "go-model");
+
+        let req = to_llm_request(&json!({
+            "messages": [{"role": "user", "content": "hi"}],
+            "session_id": "conv-99",
+        }))
+        .unwrap();
+        assert_eq!(req.session_id.as_deref(), Some("conv-99"));
+        assert_eq!(
+            backend
+                .complete(&req, &weft_core::backend::Cancel::default())
+                .unwrap()
+                .text,
+            "OK"
+        );
+
+        let req_no_sid = to_llm_request(&json!({
+            "messages": [{"role": "user", "content": "hi"}],
+        }))
+        .unwrap();
+        assert_eq!(req_no_sid.session_id, None);
+        backend
+            .complete(&req_no_sid, &weft_core::backend::Cancel::default())
+            .unwrap();
+
+        let captured = seen.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert!(captured[0].contains("x-opencode-session: weft-conv-99"));
+        assert!(captured[0].contains("x-static: team-1"));
+        assert!(!captured[1].contains("x-opencode-session:"));
+        assert!(captured[1].contains("x-static: team-1"));
+
+        assert_eq!(
+            to_llm_request(&json!({
+                "messages": [{"role": "user", "content": "hi"}],
+                "session_id": "bad\r\nid",
+            })),
+            Err("bad_request")
         );
     }
 }

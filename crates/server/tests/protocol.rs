@@ -1005,6 +1005,7 @@ mod core_client {
             }],
             max_tokens: 100,
             json_schema: None,
+            session_id: None,
         };
         let cancel = Cancel::default();
         assert_eq!(llm.complete(&request, &cancel).unwrap().text, "답");

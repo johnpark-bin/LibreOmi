@@ -14,7 +14,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use weft_core::model::new_id;
+use weft_core::{
+    model::new_id,
+    settings::{CustomHeader, validate_custom_headers},
+};
 
 use crate::{acp, now_ms, write_atomic};
 
@@ -221,6 +224,8 @@ pub struct Config {
     pub anthropic_model: Option<String>,
     pub custom_llm_url: Option<String>,
     pub custom_llm_model: Option<String>,
+    #[serde(default)]
+    pub custom_llm_headers: Vec<CustomHeader>,
     pub acp_model: Option<String>,
 
     // --- 파일 전사 과부하 상한 (`None` 또는 `Some(0)`은 무제한) ---
@@ -257,6 +262,7 @@ impl Default for Config {
             anthropic_model: None,
             custom_llm_url: None,
             custom_llm_model: None,
+            custom_llm_headers: Vec::new(),
             acp_model: None,
             max_queued_jobs: None,
             max_pending_audio_minutes: None,
@@ -403,6 +409,12 @@ impl Store {
         let mut config = self.config.lock().unwrap();
         let mut next = config.clone();
         change(&mut next);
+        validate_custom_headers(&next.custom_llm_headers).map_err(|reason| {
+            io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("invalid custom header: {reason}"),
+            )
+        })?;
         write_atomic(
             &self.dir.join("config.json"),
             &serde_json::to_vec_pretty(&next)?,
@@ -656,5 +668,42 @@ mod tests {
                 llm_uses_acp: true,
             }
         );
+    }
+
+    #[test]
+    fn custom_llm_headers_default_and_validate_on_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        assert!(store.get().custom_llm_headers.is_empty());
+
+        let header = weft_core::settings::opencode_go_header();
+        store
+            .update(|c| c.custom_llm_headers = vec![header.clone()])
+            .unwrap();
+        let reopened = Store::open(dir.path().into()).unwrap();
+        assert_eq!(reopened.get().custom_llm_headers, vec![header.clone()]);
+
+        let canary = "secret-header-canary";
+        for bad in [
+            CustomHeader {
+                name: "Authorization".into(),
+                value: canary.into(),
+            },
+            CustomHeader {
+                name: "X-Bad".into(),
+                value: format!("{canary}\r\nX-Evil: 1"),
+            },
+            CustomHeader {
+                name: "".into(),
+                value: canary.into(),
+            },
+        ] {
+            let err = reopened
+                .update(|c| c.custom_llm_headers = vec![bad])
+                .unwrap_err();
+            assert!(!err.to_string().contains(canary), "{err}");
+        }
+        // 거부된 갱신은 기존 설정을 덮어쓰지 않는다.
+        assert_eq!(reopened.get().custom_llm_headers, vec![header]);
     }
 }
