@@ -90,11 +90,12 @@ use crate::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
         offline_models::{
-            COHERE_STT_MODEL_ID, DownloadProgress, HIGH_ACCURACY_OFFLINE_MODELS, LLAMA_RUNTIME_ID,
-            LLAMA_RUNTIME_MACOS_ARM64, LocalRuntimeStatus, OfflineModelSpec, OfflineRole,
-            WHISPER_TURBO_MODEL_ID, delete_offline_model, detect_local_runtimes,
-            download_llama_runtime_verified, download_offline_model_verified, format_gb,
-            offline_model_installed, offline_model_partial,
+            COHERE_STT_MODEL_ID, DownloadProgress, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID,
+            HIGH_ACCURACY_OFFLINE_MODELS, LLAMA_RUNTIME_ID, LLAMA_RUNTIME_MACOS_ARM64,
+            LocalRuntimeStatus, OfflineModelSpec, OfflineRole, WHISPER_TURBO_MODEL_ID,
+            delete_offline_model, detect_local_runtimes, download_llama_runtime_verified,
+            download_offline_model_verified, format_gb, offline_model_installed,
+            offline_model_partial,
         },
         retention::{
             AudioTimelineSync, RECOVERY_PCM_FILE, RecoveryMeta, RecoveryOutcome,
@@ -11774,13 +11775,10 @@ impl WeftView {
                             .child(ui::components::hairline(p))
                             .child(ui::components::setting_row(
                                 i18n::tr(lang, "온디바이스 요약 (LLM)", "On-Device LLM"),
-                                format!(
-                                    "{} · {}",
-                                    prefs::on_device_llm_model_label(
-                                        &self.on_device_llm_model,
-                                        lang
-                                    ),
-                                    on_device_readiness_hint(llm_readiness, lang)
+                                on_device_llm_summary_text(
+                                    &self.on_device_llm_model,
+                                    llm_readiness,
+                                    lang,
                                 ),
                                 {
                                     let mut track = ui::components::segmented_track(p).flex_wrap();
@@ -11864,11 +11862,7 @@ impl WeftView {
                             p,
                         )))
                     .child(ui::components::section_label(
-                        i18n::tr(
-                            lang,
-                            "고정확도 오프라인 권장 모델 (공용 저장소 · STT / LLM)",
-                            "Recommended High-Accuracy Offline Models (Shared Store · STT / LLM)",
-                        ),
+                        i18n::tr(lang, "온디바이스 전사·요약 모델", "On-Device STT & LLM Models"),
                         p,
                     ));
 
@@ -11878,13 +11872,13 @@ impl WeftView {
                     &self.on_device_stt_model,
                     weft_core::backend::tinyasr::MODEL_ID,
                 );
-                let tinyasr_ready = state::on_device_stt_readiness(
+                let tinyasr_readiness = state::on_device_stt_readiness(
                     weft_core::backend::tinyasr::MODEL_ID,
                     &models_root,
                     llama_present,
                     whisper_present,
-                )
-                .is_ready();
+                );
+                let tinyasr_ready = tinyasr_readiness.is_ready();
                 let mut offline_card = ui::components::inset_group(p).child(
                     ui::components::setting_row(
                         i18n::tr(lang, "TinyASR (내장 실시간)", "TinyASR (Built-in Live)"),
@@ -11908,7 +11902,7 @@ impl WeftView {
                             }
                         },
                         if tinyasr_selected {
-                            selected_on_device_badge(tinyasr_ready, lang, p).into_any_element()
+                            selected_on_device_badge(tinyasr_readiness, lang, p).into_any_element()
                         } else {
                             ui::components::soft_button(
                                 i18n::tr(lang, "선택", "Select"),
@@ -11969,12 +11963,7 @@ impl WeftView {
                             ),
                         }
                     } else if installed {
-                        i18n::tr(
-                            lang,
-                            "설치됨 (공용 저장소) · weft-server / llama-server에서 바로 공유해 쓸 수 있습니다.",
-                            "Installed (shared store) · Ready to share with weft-server / llama-server.",
-                        )
-                        .into()
+                        offline_model_installed_desc(spec.id, llama_present, lang).into()
                     } else if partial {
                         i18n::tr(
                             lang,
@@ -11993,21 +11982,19 @@ impl WeftView {
                             prefs::is_on_device_llm_selected(&self.on_device_llm_model, spec.id)
                         }
                     };
-                    let spec_ready = match spec.role {
+                    let spec_readiness = match spec.role {
                         OfflineRole::Stt => state::on_device_stt_readiness(
                             spec.id,
                             &models_root,
                             llama_present,
                             whisper_present,
-                        )
-                        .is_ready(),
+                        ),
                         OfflineRole::Llm => {
                             state::on_device_llm_readiness(spec.id, &models_root, llama_present)
-                                .is_ready()
                         }
                     };
                     let select_action = if is_selected {
-                        selected_on_device_badge(spec_ready, lang, p).into_any_element()
+                        selected_on_device_badge(spec_readiness, lang, p).into_any_element()
                     } else {
                         let role = spec.role;
                         let model_id = spec.id;
@@ -12078,16 +12065,11 @@ impl WeftView {
                             .items_center()
                             .gap(px(6.))
                             .child(select_action)
-                            .child(
-                                div()
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(999.))
-                                    .bg(p.elevated)
-                                    .text_xs()
-                                    .text_color(p.ok)
-                                    .child(i18n::tr(lang, "설치됨", "Installed")),
-                            )
+                            .child(status_chip(
+                                i18n::tr(lang, "설치됨", "Installed"),
+                                p.on_ok,
+                                p.ok,
+                            ))
                             .child(ui::components::soft_button(
                                 i18n::tr(lang, "삭제", "Delete"),
                                 Some("icons/trash.svg"),
@@ -12127,80 +12109,91 @@ impl WeftView {
                     offline_card = offline_card.child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
+                            .flex_col()
                             .w_full()
                             .min_w_0()
-                            .gap(px(16.))
+                            .gap(px(6.))
                             .px(px(18.))
                             .py(px(14.))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .flex_1()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .w_full()
                                     .min_w_0()
+                                    .gap(px(6.))
                                     .child(
                                         div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(p.text)
-                                                    .child(spec.localized_label(lang)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .px(px(7.))
-                                                    .py(px(2.))
-                                                    .rounded(px(999.))
-                                                    .bg(if spec.recommended {
-                                                        p.accent_soft
-                                                    } else {
-                                                        p.elevated
-                                                    })
-                                                    .text_xs()
-                                                    .text_color(if spec.recommended {
-                                                        p.on_accent_soft
-                                                    } else {
-                                                        p.muted
-                                                    })
-                                                    .child(spec.localized_badge(lang)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .px(px(7.))
-                                                    .py(px(2.))
-                                                    .rounded(px(999.))
-                                                    .bg(p.elevated)
-                                                    .text_xs()
-                                                    .text_color(p.subtle)
-                                                    .child(size_text),
-                                            ),
+                                            .text_sm()
+                                            .text_color(p.text)
+                                            .child(spec.localized_label(lang)),
                                     )
-                                    .child(div().text_xs().text_color(p.muted).child(desc))
-                                    .when(is_downloading, |d| {
-                                        d.child(
-                                            div()
-                                                .w_full()
-                                                .h(px(4.))
-                                                .rounded(px(999.))
-                                                .bg(p.elevated)
-                                                .child(
-                                                    div()
-                                                        .h(px(4.))
-                                                        .w(gpui::relative(pct_f))
-                                                        .rounded(px(999.))
-                                                        .bg(p.accent),
-                                                ),
-                                        )
-                                    }),
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .rounded(px(999.))
+                                            .bg(if spec.recommended {
+                                                p.accent_soft
+                                            } else {
+                                                p.elevated
+                                            })
+                                            .text_xs()
+                                            .text_color(if spec.recommended {
+                                                p.on_accent_soft
+                                            } else {
+                                                p.muted
+                                            })
+                                            .child(spec.localized_badge(lang)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .rounded(px(999.))
+                                            .bg(p.elevated)
+                                            .text_xs()
+                                            .text_color(p.subtle)
+                                            .child(size_text),
+                                    ),
                             )
-                            .child(div().flex_shrink_0().child(control)),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(desc),
+                                    )
+                                    .child(div().flex_shrink_0().child(control)),
+                            )
+                            .when(is_downloading, |d| {
+                                d.child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.))
+                                        .rounded(px(999.))
+                                        .bg(p.elevated)
+                                        .child(
+                                            div()
+                                                .h(px(4.))
+                                                .w(gpui::relative(pct_f))
+                                                .rounded(px(999.))
+                                                .bg(p.accent),
+                                        ),
+                                )
+                            }),
                     );
                 }
                 let llama_status = self.local_runtimes.llama_server.as_deref().map(short_path);
@@ -14251,28 +14244,11 @@ impl WeftView {
                 let stt_readiness = self.on_device_stt_readiness();
                 d.child(ui::components::hairline(p)).child(ui::components::setting_row(
                     i18n::tr(lang, "활성 온디바이스 전사 모델", "Active On-Device STT Model"),
-                    match stt_readiness {
-                        state::OnDeviceReadiness::Ready => i18n::tr(
-                            lang,
-                            "선택한 모델과 런타임이 준비됐습니다.",
-                            "Selected model and runtime are ready.",
-                        ),
-                        state::OnDeviceReadiness::ModelMissing => i18n::tr(
-                            lang,
-                            "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
-                            "Model file is missing. Download it in On-Device Models.",
-                        ),
-                        state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
-                            lang,
-                            "추론 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
-                            "Inference runtime is missing. Install it in On-Device Models.",
-                        ),
-                        state::OnDeviceReadiness::Unsupported => i18n::tr(
-                            lang,
-                            "지원되는 온디바이스 전사 모델을 선택하세요.",
-                            "Select a supported on-device STT model.",
-                        ),
-                    },
+                    on_device_stt_processing_desc(
+                        &self.on_device_stt_model,
+                        stt_readiness,
+                        lang,
+                    ),
                     {
                         let mut track = ui::components::segmented_track(p).flex_wrap();
                         for id in prefs::ON_DEVICE_STT_MODELS {
@@ -18343,6 +18319,80 @@ fn on_device_readiness_hint(readiness: state::OnDeviceReadiness, lang: Lang) -> 
     }
 }
 
+fn on_device_llm_summary_text(
+    model_id: &str,
+    readiness: state::OnDeviceReadiness,
+    lang: Lang,
+) -> String {
+    if model_id.trim().is_empty() {
+        return i18n::tr(lang, "미선택", "Not Selected").to_owned();
+    }
+    format!(
+        "{} · {}",
+        prefs::on_device_llm_model_label(model_id, lang),
+        on_device_readiness_hint(readiness, lang)
+    )
+}
+
+fn on_device_stt_processing_desc(
+    model_id: &str,
+    readiness: state::OnDeviceReadiness,
+    lang: Lang,
+) -> &'static str {
+    match readiness {
+        state::OnDeviceReadiness::Ready => {
+            if weft_core::backend::tinyasr::is_tinyasr_model(model_id.trim()) {
+                i18n::tr(
+                    lang,
+                    "선택된 내장 모델이 준비되었습니다.",
+                    "Selected built-in model is ready.",
+                )
+            } else {
+                i18n::tr(
+                    lang,
+                    "선택한 모델과 런타임이 준비됐습니다.",
+                    "Selected model and runtime are ready.",
+                )
+            }
+        }
+        state::OnDeviceReadiness::ModelMissing => i18n::tr(
+            lang,
+            "모델 파일이 없습니다. '온디바이스 모델' 탭에서 내려받으세요.",
+            "Model file is missing. Download it in On-Device Models.",
+        ),
+        state::OnDeviceReadiness::RuntimeMissing => i18n::tr(
+            lang,
+            "추론 런타임이 없습니다. '온디바이스 모델' 탭에서 설치하세요.",
+            "Inference runtime is missing. Install it in On-Device Models.",
+        ),
+        state::OnDeviceReadiness::Unsupported => i18n::tr(
+            lang,
+            "지원되는 온디바이스 전사 모델을 선택하세요.",
+            "Select a supported on-device STT model.",
+        ),
+    }
+}
+
+fn offline_model_installed_desc(model_id: &str, llama_present: bool, lang: Lang) -> &'static str {
+    let uses_llama = matches!(
+        model_id,
+        COHERE_STT_MODEL_ID | GEMMA_12B_MODEL_ID | GEMMA_26B_MODEL_ID
+    );
+    if uses_llama && !llama_present {
+        i18n::tr(
+            lang,
+            "모델 설치 완료. 아래에서 llama.cpp 런타임을 설치하면 바로 실행됩니다.",
+            "Model installed. Install llama.cpp runtime below to run.",
+        )
+    } else {
+        i18n::tr(
+            lang,
+            "설치됨 (공용 저장소) · weft-server / llama-server에서 바로 공유해 쓸 수 있습니다.",
+            "Installed (shared store) · Ready to share with weft-server / llama-server.",
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProcessingGapKind {
     OnDeviceSttModelMissing,
@@ -18596,26 +18646,38 @@ fn processing_backend_gaps(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectedBadgeState {
     InUse,
-    InstallRequired,
+    ModelRequired,
+    RuntimeRequired,
 }
 
-fn selected_on_device_badge_state(is_ready: bool) -> SelectedBadgeState {
-    if is_ready {
-        SelectedBadgeState::InUse
-    } else {
-        SelectedBadgeState::InstallRequired
+fn selected_on_device_badge_state(readiness: state::OnDeviceReadiness) -> SelectedBadgeState {
+    match readiness {
+        state::OnDeviceReadiness::Ready => SelectedBadgeState::InUse,
+        state::OnDeviceReadiness::RuntimeMissing => SelectedBadgeState::RuntimeRequired,
+        state::OnDeviceReadiness::ModelMissing | state::OnDeviceReadiness::Unsupported => {
+            SelectedBadgeState::ModelRequired
+        }
     }
 }
 
-fn selected_on_device_badge(is_ready: bool, lang: Lang, p: Palette) -> gpui::Div {
-    match selected_on_device_badge_state(is_ready) {
+fn selected_on_device_badge(
+    readiness: state::OnDeviceReadiness,
+    lang: Lang,
+    p: Palette,
+) -> gpui::Div {
+    match selected_on_device_badge_state(readiness) {
         SelectedBadgeState::InUse => status_chip(
             i18n::tr(lang, "사용 중", "In Use"),
             p.on_accent_soft,
             p.accent_soft,
         ),
-        SelectedBadgeState::InstallRequired => status_chip(
+        SelectedBadgeState::ModelRequired => status_chip(
             i18n::tr(lang, "선택됨 (설치 필요)", "Selected (install required)"),
+            p.warn,
+            p.elevated,
+        ),
+        SelectedBadgeState::RuntimeRequired => status_chip(
+            i18n::tr(lang, "선택됨 (런타임 필요)", "Selected (runtime required)"),
             p.warn,
             p.elevated,
         ),
@@ -20212,12 +20274,76 @@ mod tests {
             LiveOnDeviceBanner::Unsupported
         );
         assert_eq!(
-            selected_on_device_badge_state(true),
+            selected_on_device_badge_state(OnDeviceReadiness::Ready),
             SelectedBadgeState::InUse
         );
         assert_eq!(
-            selected_on_device_badge_state(false),
-            SelectedBadgeState::InstallRequired
+            selected_on_device_badge_state(OnDeviceReadiness::ModelMissing),
+            SelectedBadgeState::ModelRequired
+        );
+        assert_eq!(
+            selected_on_device_badge_state(OnDeviceReadiness::Unsupported),
+            SelectedBadgeState::ModelRequired
+        );
+        assert_eq!(
+            selected_on_device_badge_state(OnDeviceReadiness::RuntimeMissing),
+            SelectedBadgeState::RuntimeRequired
+        );
+        assert_eq!(
+            on_device_llm_summary_text("", OnDeviceReadiness::Unsupported, Lang::En),
+            "Not Selected"
+        );
+        assert_eq!(
+            on_device_llm_summary_text("   ", OnDeviceReadiness::Unsupported, Lang::Ko),
+            "미선택"
+        );
+        assert!(
+            on_device_llm_summary_text(
+                GEMMA_12B_MODEL_ID,
+                OnDeviceReadiness::RuntimeMissing,
+                Lang::En
+            )
+            .contains("Runtime Missing")
+        );
+        assert_eq!(
+            on_device_stt_processing_desc(
+                weft_core::backend::tinyasr::MODEL_ID,
+                OnDeviceReadiness::Ready,
+                Lang::En
+            ),
+            "Selected built-in model is ready."
+        );
+        assert_eq!(
+            on_device_stt_processing_desc(
+                weft_core::backend::tinyasr::MODEL_ID,
+                OnDeviceReadiness::Ready,
+                Lang::Ko
+            ),
+            "선택된 내장 모델이 준비되었습니다."
+        );
+        assert_eq!(
+            on_device_stt_processing_desc(COHERE_STT_MODEL_ID, OnDeviceReadiness::Ready, Lang::En),
+            "Selected model and runtime are ready."
+        );
+        assert_eq!(
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, Lang::En),
+            "Model installed. Install llama.cpp runtime below to run."
+        );
+        assert_eq!(
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, false, Lang::Ko),
+            "모델 설치 완료. 아래에서 llama.cpp 런타임을 설치하면 바로 실행됩니다."
+        );
+        assert_eq!(
+            offline_model_installed_desc(GEMMA_12B_MODEL_ID, false, Lang::En),
+            "Model installed. Install llama.cpp runtime below to run."
+        );
+        assert_eq!(
+            offline_model_installed_desc(COHERE_STT_MODEL_ID, true, Lang::En),
+            "Installed (shared store) · Ready to share with weft-server / llama-server."
+        );
+        assert_eq!(
+            offline_model_installed_desc(WHISPER_TURBO_MODEL_ID, false, Lang::En),
+            "Installed (shared store) · Ready to share with weft-server / llama-server."
         );
     }
 
