@@ -3,7 +3,7 @@
 [`12-native-rewrite-plan.md`](12-native-rewrite-plan.md) RW-03의 산출물이다. 지금 내용은 공식 자료로만
 고른 **1차 선정**이고, 실기기와 Mac에서 측정한 값은 아직 없다(§9).
 
-- 확인 날짜: 초판 표의 값은 2026-12-24에, 온디바이스 전사의 `Telegram TinyASR` 평가와 `Cohere Transcribe 2 Nano`·`sherpa-onnx` 최신 상태는 2026-12-31에 출처 페이지를 읽고 적었다.
+- 확인 날짜: 초판 표의 값은 2026-12-24에, 온디바이스 전사의 `Telegram TinyASR` 평가와 `Cohere Transcribe 2 Nano`·`sherpa-onnx` 최신 상태는 2026-12-31에, `sherpa-onnx 2.0.4` 내장 `OfflineRecognizer` 실측 및 `Cohere Nano`·`SenseVoice Small (int8)` Android 정본 파일/해시와 macOS 온디바이스 런타임(`llama.cpp b13678`·`whisper-cli`) 채택은 2027-01-01에 갱신했다.
 - "자체 발표"는 모델을 만든 쪽이 직접 잰 값이다. 조건이 서로 달라 표 사이에 비교하지 않는다.
 - CER은 글자 오류율, WER은 단어 오류율이고 낮을수록 좋다. FLEURS는 깨끗한 낭독 음성이라 웨어러블로
   녹음한 대화의 정확도를 보여 주지 않는다.
@@ -13,7 +13,7 @@
 
 | 구성 | 단계 | 기본 | 대안 |
 |------|------|------|------|
-| 온디바이스 | 전사 | **이원화 선택 운영(2026-12-31 결정)**:<br>① 초경량·실시간: Telegram TinyASR INT4 (`dkaraush/tinyasr`, `ko`/`en`/`ja`/`zh` + `tinylid`)<br>② 고정확도·한영 혼용: Cohere Transcribe 2 Nano int8 (`sherpa-onnx`, 발화 단위) | Nemotron 3.5 ASR Streaming 0.6B int8 (`sherpa-onnx`, 스트리밍 — 현재 앱 탑재본, 실측 후 유지/교체 판단) |
+| 온디바이스 | 전사 | **이원화 선택 운영(2026-12-31 결정, 2027-01-01 연결 완료)**:<br>① 초경량·실시간: Telegram TinyASR INT4 (`dkaraush/tinyasr`, `ko`/`en`/`ja`/`zh` + `tinylid`)<br>② 고정확도·한영 혼용: Cohere Transcribe 2.0 Nano int8 (`sherpa-onnx 2.0.4`, 발화 단위) | SenseVoice Small int8 (`sherpa-onnx 2.0.4`, 다국어 고속·자동 감지 대안), Nemotron 3.5 ASR Streaming 0.6B int8 (`sherpa-onnx 2.0.4`, 기존 설치 호환 비권장 대안) |
 | 온디바이스 | LLM | Gemma 4 E2B (LiteRT-LM) | Gemma 4 E4B (LiteRT-LM) |
 | 자체 서버 | 전사 | Cohere Transcribe 2 (2B) Q8 (`llama-server`) | Whisper large-v3-turbo Q8 (whisper.cpp) |
 | 자체 서버 | LLM | Gemma 4 26B-A4B QAT Q4 (`llama-server`) | Gemma 4 12B QAT Q4 (`llama-server`) |
@@ -26,7 +26,7 @@
 구현에 영향을 주는 점은 네 가지다.
 
 1. **온디바이스 전사는 초경량 상시(`Telegram TinyASR`)와 고정확도·한영 혼용(`Cohere Transcribe 2 Nano`) 두 경로를 모두 도입해 사용자가 선택 운영한다(2026-12-31 결정, [`16-operations-ux-plan.md`](16-operations-ux-plan.md) OD-10–OD-12).**
-   - `Cohere Transcribe 2 Nano` 지원(`#4481`, `#4493`, `#4535`)이 `sherpa-onnx` v2.0.4(2026-12-09) 뒤에 병합됐으나 **2026-12-31 현재도 정식 릴리스는 v2.0.4 그대로이고 `nightly`에 Android AAR이 없다.** (`litert-community/cohere-transcribe-2.0-nano` `.litertlm` 변환본은 영어 고정이라 한국어에 쓸 수 없다.) 그래서 앱은 `Nemotron`으로 먼저 시작했고, `Nano`는 다음 정식 릴리스나 전용 이슈 승인을 받은 고정 AAR로 추가한다.
+   - **2027-01-01 정정(`javap` 실측)**: 기존(2026-12-31)에는 `Cohere Transcribe 2 Nano` 지원을 위해 `sherpa-onnx > v2.0.4`가 필요하다고 가정했으나, 실제 `sherpa-onnx-2.0.4.aar`의 `classes.jar`를 확인한 결과 `OfflineRecognizer`, `OfflineCohereTranscribeModelConfig`, `OfflineSenseVoiceModelConfig`가 **`2.0.4`에 이미 모두 내장**돼 있었다. 따라서 `sherpa-onnx` 버전을 올리지 않고(`build.gradle.kts` 미변경) `Cohere Transcribe 2.0 Nano (int8)`과 `SenseVoice Small (int8)`을 Android에 연결했다([`23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md) `OM-04`–`OM-06`). `litert-community/cohere-transcribe-2.0-nano` `.litertlm` 변환본은 여전히 영어 고정이라 한국어에 쓸 수 없다.
    - `Telegram TinyASR`(`dkaraush/tinyasr`)는 외부 의존성이 없는 순수 Rust 라이브러리(2026-12-29 Apache-2.0 전환)로 `sherpa-onnx` 버전 제약과 무관하게 `crates/core`에 직접 통합할 수 있다. 한·영·일·중 4팩 합계 ~145 MiB, RAM ~100–120 MiB, Galaxy Z Fold7 48× 실시간(공식 발표)과 용어 바이어싱을 제공한다. 다만 단일 언어 세션 구조라 한영 혼용 실측이 필요하다.
 2. **Cohere 모델은 스트리밍을 하지 않는다.** VAD로 자른 발화가 끝날 때마다 자막이 나온다. 말하는
    도중의 자막이 꼭 필요하면 온디바이스는 대안 모델을 쓴다.
@@ -40,11 +40,11 @@
 
 | 후보 | 한국어 CER / 영어 WER (FLEURS) | 방식 | 내려받기 | 라이선스 | 판정 |
 |------|------|------|------|------|------|
-| Cohere Transcribe 2 Nano int8 (450M) | 2.67 / 3.95 (자체 발표, 원본 가중치; ja 4.17, zh 8.83) | 오프라인 | 516 MB | Apache-2.0 | **채택(고정확도·한영 혼용)** |
+| Cohere Transcribe 2.0 Nano int8 (450M) | 2.67 / 3.95 (자체 발표, 원본 가중치; ja 4.17, zh 8.83) | 오프라인 | 556 MB (5개 개별 파일 + VAD) | Apache-2.0 | **채택(고정확도·한영 혼용, 2027-01-01 Android 연결)** |
 | Telegram TinyASR INT4 (`ko`/`en`/`ja`/`zh`, 2026-12-31 평가) | 5.5 / 7.8 (자체 발표, FLEURS; en CER 3.4, ja 7.7, zh 10.0) | 스트리밍 + 2-pass | 팩당 30–38 MiB (4팩+LID+VAD 약 145 MiB) | Apache-2.0 (2026-12-29 전환) | **채택(초경량·상시 실시간)** |
-| Nemotron 3.5 ASR Streaming 0.6B int8 | 7.18 / 7.99 (자체 발표, 원본, 560 ms, 언어 지정) | 스트리밍 | 475 MB | OpenMDW-1.1 | **현행 대안** (TinyASR·Nano 실측 후 유지/교체 판단) |
+| Nemotron 3.5 ASR Streaming 0.6B int8 | 7.18 / 7.99 (자체 발표, 원본, 560 ms, 언어 지정) | 스트리밍 | 475 MB | OpenMDW-1.1 | **기존 호환 대안(비권장)** (TinyASR·Nano 실측 후 유지/교체 판단) |
 | Qwen3-ASR 0.6B int8 | 3.28 / 4.11 (Cohere 측정) | 오프라인 | 879 MB | Apache-2.0 | 탈락: Nano보다 크고 두 언어 모두 오류가 많다 |
-| SenseVoice Small int8 (기존 앱) | 미확인 | 오프라인 | 163 MB | FunASR 모델 라이선스 | 탈락: 비교할 수치가 없고, 라이선스가 출처·모델 이름 표시를 요구하며 개정되면 자동 적용된다. 가장 작으므로 측정 기준선으로 쓴다 |
+| SenseVoice Small int8 | 미확인 | 오프라인 | 240 MB (int8 개별 파일 + VAD) | FunASR 모델 라이선스 | **채택(다국어 고속·자동 감지 대안, 2027-01-01 Android 연결)** — `sherpa-onnx 2.0.4` 내장 `OfflineSenseVoiceModelConfig` 활용(`auto` 한·영·일·중·광둥어 고속 발화 단위). 라이선스의 출처·모델 이름 표시 조건을 앱 고지에 반영·유지 |
 | Zipformer 한국어 2024-06-16 (기존 앱) | 60.14 / 미지원 (제3자 측정, 긴 발화에서 빈 출력) | 스트리밍 | 418 MB | Apache-2.0 | 탈락: 한국어 전용이고 긴 발화에서 빈다. KsponSpeech 대화에서는 CER 9.29로 좋다 |
 | Zipformer 영어 20M (기존 앱) | 미지원 / 미확인 | 스트리밍 | 128 MB | 미확인 | 탈락: 영어 전용 |
 | Whisper tiny·base (기존 앱) | 미확인 | 오프라인 | 116·208 MB | MIT | 탈락: 비교할 수치가 없고 더 나은 소형 모델이 있다 |
@@ -57,7 +57,7 @@
 
 **런타임은 두 갈래로 운용한다(2026-12-31 결정).**
 - **`Telegram TinyASR` (`dkaraush/tinyasr`, 순수 Rust 코어 통합)**: 외부 의존성 0개, Rust `edition = "2024"`, `#![deny(unsafe_code)]`, ARM NEON/`dotprod`/`i8mm` 지원으로 `crates/core`에 직접 넣을 수 있다. 2026-12-29 커밋(`c2e03f26`)으로 라이선스가 GPL-3.0에서 Apache-2.0으로 바뀌었다(`crates.io` 0.1.0은 이전 GPL-3.0 배포본이므로 쓰지 않는다). 공식 README 기준 RAM ~100–120 MiB, Galaxy Z Fold7 ~48× 실시간이며, Aho-Corasick `ContextGraph` 기반 context biasing을 내장해 LibreOmi의 이름·용어 목록(`terms`)과 연동할 수 있다. 다만 세션당 1개 언어만 인식하므로(`one_lang`) 다국어 자동 감지는 `tinylid`(3.7 MiB)로 발화 전 언어를 고르는 방식이며, 한 문장 안 한영 혼용 품질은 실측이 필요하다. (`sherpa-onnx`의 `#4610`·`#4611` ONNX export/오프라인 C++ 지원도 2026-12-28–29 병합됐으나 INT8 ~68 MiB·오프라인 전용이라 Rust 네이티브 통합이 유리하다.)
-- **`sherpa-onnx` (Android AAR, Kotlin 플랫폼 계층)**: `Nemotron`과 `Cohere Transcribe 2 Nano`를 맡는다. `Nano`는 인코더 약 720 MiB + 디코더 약 191 MiB로 설치 뒤 약 0.9 GiB를 차지하고, 4초 미만 짧은 발화에서 `language=auto` 오류가 +2.29%p 커지므로 짧은 VAD 발화 병합이나 명시 언어 지정이 필요하다. `Nano`는 무료 텍스트 프롬프트·사용자 용어 목록을 지원하지 않는다. `litert-community/cohere-transcribe-2.0-nano`(.litertlm, 451 MB)는 영어 고정 변환본이라 한국어에 쓸 수 없다.
+- **`sherpa-onnx 2.0.4` (Android AAR, Kotlin 플랫폼 계층)**: `Cohere Transcribe 2.0 Nano (int8)`(`OfflineRecognizer`), `SenseVoice Small (int8)`(`OfflineRecognizer`), `Nemotron 3.5`(`OnlineRecognizer`)를 단일 `KeyedIdlePool<SttPoolKey, PooledRecognizer>`(60초 유휴 해제)로 맡는다. `Cohere Nano`는 Android `sherpa-onnx 2.0.4` `MatMulNBits` 수정본 개별 파일 5종 + 공용 `silero_vad.onnx`(총 555,938,197 B, 추정 `memoryBytes` 850 MB)를 쓰며 명시 언어를 권장하므로 미지정·`auto`이면 기기 지원 언어(미지원 시 `"en"`)로 폴백한다. `SenseVoice Small (int8)`은 개별 파일 2종 + 공용 `silero_vad.onnx`(총 240,193,589 B, 추정 `memoryBytes` 450 MB)로 한·영·일·중·광둥어 자동 감지(`"auto"`) 고속 대안을 제공한다. 두 오프라인 모델 모두 무료 텍스트 프롬프트·사용자 용어 목록을 지원하지 않으며, `litert-community/cohere-transcribe-2.0-nano`(.litertlm, 451 MB)는 영어 고정 변환본이라 한국어에 쓸 수 없다.
 
 출처: [Nano 모델 카드](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano),
 [Nano LiteRT 변환본](https://huggingface.co/litert-community/cohere-transcribe-2.0-nano),
@@ -343,8 +343,14 @@ Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 
 
 | 용도 | 크기(바이트) | SHA-256과 주소 |
 |------|------|------|
-| 전사 고정확도 (Cohere Nano) | 515,904,224 | `9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2> |
-| 전사 현행 대안 (Nemotron) | 475,271,763 | `c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2> |
+| 전사 고정확도 (Cohere Nano `encoder.onnx`, 2027-01-01) | 2,434,985 | `c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c`<br><https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521/encoder.onnx> |
+| 전사 고정확도 (Cohere Nano `encoder.onnx.data`, 2027-01-01) | 371,791,872 | `3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece`<br><https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521/encoder.onnx.data> |
+| 전사 고정확도 (Cohere Nano `decoder.onnx`, 2027-01-01) | 451,734 | `8a06b5a608fefb47ad60c8d7e9371dbae1b4d4fa76b747b5b900e24aac676db6`<br><https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521/decoder.onnx> |
+| 전사 고정확도 (Cohere Nano `decoder.onnx.data`, 2027-01-01) | 180,408,320 | `c5dbd23efecabbb828ccdedecb9da6d466f8057f4533dbde5c9635010f7deab4`<br><https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521/decoder.onnx.data> |
+| 전사 고정확도 (Cohere Nano `tokens.txt`, 2027-01-01) | 207,432 | `21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899`<br><https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521/tokens.txt> |
+| 전사 다국어 고속 대안 (SenseVoice Small `model.int8.onnx`, 2027-01-01) | 239,233,841 | `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`<br><https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx> |
+| 전사 다국어 고속 대안 (SenseVoice Small `tokens.txt`, 2027-01-01) | 315,894 | `f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc`<br><https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt> |
+| 전사 기존 호환 대안 (Nemotron) | 475,271,763 | `c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a`<br><https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2> |
 | 전사 초경량 (TinyASR 한국어, 2026-12-31) | 37,771,646 | `90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0`<br><https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ko.tzf.gz> |
 | 전사 초경량 (TinyASR 영어 `en-ru-uk`, 2026-12-31) | 33,400,935 | `5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53`<br><https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz> |
 | 전사 초경량 (TinyASR 일본어, 2026-12-31) | 38,764,152 | `a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7`<br><https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ja.tzf.gz> |
@@ -355,8 +361,7 @@ Hugging Face 주소는 커밋을 고정했다. GitHub `asr-models`의 파일은 
 | LLM 기본 | 2,481,831,936 | `3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415`<br><https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm> |
 | LLM 대안 | 3,486,040,064 | `5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d`<br><https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm> |
 
-전사 기본 압축 파일에서 필요한 것은 `cohere-encoder.int8.onnx`, `cohere-decoder.int8.onnx`,
-`tokens.txt`다. TinyASR은 위 주요 4팩 외에 같은 고정 커밋(`0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239`)의
+Android `Cohere Transcribe 2.0 Nano (int8)` 정본은 GitHub `tar.bz2` 대신 `sherpa-onnx 2.0.4` `MatMulNBits` 수정본 개별 파일 5종(`MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android` 커밋 `8c220d855c79aeeab664f04d56c0ad803c4d4521`)과 공용 `silero_vad.onnx`(643,854 B)를 합친 **총 555,938,197 B**다. `SenseVoice Small (int8)` 정본은 GitHub `tar.bz2`(1.05 GB) 대신 Hugging Face int8 개별 파일 2종(`csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 커밋 `2365baeacb507f821a0c8120fcee3d484dba7a07`)과 공용 `silero_vad.onnx`(643,854 B)를 합친 **총 240,193,589 B**다. 두 항목의 단일 원본은 [`ModelCatalog.kt`](../apps/android/app/src/main/kotlin/org/libreomi/app/inference/ModelCatalog.kt)다. TinyASR은 위 주요 4팩 외에 같은 고정 커밋(`0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239`)의
 전체 **38개 언어팩(약 73개 기본 ISO 언어 코드, `nb`/`nn`→`no` 별칭 포함)**을 선택 설치로 지원한다.
 중복 언어(`en`, `bn`, `fa`)는 전용·앞선 팩 우선순위로 고르며(`en`: `en-ru-uk` → `en-es-it-pt` → `en-fa` → `en-km`,
 `bn`: `bn` → `gu-bn-pa-si-or-as`, `fa`: `fa` → `en-fa`), 38개 팩 전체 크기·해시 목록의 단일 원본은
@@ -556,7 +561,7 @@ macOS `say`(`Yuna`/`Samantha`/`Kyoko`/`Tingting`)와 `ffmpeg` 핑크 노이즈·
 - `Telegram TinyASR`의 `ko.tzf`·`zh.tzf`는 `Word.join == true` 플래그를 지켜 이어 붙여야 띄어쓰기가 정상 복원된다.
 - `ko.tzf`에는 영문 기술 용어 토큰이 거의 없어 영문 `terms` 바이어싱은 효과가 없었고, 한글 발음 용어(`코틀린` 등)는 `set_context_phrases`로 복원됐다. `ko-en` 한영 혼용은 `say -v Yuna`의 한국어식 영문 발음 영향도 있으므로 실제 한영 화자 Omi 녹음(`OP-60`)으로 다시 잰다.
 - `dkaraush/tinyasr` 저장소는 내부 `models/` 폴더 때문에 전체 git clone이 약 **1.3 GB**다(`src/`·`Cargo.toml`·`LICENSE`는 약 780 KB). `crates.io` 0.1.0은 GPL-3.0이므로 쓰지 않고, `OP-51`에서는 Apache-2.0 커밋 `c2e03f26`의 소스·라이선스만 워크스페이스 내로 벤더링하는 방안을 우선 사용한다.
-- `sherpa-onnx` 최신 정식 릴리스는 2026-12-31 현재 여전히 `v2.0.4`다(`OP-52`는 전용 이슈/소유자 승인 또는 정식 릴리스 대기, `OQ-7`).
+- `sherpa-onnx` 최신 정식 릴리스는 2026-12-31 현재 `v2.0.4`이며, **2027-01-01 `javap` 실측으로 `sherpa-onnx-2.0.4.aar`에 `OfflineRecognizer`, `OfflineCohereTranscribeModelConfig`, `OfflineSenseVoiceModelConfig`가 이미 내장돼 있음을 확인**했다. 따라서 버전 변경 없이(`2.0.4` 유지) `OM-04`–`OM-06`에서 `Cohere Transcribe 2.0 Nano (int8)`과 `SenseVoice Small (int8)`을 연결했다.
 - 기존 `Nemotron 3.5`는 `OP-50` 1차 합성 측정만으로는 교체 확정 근거가 부족하므로 `OQ-8` 기본값대로 `OP-53`까지는 선택지로 남기되 비권장으로 둔다.
 - 6개 TinyASR 파일(`ko`, `en-ru-uk`, `ja`, `zh`, `tinylid`, `silero_vad`) 모두 2026-12-31 내려받기 시 §7.1 SHA-256과 일치했다.
 
@@ -584,7 +589,7 @@ macOS `say`(`Yuna`/`Samantha`/`Kyoko`/`Tingting`)와 `ffmpeg` 핑크 노이즈·
 | 온디바이스 | Cohere Nano int8 | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
 | 온디바이스 | Telegram TinyASR (`ko`/`en`/`ja`/`zh`) | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
 | 온디바이스 | Nemotron 3.5 int8 | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
-| 온디바이스 | SenseVoice int8 (기준선) | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
+| 온디바이스 | SenseVoice Small int8 (다국어 고속 대안) | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
 | 서버 | Cohere 2B Q8 | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
 | 서버 | Whisper large-v3-turbo Q8 | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — |
 | 클라우드 | Gemini Transcribe Live 1 | — | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 해당 없음 | 해당 없음 | — |
@@ -638,15 +643,15 @@ Android `sherpa-onnx` AAR 버전 금지(`AGENTS.md` §2)와 분리해 `apps/maco
 | `sherpa-onnx` (Rust) | `2.0.4` | 미표기 | `Apache-2.0` | pyannote-segmentation + WeSpeaker/3D-Speaker ONNX 래퍼. 대안 후보 |
 
 - **실측 미완료(남은 쟁점 `DQ-2`)**: 현재 개발 환경에 비커밋 한국어 다화자 회의 평가 음성셋이 없어 DER·`×RT`·메모리 실측은 미수행 상태다. 1차 구현은 채널 분리(`MicAndSystem`: 마이크 = 나, 시스템 = 상대방) + 공용 화자 이름/병합 모델(`DT-51`)로 먼저 완결하고, 평가셋 확보 후 실측 수치를 이 표에 채운다.
-- macOS 고정확도 오프라인 STT 후보(`whisper-rs` `0.16.0`, `Unlicense`, whisper.cpp Metal 바인딩)도 `DT-24` 실측 후보로 기록한다.
+- macOS 고정확도 오프라인 STT 실행기로는 정적 `whisper-rs`(`0.16.0`) 대신 외부 `whisper-cli` 서브프로세스(`OM-02`)와 `llama-server b13678` 감독기(`OM-01`)를 채택했다.
 
-### 12.1 macOS 고정확도 오프라인 STT 후보 (`DT-24`, `DQ-1`)
+### 12.1 macOS 온디바이스 전사·요약 런타임 현황 (`DT-24`, `OM-01`–`OM-03`)
 
-| 후보 | 크레이트/런타임 | 라이선스 | 특징 및 상태 |
-|------|-----------------|----------|--------------|
-| `Telegram TinyASR` | `weft-core` 내장 (순수 Rust) | `Apache-2.0` | **1차 기본 실시간 엔진**(즉시 자막, RAM ~120MB) |
-| `whisper.cpp` (Metal) | `whisper-rs` `0.16.0` | `Unlicense` | `whisper-large-v3-turbo` Q5/Q8 후보 (`DQ-1` 실측 대기) |
-| `Cohere Transcribe 2 Nano` | ONNX / GGUF | `Apache-2.0` | 한국어·영어 우수 (`DQ-1` 실측 대기) |
-| 로컬 `llama-server` | 자체 서버 공유 GGUF 캐시 | `MIT` | 별도 런타임 중복 설치 없음 |
+| 모델 | 런타임 | 라이선스 | 특징 및 상태 |
+|------|--------|----------|--------------|
+| `Telegram TinyASR` | `weft-core` 내장 (순수 Rust) | `Apache-2.0` | **기본 실시간 엔진**(즉시 자막, RAM ~120MB, 연결 완료) |
+| `Cohere Transcribe 2 (2B, Q8)` | `llama-server` (`llama.cpp b13678`, 17.9 MB 1클릭 설치) | `MIT` / `Apache-2.0` | `POST /v1/audio/transcriptions` multipart + VAD 분할, `127.0.0.1` loopback `--offline` · 유휴 120초 해제 (`OM-01`·`OM-03` 연결 완료) |
+| `Whisper large-v3-turbo (Q8)` | `whisper-cli` 외부 서브프로세스 (`brew install whisper-cpp`) | `MIT` | `unsafe_code = "deny"` 유지·번들 0 증가·`codesign` 무충돌·Homebrew `ggml-metal.so` 가속, VAD 분할 (`OM-02`·`OM-03` 연결 완료) |
+| `Gemma 4 12B / 26B-A4B (QAT Q4)` | `llama-server` (`llama.cpp b13678` 공유 감독기) | `Apache-2.0` | `OpenAi::custom` loopback · `-c 16384 --reasoning off`, STT↔LLM 순차 전환 (`OM-01`·`OM-03` 연결 완료) |
 
-- **VAD 발화 청크 연동**: `apps/macos/src/vad_chunker.rs`에 침묵 `650 ms`·상한 `25 s`·경계 겹침 `500 ms` 분할기와 단위 테스트를 구현해 오프라인 STT 엔진 확정 시 바로 연결할 수 있게 준비했다.
+- **VAD 발화 청크 연동**: `apps/macos/src/vad_chunker.rs` 기반으로 실시간(침묵 `500 ms`·상한 `25 s`·겹침 `500 ms`) 및 파일 전사(침묵 `650 ms`·상한 `30 s`·겹침 `500 ms`) 분할을 `CohereLlamaStt`·`WhisperCliStt`에 연결했다.

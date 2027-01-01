@@ -70,7 +70,7 @@
 | ID | 가정 내용 | 근거 / 위험 완화 |
 |----|-----------|------------------|
 | OMA-1 | macOS `llama-server` 런타임은 `crates/server/src/models.rs`의 검증된 `llama.cpp b13678` macOS arm64 바이너리(17.9 MB, SHA-256 고정)를 공용 런타임 경로(`~/Library/Application Support/weft-server/runtime/llama.cpp-b13678` 또는 `Weft/runtime/llama.cpp-b13678`)에서 탐지·1클릭 내려받기해 사용하며, `127.0.0.1` 임의 포트 + `--offline` + `-np 1 --cache-ram 0 --no-ui` + stdin 워치독(앱 비정상 종료 시 자식 자동 종료) + 유휴 2분 자동 해제로 메모리를 보호한다 | `crates/server/src/infer.rs` 검증 패턴 재사용, ggml 정적 심볼 충돌 0, 24GB Mac 메모리 안전 |
-| OMA-2 | macOS `Whisper large-v3-turbo Q8`은 `llama-server`가 외부 자식 프로세스이므로 `whisper-rs`(Metal 가속, 정적 ggml 충돌 없음) 또는 `whisper-cli` 외부 바이너리 중 `apps/macos` `unsafe_code = "deny"` 및 릴리스 번들·`codesign`을 깨끗이 통과하는 방식으로 연결한다(구현 시 `OM-01`에서 빌드 크기·속도·서명 확인 후 확정 기록) | 안전하고 빠른 Metal 가속과 릴리스 서명 호환 동시 확보 |
+| OMA-2 | macOS `Whisper large-v3-turbo Q8`은 `whisper-cli` 외부 서브프로세스 방식으로 연결한다(`OM-02` 확정: `apps/macos` `unsafe_code = "deny"` 유지, 정적 `ggml` 심볼 충돌·번들 크기 증가·`codesign` 충돌 0, Homebrew `whisper.cpp` `ggml-metal.so` 자동 가속 활용) | 안전하고 빠른 Metal 가속과 릴리스 서명 호환 동시 확보 |
 | OMA-3 | macOS `Cohere Transcribe 2 2B Q8`·`Whisper large-v3-turbo Q8`의 실시간 녹음(`open_live`)은 코어·앱에 이미 있는 `Silero VAD`(`vad_chunker.rs`)로 발화 경계(침묵 0.5초, 최대 25–30초)를 잘라 발화 단위로 오프라인 디코딩해 `SttEvent::Segment`를 방출하고, 파일 전사(`transcribe`)는 30초 단위 VAD 분할 디코딩을 수행한다 | 오프라인 고정확도 STT 모델을 실시간·파일 가져오기·지연 전사 모두에서 일관되게 사용 |
 | OMA-4 | Android `Cohere Transcribe 2.0 Nano (int8)`은 `OfflineCohereTranscribeModelConfig`가 명시 언어를 요구하는 특성이 있으므로(`language=auto` 미지원 또는 짧은 발화 오류 증가), `Settings.speech_language`가 비어 있으면 기기 언어(`ko`/`en` 등 지원 언어)로 안전 폴백하거나 UI에서 언어 지정을 안내한다(`tokens.txt`·`encoder.onnx`·`encoder.onnx.data`·`decoder.onnx`·`decoder.onnx.data` + `silero_vad.onnx`, SHA-256 고정 검증) | `Tolk` Fold7 실측에서 확인된 Cohere Nano 언어 제약 선반영 |
 | OMA-5 | Android `SenseVoice Small (int8)`은 `OfflineSenseVoiceModelConfig(model, language = speech_language.ifEmpty { "auto" }, useInverseTextNormalization = true)` + `Silero VAD`로 자동 언어 감지(한·영·일·중·광둥어) 및 고속 발화 단위 전사를 실행한다 | 한국어·영어·일본어·중국어 다국어 자동 감지 대안 제공 |
@@ -99,13 +99,13 @@
 
 - **macOS (`apps/macos/`)**:
   - `apps/macos/src/platform/offline_models.rs`: `llama.cpp b13678` 런타임 스펙·다운로드·검증 추가, 모델 ID/경로 헬퍼
-  - `apps/macos/src/platform/local_runtime.rs` (신규): `llama-server` 자식 프로세스 감독기(포트 할당, `--offline`, 랜덤 로컬 토큰, stdin 워치독, 유휴 자동 언로드, Cohere STT `/v1/chat/completions` audio + Gemma LLM `/v1/chat/completions`, 취소 처리)
-  - `apps/macos/src/platform/whisper_stt.rs` (신규): `Whisper large-v3-turbo Q8` Metal/CLI 실행기 + `Silero VAD` 발화 분할 어댑터(`SttBackend` 구현)
+  - `apps/macos/src/platform/local_runtime.rs` (신규): `llama-server` 자식 프로세스 감독기(포트 할당, `--offline`, 랜덤 로컬 토큰 `LLAMA_API_KEY`, stdin 워치독, 유휴 120초 자동 언로드, Cohere STT `POST /v1/audio/transcriptions` multipart + Gemma LLM `/v1/chat/completions`, 취소 처리)
+  - `apps/macos/src/platform/whisper_stt.rs` (신규): `Whisper large-v3-turbo Q8` `whisper-cli` 외부 서브프로세스 실행기 + `Silero VAD` 발화 분할 어댑터(`SttBackend` 구현)
   - `apps/macos/src/state.rs`: `MacOnDevice` 실제 구현(`stt(model)` → `Cohere`/`Whisper`, `llm(model)` → `Gemma 4 12B`/`26B-A4B`, `has_llm(model)`)
-  - `apps/macos/src/main.rs`, `apps/macos/src/i18n.rs`: `has_any_on_device_stt_model()` 다중 모델 검사, `SettingsTab::Models`·`Processing`에서 활성 온디바이스 STT·LLM 선택·설치·런타임 설치·상태 표시, `Live` 미설치 배너·모델명 표시
+  - `apps/macos/src/main.rs`, `apps/macos/src/prefs.rs`: `has_any_on_device_stt_model()` 다중 모델 검사, `SettingsTab::Models`·`Processing`에서 활성 온디바이스 STT·LLM 선택·설치·런타임 설치·상태 표시, `Live` 미설치 배너·모델명 표시(`i18n::tr` 한/영 동시 제공)
 - **Android (`apps/android/`)**:
-  - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/ModelCatalog.kt`: `cohere-transcribe-2.0-nano-int8`·`sense-voice-small-int8` 카탈로그 추가(커밋 고정 URL·SHA-256·파일 목록·`memoryBytes`·`kind = STT`·`engine = OFFLINE_COHERE / OFFLINE_SENSE_VOICE`)
-  - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/OfflineSherpaSpeech.kt` (신규) & `SherpaSpeech.kt` & `LocalInference.kt`: `OfflineRecognizer` 풀(`IdlePool`) + `Silero VAD` 발화 단위 `SpeechEngine` 구현, 모델별 fragile 파일 검증·언어 전달·메모리 검사
+  - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/ModelCatalog.kt`: `cohere-transcribe-2.0-nano-int8`·`sense-voice-small-int8` 카탈로그 추가(커밋 고정 URL·SHA-256·파일 목록·`memoryBytes`·`kind = STT`·`sttEngine = OFFLINE_COHERE / OFFLINE_SENSE_VOICE`)
+  - `apps/android/app/src/main/kotlin/org/libreomi/app/inference/OfflineSherpaSpeech.kt` (신규) & `IdlePool.kt` & `SherpaSpeech.kt` & `LocalInference.kt`: `KeyedIdlePool<SttPoolKey, PooledRecognizer>`(60초 유휴 해제) 기반 `OfflineRecognizer` + `Silero VAD` 발화 단위 `SpeechEngine` 구현, 모델별 `fragileFilesFor` 검증·언어 전달·메모리 검사
   - `apps/android/app/src/main/kotlin/org/libreomi/app/ui/{ModelsScreen,ProcessingScreen,Processing}.kt`, `res/values*/strings.xml`: `CohereNanoPendingCard` 제거 → 실제 `ModelCard`(설치·선택·삭제) 통합, `ProcessingScreen` 온디바이스 STT 선택지에 `TinyASR`·`Cohere Transcribe 2.0 Nano`·`SenseVoice Small`·`Nemotron 3.5(구버전 호환)` 노출, Cohere Nano 언어 안내
 
 ---
@@ -275,11 +275,11 @@ flowchart TD
 
 #### OM-08 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `OM-07`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `docs/11-ui-guide.md`, `docs/13-model-selection.md`, `docs/16-operations-ux-plan.md`, `docs/18-desktop-ui-guide.md`, `docs/specs/processing-backends.md`, `docs/manual/macos.md`, `README.md`(≤150줄 유지), `SUMMARY.ko.md`가 Phase 0 결과와 일치하는지 최종 점검·보정한다.
 - **완료 조건**: 문서·코드 불일치 0건, 깨진 상대 링크 0건, `README.md` 150줄 이하 유지.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: 9개 문서(`docs/23`, `docs/11`, `docs/13`, `docs/16`, `docs/18`, `docs/specs/processing-backends.md`, `docs/manual/macos.md`, `README.md`, `SUMMARY.ko.md`)를 `OM-01`–`OM-06` 구현 코드와 대조·갱신. `ModelCatalog.kt` 정본 자동 교차 검사 통과(`COHERE_NANO` 5파일+VAD = `555,938,197 B`, `SENSE_VOICE` 2파일+VAD = `240,193,589 B` URL·크기·SHA-256 100% 일치), 상대 마크다운 링크 262건 중 깨짐 0건, `wc -l README.md` 144줄(≤150), `git diff -- apps/android/app/build.gradle.kts` 0줄 확인.
+- **남은 쟁점**: 코드 측 잔여 문구 점검 후보(`OM-09` Cycle 1 검수 전달): `apps/macos/src/main.rs:12596-12629`의 `기타 모델 안내` 카드(`Cohere Nano` `"준비 중"` 및 하단 `llama-server` `"연동 안내만 제공"` 문구)가 `OM-01`·`OM-03` 이후 구버전 문구로 남아 있으며, Android `AboutScreen`의 `SenseVoice` FunASR 모델 라이선스 출처 표기 여부도 함께 점검할 것. (`OM-07`은 통합 검증 후 메인 세션이 `완료` 전환.)
 
 ---
 
@@ -350,3 +350,4 @@ flowchart TD
 | 2027-01-01 | `OM-05` 완료 | `sherpa-onnx 2.0.4` 유지 상태에서 `OfflineSherpaSpeech.kt`(Cohere/SenseVoice `OfflineRecognizer` + `Silero VAD` + `UtteranceBuffer` 상한 + 언어 폴백), `KeyedIdlePool` 통합 풀, `fragileFilesFor` 모델별 검증 일반화 및 `SpeechStreamTest` 검증 완료 | `feat/2027-01-01-om05-06-android` |
 | 2027-01-01 | `OM-06` 완료 | `CohereNanoPendingCard` 제거 후 `ModelsScreen`·`ProcessingScreen`에 `TinyASR`·`Cohere Nano`·`SenseVoice`·`Nemotron` 다중 STT 전환 UI, 미설치 바로가기, Cohere 명시 언어/폴백 안내, `Processing.kt` 정밀 ID 판정, 한/영 문자열 및 `ScreenLogicTest`·`ScreensTest` 갱신 완료 | `feat/2027-01-01-om05-06-android` |
 | 2027-01-01 | `OM-03` | macOS `MacOnDevice` 실연결(`CohereLlamaStt`/`WhisperCliStt`/`GemmaLlamaLlm`·`has_llm`·재기동 선택 보존·종료 시 `shutdown()`), 준비 상태 헬퍼·`has_any_on_device_stt_model()` 확장, `Models`/`Processing`/`Live` 선택·배지·`llama.cpp` 1클릭 설치·`whisper-cli` 복사 UI, `processing_backend_gaps`/`chat_llm_blocker` 연동(`weft-macos` fmt·clippy 0경고·`98 passed; 0 failed`) | `feat/2027-01-01-om03-macos-wiring-ui` |
+| 2027-01-01 | `OM-08` 완료 | 9개 문서(`docs/11`·`13`·`16`·`18`·`23`·`specs/processing-backends.md`·`manual/macos.md`·`README.md`·`SUMMARY.ko.md`)를 `OM-01`–`OM-06` 실구현(`llama.cpp b13678` `/v1/audio/transcriptions` multipart·`.dylib` 동일 디렉터리 상대 심볼릭 링크 제한 허용, `whisper-cli` 외부 서브프로세스, `MerriWit` `8c220d85`·`csukuangfj` `2365baeacb` int8 개별 파일, `KeyedIdlePool`)과 정합 갱신. `ModelCatalog.kt` URL·크기·SHA-256 100% 일치, 상대 링크 262건 깨짐 0건, `README.md` 144줄 확인(`OM-07` 미변경) | `docs/2027-01-01-om08-doc-alignment` |

@@ -71,7 +71,7 @@
 | OA-12 | Omi 버튼 매핑 설정은 `Settings`에 저장되므로 Omi가 연결돼 있지 않아도 바꿀 수 있게 `SettingsScreen`(기기 섹션)과 `DeviceScreen` 양쪽에서 진입할 수 있게 한다 | `DeviceScreen`은 연결이 끊겨 있고 마지막 값도 없으면 설정 항목을 열지 못한다(`DeviceScreen.kt`) |
 | OA-13 | `Telegram TinyASR`는 `crates.io` 0.1.0(GPL-3.0)을 쓰지 않고, Apache-2.0으로 전환된 2026-12-29 이후 git 커밋(`c2e03f26442ab2e4b9e14c3919a85eede2f86d84`) 또는 이후 Apache-2.0 정식 `crates.io` 릴리스를 고정해 사용한다 | LibreOmi는 MIT 라이선스이며 `crates.io` 0.1.0은 전환 전 GPL-3.0 배포본이다([`13-model-selection.md`](13-model-selection.md) §2.1·§7.1) |
 | OA-14 | `Telegram TinyASR`의 1차 지원 언어팩은 한국어(`ko.tzf.gz`), 영어(`en-ru-uk.tzf.gz`), 일본어(`ja.tzf.gz`), 중국어(`zh.tzf.gz`) 4종과 `tinylid.bin.gz` + `silero_vad.onnx.gz`로 시작한다. 사용자는 필요한 언어팩만 선택해 받을 수 있으며, `speech_language`가 지정되면 해당 팩을 바로 쓰고 자동 감지(`""`)면 설치된 팩 후보 안에서 `tinylid`로 고른다 | 4종을 전부 받아도 ~145 MiB이며, 단일 언어 세션(`one_lang`) 제약 하에서 사용자가 주로 쓰는 4개 언어에 집중하는 것이 실용적이다 |
-| OA-15 | `Cohere Transcribe 2 Nano`는 `sherpa-onnx` v2.0.4 이후 정식 릴리스(또는 [`AGENTS.md`](../AGENTS.md) §2에 따라 전용 이슈/소유자 승인을 받은 고정 커밋 AAR)로 갱신해 `SherpaSpeech.kt`의 `OfflineRecognizer` 경로로 붙인다. `litert-community/cohere-transcribe-2.0-nano`는 영어 고정이라 쓰지 않는다 | 2026-12-31 확인 기준 `sherpa-onnx` 최신 정식 릴리스는 v2.0.4이고 Nano 지원(`#4481`·`#4493`·`#4535`)은 그 뒤 커밋에 있다([`13-model-selection.md`](13-model-selection.md) §1) |
+| OA-15 | `Cohere Transcribe 2 Nano`는 `sherpa-onnx` v2.0.4 이후 정식 릴리스(또는 승인 AAR)로 붙일 계획이었으나, **2027-01-01 `javap` 실측으로 `sherpa-onnx 2.0.4` AAR에 `OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig`·`OfflineRecognizer`가 이미 내장돼 있음을 확인**해 버전 변경 없이 `OfflineSherpaSpeech.kt`로 연결했다([`23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md) `OM-04`–`OM-06`). `litert-community/cohere-transcribe-2.0-nano`는 영어 고정이라 쓰지 않는다 | 2027-01-01 `sherpa-onnx-2.0.4.aar` `javap` 실측 정정 |
 | OA-16 | `TinyASR`가 `crates/core` 안에서 동작하면 Android 앱은 모델 파일의 내려받기·SHA-256 검증·압축 해제·경로 전달만 담당하고, 실제 추론은 `crates/core`가 실행해 Android·iOS(빌드 호환)·향후 데스크톱이 같은 코드를 공유한다 | [`03-architecture.md`](03-architecture.md) §1의 코어 공유 원칙과 `dkaraush/tinyasr`의 무의존 순수 Rust 구조 |
 
 ### 2.3 미결
@@ -86,7 +86,7 @@
 | OQ-4 | 대량 처리 대기열의 진행률·ETA를 Android 알림으로도 띄울지 | 앱 화면(`QueueScreen` 상단 요약 카드 + `SettingsScreen` 대기열 줄)에만 표시하고 상시 알림은 두지 않는다 | OP-21 |
 | OQ-5 | Omi 버튼 `녹음 시작/중단(토글)`의 햅틱·알림 구분 | 시작=`Haptic::Medium`(50 ms), 중단(일시 중지)=`Haptic::Long`(500 ms) + 기존 일시 중지 알림으로 손끝과 알림 양쪽에서 구분 | OP-40, OP-42 |
 | OQ-6 | `libreomi-server` 클라우드 LLM에 `Custom`(직접 입력 OpenAI 호환 주소)도 포함할지 | OpenAI·Gemini·Anthropic 3사를 기본 지원하고, `libreomi-core`의 `OpenAi::custom`과 같은 구조로 Custom도 선택 가능하게 `OP-30`에서 확정 | OP-30, OP-32, OP-34 |
-| OQ-7 | `OP-52` 시점에도 `sherpa-onnx` 정식 릴리스(>v2.0.4)가 나오지 않았을 때 직접 빌드한 고정 커밋 AAR을 넣을지, 정식 릴리스를 기다릴지 | **결정(2027-01-01): `sherpa-onnx 2.0.4` 유지(`build.gradle.kts` 미변경)** — 후속 `javap` 실측으로 `2.0.4` AAR에 `OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig`가 이미 내장돼 있음을 확인해 [`docs/23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md)(`OM-04`–`OM-06`)에서 버전 변경 없이 연결 | OP-52 · OM-04–OM-06 |
+| OQ-7 | `OP-52` 시점에도 `sherpa-onnx` 정식 릴리스(>v2.0.4)가 나오지 않았을 때 직접 빌드한 고정 커밋 AAR을 넣을지, 정식 릴리스를 기다릴지 | **결정(2027-01-01): `sherpa-onnx 2.0.4` 유지(`build.gradle.kts` 미변경)** — `javap` 실측으로 `2.0.4` AAR에 `OfflineRecognizer`·`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig`가 이미 내장돼 있음을 확인해 [`docs/23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md)(`OM-04`–`OM-06`)에서 버전 변경 없이 연결 완료 | OP-52 · OM-04–OM-06 |
 | OQ-8 | `TinyASR`와 `Cohere Transcribe 2 Nano`가 모두 들어온 뒤 기존 `Nemotron 3.5`를 카탈로그에 남길지 제거할지 | **결정(2027-01-01): 유지**하되 앱에서 권장 모델(`TinyASR`)을 명확히 제안한다 | OP-50, OP-53 |
 
 ### 2.4 다른 문서와 어긋나는 곳의 정리
@@ -696,21 +696,17 @@ flowchart LR
 - **남은 쟁점**: `vendor/tinyasr`의 `src/kernels.rs`·`src/par.rs`가 ARM NEON·스레드풀에서 제한적 `#[allow(unsafe_code)]`를 쓰므로 `vendor/tinyasr/Cargo.toml`은 `unsafe_code = "deny"`(`dead_code = "allow"`, `clippy::all = "allow"`)로 맞추고 워크스페이스 `crates/`의 `unsafe_code = "forbid"`는 그대로 유지한다. Android `ModelDownloads`·`ProcessingScreen`·`ModelsScreen` 연동(`TINYASR_CATALOG` 다운로드·고아 제외·`core.setTinyasrDir(modelRoot(context))` 호출)은 `OP-53`에서 연결한다. `ja` 합성 음성(`Kyoko`) 첫 단어 `おはようございます。`가 VAD 온셋에서 생략됨(실기기 Omi 음성으로 `OP-60`에서 확인).
 
 #### OP-52 · Android `sherpa-onnx` `Cohere Transcribe 2 Nano` 오프라인 전사 통합
-- **상태**: 차단
-- **선행**: OP-50, **전용 이슈/소유자 승인(`sherpa-onnx` 버전 변경, [`AGENTS.md`](../AGENTS.md) §2)**
-- **할 일**: `sherpa-onnx`의 v2.0.4 이후 정식 릴리스(또는 승인된 고정 커밋 AAR)로 `apps/android/app/build.gradle.kts`의
-  `fetchSherpa`와 [`13-model-selection.md`](13-model-selection.md) §7.1의 SHA-256을 갱신한다.
-  `SherpaSpeech.kt`·`LocalInference.kt`에 `OfflineRecognizer`(Cohere Transcribe 2 Nano) 경로를 추가해 VAD 발화
-  단위 전사를 구현하고, 4초 미만 짧은 발화의 자동 언어 감지 오류 완화 규칙을 반영한다. `ModelCatalog.kt`에
-  `cohere-transcribe-2.0-nano-int8`을 등록하고 `ModelStoreTest`, `SpeechStreamTest`, `NativeInferenceTest`로 검증한다.
+- **상태**: 완료 (`2027-01-01` `sherpa-onnx 2.0.4` 내장 실측 정정 → `docs/23` `OM-04`–`OM-06`에서 버전 변경 없이 구현)
+- **선행**: OP-50 (`sherpa-onnx` 버전 변경 승인 불필요 — `2.0.4` 유지)
+- **할 일**: (기존 계획: v2.0.4 이후 릴리스로 갱신) → 실제 수행: `apps/android/app/build.gradle.kts`의 `sherpaVersion = "2.0.4"`를 그대로 유지하고 내장 `OfflineRecognizer` (`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig`) + `Silero VAD` 발화 단위 전사 경로와 `ModelCatalog.kt` 정본(`Cohere Nano` 5파일+VAD 555,938,197 B, `SenseVoice Small` 2파일+VAD 240,193,589 B)을 연결한다.
 - **완료 조건**: OAC-15. 기존 `Nemotron` 경로(유지 시)와 `LiteRT-LM` LLM 경로가 회귀하지 않는다.
-- **검증**: `./build.sh test --target app`, `./build.sh build`, 호스트 `NativeInferenceTest`(가능 시 실기기 `InferenceDeviceTest`).
-- **검증 근거**: 2026-12-31 확인 기준 `sherpa-onnx` 최신 정식 릴리스가 여전히 `v2.0.4`이며 `nightly`에도 Android AAR이 없다. `AGENTS.md` §2 금지 규칙을 지켜 `apps/android/app/build.gradle.kts`는 변경하지 않았다.
-- **남은 쟁점**: **소유자 승인 필요(`OQ-7`)** — (a) `sherpa-onnx` 정식 릴리스(>v2.0.4)를 기다릴지, (b) 전용 이슈를 열고 고정 커밋 AAR(SHA-256 고정)을 직접 빌드해 넣을지 결정 후 착수한다.
+- **검증**: `./build.sh test --target app`, `./build.sh build`, `git diff -- apps/android/app/build.gradle.kts`(0줄).
+- **검증 근거**: 2027-01-01 `javap` 실측으로 `sherpa-onnx-2.0.4.aar` `classes.jar` 내 `OfflineRecognizer`, `OfflineCohereTranscribeModelConfig`, `OfflineSenseVoiceModelConfig` 내장 확인(`build.gradle.kts` 0줄 diff). [`docs/23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md) `OM-04`(`ModelCatalog.kt` 정본 등록), `OM-05`(`OfflineSherpaSpeech.kt`·`KeyedIdlePool`·`fragileFilesFor`), `OM-06`(`CohereNanoPendingCard` 제거 및 `ModelsScreen`/`ProcessingScreen` 전환 UI) 완료.
+- **남은 쟁점**: 실기기(`SM-F966N`) 실제 모델 파일 다운로드·전사 확인 및 `memoryBytes` 실측은 `docs/23` `OM-07`·`OM-12` 및 [`09-device-verification.md`](09-device-verification.md) §13.6에서 수행한다.
 
 #### OP-53 · Android 온디바이스 전사 모델 선택·언어팩 관리 UI 및 고지 갱신
-- **상태**: 진행
-- **선행**: OP-51, OP-52 (단 `OP-52`가 정식 릴리스 대기로 `차단`이면 `OP-51`만으로 1차 구현 후 `OP-52` 완료 시 항목 추가)
+- **상태**: 완료 (`OP-52` 정정 후 `docs/23` `OM-06`으로 `Cohere Nano`·`SenseVoice` 전환 UI 마감)
+- **선행**: OP-51, OP-52
 - **할 일**: `ModelsScreen.kt`·`ProcessingScreen.kt`·`Processing.kt`를 확장해 사용자가 `Telegram TinyASR`(초경량·실시간·
   한/영/일/중 언어팩 개별 내려받기·용어 바이어싱)과 `Cohere Transcribe 2 Nano`(고정확도·14언어·한영 혼용·발화 단위)
   중 하나를 비교·내려받기·전환할 수 있게 한다. `speech_language` 선택지에 `ja`·`zh`를 지원 모델에 맞춰 추가하고,
@@ -718,8 +714,8 @@ flowchart LR
   갱신한다. 영어·한국어 문자열을 함께 넣고 `ScreenLogicTest`·`ScreensTest`를 추가한다.
 - **완료 조건**: OAC-16의 자동·에뮬레이터 검증 부분, [`11-ui-guide.md`](11-ui-guide.md) §8–§9 기준 충족.
 - **검증**: `./build.sh test --target app`, `./build.sh build`, 에뮬레이터 `ScreensTest`.
-- **검증 근거**: 1차 `TinyASR` + 현행 `Nemotron` 커밋 `f9af8a9`(병합 `0d358af`). `./build.sh test --target app`, `./build.sh build`, `libreomi-ui`(Android 15) 에뮬레이터 `ScreensTest` 전체 39/39 통과(`AboutScreen` Apache-2.0 다이얼로그, `ModelsScreen` 보조 동반 확인·`Cohere` 대기 안내, `ProcessingScreen` `ja`/`zh`·전환 포함).
-- **남은 쟁점**: `OP-52`(`sherpa-onnx` 버전 승인 대기, `OQ-7`) 완료 후 `Cohere Transcribe 2 Nano` 선택·내려받기 항목을 추가한다. `OQ-8`(현행 `Nemotron` 비권장 구버전 유지). 비행기 모드 실기기 확인은 `09-device-verification.md` §13.6에서 수행한다.
+- **검증 근거**: 1차 `TinyASR` + 현행 `Nemotron` 커밋 `f9af8a9`(병합 `0d358af`, `ScreensTest` 39/39) + 2차 `docs/23` `OM-06` 커밋 `f9dc699`(병합 `b850d55`: `CohereNanoPendingCard` 제거, `Cohere Transcribe 2.0 Nano`·`SenseVoice Small`·`Nemotron 3.5` 실제 `ModelCard`/`ChoiceLine`·미설치 바로가기·Cohere 언어 폴백 안내·`ScreenLogicTest`/`ScreensTest` 갱신).
+- **남은 쟁점**: `OQ-8`(현행 `Nemotron` 비권장 구버전 유지). 비행기 모드 실기기 확인 및 `SenseVoice` 라이선스 고지 점검은 `docs/23` `OM-07`·`OM-12`와 `09-device-verification.md` §13.6에서 수행한다.
 
 ### 8.7 F — 통합 검증·다국어·문서·실기기 런북
 
@@ -739,7 +735,7 @@ flowchart LR
   "남은 쟁점"에 정리돼 있다.
 - **검증**: [`08-dev-workflow.md`](08-dev-workflow.md) §2의 로컬 검증 명령 전체.
 - **검증 근거**: `values/strings.xml` vs `values-ko/strings.xml` `en=767 / ko=767` 누락 0건. `./scripts/build_test.sh` 43건 통과. `./build.sh test` 전체 통과(Rust **375 passed / 0 failed / 2 ignored** + Android `testDebugUnitTest`·`lintDebug` `BUILD SUCCESSFUL`). `./build.sh build`(`app-debug.apk`), `./build.sh build --platform ios`(`LibreOmi.app`) 통과. 에뮬레이터 `libreomi-ui`(Android 15) `RecorderTest` 10/10, `ScreensTest` 39/39(38/39 + `multiServerProfilesAddReorderToggleTestAndDelete` 수정 후 1/1). `docs/11-ui-guide.md` §8·`docs/09-device-verification.md` §13·`SUMMARY.ko.md` 갱신.
-- **남은 쟁점**: `OP-52`(`sherpa-onnx` 승인 대기, `OQ-7`)와 `OP-53`의 `Cohere Nano` UI 마감, 그리고 실기기 조작(`09-device-verification.md` §13.1–13.6: Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키, 비행기 모드 온디바이스 비교·`ja` 첫 어절 누락 확인)과 수동 UI 점검(글자 200%·다크·가로)은 소유자와 함께 수행한다.
+- **남은 쟁점**: 실기기 조작(`09-device-verification.md` §13.1–13.6: Omi 버튼, 실제 Mac mini + Linux 서버 2대, 실제 API 키, 비행기 모드 온디바이스 비교·`ja` 첫 어절 누락 확인)과 수동 UI 점검(글자 200%·다크·가로)은 소유자와 함께 수행한다. (`OP-52`·`OP-53`의 `Cohere Nano`·`SenseVoice` 배선은 2027-01-01 `sherpa-onnx 2.0.4` 내장 실측 정정 후 [`docs/23`](23-ondevice-model-switching-plan.md) `OM-04`–`OM-06`에서 완료.)
 
 ## 9. 인계
 
@@ -798,4 +794,5 @@ flowchart LR
 | 2026-12-31 | OP-35 | `crates/server/tests/multi_server_e2e.rs`(실제 `libreomi-server` 2대 ↔ `libreomi_core::{Engine, Server}`: 1순위 과부하 `503 overloaded`/중지→2순위 전환, `DELETE` 정리, 1순위 무오염, `/v1/info` `queue` 조회) 추가, `docs/manual/server.md`·`README.md`(130줄) 갱신 | `test/2026-12-31-multi-server-e2e` |
 | 2026-12-31 | OP-33 | Android 다중 자체 서버 관리(추가·편집·토글·순서 이동·삭제·서버별 토큰/연결 시험·`QueueInfo`), 단계별 Fallback UI(클라우드 외부 전송·비용 안내·OD-4 안내), `privacy_sends_body`·`gaps()`·`Texts.kt` 보강, 영/한 문자열 및 `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터·APK 미실행) | `feat/2026-12-31-multi-server-ui` |
 | 2026-12-31 | OP-53 | 1차(`TinyASR` + 현행 `Nemotron`, `OP-52` 승인 대기): `ModelDownloads` `DOWNLOAD_CATALOG` 통합·`AppGraph` `setTinyasrDir`, `ModelsScreen`·`ProcessingScreen`·`Processing` 모델 전환·언어팩/보조 관리·`ja`/`zh`·`gaps()`, `AboutScreen`·`assets/licenses/tinyasr.txt` Apache-2.0 고지, 영/한 문자열 및 `ScreenLogicTest`·`ScreensTest` 추가. `./build.sh test --target app`·`compileDebugAndroidTestKotlin` 통과(에뮬레이터·APK·`OP-52` 대기) | `feat/2026-12-31-on-device-model-ui` |
+| 2027-01-01 | OP-52·OP-53 정정 | `sherpa-onnx-2.0.4.aar` `javap` 실측으로 `OfflineRecognizer`·`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig` 내장 확인(`build.gradle.kts` 미변경). `OQ-7`/`OA-15`/`OP-52` 실측 정정 및 `docs/23` `OM-04`–`OM-06` 완료에 맞춰 `OP-52`·`OP-53` `완료` 갱신 | `docs/2027-01-01-om08-doc-alignment` |
 | 2026-12-31 | OP-60 | 영/한 767건 정합성, `build_test.sh` 43건, `./build.sh test`(Rust 375/0/2·Android 유닛/린트), APK·iOS 빌드, 에뮬레이터 `RecorderTest` 10/10·`ScreensTest` 39/39(`ScreensTest.kt` `ServerSocket`·`OnClick`·`isDialog` 수정 포함), `11-ui-guide.md` §8·`09-device-verification.md` §13·`SUMMARY.ko.md` 갱신. `OP-52`는 `sherpa-onnx` 승인으로 `차단` 표시 | `75abbc3` (`1a7f0f4`) |
