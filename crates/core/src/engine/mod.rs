@@ -50,6 +50,23 @@ pub(crate) const TRANSCRIBE: &str = "transcribe";
 pub(crate) const SUMMARIZE: &str = "summarize";
 pub(crate) const NOTE: &str = vault::JOB_KIND;
 
+/// 보존된 원음 스트림과 벽시계 사이의 앵커 항목.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedAudioAnchor {
+    pub stream_ms: i64,
+    pub wall_ms: i64,
+}
+
+/// 대화의 보존 원음 메타데이터(재생 가능 파일 경로·실제 길이·타임라인 앵커).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedAudioInfo {
+    pub path: PathBuf,
+    pub duration_ms: Option<i64>,
+    pub started_at_ms: Option<i64>,
+    pub anchors: Vec<RetainedAudioAnchor>,
+    pub total_samples: u64,
+}
+
 /// 무엇이 바뀌었는지만 알린다. 내용은 화면이 다시 읽는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
@@ -1014,7 +1031,8 @@ impl Engine {
         store.put("pinned_conversations", &ids)
     }
 
-    /// 보존된 대화 원본 오디오 파일 절대 경로를 반환한다(파일이 실제 존재할 때만).
+    /// 보존된 대화 원본 오디오 파일 절대 경로를 반환한다(재생 가능 파일이 실제 존재할 때만).
+    /// 커스텀 컨테이너(`.rec`)는 재생 불가하므로 반환하지 않는다.
     pub fn retained_audio_path(&self, id: &str) -> store::Result<Option<PathBuf>> {
         let rel = self
             .shared
@@ -1026,17 +1044,48 @@ impl Engine {
             && rel_name == name.to_string_lossy()
         {
             let full = self.shared.recordings.join(name);
-            if full.is_file() {
+            if full.is_file() && crate::audio::is_playable_audio_path(&full) {
                 return Ok(Some(full));
             }
         }
-        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3", "rec"] {
+        for ext in ["wav", "opus", "m4a", "caf", "flac", "mp3"] {
             let full = self.shared.recordings.join(format!("{id}.{ext}"));
             if full.is_file() {
                 return Ok(Some(full));
             }
         }
         Ok(None)
+    }
+
+    /// 보존된 원음 파일의 경로·실제 WAV 길이·타임라인 앵커 정보를 반환한다.
+    pub fn retained_audio_info(&self, id: &str) -> store::Result<Option<RetainedAudioInfo>> {
+        let Some(path) = self.retained_audio_path(id)? else {
+            return Ok(None);
+        };
+        let sync = self
+            .shared
+            .store()
+            .get::<crate::audio::AudioTimelineSync>(&format!("retained_audio_anchors:{id}"))?
+            .unwrap_or_default();
+        let duration_ms = crate::audio::wav_duration_ms(&path).or_else(|| {
+            (sync.total_samples > 0).then(|| {
+                ((u128::from(sync.total_samples) * 1_000) / u128::from(crate::audio::SAMPLE_RATE))
+                    as i64
+            })
+        });
+        let anchors: Vec<RetainedAudioAnchor> = sync
+            .anchors
+            .into_iter()
+            .map(|(stream_ms, wall_ms)| RetainedAudioAnchor { stream_ms, wall_ms })
+            .collect();
+        let started_at_ms = anchors.first().map(|a| a.wall_ms);
+        Ok(Some(RetainedAudioInfo {
+            path,
+            duration_ms,
+            started_at_ms,
+            anchors,
+            total_samples: sync.total_samples,
+        }))
     }
 
     /// 대화에 연결된 보존 원음 파일을 즉시 삭제하고 관련 메타 키를 정리한다.
@@ -1896,7 +1945,7 @@ impl Core {
         let at = self.audio.stamp(frame, at);
         if let Err(e) = self
             .audio
-            .record_live(frame, self.session.conversation_id())
+            .record_live(frame, self.session.conversation_id(), at)
         {
             log::error!("task=recording.live_write result=failed error={e}");
             self.shared.emit(Event::StorageFailed);
@@ -1994,14 +2043,14 @@ impl Core {
             live.discard();
             return;
         }
-        let tmp_path = match live.finish_wav() {
-            Ok(path) => path,
+        let (tmp_path, sync) = match live.finish_wav() {
+            Ok(finished) => finished,
             Err(e) => {
                 log::warn!("task=recording.live_finish result=failed error={e}");
                 return;
             }
         };
-        let store = self.shared.store();
+        let mut store = self.shared.store();
         if !can_keep(&store) {
             remove_file(&tmp_path);
             return;
@@ -2011,7 +2060,14 @@ impl Core {
             remove_file(&tmp_path);
             return;
         }
-        if let Err(e) = store.put(&format!("retained_audio:{id}"), &wav_name) {
+        let saved = store.transaction(|s| {
+            s.put(&format!("retained_audio:{id}"), &wav_name)?;
+            if !sync.anchors.is_empty() {
+                s.put(&format!("retained_audio_anchors:{id}"), &sync)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = saved {
             log::warn!("task=recording.live_register result=failed error={e}");
             remove_file(&dst);
         }
@@ -2080,7 +2136,11 @@ impl Core {
         let segments: Vec<Segment> = own.into_iter().flatten().collect();
         // 보관 정책이 유지 대상이면 트랜잭션 밖에서 `.rec`를 재생 가능한 `.wav`로 변환해 둔다.
         let src_path = self.shared.recordings.join(&recording.path);
-        let should_try_keep = {
+        let is_rec = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("rec"));
+        let (should_try_keep_own, should_keep_others) = {
             let store = self.shared.store();
             let already_retained = store
                 .get::<Option<String>>(&format!("retained_audio:{id}"))?
@@ -2090,81 +2150,245 @@ impl Core {
             let pinned = store
                 .get::<Vec<String>>("pinned_conversations")?
                 .unwrap_or_default();
-            !already_retained
-                && (settings.audio_retention
-                    != crate::settings::AudioRetention::DeleteAfterTranscribe
-                    || pinned.iter().any(|p| p == id))
+            let policy_keeps =
+                settings.audio_retention != crate::settings::AudioRetention::DeleteAfterTranscribe;
+            let keep_own = !already_retained && (policy_keeps || pinned.iter().any(|p| p == id));
+            let keep_others = !others.is_empty() && policy_keeps;
+            (keep_own, keep_others)
         };
         let mut converted_wav_name: Option<String> = None;
-        if should_try_keep
-            && src_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("rec"))
-            && let Some(format) = crate::backend::AudioFormat::parse(&recording.codec)
-        {
-            let wav_name = format!("{}.wav", recording.id);
-            let wav_dst = self.shared.recordings.join(&wav_name);
-            let wav_tmp = self
-                .shared
-                .recordings
-                .join(format!(".{}.wav.tmp", recording.id));
-            let rec_file = crate::recording::RecordingFile {
-                path: src_path.clone(),
-                format,
-                started_at: recording.started_at,
-            };
-            if rec_file.write_wav(&wav_tmp).is_ok() && fs::rename(&wav_tmp, &wav_dst).is_ok() {
-                converted_wav_name = Some(wav_name);
-            } else {
-                remove_file(&wav_tmp);
+        let mut conversion_failed = false;
+        if (should_try_keep_own || should_keep_others) && is_rec {
+            match crate::backend::AudioFormat::parse(&recording.codec) {
+                Some(format) => {
+                    let wav_name = format!("{}.wav", recording.id);
+                    let wav_dst = self.shared.recordings.join(&wav_name);
+                    let wav_tmp = self
+                        .shared
+                        .recordings
+                        .join(format!(".{}.wav.tmp", recording.id));
+                    let rec_file = crate::recording::RecordingFile {
+                        path: src_path.clone(),
+                        format,
+                        started_at: recording.started_at,
+                    };
+                    match rec_file
+                        .write_wav(&wav_tmp)
+                        .and_then(|_| fs::rename(&wav_tmp, &wav_dst))
+                    {
+                        Ok(()) => converted_wav_name = Some(wav_name),
+                        Err(e) => {
+                            conversion_failed = true;
+                            remove_file(&wav_tmp);
+                            log::warn!(
+                                "task=recording.convert_wav result=failed recording_id={} codec={} error={e}",
+                                recording.id,
+                                recording.codec
+                            );
+                        }
+                    }
+                }
+                None => {
+                    conversion_failed = true;
+                    log::warn!(
+                        "task=recording.convert_wav result=unsupported_codec recording_id={} codec={}",
+                        recording.id,
+                        recording.codec
+                    );
+                }
             }
         }
-        let retained_candidate = converted_wav_name
+        let slice_source_wav = converted_wav_name
             .as_deref()
-            .unwrap_or(recording.path.as_str())
-            .to_owned();
-        let (wanted, keep_audio, remove_src) = self.shared.store().transaction(|s| {
-            // 전사하는 동안 사용자가 대화를 지웠다.
-            if !s.recordings()?.iter().any(|r| r.id == recording.id) {
-                return Ok((false, false, true));
-            }
-            s.delete_recording(&recording.id)?;
-            if live {
-                for segment in &segments {
-                    s.append_live_segment(id, segment)?;
+            .map(|name| self.shared.recordings.join(name))
+            .or_else(|| {
+                (src_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+                    && src_path.is_file())
+                .then(|| src_path.clone())
+            });
+        // 분할된 각 `others` 대화에 독립 WAV 슬라이스와 벽시계 앵커를 준비한다.
+        let other_entries: Vec<(String, Vec<Segment>)> =
+            others.into_iter().map(|talk| (new_id(), talk)).collect();
+        let mut created_slices: Vec<(String, String, crate::audio::AudioTimelineSync)> = Vec::new();
+        let mut own_slice: Option<(String, crate::audio::AudioTimelineSync)> = None;
+        if let Some(full_wav) = &slice_source_wav
+            && let Some(full_info) = crate::audio::read_wav_info(full_wav)
+        {
+            let total_ms = full_info.duration_ms();
+            let talk_bounds = |talk: &[Segment]| -> Option<(i64, i64)> {
+                let start = talk.iter().filter_map(|s| s.start_at).min()?;
+                let end = talk
+                    .iter()
+                    .filter_map(|s| s.end_at.or(s.start_at))
+                    .max()
+                    .unwrap_or(start);
+                let rel_start = start
+                    .saturating_sub(recording.started_at)
+                    .saturating_sub(500);
+                let rel_end = end.saturating_sub(recording.started_at).saturating_add(500);
+                Some((rel_start.max(0), rel_end.min(total_ms)))
+            };
+            if should_keep_others {
+                for (other_id, talk) in &other_entries {
+                    let Some((start_ms, end_ms)) = talk_bounds(talk) else {
+                        continue;
+                    };
+                    let slice_name = format!("{other_id}.wav");
+                    let slice_path = self.shared.recordings.join(&slice_name);
+                    match crate::audio::slice_pcm16_wav(full_wav, &slice_path, start_ms, end_ms) {
+                        Ok(Some((samples, actual_start_ms, _))) => {
+                            created_slices.push((
+                                other_id.clone(),
+                                slice_name,
+                                crate::audio::AudioTimelineSync {
+                                    anchors: vec![(
+                                        0,
+                                        recording.started_at.saturating_add(actual_start_ms),
+                                    )],
+                                    total_samples: samples,
+                                },
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            log::warn!(
+                                "task=recording.slice_other result=failed conversation_id={} error={e}",
+                                other_id
+                            );
+                        }
+                    }
                 }
-            } else {
-                merge_conversation(s, id, segments.clone(), recording.source, stt)?;
             }
-            for talk in others {
-                merge_conversation(s, &new_id(), talk, recording.source, stt)?;
+            if should_try_keep_own
+                && !other_entries.is_empty()
+                && !segments.is_empty()
+                && let Some((start_ms, end_ms)) = talk_bounds(&segments)
+            {
+                let own_slice_name = format!("{id}.wav");
+                let own_slice_path = self.shared.recordings.join(&own_slice_name);
+                if !own_slice_path.exists() {
+                    match crate::audio::slice_pcm16_wav(full_wav, &own_slice_path, start_ms, end_ms)
+                    {
+                        Ok(Some((samples, actual_start_ms, _))) => {
+                            own_slice = Some((
+                                own_slice_name,
+                                crate::audio::AudioTimelineSync {
+                                    anchors: vec![(
+                                        0,
+                                        recording.started_at.saturating_add(actual_start_ms),
+                                    )],
+                                    total_samples: samples,
+                                },
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            log::warn!(
+                                "task=recording.slice_own result=failed conversation_id={} error={e}",
+                                id
+                            );
+                        }
+                    }
+                }
             }
-            let existing_retained = s
-                .get::<Option<String>>(&format!("retained_audio:{id}"))?
-                .flatten();
-            let settings = Settings::load(s)?;
-            let pinned = s
-                .get::<Vec<String>>("pinned_conversations")?
-                .unwrap_or_default();
-            let keep = existing_retained.is_none()
-                && (settings.audio_retention
-                    != crate::settings::AudioRetention::DeleteAfterTranscribe
-                    || pinned.iter().any(|p| p == id));
-            if keep {
-                s.put(&format!("retained_audio:{id}"), &retained_candidate)?;
+        }
+        let own_full_sync = slice_source_wav
+            .as_deref()
+            .and_then(crate::audio::read_wav_info)
+            .map(|info| crate::audio::AudioTimelineSync {
+                anchors: vec![(0, recording.started_at)],
+                total_samples: info.total_frames(),
+            });
+        // 커스텀 `.rec` 컨테이너는 변환에 성공했을 때만 재생 가능 원음으로 등록한다.
+        let retained_candidate: Option<String> = if is_rec {
+            own_slice
+                .as_ref()
+                .map(|(name, _)| name.clone())
+                .or_else(|| converted_wav_name.clone())
+        } else if crate::audio::is_playable_audio_path(&src_path) {
+            own_slice
+                .as_ref()
+                .map(|(name, _)| name.clone())
+                .or_else(|| Some(recording.path.clone()))
+        } else {
+            None
+        };
+        let own_anchor_candidate = own_slice
+            .as_ref()
+            .map(|(_, sync)| sync.clone())
+            .or(own_full_sync);
+        let used_full_wav_for_own = own_slice.is_none()
+            && converted_wav_name.is_some()
+            && retained_candidate.as_deref() == converted_wav_name.as_deref();
+        let (wanted, keep_own_audio, keep_others_audio, remove_src) =
+            self.shared.store().transaction(|s| {
+                // 전사하는 동안 사용자가 대화를 지웠다.
+                if !s.recordings()?.iter().any(|r| r.id == recording.id) {
+                    return Ok((false, false, false, true));
+                }
+                s.delete_recording(&recording.id)?;
+                if live {
+                    for segment in &segments {
+                        s.append_live_segment(id, segment)?;
+                    }
+                } else {
+                    merge_conversation(s, id, segments.clone(), recording.source, stt)?;
+                }
+                for (other_id, talk) in &other_entries {
+                    merge_conversation(s, other_id, talk.clone(), recording.source, stt)?;
+                }
+                let existing_retained = s
+                    .get::<Option<String>>(&format!("retained_audio:{id}"))?
+                    .flatten();
+                let settings = Settings::load(s)?;
+                let pinned = s
+                    .get::<Vec<String>>("pinned_conversations")?
+                    .unwrap_or_default();
+                let policy_keeps = settings.audio_retention
+                    != crate::settings::AudioRetention::DeleteAfterTranscribe;
+                let keep_own =
+                    existing_retained.is_none() && (policy_keeps || pinned.iter().any(|p| p == id));
+                if keep_own && let Some(candidate) = &retained_candidate {
+                    s.put(&format!("retained_audio:{id}"), candidate)?;
+                    if let Some(sync) = &own_anchor_candidate {
+                        s.put(&format!("retained_audio_anchors:{id}"), sync)?;
+                    }
+                }
+                if policy_keeps {
+                    for (other_id, slice_name, sync) in &created_slices {
+                        s.put(&format!("retained_audio:{other_id}"), slice_name)?;
+                        s.put(&format!("retained_audio_anchors:{other_id}"), sync)?;
+                    }
+                }
+                // `.rec` 변환이 실패했고 보관 대상이면 원본 `.rec` 파일은 안전하게 디스크에 남긴다.
+                let keep_unconverted_rec = conversion_failed
+                    && is_rec
+                    && (keep_own || (policy_keeps && !other_entries.is_empty()));
+                let remove_src = !keep_unconverted_rec
+                    && existing_retained.as_deref() != Some(recording.path.as_str());
+                Ok((true, keep_own, policy_keeps, remove_src))
+            })?;
+        if let Some((own_slice_name, _)) = &own_slice
+            && (!wanted || !keep_own_audio)
+        {
+            remove_file(&self.shared.recordings.join(own_slice_name));
+        }
+        if !wanted || !keep_others_audio {
+            for (_, slice_name, _) in &created_slices {
+                remove_file(&self.shared.recordings.join(slice_name));
             }
-            let remove_src = existing_retained.as_deref() != Some(recording.path.as_str());
-            Ok((true, keep, remove_src))
-        })?;
+        }
         if let Some(wav_name) = &converted_wav_name {
-            if !keep_audio {
+            if !wanted || !keep_own_audio || !used_full_wav_for_own {
                 remove_file(&self.shared.recordings.join(wav_name));
             }
             if remove_src {
                 remove_file(&src_path);
             }
-        } else if !keep_audio && remove_src {
+        } else if remove_src && !keep_own_audio {
             remove_file(&src_path);
         }
         if live && wanted {

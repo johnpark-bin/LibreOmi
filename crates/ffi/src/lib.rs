@@ -607,12 +607,26 @@ impl Core {
         Ok(self.engine.set_conversation_pinned(&id, pinned)?)
     }
 
-    /// 보존된 대화 원본 오디오 파일 절대 경로(파일이 실제 존재할 때만).
+    /// 보존된 대화 원본 오디오 파일 절대 경로(재생 가능 파일이 실제 존재할 때만).
     pub fn retained_audio_path(&self, id: String) -> Result<Option<String>, CoreError> {
         Ok(self
             .engine
             .retained_audio_path(&id)?
             .map(|p| p.display().to_string()))
+    }
+
+    /// 보존된 대화 원본 오디오 파일의 경로·실제 WAV 길이·타임라인 앵커 정보.
+    pub fn retained_audio_info(&self, id: String) -> Result<Option<RetainedAudioInfo>, CoreError> {
+        Ok(self
+            .engine
+            .retained_audio_info(&id)?
+            .map(|info| RetainedAudioInfo {
+                path: info.path.display().to_string(),
+                duration_ms: info.duration_ms,
+                started_at_ms: info.started_at_ms,
+                anchors: info.anchors,
+                total_samples: info.total_samples,
+            }))
     }
 
     /// 대화에 연결된 보존 원음 파일을 즉시 삭제하고 메타 키를 정리한다.

@@ -2798,10 +2798,7 @@ fn recover_cleans_stale_live_dotfile_only() {
 
     let mut store = Store::open(&dir.path().join("weft.db")).unwrap();
     recover(&mut store, &recordings).unwrap();
-    assert!(
-        !stale_live.exists(),
-        "stale .live-* dotfile must be cleaned"
-    );
+    assert!(!stale_live.exists(), "stale .live-* must be cleaned");
     assert!(recovery_pcm.exists());
     assert!(pending_wav.exists());
     assert!(retained_wav.exists());
@@ -2980,4 +2977,237 @@ fn custom_headers_session_ids_and_model_listing_work_end_to_end() {
         rig.engine.list_cloud_llm_models(Some(CloudLlm::Custom)),
         Err(EngineError::Backend(BackendError::BlockedByPolicy(_)))
     ));
+}
+
+#[test]
+fn live_leading_silence_records_anchors_before_first_segment_created_at() {
+    let rig = Rig::new();
+    rig.fake.slow.store(true, Relaxed);
+    rig.engine.start(Source::PhoneMic, None).unwrap();
+    rig.wait_state(State::Listening);
+    let conv_id = rig.engine.snapshot().conversation_id;
+
+    // 2초 선행 무음 PCM을 먼저 기록한다(`AudioPath::stamp`가 시작 시각을 약 2초 전으로 잡는다).
+    let leading_silence = vec![0u8; 2 * 32_000];
+    let speech_at = now_ms();
+    rig.engine.mic_pcm(&leading_silence);
+    rig.wait("live file started", |r| {
+        r.all_recording_entries()
+            .iter()
+            .any(|n| n == &format!(".live-{conv_id}.wav"))
+    });
+
+    // 뒤늦게 첫 발화 조각이 `speech_at` 시각으로 들어온다.
+    let sink = lock(&rig.fake.sink).clone().expect("live sink");
+    sink(SttEvent::Segment(segment("첫 발화", speech_at)));
+    rig.wait("segment received", |r| {
+        r.engine.snapshot().segments.len() == 1
+    });
+    // 발화 구간 1초 PCM을 추가로 기록한 뒤 정상 종료시킨다.
+    rig.engine.mic_pcm(&vec![1u8; 32_000]);
+    rig.engine.stop();
+    sink(SttEvent::Finished);
+    rig.wait_state(State::Idle);
+    rig.wait("saved", |r| r.conversations().len() == 1);
+    rig.wait_jobs_done();
+
+    let conv = rig.conversations().into_iter().next().unwrap();
+    assert_eq!(conv.id, conv_id);
+    assert_eq!(conv.created_at, speech_at);
+
+    let anchors = rig
+        .engine
+        .with_store(|s| s.get::<serde_json::Value>(&format!("retained_audio_anchors:{conv_id}")))
+        .unwrap()
+        .expect("live capture must persist retained_audio_anchors for leading silence offset");
+    let first_anchor = anchors["anchors"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|pair| pair.as_array())
+        .expect("at least one anchor pair [stream_ms, wall_ms]");
+    let stream_ms = first_anchor[0].as_i64().unwrap();
+    let wall_ms = first_anchor[1].as_i64().unwrap();
+    assert_eq!(stream_ms, 0);
+    assert!(
+        wall_ms <= conv.created_at - 1_500,
+        "WAV start anchor ({wall_ms}) must precede Conversation.created_at ({}) by leading silence",
+        conv.created_at
+    );
+
+    let info = rig
+        .engine
+        .retained_audio_info(&conv_id)
+        .unwrap()
+        .expect("retained_audio_info must return WAV metadata and anchors");
+    assert!(
+        info.duration_ms.is_some_and(|d| d >= 2_800),
+        "actual WAV duration must include leading silence: {:?}",
+        info.duration_ms
+    );
+    assert_eq!(info.started_at_ms, Some(wall_ms));
+    assert!(!info.anchors.is_empty());
+}
+
+#[test]
+fn live_capture_counts_corrupt_opus_decode_failures_and_keeps_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cap = audio::LiveCapture::create(dir.path(), "opus-err", AudioFormat::Opus).unwrap();
+    let mut encoder =
+        opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let valid_pkt = encoder.encode_vec(&[100i16; 320], 400).unwrap();
+
+    cap.write_frame(&valid_pkt, 10_000).unwrap();
+    cap.write_frame(&[0xFF], 10_020).unwrap(); // 손상된 Opus 패킷 -> 무음 대체 + 카운트 증가
+    cap.write_frame(&valid_pkt, 10_040).unwrap();
+
+    assert_eq!(cap.decode_failures(), 1);
+    let (wav_path, sync) = cap.finish_wav().unwrap();
+    assert_eq!(crate::audio::wav_duration_ms(&wav_path), Some(60));
+    assert_eq!(sync.anchors.first(), Some(&(0, 10_000)));
+    assert_eq!(sync.total_samples, 960);
+    let _ = fs::remove_file(wav_path);
+}
+
+#[test]
+fn failed_rec_conversion_must_not_be_returned_as_retained_audio() {
+    let rig = Rig::new();
+    let recordings_dir = rig.dir.path().join("app/recordings");
+
+    // 1) 이미 DB에 `.rec`이 `retained_audio`로 등록돼 있어도 재생 가능 경로로 반환하지 않아야 한다.
+    let legacy_id = "legacy-rec-conv";
+    let legacy_rec = recordings_dir.join(format!("{legacy_id}.rec"));
+    fs::write(&legacy_rec, b"not-a-wav-container").unwrap();
+    rig.engine
+        .with_store(|s| {
+            s.put(
+                &format!("retained_audio:{legacy_id}"),
+                &format!("{legacy_id}.rec"),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        rig.engine.retained_audio_path(legacy_id).unwrap(),
+        None,
+        "legacy .rec must never be returned as playable retained_audio_path"
+    );
+
+    // 2) `transcribed()`에서 `.rec -> .wav` 변환이 실패하면 `.rec`을 오등록하지 않고 원본 파일은 보존한다.
+    let rec_id = "unconvertible-rec";
+    let conv_id = "conv-unconvertible";
+    let rec_path = recordings_dir.join(format!("{rec_id}.rec"));
+    fs::write(&rec_path, b"custom-rec-bytes").unwrap();
+    let recording = Recording {
+        id: rec_id.into(),
+        conversation_id: conv_id.into(),
+        path: format!("{rec_id}.rec"),
+        codec: "unknown-codec".into(),
+        source: Source::Sdcard,
+        started_at: 10_000,
+    };
+    rig.engine
+        .with_store(|s| s.save_recording(&recording))
+        .unwrap();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    rig.engine
+        .tx
+        .send(Msg::Transcribed(
+            recording,
+            vec![segment("변환 실패 대화", 10_000)],
+            Backend::OnDevice,
+            reply_tx,
+        ))
+        .unwrap();
+    reply_rx.recv().unwrap().unwrap();
+
+    assert_eq!(
+        rig.engine
+            .with_store(|s| s.get::<Option<String>>(&format!("retained_audio:{conv_id}")))
+            .unwrap()
+            .flatten(),
+        None,
+        "failed .rec conversion must not register .rec under retained_audio"
+    );
+    assert_eq!(rig.engine.retained_audio_path(conv_id).unwrap(), None);
+    assert!(
+        rec_path.is_file(),
+        "original .rec file must remain safely on disk when retention keeps audio"
+    );
+}
+
+#[test]
+fn transcribed_others_split_retains_audio_for_each_conversation() {
+    let rig = Rig::new();
+    let recordings_dir = rig.dir.path().join("app/recordings");
+    let rec_id = "split-rec";
+    let own_id = "conv-own";
+    let started_at = 1_700_000_000_000i64;
+    let rec_path = recordings_dir.join(format!("{rec_id}.rec"));
+
+    // 130초 분량 Opus 무음 프레임(20ms * 6500)으로 `.rec`을 만든다.
+    let mut encoder =
+        opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let silent_pkt = encoder.encode_vec(&[0i16; 320], 400).unwrap();
+    let mut writer = crate::recording::RecordingWriter::create(&rec_path).unwrap();
+    for _ in 0..6_500 {
+        writer.write(&silent_pkt).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let recording = Recording {
+        id: rec_id.into(),
+        conversation_id: own_id.into(),
+        path: format!("{rec_id}.rec"),
+        codec: "opus".into(),
+        source: Source::Sdcard,
+        started_at,
+    };
+    rig.engine
+        .with_store(|s| s.save_recording(&recording))
+        .unwrap();
+
+    let seg_own = segment("첫 번째 대화", started_at + 2_000);
+    let seg_other = segment("두 번째 대화", started_at + 125_000);
+    let (reply_tx, reply_rx) = mpsc::channel();
+    rig.engine
+        .tx
+        .send(Msg::Transcribed(
+            recording,
+            vec![seg_own, seg_other],
+            Backend::OnDevice,
+            reply_tx,
+        ))
+        .unwrap();
+    reply_rx.recv().unwrap().unwrap();
+
+    let convs = rig.conversations();
+    assert_eq!(convs.len(), 2, "2분 초과 침묵으로 대화가 2개로 분할돼야 함");
+    let other_conv = convs
+        .iter()
+        .find(|c| c.id != own_id)
+        .expect("split other conversation");
+    let own_wav = rig
+        .engine
+        .retained_audio_path(own_id)
+        .unwrap()
+        .expect("own conversation must retain wav");
+    let other_wav = rig
+        .engine
+        .retained_audio_path(&other_conv.id)
+        .unwrap()
+        .expect("split other conversation must also retain playable wav");
+    assert_ne!(
+        own_wav, other_wav,
+        "each split conversation needs its own wav file"
+    );
+    assert_eq!(other_wav.extension().and_then(|e| e.to_str()), Some("wav"));
+    let other_bytes = fs::read(&other_wav).unwrap();
+    let parsed = crate::audio::parse_wav(&other_bytes).expect("other wav must be valid");
+    assert!(parsed.duration_seconds() >= 0.5);
+
+    // 원본 대화를 지워도 분할된 대화의 원음은 남아 있어야 한다.
+    rig.engine.delete_conversation(own_id).unwrap();
+    assert!(
+        other_wav.is_file(),
+        "deleting own conversation must not break split audio"
+    );
 }
