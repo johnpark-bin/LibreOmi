@@ -131,6 +131,7 @@ enum SettingsTab {
     Audio,
     Models,
     CloudModels,
+    Acp,
     Servers,
     Calendar,
     Replacements,
@@ -217,6 +218,11 @@ fn settings_tab_description(tab: SettingsTab, lang: Lang) -> &'static str {
             lang,
             "클라우드 전사·요약 제공자별 API 키(Keychain), 선택 모델, 모델 목록 조회, Custom 헤더와 연결 테스트를 관리합니다.",
             "Manage per-provider API keys (Keychain), saved models, model discovery, Custom headers, and connection tests.",
+        ),
+        SettingsTab::Acp => i18n::tr(
+            lang,
+            "로컬 코딩 하네스(Claude Code, Codex, Antigravity, OpenCode, 사용자 지정 ACP)를 직접 연결해 요약·질문에 사용합니다.",
+            "Connect local coding harnesses (Claude Code, Codex, Antigravity, OpenCode, or custom ACP) directly for summaries and chat.",
         ),
         SettingsTab::Servers => i18n::tr(
             lang,
@@ -534,6 +540,15 @@ struct WeftView {
     cloud_test_rx: mpsc::Receiver<CloudTestResult>,
     cloud_test_running: bool,
     cloud_test_result: Option<CloudTestResult>,
+    acp_agent_id: String,
+    acp_custom_command: String,
+    acp_custom_args: Vec<String>,
+    acp_custom_error: Option<String>,
+    acp_status: Option<weft_core::backend::acp::AcpAgentStatus>,
+    acp_test_tx: mpsc::Sender<CloudTestResult>,
+    acp_test_rx: mpsc::Receiver<CloudTestResult>,
+    acp_test_running: bool,
+    acp_test_result: Option<CloudTestResult>,
     server_token_status: BTreeMap<String, bool>,
     server_editing_id: Option<String>,
     server_edit_error: Option<String>,
@@ -615,6 +630,8 @@ struct WeftView {
     custom_llm_model_input: Entity<TextInput>,
     custom_header_name_input: Entity<TextInput>,
     custom_header_value_input: Entity<TextInput>,
+    acp_custom_command_input: Entity<TextInput>,
+    acp_custom_args_input: Entity<TextInput>,
     term_input: Entity<TextInput>,
     repl_from_input: Entity<TextInput>,
     repl_to_input: Entity<TextInput>,
@@ -670,6 +687,9 @@ impl WeftView {
             note_path_rule,
             daily_path_rule,
             daily_notes,
+            acp_agent_id,
+            acp_custom_command,
+            acp_custom_args,
         ) = engine
             .as_ref()
             .and_then(|e| e.settings().ok())
@@ -715,6 +735,9 @@ impl WeftView {
                     s.note_path_rule,
                     s.daily_path_rule,
                     s.daily_notes,
+                    s.acp_agent_id,
+                    s.acp_custom_command,
+                    s.acp_custom_args,
                 )
             })
             .unwrap_or((
@@ -751,6 +774,9 @@ impl WeftView {
                 String::new(),
                 String::new(),
                 true,
+                String::new(),
+                String::new(),
+                Vec::new(),
             ));
         let llm_disabled = llm_backend == Backend::Disabled;
 
@@ -837,6 +863,7 @@ impl WeftView {
         let (download_tx, download_rx) = mpsc::channel();
         let (cloud_models_tx, cloud_models_rx) = mpsc::channel();
         let (cloud_test_tx, cloud_test_rx) = mpsc::channel();
+        let (acp_test_tx, acp_test_rx) = mpsc::channel();
         let (server_test_tx, server_test_rx) = mpsc::channel();
         let local_runtimes = detect_local_runtimes();
 
@@ -1113,6 +1140,43 @@ impl WeftView {
             }
             input
         });
+        let acp_custom_command_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                i18n::tr(
+                    lang,
+                    "실행 파일 경로 (예: /usr/local/bin/my-acp)",
+                    "Executable path (e.g., /usr/local/bin/my-acp)",
+                ),
+                false,
+                cx,
+            );
+            if !acp_custom_command.is_empty() {
+                input.set_value(acp_custom_command.clone(), cx);
+            }
+            input
+        });
+        let acp_custom_args_init = prefs::format_acp_args(&acp_custom_args);
+        let acp_custom_args_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                i18n::tr(
+                    lang,
+                    "인자 (예: acp --stdio, 셸 미사용)",
+                    "Arguments (e.g., acp --stdio, no shell)",
+                ),
+                false,
+                cx,
+            );
+            if !acp_custom_args_init.is_empty() {
+                input.set_value(acp_custom_args_init.clone(), cx);
+            }
+            input
+        });
+        let acp_status = diagnose_acp_status(
+            &acp_agent_id,
+            &acp_custom_command,
+            &acp_custom_args,
+            &state::app_data_dir().join("acp"),
+        );
         let custom_header_name_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(
@@ -1363,6 +1427,15 @@ impl WeftView {
             cloud_test_rx,
             cloud_test_running: false,
             cloud_test_result: None,
+            acp_agent_id,
+            acp_custom_command,
+            acp_custom_args,
+            acp_custom_error: None,
+            acp_status,
+            acp_test_tx,
+            acp_test_rx,
+            acp_test_running: false,
+            acp_test_result: None,
             server_token_status: BTreeMap::new(),
             server_editing_id: None,
             server_edit_error: None,
@@ -1450,6 +1523,8 @@ impl WeftView {
             custom_llm_model_input,
             custom_header_name_input,
             custom_header_value_input,
+            acp_custom_command_input,
+            acp_custom_args_input,
             term_input,
             repl_from_input,
             repl_to_input,
@@ -1605,6 +1680,26 @@ impl WeftView {
             self.cloud_test_result = Some(res);
             changed = true;
         }
+        while let Ok(res) = self.acp_test_rx.try_recv() {
+            self.acp_test_running = false;
+            self.status_toast = Some(if res.ok {
+                match lang {
+                    Lang::Ko => format!("로컬 ACP 연결 테스트 성공 ({} ms)", res.elapsed_ms),
+                    Lang::En => format!(
+                        "Local ACP connection test succeeded ({} ms)",
+                        res.elapsed_ms
+                    ),
+                }
+            } else {
+                let reason = res.error.as_deref().unwrap_or("");
+                match lang {
+                    Lang::Ko => format!("로컬 ACP 연결 테스트 실패: {reason}"),
+                    Lang::En => format!("Local ACP connection test failed: {reason}"),
+                }
+            });
+            self.acp_test_result = Some(res);
+            changed = true;
+        }
         while let Ok(res) = self.server_test_rx.try_recv() {
             self.server_testing_ids.remove(&res.server_id);
             let sid = res.server_id.clone();
@@ -1625,6 +1720,7 @@ impl WeftView {
         if self.downloading_pack.is_some()
             || self.cloud_models_loading.is_some()
             || self.cloud_test_running
+            || self.acp_test_running
             || !self.server_testing_ids.is_empty()
         {
             changed = true;
@@ -1947,6 +2043,9 @@ impl WeftView {
             self.daily_notes = s.daily_notes;
             self.visible_calendar_ids = s.visible_calendar_ids;
             self.allow_loopback_mcp = s.allow_loopback_mcp_in_device_only;
+            self.acp_agent_id = s.acp_agent_id;
+            self.acp_custom_command = s.acp_custom_command;
+            self.acp_custom_args = s.acp_custom_args;
         }
         if let Some(cid) = self.selected_conversation.as_ref().map(|c| c.id.clone()) {
             self.selected_correction_suggestions =
@@ -1961,6 +2060,7 @@ impl WeftView {
         self.refresh_selected_audio();
         self.sync_calendar_context_to_store();
         self.refresh_secret_statuses();
+        self.refresh_acp_status();
         self.sync_widget_snapshot();
     }
 
@@ -2220,6 +2320,183 @@ impl WeftView {
                         for h in s.custom_llm_headers {
                             if !h.value.trim().is_empty() {
                                 redacts.push(h.value);
+                            }
+                        }
+                        for srv in s.servers {
+                            if let Ok(Some(tok)) = engine.secrets().get(&server_token_key(&srv.id))
+                            {
+                                redacts.push(tok);
+                            }
+                        }
+                    }
+                    let refs: Vec<&str> = redacts.iter().map(String::as_str).collect();
+                    CloudTestResult {
+                        ok: false,
+                        route_label,
+                        model_label,
+                        elapsed_ms,
+                        error: Some(prefs::sanitize_secret_error(&err.to_string(), &refs)),
+                    }
+                }
+            };
+            let _ = tx.send(payload);
+        });
+        cx.notify();
+    }
+
+    fn acp_dir(&self) -> std::path::PathBuf {
+        state::app_data_dir().join("acp")
+    }
+
+    fn refresh_acp_status(&mut self) {
+        self.acp_status = diagnose_acp_status(
+            &self.acp_agent_id,
+            &self.acp_custom_command,
+            &self.acp_custom_args,
+            &self.acp_dir(),
+        );
+    }
+
+    fn select_acp_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.acp_agent_id = id.to_owned();
+        self.acp_custom_error = None;
+        self.acp_test_result = None;
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.acp_agent_id = id.to_owned();
+            if let Err(err) = engine.save_settings(&s) {
+                let reason = err.to_string();
+                self.status_toast = Some(match self.lang {
+                    Lang::Ko => format!("ACP 에이전트 저장 실패: {reason}"),
+                    Lang::En => format!("Failed to save ACP agent: {reason}"),
+                });
+                cx.notify();
+                return;
+            }
+        }
+        self.refresh_acp_status();
+        let label = acp_preset_label(id, self.lang);
+        self.status_toast = Some(match self.lang {
+            Lang::Ko => format!("로컬 ACP 에이전트: {label}"),
+            Lang::En => format!("Local ACP agent: {label}"),
+        });
+        cx.notify();
+    }
+
+    fn save_acp_custom_command(&mut self, cx: &mut Context<Self>) {
+        let program = self
+            .acp_custom_command_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let raw_args = self.acp_custom_args_input.read(cx).value().to_owned();
+        let parsed_args = match prefs::parse_acp_args(&raw_args) {
+            Ok(args) => args,
+            Err(err) => {
+                let msg = acp_args_error_text(err, self.lang).to_owned();
+                self.acp_custom_error = Some(msg.clone());
+                self.status_toast = Some(msg);
+                cx.notify();
+                return;
+            }
+        };
+        if let Err(reason) =
+            weft_core::backend::acp::validate_custom_command(&program, &parsed_args)
+        {
+            let msg = acp_custom_command_error_text(reason, self.lang).to_owned();
+            self.acp_custom_error = Some(msg.clone());
+            self.status_toast = Some(msg);
+            cx.notify();
+            return;
+        }
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.acp_agent_id = weft_core::backend::acp::CUSTOM_AGENT_ID.to_owned();
+            s.acp_custom_command = program.clone();
+            s.acp_custom_args = parsed_args.clone();
+            if let Err(err) = engine.save_settings(&s) {
+                let msg = acp_custom_command_error_text(&err.to_string(), self.lang).to_owned();
+                self.acp_custom_error = Some(msg.clone());
+                self.status_toast = Some(msg);
+                cx.notify();
+                return;
+            }
+        }
+        self.acp_agent_id = weft_core::backend::acp::CUSTOM_AGENT_ID.to_owned();
+        self.acp_custom_command = program;
+        self.acp_custom_args = parsed_args;
+        self.acp_custom_error = None;
+        self.acp_test_result = None;
+        self.refresh_acp_status();
+        self.status_toast = Some(
+            i18n::tr(
+                self.lang,
+                "사용자 지정 ACP 커맨드를 저장했습니다.",
+                "Saved custom ACP command.",
+            )
+            .into(),
+        );
+        cx.notify();
+    }
+
+    fn start_test_acp_llm(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let ready = self.acp_status.as_ref().is_some_and(|s| s.ready);
+        if !prefs::can_test_acp_llm(self.egress_policy, self.acp_test_running, ready) {
+            if let Some(msg) = acp_test_disabled_reason(
+                self.egress_policy,
+                &self.acp_agent_id,
+                self.acp_status.as_ref(),
+                self.lang,
+            ) {
+                self.status_toast = Some(msg.into());
+                cx.notify();
+            }
+            return;
+        }
+        let route_label = acp_preset_label(&self.acp_agent_id, self.lang).to_owned();
+        let model_label = if self.acp_agent_id == weft_core::backend::acp::CUSTOM_AGENT_ID {
+            i18n::tr(self.lang, "사용자 지정", "custom").to_owned()
+        } else {
+            self.acp_agent_id.clone()
+        };
+        self.acp_test_running = true;
+        self.acp_test_result = None;
+        let tx = self.acp_test_tx.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let result = engine.test_acp_llm();
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let payload = match result {
+                Ok(()) => CloudTestResult {
+                    ok: true,
+                    route_label,
+                    model_label,
+                    elapsed_ms,
+                    error: None,
+                },
+                Err(err) => {
+                    let mut redacts = Vec::new();
+                    for sk in [
+                        SecretKey::Gemini,
+                        SecretKey::Deepgram,
+                        SecretKey::OpenAi,
+                        SecretKey::Anthropic,
+                        SecretKey::CustomLlm,
+                    ] {
+                        if let Ok(Some(v)) = engine.secrets().get(sk.as_str()) {
+                            redacts.push(v);
+                        }
+                    }
+                    if let Ok(s) = engine.settings() {
+                        for arg in s.acp_custom_args {
+                            if !arg.trim().is_empty() {
+                                redacts.push(arg);
                             }
                         }
                         for srv in s.servers {
@@ -3659,6 +3936,7 @@ impl WeftView {
             let icon = match sc {
                 ChatShortcut::Processing => "icons/sliders-horizontal.svg",
                 ChatShortcut::CloudModels => "icons/cloud.svg",
+                ChatShortcut::Acp => "icons/plug.svg",
                 ChatShortcut::Servers => "icons/server.svg",
             };
             actions = actions.child(ui::components::soft_button(
@@ -4477,12 +4755,14 @@ impl WeftView {
     fn render_chat(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let lang = self.lang;
         let has_active_server = self.servers.iter().any(|s| s.is_active());
+        let acp_ready = self.acp_status.as_ref().is_some_and(|s| s.ready);
         let blocker = chat_llm_blocker(
             self.llm_backend,
             &self.llm_fallbacks,
             self.llm_disabled,
             self.egress_policy,
             has_active_server,
+            acp_ready,
             self.cloud_llm,
             &self.custom_llm_url,
             &self.custom_llm_model,
@@ -5139,6 +5419,22 @@ impl WeftView {
             (
                 &self.custom_llm_model_input,
                 i18n::tr(lang, "Custom 모델명", "Custom model name"),
+            ),
+            (
+                &self.acp_custom_command_input,
+                i18n::tr(
+                    lang,
+                    "실행 파일 경로 (예: /usr/local/bin/my-acp)",
+                    "Executable path (e.g., /usr/local/bin/my-acp)",
+                ),
+            ),
+            (
+                &self.acp_custom_args_input,
+                i18n::tr(
+                    lang,
+                    "인자 (예: acp --stdio, 셸 미사용)",
+                    "Arguments (e.g., acp --stdio, no shell)",
+                ),
             ),
             (
                 &self.custom_header_name_input,
@@ -8886,6 +9182,11 @@ impl WeftView {
                 "icons/cloud.svg",
             ),
             (
+                SettingsTab::Acp,
+                i18n::tr(lang, "로컬 ACP 에이전트", "Local ACP Agents"),
+                "icons/plug.svg",
+            ),
+            (
                 SettingsTab::Servers,
                 i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
                 "icons/server.svg",
@@ -9289,6 +9590,7 @@ impl WeftView {
             }
             SettingsTab::Processing => self.render_processing_tab(p, cx),
             SettingsTab::CloudModels => self.render_cloud_models_tab(p, cx),
+            SettingsTab::Acp => self.render_acp_tab(p, cx),
             SettingsTab::Servers => self.render_servers_tab(p, cx),
             SettingsTab::Audio => {
                 let ids = omi_gatt_ids();
@@ -12078,6 +12380,7 @@ impl WeftView {
                                 | SettingsTab::Audio
                                 | SettingsTab::Models
                                 | SettingsTab::CloudModels
+                                | SettingsTab::Acp
                                 | SettingsTab::Servers
                                 | SettingsTab::Speakers
                                 | SettingsTab::Calendar
@@ -12221,23 +12524,40 @@ impl WeftView {
                 i18n::tr(lang, "요약 생성 (LLM)", "Summarization (LLM)"),
                 i18n::tr(
                     lang,
-                    "제목·요약·메모리·태스크 추출에 사용할 기본 1순위 엔진입니다.",
-                    "Primary engine used for titles, summaries, memories, and tasks.",
+                    "제목·요약·메모리·태스크 추출에 사용할 기본 1순위 엔진입니다. (로컬 ACP는 '표준' 정책 전용)",
+                    "Primary engine used for titles, summaries, memories, and tasks. (Local ACP requires Standard policy)",
                 ),
                 {
-                    let mut track = ui::components::segmented_track(p);
+                    let mut track = ui::components::segmented_track(p).flex_wrap();
                     for (b, label) in [
                         (Backend::OnDevice, i18n::tr(lang, "온디바이스", "On-Device")),
                         (Backend::Server, i18n::tr(lang, "자체 서버", "Self-Hosted")),
                         (Backend::Cloud, i18n::tr(lang, "클라우드", "Cloud")),
+                        (Backend::Acp, i18n::tr(lang, "로컬 ACP", "Local ACP")),
                         (Backend::Disabled, i18n::tr(lang, "사용 안 함", "Disabled")),
                     ] {
-                        track = track.child(ui::components::segmented_item(
+                        let acp_locked =
+                            b == Backend::Acp && !prefs::can_select_acp_llm(self.egress_policy);
+                        let item = ui::components::segmented_item(
                             label,
                             None,
                             self.llm_backend == b,
                             p,
                             cx.listener(move |this, _, _, cx| {
+                                if b == Backend::Acp
+                                    && !prefs::can_select_acp_llm(this.egress_policy)
+                                {
+                                    this.status_toast = Some(
+                                        i18n::tr(
+                                            this.lang,
+                                            "로컬 ACP는 외부 업체로 텍스트를 전송하므로 '표준' 정책에서만 선택할 수 있습니다.",
+                                            "Local ACP sends text to an external vendor and can only be selected under the Standard policy.",
+                                        )
+                                        .into(),
+                                    );
+                                    cx.notify();
+                                    return;
+                                }
                                 if let Some(engine) = &this.engine
                                     && let Ok(mut s) = engine.settings()
                                 {
@@ -12252,7 +12572,8 @@ impl WeftView {
                                     cx.notify();
                                 }
                             }),
-                        ));
+                        );
+                        track = track.child(if acp_locked { item.opacity(0.55) } else { item });
                     }
                     track
                 },
@@ -12307,11 +12628,13 @@ impl WeftView {
                 p,
             ));
 
+        let acp_ready = self.acp_status.as_ref().is_some_and(|s| s.ready);
         let gaps = processing_backend_gaps(
             self.stt_backend,
             self.llm_backend,
             self.egress_policy,
             self.servers.iter().any(|s| s.is_active()),
+            acp_ready,
             self.cloud_stt,
             self.cloud_llm,
             &self.custom_llm_url,
@@ -12323,8 +12646,8 @@ impl WeftView {
             i18n::tr(lang, "백엔드 세부 설정", "Backend Details"),
             i18n::tr(
                 lang,
-                "개별 모델 다운로드·API 키·자체 서버 주소는 각 전용 탭에서 관리합니다.",
-                "Manage model downloads, API keys, and self-hosted servers in their dedicated tabs.",
+                "개별 모델 다운로드·API 키·로컬 ACP 에이전트·자체 서버 주소는 각 전용 탭에서 관리합니다.",
+                "Manage model downloads, API keys, local ACP agents, and self-hosted servers in their dedicated tabs.",
             ),
             div()
                 .flex()
@@ -12348,6 +12671,17 @@ impl WeftView {
                     p,
                     cx.listener(|this, _, _, cx| {
                         this.settings_tab = SettingsTab::CloudModels;
+                        this.refresh_data(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(ui::components::soft_button(
+                    i18n::tr(lang, "로컬 ACP 에이전트", "Local ACP Agents"),
+                    Some("icons/plug.svg"),
+                    false,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings_tab = SettingsTab::Acp;
                         this.refresh_data(cx);
                         cx.notify();
                     }),
@@ -12480,12 +12814,13 @@ impl WeftView {
         let fallback_card = self.render_fallbacks_card(p, cx);
         let has_cloud_fallback =
             prefs::fallbacks_include_cloud(&self.stt_fallbacks, &self.llm_fallbacks);
+        let has_acp_fallback = prefs::fallbacks_include_acp(&self.llm_fallbacks);
 
         col.child(ui::components::section_label(
             i18n::tr(lang, "단계별 Fallback 순서", "Fallback Order"),
             p,
         ))
-        .when(has_cloud_fallback, |d| {
+        .when(has_cloud_fallback || has_acp_fallback, |d| {
             d.child(
                 div()
                     .px(px(14.))
@@ -12495,16 +12830,30 @@ impl WeftView {
                     .text_xs()
                     .text_color(p.on_accent_soft)
                     .child(if self.egress_policy == EgressPolicy::Standard {
-                        i18n::tr(
-                            lang,
-                            "주의: Fallback에 클라우드가 포함돼 있어 1순위 실패 시 음성·텍스트가 외부 API로 전송되고 비용이 발생할 수 있습니다.",
-                            "Warning: Cloud is in your fallback order. If the primary backend fails, audio/text may be sent externally and incur API charges.",
-                        )
+                        if has_acp_fallback && !has_cloud_fallback {
+                            i18n::tr(
+                                lang,
+                                "주의: LLM Fallback에 로컬 ACP가 포함돼 있어 1순위 실패 시 요약·질문 텍스트가 외부 업체로 전송될 수 있습니다. ('표준' 정책 전용)",
+                                "Warning: Local ACP is in your LLM fallback order. If the primary backend fails, text may be sent to an external vendor. (Standard policy only)",
+                            )
+                        } else if has_acp_fallback && has_cloud_fallback {
+                            i18n::tr(
+                                lang,
+                                "주의: Fallback에 클라우드·로컬 ACP가 포함돼 있어 1순위 실패 시 음성·텍스트가 외부 업체로 전송되고 비용이 발생할 수 있습니다.",
+                                "Warning: Cloud and/or Local ACP are in your fallback order. If the primary backend fails, audio/text may be sent externally and incur charges.",
+                            )
+                        } else {
+                            i18n::tr(
+                                lang,
+                                "주의: Fallback에 클라우드가 포함돼 있어 1순위 실패 시 음성·텍스트가 외부 API로 전송되고 비용이 발생할 수 있습니다.",
+                                "Warning: Cloud is in your fallback order. If the primary backend fails, audio/text may be sent externally and incur API charges.",
+                            )
+                        }
                     } else {
                         i18n::tr(
                             lang,
-                            "현재 보안 정책이 클라우드 외부 전송을 차단하므로, Fallback에 포함된 클라우드 단계는 건너뜁니다.",
-                            "Your current egress policy blocks cloud transfers, so cloud fallback steps will be skipped.",
+                            "현재 보안 정책이 클라우드·로컬 ACP 외부 전송을 차단하므로, Fallback에 포함된 해당 단계는 건너뜁니다.",
+                            "Your current egress policy blocks cloud and Local ACP transfers, so those fallback steps will be skipped.",
                         )
                     }),
             )
@@ -12530,7 +12879,11 @@ impl WeftView {
                           title: &'static str,
                           desc: &'static str,
                           cx: &mut Context<Self>| {
-            let candidates = prefs::fallback_candidates(primary, list);
+            let candidates = if is_llm {
+                prefs::llm_fallback_candidates(primary, list)
+            } else {
+                prefs::fallback_candidates(primary, list)
+            };
             let mut inner = div().flex().flex_col().w_full().min_w_0().gap(px(8.));
             if list.is_empty() {
                 inner = inner.child(div().text_xs().text_color(p.subtle).child(i18n::tr(
@@ -12606,15 +12959,44 @@ impl WeftView {
                 );
                 for cand in candidates {
                     let next = prefs::add_fallback(primary, list, cand);
-                    add_bar = add_bar.child(ui::components::soft_button(
-                        format!("+ {}", backend_label(cand, lang)),
+                    let acp_locked = is_llm
+                        && cand == Backend::Acp
+                        && !prefs::can_select_acp_llm(self.egress_policy);
+                    let btn = ui::components::soft_button(
+                        if acp_locked {
+                            match lang {
+                                Lang::Ko => format!(
+                                    "+ {} (표준 전용)",
+                                    backend_label(cand, lang)
+                                ),
+                                Lang::En => format!(
+                                    "+ {} (Standard only)",
+                                    backend_label(cand, lang)
+                                ),
+                            }
+                        } else {
+                            format!("+ {}", backend_label(cand, lang))
+                        },
                         None,
                         false,
                         p,
                         cx.listener(move |this, _, _, cx| {
+                            if acp_locked {
+                                this.status_toast = Some(
+                                    i18n::tr(
+                                        this.lang,
+                                        "로컬 ACP Fallback은 '표준' 정책에서만 추가할 수 있습니다.",
+                                        "Local ACP fallback can only be added under the Standard policy.",
+                                    )
+                                    .into(),
+                                );
+                                cx.notify();
+                                return;
+                            }
                             this.save_fallbacks(is_llm, next.clone(), cx);
                         }),
-                    ));
+                    );
+                    add_bar = add_bar.child(if acp_locked { btn.opacity(0.6) } else { btn });
                 }
                 inner = inner.child(add_bar);
             }
@@ -12884,6 +13266,397 @@ impl WeftView {
             }
         }
         block.into_any_element()
+    }
+
+    fn render_acp_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let lang = self.lang;
+        let policy_allowed = prefs::can_select_acp_llm(self.egress_policy);
+        let active_is_acp = self.llm_backend == Backend::Acp;
+        let is_custom = self.acp_agent_id == weft_core::backend::acp::CUSTOM_AGENT_ID;
+        let status = self.acp_status.as_ref();
+        let ready = status.is_some_and(|s| s.ready);
+        let test_enabled =
+            prefs::can_test_acp_llm(self.egress_policy, self.acp_test_running, ready);
+        let disabled_reason =
+            acp_test_disabled_reason(self.egress_policy, &self.acp_agent_id, status, lang);
+        let test_button_label = if self.acp_test_running {
+            i18n::tr(lang, "테스트 중…", "Testing…")
+        } else {
+            i18n::tr(lang, "연결 테스트", "Test Connection")
+        };
+
+        let notice_banner = div()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(10.))
+            .bg(p.accent_soft)
+            .text_xs()
+            .text_color(p.on_accent_soft)
+            .child(i18n::tr(
+                lang,
+                "외부 전송 고지: 로컬 ACP 에이전트가 요약·질문 텍스트를 해당 업체로 전송합니다. 도구·파일·터미널 권한은 모두 차단된 상태로 실행되며, '표준' 정책에서만 허용됩니다.",
+                "External transfer notice: Local ACP agents send summary and chat text to their respective vendor. Tools, files, and terminal access are fully disabled, and execution is allowed only under the Standard policy.",
+            ));
+
+        let mut presets_card = ui::components::inset_group(p);
+        for (idx, preset_id) in prefs::ACP_PRESET_IDS.iter().enumerate() {
+            if idx > 0 {
+                presets_card = presets_card.child(ui::components::hairline(p));
+            }
+            let selected = self.acp_agent_id == *preset_id;
+            let pid = *preset_id;
+            presets_card = presets_card.child(ui::components::setting_row(
+                acp_preset_label(pid, lang),
+                acp_preset_detail(pid, lang),
+                if selected {
+                    status_chip(i18n::tr(lang, "선택됨", "Selected"), p.on_accent, p.accent)
+                        .into_any_element()
+                } else {
+                    ui::components::soft_button(
+                        i18n::tr(lang, "선택", "Select"),
+                        None,
+                        false,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.select_acp_agent(pid, cx);
+                        }),
+                    )
+                    .into_any_element()
+                },
+                p,
+            ));
+        }
+
+        let diag_card = {
+            let (chip_label, chip_fg, chip_bg) = match status {
+                Some(s) if s.ready => (i18n::tr(lang, "준비됨", "Ready"), p.on_ok, p.ok),
+                Some(_) => (
+                    i18n::tr(lang, "설치·설정 필요", "Action Needed"),
+                    p.text,
+                    p.elevated,
+                ),
+                None => (
+                    i18n::tr(lang, "에이전트 미선택", "Not Selected"),
+                    p.muted,
+                    p.elevated,
+                ),
+            };
+            let detail_text = match status {
+                Some(s) if s.ready => acp_notice_message(s, lang).to_owned(),
+                Some(s) => acp_missing_message(s, lang),
+                None => i18n::tr(
+                    lang,
+                    "위 목록에서 사용할 로컬 ACP 에이전트를 선택하세요.",
+                    "Select a local ACP agent from the list above.",
+                )
+                .to_owned(),
+            };
+            let install_cmd = status.and_then(|s| s.install_command.clone());
+
+            let mut card = ui::components::inset_group(p).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(16.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().text_sm().text_color(p.text).child(i18n::tr(
+                                        lang,
+                                        "설치 · 로그인 진단",
+                                        "Install & Login Check",
+                                    )))
+                                    .child(status_chip(chip_label, chip_fg, chip_bg)),
+                            )
+                            .child(div().text_xs().text_color(p.muted).child(detail_text)),
+                    )
+                    .child(div().flex_shrink_0().child(ui::components::soft_button(
+                        i18n::tr(lang, "다시 진단", "Re-check"),
+                        Some("icons/refresh-cw.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.refresh_acp_status();
+                            this.status_toast = Some(
+                                i18n::tr(
+                                    this.lang,
+                                    "로컬 ACP 상태를 다시 확인했습니다.",
+                                    "Rechecked local ACP status.",
+                                )
+                                .into(),
+                            );
+                            cx.notify();
+                        }),
+                    ))),
+            );
+            if let Some(cmd) = install_cmd {
+                let cmd_copy = cmd.clone();
+                card = card.child(ui::components::hairline(p)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(12.))
+                        .px(px(18.))
+                        .py(px(12.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .rounded(px(6.))
+                                .bg(p.elevated)
+                                .text_xs()
+                                .text_color(p.text)
+                                .child(cmd),
+                        )
+                        .child(div().flex_shrink_0().child(ui::components::soft_button(
+                            i18n::tr(lang, "명령 복사", "Copy Command"),
+                            Some("icons/copy.svg"),
+                            false,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(cmd_copy.clone()));
+                                this.status_toast = Some(
+                                    i18n::tr(
+                                        this.lang,
+                                        "설치/로그인 명령을 복사했습니다.",
+                                        "Copied install/login command.",
+                                    )
+                                    .into(),
+                                );
+                                cx.notify();
+                            }),
+                        ))),
+                );
+            }
+            card
+        };
+
+        let mut test_card = ui::components::inset_group(p).child(ui::components::setting_row(
+            i18n::tr(lang, "로컬 ACP 연결 테스트", "Local ACP Connection Test"),
+            if self.acp_agent_id.trim().is_empty() {
+                i18n::tr(lang, "선택된 에이전트 없음", "No agent selected").to_owned()
+            } else {
+                let label = acp_preset_label(&self.acp_agent_id, lang);
+                match lang {
+                    Lang::Ko => format!("선택된 에이전트: {label}"),
+                    Lang::En => format!("Selected agent: {label}"),
+                }
+            },
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(!active_is_acp || !policy_allowed, |d| {
+                    d.child(ui::components::soft_button(
+                        i18n::tr(lang, "처리 구성", "Processing"),
+                        Some("icons/sliders-horizontal.svg"),
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_tab = SettingsTab::Processing;
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .child(if test_enabled {
+                    ui::components::primary_button(
+                        test_button_label,
+                        Some("icons/plug.svg"),
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.start_test_acp_llm(cx);
+                        }),
+                    )
+                } else {
+                    ui::components::disabled_button(test_button_label, Some("icons/plug.svg"), p)
+                }),
+            p,
+        ));
+        if let Some(reason) = disabled_reason {
+            test_card = test_card.child(ui::components::hairline(p)).child(
+                div()
+                    .px(px(18.))
+                    .py(px(10.))
+                    .text_xs()
+                    .text_color(p.warn)
+                    .child(reason),
+            );
+        } else if !active_is_acp {
+            test_card = test_card.child(ui::components::hairline(p)).child(
+                div().px(px(18.)).py(px(10.)).text_xs().text_color(p.muted).child(
+                    i18n::tr(
+                        lang,
+                        "1순위 LLM 설정을 바꾸지 않고 위에서 선택한 로컬 ACP 에이전트를 시험합니다. 실제 요약 경로에 쓰려면 '처리 구성'에서 요약 생성(LLM)을 '로컬 ACP'로 선택하세요.",
+                        "Connection test probes the selected local ACP agent without changing your primary LLM. To use it for summaries, set Summarization (LLM) to Local ACP under Processing.",
+                    ),
+                ),
+            );
+        }
+        if let Some(res) = &self.acp_test_result {
+            let fg = if res.ok { p.ok } else { p.danger };
+            let text = if res.ok {
+                match lang {
+                    Lang::Ko => format!(
+                        "연결 성공 · {} ({}) · {} ms",
+                        res.route_label, res.model_label, res.elapsed_ms
+                    ),
+                    Lang::En => format!(
+                        "Connected · {} ({}) · {} ms",
+                        res.route_label, res.model_label, res.elapsed_ms
+                    ),
+                }
+            } else {
+                let err = res.error.as_deref().unwrap_or("");
+                match lang {
+                    Lang::Ko => format!(
+                        "연결 실패 · {} ({} ms): {err}",
+                        res.route_label, res.elapsed_ms
+                    ),
+                    Lang::En => format!(
+                        "Failed · {} ({} ms): {err}",
+                        res.route_label, res.elapsed_ms
+                    ),
+                }
+            };
+            test_card = test_card.child(ui::components::hairline(p)).child(
+                div()
+                    .px(px(18.))
+                    .py(px(12.))
+                    .text_xs()
+                    .text_color(fg)
+                    .child(text),
+            );
+        }
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(14.))
+            .child(notice_banner)
+            .child(ui::components::section_label(
+                i18n::tr(lang, "에이전트 프리셋", "Agent Presets"),
+                p,
+            ))
+            .child(presets_card);
+
+        if is_custom {
+            let custom_card = ui::components::inset_group(p).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_sm().text_color(p.text).child(i18n::tr(
+                                lang,
+                                "사용자 지정 ACP 커맨드",
+                                "Custom ACP Command",
+                            )))
+                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                lang,
+                                "셸(sh -c)을 거치지 않고 실행 파일에 인자 배열을 직접 전달합니다. 공백 포함 인자는 따옴표로 감싸세요.",
+                                "Executes the binary directly with an argv list (no sh -c shell). Wrap arguments containing spaces in quotes.",
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .w_full()
+                            .min_w_0()
+                            .on_key_down(cx.listener(
+                                |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    let composing = this
+                                        .acp_custom_command_input
+                                        .read(cx)
+                                        .buffer
+                                        .marked
+                                        .is_some()
+                                        || this
+                                            .acp_custom_args_input
+                                            .read(cx)
+                                            .buffer
+                                            .marked
+                                            .is_some();
+                                    if is_plain_enter_submit(event, composing) {
+                                        this.save_acp_custom_command(cx);
+                                    }
+                                },
+                            ))
+                            .child(self.acp_custom_command_input.clone())
+                            .child(self.acp_custom_args_input.clone()),
+                    )
+                    .when_some(self.acp_custom_error.clone(), |d, err| {
+                        d.child(div().text_xs().text_color(p.danger).child(err))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(div().text_xs().text_color(p.subtle).child(i18n::tr(
+                                lang,
+                                "오류·로그에는 인자 원문을 절대 기록하지 않습니다.",
+                                "Raw argument values are never written to errors or logs.",
+                            )))
+                            .child(ui::components::primary_button(
+                                i18n::tr(lang, "저장 및 진단", "Save & Check"),
+                                Some("icons/check.svg"),
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_acp_custom_command(cx);
+                                }),
+                            )),
+                    ),
+            );
+            col = col
+                .child(ui::components::section_label(
+                    i18n::tr(lang, "사용자 지정 실행 설정", "Custom Executable"),
+                    p,
+                ))
+                .child(custom_card);
+        }
+
+        col.child(ui::components::section_label(
+            i18n::tr(
+                lang,
+                "상태 진단 및 연결 테스트",
+                "Diagnostics & Connection Test",
+            ),
+            p,
+        ))
+        .child(diag_card)
+        .child(test_card)
     }
 
     fn render_cloud_models_tab(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
@@ -15197,6 +15970,228 @@ fn cloud_llm_configured(
     }
 }
 
+fn acp_preset_label(id: &str, lang: Lang) -> &'static str {
+    match id {
+        "claude-haiku" => "Claude Code (Haiku)",
+        "claude-sonnet" => "Claude Code (Sonnet)",
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        "opencode" => "OpenCode (ACP)",
+        weft_core::backend::acp::CUSTOM_AGENT_ID => {
+            i18n::tr(lang, "사용자 지정 ACP 커맨드", "Custom ACP Command")
+        }
+        _ => i18n::tr(lang, "미선택", "Not Selected"),
+    }
+}
+
+fn acp_preset_detail(id: &str, lang: Lang) -> &'static str {
+    match id {
+        "claude-haiku" => i18n::tr(
+            lang,
+            "claude CLI + claude-agent-acp 어댑터 (빠른 요약·질문)",
+            "claude CLI + claude-agent-acp adapter (fast summaries and chat)",
+        ),
+        "claude-sonnet" => i18n::tr(
+            lang,
+            "claude CLI + claude-agent-acp 어댑터 (균형 품질)",
+            "claude CLI + claude-agent-acp adapter (balanced quality)",
+        ),
+        "codex" => i18n::tr(
+            lang,
+            "codex CLI + codex-acp 어댑터 (격리된 CODEX_HOME 로그인 사용)",
+            "codex CLI + codex-acp adapter (isolated CODEX_HOME login)",
+        ),
+        "antigravity" => i18n::tr(
+            lang,
+            "agy CLI 직접 ACP 연결 (도구·텔레메트리 비활성)",
+            "Direct agy CLI ACP connection (tools and telemetry disabled)",
+        ),
+        "opencode" => i18n::tr(
+            lang,
+            "opencode acp 서브커맨드 직접 연결",
+            "Direct opencode acp subcommand connection",
+        ),
+        weft_core::backend::acp::CUSTOM_AGENT_ID => i18n::tr(
+            lang,
+            "직접 입력한 실행 파일과 인자 배열을 셸 없이 실행합니다.",
+            "Runs your configured binary and argv list directly without a shell.",
+        ),
+        _ => "",
+    }
+}
+
+fn diagnose_acp_status(
+    agent_id: &str,
+    custom_command: &str,
+    custom_args: &[String],
+    dir: &std::path::Path,
+) -> Option<weft_core::backend::acp::AcpAgentStatus> {
+    let trimmed = agent_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed == weft_core::backend::acp::CUSTOM_AGENT_ID {
+        return Some(weft_core::backend::acp::custom_status(
+            &weft_core::backend::acp::CustomCommand {
+                program: custom_command.trim().to_owned(),
+                args: custom_args.to_vec(),
+            },
+        ));
+    }
+    weft_core::backend::acp::find(trimmed).map(|agent| agent.status(dir))
+}
+
+fn acp_args_error_text(err: prefs::AcpArgsError, lang: Lang) -> &'static str {
+    match err {
+        prefs::AcpArgsError::UnclosedQuote => i18n::tr(
+            lang,
+            "따옴표가 닫히지 않았습니다. 쌍따옴표 또는 홑따옴표를 확인하세요.",
+            "Unclosed quote in arguments. Check single and double quotes.",
+        ),
+        prefs::AcpArgsError::TrailingEscape => i18n::tr(
+            lang,
+            "인자 끝의 역슬래시(\\) 이스케이프가 완료되지 않았습니다.",
+            "Incomplete trailing backslash (\\) escape in arguments.",
+        ),
+        prefs::AcpArgsError::ControlCharacter => i18n::tr(
+            lang,
+            "인자에 제어 문자나 줄바꿈을 넣을 수 없습니다.",
+            "Arguments cannot contain control characters or newlines.",
+        ),
+    }
+}
+
+fn acp_custom_command_error_text(err: &str, lang: Lang) -> &'static str {
+    use weft_core::backend::acp::validate_custom_command;
+    if validate_custom_command("", &[]).is_err_and(|e| e == err) {
+        i18n::tr(
+            lang,
+            "실행 파일 경로를 입력하세요.",
+            "Enter an executable path.",
+        )
+    } else if validate_custom_command("a\nb", &[]).is_err_and(|e| e == err) {
+        i18n::tr(
+            lang,
+            "실행 파일 경로에 제어 문자나 줄바꿈을 넣을 수 없습니다.",
+            "Executable path cannot contain control characters or newlines.",
+        )
+    } else if validate_custom_command("ok", &["\n".into()]).is_err_and(|e| e == err) {
+        i18n::tr(
+            lang,
+            "인자에 제어 문자나 줄바꿈을 넣을 수 없습니다.",
+            "Arguments cannot contain control characters or newlines.",
+        )
+    } else {
+        i18n::tr(
+            lang,
+            "사용자 지정 ACP 커맨드 검증에 실패했습니다.",
+            "Custom ACP command validation failed.",
+        )
+    }
+}
+
+fn acp_missing_message(status: &weft_core::backend::acp::AcpAgentStatus, lang: Lang) -> String {
+    let Some(raw) = status.missing.as_deref() else {
+        return String::new();
+    };
+    match lang {
+        Lang::Ko => raw.to_owned(),
+        Lang::En => {
+            if let Some(cmd) = status.install_command.as_deref() {
+                if status.id == "opencode" {
+                    format!("Install and sign in to opencode CLI: {cmd}")
+                } else {
+                    format!("Run in Terminal: {cmd}")
+                }
+            } else if status.id == weft_core::backend::acp::CUSTOM_AGENT_ID {
+                let not_found_msg = weft_core::backend::acp::custom_status(
+                    &weft_core::backend::acp::CustomCommand {
+                        program: "/nonexistent/weft-acp-probe".into(),
+                        args: Vec::new(),
+                    },
+                )
+                .missing;
+                if not_found_msg.as_deref() == Some(raw) {
+                    "Custom ACP executable could not be found.".into()
+                } else {
+                    acp_custom_command_error_text(raw, Lang::En).into()
+                }
+            } else {
+                let cli = match status.id.as_str() {
+                    "claude-haiku" | "claude-sonnet" => "claude",
+                    "codex" => "codex",
+                    "antigravity" => "agy",
+                    "opencode" => "opencode",
+                    _ => "ACP",
+                };
+                format!("Install and sign in to {cli} CLI.")
+            }
+        }
+    }
+}
+
+fn acp_notice_message(
+    status: &weft_core::backend::acp::AcpAgentStatus,
+    lang: Lang,
+) -> &'static str {
+    if status.id == "antigravity" {
+        i18n::tr(
+            lang,
+            "준비됨. 요약·질문 텍스트를 Google로 보냅니다. 데이터 사용을 끄지 않으면 사람이 검토할 수 있습니다.",
+            "Ready. Sends summary and chat text to Google. Data may be reviewed by humans if data sharing is enabled.",
+        )
+    } else if status.id == weft_core::backend::acp::CUSTOM_AGENT_ID {
+        i18n::tr(
+            lang,
+            "준비됨. 사용자 지정 로컬 ACP 에이전트가 요약·질문 텍스트를 외부 업체로 전송할 수 있습니다.",
+            "Ready. Your custom local ACP agent may send summary and chat text to an external vendor.",
+        )
+    } else {
+        i18n::tr(
+            lang,
+            "준비됨. 요약·질문 텍스트를 해당 업체로 보냅니다.",
+            "Ready. Sends summary and chat text to the selected vendor.",
+        )
+    }
+}
+
+fn acp_test_disabled_reason(
+    policy: EgressPolicy,
+    agent_id: &str,
+    status: Option<&weft_core::backend::acp::AcpAgentStatus>,
+    lang: Lang,
+) -> Option<&'static str> {
+    match policy {
+        EgressPolicy::DeviceOnly => Some(i18n::tr(
+            lang,
+            "현재 '기기 내 완결' 정책이 켜져 있어 로컬 ACP 연결 테스트가 차단되었습니다. 시험하려면 '처리 구성'에서 '표준' 정책으로 바꾸세요.",
+            "Device Only policy is active, so local ACP connection testing is blocked. Switch to Standard policy under Processing to test.",
+        )),
+        EgressPolicy::PrivateOnly => Some(i18n::tr(
+            lang,
+            "현재 '사설망·로컬 전용' 정책이 켜져 있어 로컬 ACP 연결 테스트가 차단되었습니다. 로컬 ACP는 '표준' 정책에서만 실행됩니다.",
+            "Private / Local Only policy is active, so local ACP connection testing is blocked. Local ACP runs only under the Standard policy.",
+        )),
+        EgressPolicy::Standard => {
+            if agent_id.trim().is_empty() || status.is_none() {
+                Some(i18n::tr(
+                    lang,
+                    "연결 테스트를 실행하려면 먼저 로컬 ACP 에이전트를 선택하세요.",
+                    "Select a local ACP agent before running a connection test.",
+                ))
+            } else if status.is_some_and(|s| !s.ready) {
+                Some(i18n::tr(
+                    lang,
+                    "선택한 에이전트의 설치·로그인 또는 실행 파일 경로 확인이 완료되지 않았습니다.",
+                    "The selected agent is not ready yet. Complete install/login or fix the executable path first.",
+                ))
+            } else {
+                None
+            }
+        }
+    }
+}
+
 fn cloud_llm_test_ready(
     provider: CloudLlm,
     custom_llm_url: &str,
@@ -15365,6 +16360,8 @@ enum ProcessingGapKind {
     CloudSttKeyMissing,
     CloudLlmKeyMissing,
     CustomLlmUrlMissing,
+    AcpNotReady,
+    PolicyBlocksAcp,
     DeviceOnlyBlocksRemote,
 }
 
@@ -15428,6 +16425,32 @@ impl ProcessingGap {
                 ),
                 i18n::tr(lang, "클라우드 모델", "Cloud Models"),
             ),
+            ProcessingGapKind::AcpNotReady => (
+                i18n::tr(
+                    lang,
+                    "로컬 ACP 에이전트 미준비",
+                    "Local ACP agent not ready",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택한 에이전트 설치·로그인 또는 사용자 지정 커맨드 경로를 확인하세요.",
+                    "Check the selected agent installation/login or custom command path.",
+                ),
+                i18n::tr(lang, "로컬 ACP 에이전트", "Local ACP Agents"),
+            ),
+            ProcessingGapKind::PolicyBlocksAcp => (
+                i18n::tr(
+                    lang,
+                    "보안 정책이 로컬 ACP를 차단함",
+                    "Egress policy blocks Local ACP",
+                ),
+                i18n::tr(
+                    lang,
+                    "로컬 ACP는 '표준' 외부 전송 정책에서만 실행됩니다. 정책을 바꾸거나 다른 LLM 경로를 고르세요.",
+                    "Local ACP runs only under the Standard egress policy. Change the policy or choose another LLM route.",
+                ),
+                i18n::tr(lang, "처리 구성", "Processing"),
+            ),
             ProcessingGapKind::DeviceOnlyBlocksRemote => (
                 i18n::tr(
                     lang,
@@ -15451,6 +16474,7 @@ fn processing_backend_gaps(
     llm: Backend,
     policy: EgressPolicy,
     has_active_server: bool,
+    acp_ready: bool,
     cloud_stt: CloudStt,
     cloud_llm: CloudLlm,
     custom_llm_url: &str,
@@ -15459,11 +16483,17 @@ fn processing_backend_gaps(
 ) -> Vec<ProcessingGap> {
     let mut out = Vec::new();
     let uses_remote = matches!(stt, Backend::Cloud | Backend::Server)
-        || matches!(llm, Backend::Cloud | Backend::Server);
+        || matches!(llm, Backend::Cloud | Backend::Server | Backend::Acp);
     if policy == EgressPolicy::DeviceOnly && uses_remote {
         out.push(ProcessingGap {
             kind: ProcessingGapKind::DeviceOnlyBlocksRemote,
             target_tab: SettingsTab::Models,
+        });
+    }
+    if policy == EgressPolicy::PrivateOnly && llm == Backend::Acp {
+        out.push(ProcessingGap {
+            kind: ProcessingGapKind::PolicyBlocksAcp,
+            target_tab: SettingsTab::Processing,
         });
     }
     if stt == Backend::OnDevice && !on_device_stt_installed {
@@ -15499,6 +16529,12 @@ fn processing_backend_gaps(
         out.push(ProcessingGap {
             kind,
             target_tab: SettingsTab::CloudModels,
+        });
+    }
+    if llm == Backend::Acp && !acp_ready {
+        out.push(ProcessingGap {
+            kind: ProcessingGapKind::AcpNotReady,
+            target_tab: SettingsTab::Acp,
         });
     }
     out
@@ -15852,6 +16888,7 @@ fn is_task_overdue(task: &Task, now_ms: i64) -> bool {
 enum ChatShortcut {
     Processing,
     CloudModels,
+    Acp,
     Servers,
 }
 
@@ -15860,6 +16897,7 @@ impl ChatShortcut {
         match self {
             Self::Processing => SettingsTab::Processing,
             Self::CloudModels => SettingsTab::CloudModels,
+            Self::Acp => SettingsTab::Acp,
             Self::Servers => SettingsTab::Servers,
         }
     }
@@ -15868,6 +16906,7 @@ impl ChatShortcut {
         match self {
             Self::Processing => i18n::tr(lang, "처리 구성", "Processing"),
             Self::CloudModels => i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+            Self::Acp => i18n::tr(lang, "로컬 ACP 에이전트", "Local ACP Agents"),
             Self::Servers => i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
         }
     }
@@ -15879,6 +16918,7 @@ enum ChatNoticeKind {
     BlockedByDeviceOnly,
     BlockedByPrivateOnly,
     CloudNotConfigured,
+    AcpNotConfigured,
     ServerNotConfigured,
     OnDeviceNotConfigured,
     Retryable,
@@ -15929,6 +16969,7 @@ fn chat_llm_blocker(
     llm_disabled: bool,
     policy: EgressPolicy,
     has_active_server: bool,
+    acp_ready: bool,
     cloud_llm: CloudLlm,
     custom_llm_url: &str,
     custom_llm_model: &str,
@@ -15973,7 +17014,7 @@ fn chat_llm_blocker(
     let any_usable = allowed.iter().any(|b| match b {
         Backend::Cloud => cloud_ready,
         Backend::Server => has_active_server,
-        Backend::Acp => true,
+        Backend::Acp => acp_ready,
         Backend::OnDevice | Backend::Disabled => false,
     });
     if any_usable {
@@ -15991,27 +17032,56 @@ fn chat_llm_blocker(
                 ),
                 i18n::tr(
                     lang,
-                    "현재 '기기 내 완결' 정책이 켜져 있어 클라우드·자체 서버로 질문을 보낼 수 없습니다. '처리 구성'에서 전송 정책을 확인하세요.",
-                    "Device-Only policy prevents sending questions to cloud or self-hosted servers. Review your egress policy under Processing.",
+                    "현재 '기기 내 완결' 정책이 켜져 있어 클라우드·자체 서버·로컬 ACP로 질문을 보낼 수 없습니다. '처리 구성'에서 전송 정책을 확인하세요.",
+                    "Device-Only policy prevents sending questions to cloud, self-hosted servers, or Local ACP. Review your egress policy under Processing.",
                 ),
                 vec![ChatShortcut::Processing],
             ))
         }
         (EgressPolicy::PrivateOnly, Backend::Cloud | Backend::Acp) => Some(chat_notice(
             ChatNoticeKind::BlockedByPrivateOnly,
-            i18n::tr(
-                lang,
-                "사설망·로컬 전용 정책이 클라우드 질문을 차단했습니다",
-                "Private / Local Only policy blocks cloud chat",
-            ),
-            i18n::tr(
-                lang,
-                "현재 '사설망·로컬 전용' 정책이 켜져 있어 클라우드 LLM으로 질문을 보낼 수 없습니다. '처리 구성'에서 정책을 바꾸거나 자체 서버를 연결하세요.",
-                "Private / Local Only policy prevents sending questions to a cloud LLM. Update the policy under Processing or configure a self-hosted server.",
-            ),
+            if llm_backend == Backend::Acp {
+                i18n::tr(
+                    lang,
+                    "사설망·로컬 전용 정책이 로컬 ACP 질문을 차단했습니다",
+                    "Private / Local Only policy blocks Local ACP chat",
+                )
+            } else {
+                i18n::tr(
+                    lang,
+                    "사설망·로컬 전용 정책이 클라우드 질문을 차단했습니다",
+                    "Private / Local Only policy blocks cloud chat",
+                )
+            },
+            if llm_backend == Backend::Acp {
+                i18n::tr(
+                    lang,
+                    "현재 '사설망·로컬 전용' 정책이 켜져 있어 로컬 ACP 에이전트로 질문을 보낼 수 없습니다. '처리 구성'에서 정책을 바꾸거나 자체 서버를 연결하세요.",
+                    "Private / Local Only policy prevents sending questions to a Local ACP agent. Update the policy under Processing or configure a self-hosted server.",
+                )
+            } else {
+                i18n::tr(
+                    lang,
+                    "현재 '사설망·로컬 전용' 정책이 켜져 있어 클라우드 LLM으로 질문을 보낼 수 없습니다. '처리 구성'에서 정책을 바꾸거나 자체 서버를 연결하세요.",
+                    "Private / Local Only policy prevents sending questions to a cloud LLM. Update the policy under Processing or configure a self-hosted server.",
+                )
+            },
             vec![ChatShortcut::Processing, ChatShortcut::Servers],
         )),
-        (EgressPolicy::Standard, Backend::Acp) => None,
+        (EgressPolicy::Standard, Backend::Acp) => Some(chat_notice(
+            ChatNoticeKind::AcpNotConfigured,
+            i18n::tr(
+                lang,
+                "로컬 ACP 에이전트 설정이 필요합니다",
+                "Local ACP agent setup required",
+            ),
+            i18n::tr(
+                lang,
+                "선택한 로컬 ACP 에이전트가 아직 설치·로그인되지 않았거나 실행 파일 경로가 유효하지 않습니다. '로컬 ACP 에이전트'에서 진단 결과를 확인하세요.",
+                "The selected Local ACP agent is not installed/signed in or its executable path is invalid. Review diagnostics under Local ACP Agents.",
+            ),
+            vec![ChatShortcut::Acp, ChatShortcut::Processing],
+        )),
         (_, Backend::Cloud) => Some(chat_notice(
             ChatNoticeKind::CloudNotConfigured,
             i18n::tr(
@@ -16100,6 +17170,20 @@ fn classify_chat_backend_error(
                     "On-device LLM is not wired on macOS yet. Configure another route under Processing or Cloud Models.",
                 ),
                 vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+            ),
+            "acp" | "acp agent" | "acp command" => chat_notice(
+                ChatNoticeKind::AcpNotConfigured,
+                i18n::tr(
+                    lang,
+                    "로컬 ACP 에이전트 설정이 필요합니다",
+                    "Local ACP agent setup required",
+                ),
+                i18n::tr(
+                    lang,
+                    "에이전트 설치·로그인 상태 또는 사용자 지정 커맨드 경로를 '로컬 ACP 에이전트'에서 확인하세요.",
+                    "Check agent installation/login or custom command path under Local ACP Agents.",
+                ),
+                vec![ChatShortcut::Acp, ChatShortcut::Processing],
             ),
             "key" | "model" => chat_notice(
                 ChatNoticeKind::CloudNotConfigured,
@@ -16304,6 +17388,7 @@ mod tests {
             Backend::Cloud,
             EgressPolicy::DeviceOnly,
             false,
+            false,
             CloudStt::Deepgram,
             CloudLlm::Custom,
             "",
@@ -16323,6 +17408,7 @@ mod tests {
             Backend::OnDevice,
             EgressPolicy::Standard,
             false,
+            false,
             CloudStt::Deepgram,
             CloudLlm::Gemini,
             "",
@@ -16337,6 +17423,7 @@ mod tests {
             Backend::Cloud,
             EgressPolicy::Standard,
             true,
+            false,
             CloudStt::Deepgram,
             CloudLlm::Custom,
             "http://localhost:11434/v1",
@@ -16344,6 +17431,52 @@ mod tests {
             true,
         );
         assert!(none.is_empty());
+
+        let acp_missing = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::Acp,
+            EgressPolicy::Standard,
+            false,
+            false,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            true,
+        );
+        assert_eq!(acp_missing.len(), 1);
+        assert_eq!(acp_missing[0].kind, ProcessingGapKind::AcpNotReady);
+        assert_eq!(acp_missing[0].target_tab, SettingsTab::Acp);
+
+        let acp_priv = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::Acp,
+            EgressPolicy::PrivateOnly,
+            false,
+            true,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            true,
+        );
+        assert_eq!(acp_priv.len(), 1);
+        assert_eq!(acp_priv[0].kind, ProcessingGapKind::PolicyBlocksAcp);
+        assert_eq!(acp_priv[0].target_tab, SettingsTab::Processing);
+
+        let acp_ok = processing_backend_gaps(
+            Backend::OnDevice,
+            Backend::Acp,
+            EgressPolicy::Standard,
+            false,
+            true,
+            CloudStt::Deepgram,
+            CloudLlm::Gemini,
+            "",
+            &secrets,
+            true,
+        );
+        assert!(acp_ok.is_empty());
     }
 
     #[test]
@@ -16598,6 +17731,7 @@ mod tests {
             true,
             EgressPolicy::Standard,
             false,
+            false,
             CloudLlm::OpenAi,
             "",
             "",
@@ -16614,6 +17748,7 @@ mod tests {
             false,
             EgressPolicy::DeviceOnly,
             false,
+            false,
             CloudLlm::OpenAi,
             "",
             "",
@@ -16629,6 +17764,7 @@ mod tests {
             &[],
             false,
             EgressPolicy::PrivateOnly,
+            false,
             false,
             CloudLlm::OpenAi,
             "",
@@ -16648,6 +17784,7 @@ mod tests {
                 false,
                 EgressPolicy::PrivateOnly,
                 true,
+                false,
                 CloudLlm::OpenAi,
                 "",
                 "",
@@ -16662,6 +17799,7 @@ mod tests {
             &[],
             false,
             EgressPolicy::Standard,
+            false,
             false,
             CloudLlm::OpenAi,
             "",
@@ -16682,6 +17820,7 @@ mod tests {
                 false,
                 EgressPolicy::Standard,
                 false,
+                false,
                 CloudLlm::OpenAi,
                 "",
                 "",
@@ -16691,11 +17830,80 @@ mod tests {
             .is_none()
         );
 
+        // ACP는 준비 상태와 Standard 정책을 모두 만족할 때만 질문 가능.
+        let acp_missing = chat_llm_blocker(
+            Backend::Acp,
+            &[],
+            false,
+            EgressPolicy::Standard,
+            false,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::Ko,
+        )
+        .unwrap();
+        assert_eq!(acp_missing.kind, ChatNoticeKind::AcpNotConfigured);
+        assert_eq!(acp_missing.shortcuts[0], ChatShortcut::Acp);
+
+        assert!(
+            chat_llm_blocker(
+                Backend::Acp,
+                &[],
+                false,
+                EgressPolicy::Standard,
+                false,
+                true,
+                CloudLlm::OpenAi,
+                "",
+                "",
+                &secrets,
+                Lang::Ko,
+            )
+            .is_none()
+        );
+
+        let acp_priv = chat_llm_blocker(
+            Backend::Acp,
+            &[],
+            false,
+            EgressPolicy::PrivateOnly,
+            false,
+            true,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(acp_priv.kind, ChatNoticeKind::BlockedByPrivateOnly);
+        assert!(acp_priv.title.contains("ACP"));
+
+        let acp_dev = chat_llm_blocker(
+            Backend::Acp,
+            &[],
+            false,
+            EgressPolicy::DeviceOnly,
+            false,
+            true,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(acp_dev.kind, ChatNoticeKind::BlockedByDeviceOnly);
+
         let on_device = chat_llm_blocker(
             Backend::OnDevice,
             &[],
             false,
             EgressPolicy::DeviceOnly,
+            false,
             false,
             CloudLlm::OpenAi,
             "",
@@ -16705,6 +17913,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(on_device.kind, ChatNoticeKind::OnDeviceNotConfigured);
+    }
+
+    #[test]
+    fn acp_helpers_localize_without_hangul_in_english_and_validate_custom_command() {
+        let contains_hangul = |s: &str| {
+            s.chars().any(|c| {
+                ('\u{ac00}'..='\u{d7a3}').contains(&c) || ('\u{3130}'..='\u{318f}').contains(&c)
+            })
+        };
+        for id in prefs::ACP_PRESET_IDS {
+            assert!(!acp_preset_label(id, Lang::Ko).is_empty());
+            assert!(!contains_hangul(acp_preset_label(id, Lang::En)));
+            assert!(!contains_hangul(acp_preset_detail(id, Lang::En)));
+        }
+        let missing_status =
+            weft_core::backend::acp::custom_status(&weft_core::backend::acp::CustomCommand {
+                program: "/nonexistent/weft-acp-check".into(),
+                args: vec!["--secret-arg".into()],
+            });
+        assert!(!missing_status.ready);
+        let en_missing = acp_missing_message(&missing_status, Lang::En);
+        assert!(!contains_hangul(&en_missing));
+        assert!(!en_missing.contains("--secret-arg"));
+        assert!(!contains_hangul(acp_notice_message(
+            &missing_status,
+            Lang::En
+        )));
+        assert!(
+            acp_test_disabled_reason(
+                EgressPolicy::Standard,
+                "custom",
+                Some(&missing_status),
+                Lang::En
+            )
+            .is_some()
+        );
+        assert!(
+            acp_test_disabled_reason(EgressPolicy::PrivateOnly, "opencode", None, Lang::En)
+                .is_some()
+        );
+        assert!(
+            acp_test_disabled_reason(EgressPolicy::DeviceOnly, "opencode", None, Lang::En)
+                .is_some()
+        );
+        let err_notice = classify_chat_backend_error(
+            &weft_core::backend::BackendError::NotConfigured("acp command"),
+            Lang::En,
+        );
+        assert_eq!(err_notice.kind, ChatNoticeKind::AcpNotConfigured);
+        assert_eq!(err_notice.shortcuts[0], ChatShortcut::Acp);
     }
 
     #[test]
