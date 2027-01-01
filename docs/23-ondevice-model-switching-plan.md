@@ -294,23 +294,23 @@ flowchart TD
 
 #### OM-09 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `OM-08`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: 증거 수집 → 독립 검수 → §8.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `337b033` 기준 독립 검수(`research`) → 치명 1건(`GemmaLlamaLlm::complete` `.proxy(None)` 누락)·높음 2건(macOS `In Use` 미설치 오표시/중복 `TinyASR` 행/`On-Device LLM` 해제 부재, `LlamaSupervisor` 프로세스 그룹 종료/`BusyLease` 보호)·추가(`CohereLlamaStt` 겹침 중복 제거·`file.size`/`nlink()` 검증·RTL bidi·Android `hasTinyAsr=false` 선택 UI·경고 모델명·`SpeechStream.start()` 예외 `close()`·`SenseVoice` 고지) 수정 → `a7020b1`, `66bf992`, `fe30660` `--no-ff` 병합(macOS 105 passed, Android 175 passed, `build.gradle.kts` 0줄 diff).
 - **남은 쟁점**: 없음.
 
 #### OM-10 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `OM-09`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 1 병합본 재투입 → 독립 검수 → §8.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `fe30660` 실모델·실카탈로그 기준 재검수(`research`) → 치명 0건, Top 3(Android `Cohere Nano`/`SenseVoice` 3화면 매몰 해소·빈 `onDeviceSttModel` → `TinyASR` 기본 해석, macOS `None → Not Selected`·`RuntimeMissing` 분리·`Installed` 칩 통일·`Cohere` 줄바꿈·섹션 헤더) + 추가(`Cohere Nano` 라이선스 고지, `ko→en→ja→zh` 정렬, 이중 괄호 제거, 손자 프로세스 `SIGKILL` 안전망) 수정 → `b76713b`, `e882199` `--no-ff` 병합(macOS 106 passed, Android 175 passed, `build.gradle.kts` 0줄 diff).
 - **남은 쟁점**: 없음.
 
 #### OM-11 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 구현·검증·병합
 - **선행**: `OM-10`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 2 병합본 재투입 → 치명 결함 0건 판정(잔존 시 `Cycle 4` 추가) → §8.2·§8.3 갱신 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `e882199` 실모델·실카탈로그 기준 재검수(`research`) → **치명 결함 0건, `Cycle 3 통과 (OM-12 진행 가능)`** (`build.gradle.kts` 0줄 diff 재확인). 권장 [보통] 패치(`ModelsScreen.kt` `TinyAsrOverviewCard` 미설치 시 `models_selected_for_stt_missing` + `warn` 색상 분리) 반영.
 - **남은 쟁점**: 없음.
 
 #### OM-12 — 최종 전체 검증·설치 및 소유자 플레이 준비
@@ -335,9 +335,9 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`OM-09`) | `337b033` (macOS 합성 HOME + Android 에뮬레이터 + 코드 검수) | **치명 1건**: (1) [치명] `GemmaLlamaLlm::complete` `.proxy(None)` 누락(`DeviceOnly` 프록시 우회 가능성). (2) [높음] macOS `In Use` 미설치 오표시·중복 `TinyASR` 행·`On-Device LLM` 해제 부재·라벨/`short_path` 불일치·구버전 `"준비 중"` 문구. (3) [높음] `LlamaSupervisor` 3s 초과 시 구/신 동시 상주 & 취소 후 `BusyLease` 조기 해제. 추가: `CohereLlamaStt` 겹침 중복 제거·공용 VAD/문서 정합, Android `hasTinyAsr=false` 선택 UI 소실·경고 모델명·`SpeechStream.start()` 예외 시 `close()`, Cycle 2 실상태 캡처 하네스 정정 | RTL bidi isolate, `offline_models.rs` 크기 재검증·`nlink() > 1` 차단, `Live` 영문 자동 감지 배너 간결화 | 진행 중 (`fix/2027-01-01-om09-c1-*`) |
-| Cycle 2 (`OM-10`) | 대기 | — | — | — |
-| Cycle 3 (`OM-11`) | 대기 | — | — | — |
+| Cycle 1 (`OM-09`) | `337b033` (macOS 합성 HOME + Android 에뮬레이터 + 코드 검수) | **치명 1건**: (1) [치명] `GemmaLlamaLlm::complete` `.proxy(None)` 누락(`DeviceOnly` 프록시 우회 가능성). (2) [높음] macOS `In Use` 미설치 오표시·중복 `TinyASR` 행·`On-Device LLM` 해제 부재·라벨/`short_path` 불일치·구버전 `"준비 중"` 문구. (3) [높음] `LlamaSupervisor` 3s 초과 시 구/신 동시 상주 & 취소 후 `BusyLease` 조기 해제. 추가: `CohereLlamaStt` 겹침 중복 제거·공용 VAD/문서 정합, Android `hasTinyAsr=false` 선택 UI 소실·경고 모델명·`SpeechStream.start()` 예외 시 `close()`, Cycle 2 실상태 캡처 하네스 정정 | RTL bidi isolate, `offline_models.rs` 크기 재검증·`nlink() > 1` 차단, `Live` 영문 자동 감지 배너 간결화 | `a7020b1`, `66bf992`, `fe30660` (`--no-ff` 병합, macOS 105 / Android 175 passed) |
+| Cycle 2 (`OM-10`) | `fe30660` (macOS `WEFT_MODELS_DIR` 실모델 + Android `MainActivity` 실카탈로그) | **치명 0건**. Top 3: (1) [높음] Android `Cohere Nano`/`SenseVoice`/`Nemotron` 3화면 매몰, (2) [높음] Android 빈 `onDeviceSttModel` → 구버전 `Nemotron` 기본 해석, (3) [중간] macOS `None · Model Required`·`Cohere 2.27 GB` 줄바꿈·`Installed` 칩 불일치·섹션 헤더. 추가: `Cohere Nano` 라이선스 고지, `ko→en→ja→zh` 정렬, 이중 괄호 제거, `FlowRow` 가로 버튼 | 손자 프로세스 `SIGKILL` 안전망, `TinyASR` 내장 준비 문구, `Cohere` `llama_present == false` 안내 | `b76713b`, `e882199` (`--no-ff` 병합, macOS 106 / Android 175 passed) |
+| Cycle 3 (`OM-11`) | `e882199` (macOS 실모델 + Android `MainActivity` 실카탈로그 재캡처) | **치명 0건, 통과 (`OM-12` 진행 가능)**. 마무리 반영: `TinyAsrOverviewCard` 미설치 선택 시 `models_selected_for_stt_missing` + `warn` 색상 분리 | macOS `Installed` 칩 위치·언어팩 정렬·리소스 분리 등 낮음 항목은 후속 개선 메모 유지 | `fix/2027-01-01-om11-c3-polish` (`--no-ff` 병합) |
 
 ### 8.3 진행 기록
 
