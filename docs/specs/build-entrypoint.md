@@ -42,7 +42,10 @@
 8. `--platform ios`는 서명 없는 Swift 셸(`apps/ios`)을 만든다. Xcode로 열기 전에 한 번 돌려야 코어와 Swift 바인딩이
    생긴다.
 9. `build --target core`는 `mise.toml`의 `ANDROID_NDK_VERSION`으로 arm64 라이브러리를 교차 컴파일해
-   `target/jniLibs/`에 둔다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
+   `target/jniLibs/arm64-v8a/`에 `libweft.so`, 심볼 격리 `libweft_llama.so`, `libc++_shared.so`, 초소형 C JNI 브리지
+   `libweft_llama_jni.so`(`dlopen(..., RTLD_NOW | RTLD_LOCAL)`)를 배치한다. `libweft_llama.so`는
+   `llvm-nm -D --defined-only`로 `weft_llama_complete`, `weft_llama_unload`, `weft_llama_free_string` 외의
+   허용되지 않은 심볼(`ggml_`/`llama_` 등) 유출이 0건인지 자동 검증한다. NDK가 없으면 설치하지 않고 안내한 뒤 실패한다.
 10. `--platform macos`는 macOS 호스트에서 `build`, `install`, `run`, `test`를 지원한다. `build`는 `weft-macos`를
     빌드하고 `apps/macos/Info.plist.in`, `Weft.icns`, 그리고 `swiftc`가 있으면 `WeftWidget.appex`를
     `Contents/PlugIns/`에 넣어 `target/macos/Weft.app` 번들을 조립·서명한다(`WEFT_SIGNING_IDENTITY` →

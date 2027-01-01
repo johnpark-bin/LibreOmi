@@ -1,0 +1,8 @@
+{
+  global:
+    weft_llama_complete;
+    weft_llama_unload;
+    weft_llama_free_string;
+  local:
+    *;
+};

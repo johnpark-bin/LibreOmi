@@ -1,0 +1,20 @@
+[package]
+name = "weft-llama"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# llama.cpp C FFI 경계를 이 cdylib 안에 격리하므로 이 크레이트에서만 unsafe를 허용한다.
+[lints.rust]
+unsafe_code = "allow"
+
+[dependencies]
+# common을 끄면 불필요한 C++ 유틸리티와 예외 래퍼가 빠진다.
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["sampler"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["sampler", "android-shared-stdcxx"] }

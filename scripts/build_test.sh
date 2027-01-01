@@ -12,8 +12,8 @@ none="$work/none"
 sdk="$work/sdk"
 mkdir -p "$repo" "$bin" "$none" "$sdk/platforms/android-37.2"
 (cd "$root" && git ls-files -co --exclude-standard -z -- \
-    build.sh apps/android/app/build.gradle.kts apps/macos/Info.plist.in \
-    apps/macos/assets/Weft.icns apps/macos/assets/weft-menubar-template.svg \
+    build.sh apps/android/app/build.gradle.kts apps/android/app/src/main/cpp/weft_llama_jni.c \
+    apps/macos/Info.plist.in apps/macos/assets/Weft.icns apps/macos/assets/weft-menubar-template.svg \
     mise.toml .gitignore | xargs -0 tar cf - ) | tar xf - -C "$repo"
 cd "$repo"
 git init -q .
@@ -22,7 +22,17 @@ export CALLS="$work/calls"
 printf '#!/bin/sh\necho "openjdk version \\"17.0.1\\"" >&2\n' >"$bin/java"
 rust_version="$(sed -n 's/^rust = .*version = "\([^"]*\)".*/\1/p' mise.toml)"
 printf '#!/bin/sh\necho "rustc %s (대역)"\n' "$rust_version" >"$bin/rustc"
-printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$1" in "$CARGO_FAIL") exit 1 ;; esac\n' >"$bin/cargo"
+cat >"$bin/cargo" <<'EOF'
+#!/bin/sh
+echo "cargo $*" >>"$CALLS"
+case "$1" in "$CARGO_FAIL") exit 1 ;; esac
+case "$*" in
+    *-p\ weft-llama*)
+        mkdir -p target/jniLibs/arm64-v8a
+        touch target/jniLibs/arm64-v8a/libweft_llama.so
+        ;;
+esac
+EOF
 export CARGO_FAIL=none
 cat >"$bin/adb" <<'EOF'
 #!/bin/sh
@@ -108,9 +118,43 @@ done
 expect 0 "target/release/weft-server" build --target server --mode release
 called "cargo build --locked --release -p weft-server"
 expect 1 "Android NDK가 없습니다" build --target core
-mkdir -p "$sdk/ndk/$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
+ndk_dir="$sdk/ndk/$(sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml)"
+mkdir -p "$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/bin" \
+    "$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android"
+cat >"$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android26-clang" <<'EOF'
+#!/bin/sh
+echo "clang $*" >>"$CALLS"
+out=""
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then out="$a"; fi
+    prev="$a"
+done
+if [ -n "$out" ]; then
+    mkdir -p "$(dirname "$out")"
+    touch "$out"
+fi
+EOF
+cat >"$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm" <<'EOF'
+#!/bin/sh
+echo "llvm-nm $*" >>"$CALLS"
+printf '0000000000001000 T weft_llama_complete\n'
+printf '0000000000002000 T weft_llama_unload\n'
+printf '0000000000003000 T weft_llama_free_string\n'
+if [ "${NM_LEAK:-0}" = "1" ]; then
+    printf '0000000000004000 T ggml_init\n'
+fi
+EOF
+touch "$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+chmod +x "$ndk_dir/toolchains/llvm/prebuilt/darwin-x86_64/bin/"*
 expect 0 "libweft.so" build --target core
 called "cargo ndk -t arm64-v8a"
+called "build --locked -p weft-llama"
+called "llvm-nm -D --defined-only target/jniLibs/arm64-v8a/libweft_llama.so"
+called "clang -shared -fPIC"
+[ -f target/jniLibs/arm64-v8a/libweft_llama_jni.so ] || fail "libweft_llama_jni.so 없음"
+[ -f target/jniLibs/arm64-v8a/libc++_shared.so ] || fail "libc++_shared.so 없음"
+NM_LEAK=1 expect 1 "허용되지 않은 심볼" build --target core
 
 # 앱. 대상 없는 test는 전부 돌리고, 하나라도 실패하면 실패한다.
 rmdir "$sdk/platforms/android-37.2"
@@ -260,7 +304,17 @@ WEFT_MACOS_INSTALL_DIR="$macos_apps" CODESIGN_VERIFY_FAIL=1 \
 [ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "신규 설치 서명 실패 후 임시 폴더 잔류"
 
 rm "$bin/uname" "$bin/security" "$bin/xcrun" "$bin/pgrep" "$bin/osascript" "$bin/pkill" "$bin/ditto" "$bin/codesign"
-printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$1" in "$CARGO_FAIL") exit 1 ;; esac\n' >"$bin/cargo"
+cat >"$bin/cargo" <<'EOF'
+#!/bin/sh
+echo "cargo $*" >>"$CALLS"
+case "$1" in "$CARGO_FAIL") exit 1 ;; esac
+case "$*" in
+    *-p\ weft-llama*)
+        mkdir -p target/jniLibs/arm64-v8a
+        touch target/jniLibs/arm64-v8a/libweft_llama.so
+        ;;
+esac
+EOF
 chmod +x "$bin/cargo"
 
 # iOS 환경변수(WEFT_IOS_SDK 우선, LIBREOMI_IOS_SDK 폴백).
@@ -289,7 +343,17 @@ env -u JAVA_HOME -u WEFT_IOS_SDK PATH="$tools:$system_path" ANDROID_HOME="$sdk" 
 called "xcodebuild -quiet -project apps/ios/Weft.xcodeproj -target Weft -configuration Debug -sdk iphonesimulator"
 passed=$((passed + 1))
 rm "$bin/uname" "$bin/xcodebuild"
-printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\ncase "$1" in "$CARGO_FAIL") exit 1 ;; esac\n' >"$bin/cargo"
+cat >"$bin/cargo" <<'EOF'
+#!/bin/sh
+echo "cargo $*" >>"$CALLS"
+case "$1" in "$CARGO_FAIL") exit 1 ;; esac
+case "$*" in
+    *-p\ weft-llama*)
+        mkdir -p target/jniLibs/arm64-v8a
+        touch target/jniLibs/arm64-v8a/libweft_llama.so
+        ;;
+esac
+EOF
 chmod +x "$bin/cargo"
 
 # 설치와 실행. 앱을 지우지 않고 본 프로필에만 설치한다.

@@ -189,11 +189,11 @@ flowchart TD
 
 #### UM-03 — Android 심볼 격리 `crates/weft-llama` (GGUF: `Qwen` · `Hy-MT` · `Gemma`) 배선
 - **선행**: `UM-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `crates/weft-llama` cdylib 신설(`weft_llama_*` C ABI만 export, `ggml_`/`llama_` 비노출 `nm -gU` 검증, 취소 콜백·컨텍스트 상한·`/no_think` 제어 토큰 격리), Android `LlamaLlm.kt`에서 `RTLD_LOCAL` 로드·60초 유휴 해제·`LiteRT-LM`(`Gemma 4 E2B/E4B`)과 공존 배선.
 - **완료 조건**: `UMAC-4` 충족, Android arm64 빌드·단위 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `crates/weft-llama` 신설(`llama-cpp-2 = "0.1.161"`, Android `android-shared-stdcxx`), `exports.map`/`exports_macos.txt` 심볼 격리, `weft_llama_jni.c`(`RTLD_NOW | RTLD_LOCAL` 지연 로드 + UTF-8 `byte[]` 경계), `LlamaLlm.kt`(`LLAMA_MODEL_SPECS` 4종, 60초 유휴 해제, 취소·`Retryable` 매핑, 무네트워크). `cargo fmt --check`/`clippy -D warnings`/`cargo test -p weft-llama`(8 passed), 호스트 Release `nm -gU`(오직 `_weft_llama_{complete,free_string,unload}`), `./build.sh build --target core` 및 `llvm-nm -D --defined-only`(오직 `weft_llama_{complete,free_string,unload}`, `ggml_`/`llama_` 유출 0건, `libc++_shared.so` 포함), `./scripts/build_test.sh`(57건 통과), `LlamaLlmTest`(7건) + `:app:lintDebug` 통과.
+- **남은 쟁점**: `UM-05`에서 `LLAMA_CATALOG`·`LlamaLlm`을 `ModelCatalog.kt`/`LocalInference.kt`/`ModelsScreen.kt`에 연결하고 실기기(Android arm64) GGUF 추론·취소·`LiteRT-LM` 공존을 확인해야 함.
 
 #### UM-04 — Android 6대 STT 군 완성 및 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` / `TitaNet`) 배선
 - **선행**: `UM-02` (`UM-03`과 병렬 가능)
@@ -291,3 +291,4 @@ flowchart TD
 | 2027-01-01 | `UM-02` 완료 | `OnDeviceModelOptions`(7개 모델군)·`diarization_*` 필드(`diarization_enabled` 기본 true, `campplus`/`titanet`, 임계값 0.5, 최대 화자 0=자동) 및 `tinyasr_threads` 양방향 동기화, `SpeakerTurn`/`SpeakerSegment` serde·상대 겹침 매핑·자동 실행 정책, FFI 노출 완료. `docs/13` §13 `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` 해시 64자 보정. `./build.sh test --target core` 통과 | `feat/2027-01-01-um02-core-settings-diarization` |
 | 2027-01-01 | `UM-08` 완료 | 자체 서버 6대 STT(`TinyASR` 코어 직접·`SenseVoice`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`)·3대 LLM(`Gemma`·`Qwen`·`Hy-MT`)·공용 화자 구분(`pyannote`+`CAM++`/`TitaNet`)·`sherpa-onnx v2.0.4` 런타임 정본 해시 카탈로그, `config` 하위 호환·정규화, `infer`/`queue` 화자 구분 자동 배선, TUI/Web 3그룹+필터+종속 하위 설정 UI 완료. `node --check` 및 `./build.sh test --target server`(101 passed) 통과 | `feat/2027-01-01-um08-server` |
 | 2027-01-01 | `UM-04` 완료 | `sherpa-onnx 2.0.4` 유지 상태로 `ModelCatalog.kt` 확장(`Qwen3-ASR 0.6B`·`Whisper small/turbo`·`Nemotron 160/320/1120ms`·`DIARIZATION_CATALOG`), `ModelStore.kt` `installPath` 원자적 하위 경로 설치, `OfflineSherpaSpeech.kt`/`SherpaSpeech.kt`/`LocalInference.kt`/`SpeechStream.kt` 6대 STT 단일 `KeyedIdlePool`·OOM `Retryable`+풀 해제 및 `SherpaDiarizer.kt`(코어 FFI 겹침 매핑·미설치 스킵·`DeviceOnly` 네트워크 0회) 신설 완료. `mise exec -- ./build.sh test --target app --platform android` 통과(182 passed, 2 skipped, `lintDebug` 통과) | `feat/2027-01-01-um04-android-stt-diar` |
+| 2027-01-01 | `UM-03` 완료 | 심볼 격리 `crates/weft-llama` cdylib(`weft_llama_{complete,unload,free_string}` 3종만 노출, `ggml_`/`llama_` 유출 0건), C JNI 브리지(`weft_llama_jni.c`, `RTLD_NOW \| RTLD_LOCAL`, UTF-8 `byte[]`)·`libc++_shared.so` 배치 및 `build.sh` 자동 심볼 검증, `LlamaLlm.kt`(§13.3 4종, 60초 유휴 해제, 취소·`Retryable` 매핑) 구현·테스트 완료. `weft-llama` 8건, 호스트/Android 심볼 검증, `build_test.sh` 57건, `LlamaLlmTest`·`lintDebug` 통과 | `feat/2027-01-01-um03-weft-llama` |

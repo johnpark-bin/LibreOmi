@@ -50,7 +50,7 @@ SDK와 시스템 도구는 설치하지 않는다.
                 (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
   app ios       apps/ios/build/{Debug,Release}-iphoneos/Weft.app (서명 없음, 설치 불가)
   app macos     target/macos/Weft.app (로컬 서명, Weft.icns 포함. install 시 /Applications/Weft.app)
-  core          target/jniLibs/arm64-v8a/libweft.so
+  core          target/jniLibs/arm64-v8a/{libweft,libweft_llama,libweft_llama_jni,libc++_shared}.so
   server        target/{debug,release}/weft-server
 정리는 cargo clean과 apps/android의 ./gradlew clean을 쓴다.
 
@@ -202,6 +202,48 @@ require_android_sdk() {
 
 ndk_version() { sed -n 's/^ANDROID_NDK_VERSION = "\(.*\)"/\1/p' mise.toml; }
 
+build_weft_llama_android() {
+    local ndk="$1" flag="$2" out_dir="target/jniLibs/arm64-v8a"
+    local cand="" prebuilt="" clang="" llvm_nm="" libcxx=""
+    local jni_src="apps/android/app/src/main/cpp/weft_llama_jni.c" leaked=""
+
+    # shellcheck disable=SC2086
+    ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk" with_tools cargo ndk -t arm64-v8a -P 26 -o target/jniLibs \
+        build --locked $flag -p weft-llama
+
+    for cand in "$ndk"/toolchains/llvm/prebuilt/*; do
+        if [ -d "$cand" ]; then
+            prebuilt="$cand"
+            break
+        fi
+    done
+    [ -n "$prebuilt" ] || die "NDK LLVM prebuilt 폴더를 찾을 수 없습니다: $ndk/toolchains/llvm/prebuilt"
+
+    clang="$prebuilt/bin/aarch64-linux-android26-clang"
+    llvm_nm="$prebuilt/bin/llvm-nm"
+    libcxx="$prebuilt/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+    [ -x "$clang" ] || die "Android clang을 찾을 수 없습니다: $clang"
+    [ -x "$llvm_nm" ] || die "llvm-nm을 찾을 수 없습니다: $llvm_nm"
+    [ -f "$libcxx" ] || die "libc++_shared.so를 찾을 수 없습니다: $libcxx"
+    [ -f "$out_dir/libweft_llama.so" ] || die "libweft_llama.so 산출물이 없습니다: $out_dir/libweft_llama.so"
+    [ -f "$jni_src" ] || die "JNI 브리지 소스가 없습니다: $jni_src"
+
+    # ggml_/llama_ 심볼 유출 0건 및 weft_llama_* C ABI 3종 격리를 자동 검증한다.
+    leaked="$("$llvm_nm" -D --defined-only "$out_dir/libweft_llama.so" \
+        | awk '{ sym=$NF } sym ~ /^(ggml_|llama_)/ || (sym != "" && sym != "weft_llama_complete" && sym != "weft_llama_unload" && sym != "weft_llama_free_string" && sym !~ /^(_init|_fini|__bss_start|_edata|_end)$/) { print sym }')"
+    if [ -n "$leaked" ]; then
+        echo "$leaked" >&2
+        die "libweft_llama.so에 허용되지 않은 심볼이 노출됐습니다."
+    fi
+
+    # android-shared-stdcxx로 링크된 libweft_llama.so의 런타임 의존성 libc++_shared.so를 함께 배치한다.
+    cp -f "$libcxx" "$out_dir/libc++_shared.so"
+
+    "$clang" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wextra -Werror \
+        -Wl,-z,noexecstack -Wl,-z,max-page-size=16384 \
+        "$jni_src" -o "$out_dir/libweft_llama_jni.so" -ldl
+}
+
 build_rust() {
     local ndk profile=debug flag=""
     require_rust
@@ -219,8 +261,12 @@ build_rust() {
     # shellcheck disable=SC2086
     ANDROID_NDK_HOME="$ndk" with_tools cargo ndk -t arm64-v8a -P 26 -o target/jniLibs \
         build --locked $flag -p weft-ffi
+    build_weft_llama_android "$ndk" "$flag"
     echo "==> 산출물"
     echo target/jniLibs/arm64-v8a/libweft.so
+    echo target/jniLibs/arm64-v8a/libweft_llama.so
+    echo target/jniLibs/arm64-v8a/libweft_llama_jni.so
+    echo target/jniLibs/arm64-v8a/libc++_shared.so
 }
 
 # --- 앱 -----------------------------------------------------------------------
