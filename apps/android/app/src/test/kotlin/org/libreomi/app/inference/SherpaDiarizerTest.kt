@@ -550,7 +550,85 @@ class SherpaDiarizerTest {
         val ok = diarizer.diarizeWavTurns(wav, SENSE_VOICE_MODEL_ID, testSettings())
         assertTrue(ok is DiarizeWavResult.Turns)
         assertEquals(listOf(0L, 1L), (ok as DiarizeWavResult.Turns).turns.map { it.speakerId })
-        assertTrue(readWav16kMonoPcm16(wav, freeMemoryBytes = 1_000L) is WavFloatReadResult.Unsupported)
+        val lowMem = readWav16kMonoPcm16(wav, freeMemoryBytes = 1_000L)
+        assertTrue(lowMem is WavFloatReadResult.Unsupported)
+        assertEquals("not enough memory", (lowMem as WavFloatReadResult.Unsupported).reason)
+    }
+
+    @Test
+    fun `DiarizationCoordinator는 사전 정책·수동 오버라이드·조기 종료를 정확히 처리한다`() = runBlocking {
+        val wav = File(root, "coord.wav").apply { writeBytes(ByteArray(44)) }
+        var currentSettings = testSettings(enabled = false)
+        var modelsPresent = false
+        var runnerCalls = 0
+        var lastEnabledSeen: Boolean? = null
+        var appliedTurns: List<SpeakerTurn> = emptyList()
+        val fakeConv = uniffi.weft.Conversation(
+            id = "c1",
+            createdAt = 10_000L,
+            title = "t",
+            summary = "",
+            segments = listOf(
+                Segment(
+                    text = "a",
+                    speakerId = 0L,
+                    start = 0.0,
+                    end = 2.0,
+                    isUser = false,
+                    startAt = 10_000L,
+                    endAt = 12_000L,
+                    rawText = null,
+                    userEdited = false,
+                ),
+            ),
+            source = uniffi.weft.Source.PHONE_MIC,
+            sttBackend = Backend.ON_DEVICE,
+            llmBackend = null,
+            topics = emptyList(),
+            fragment = false,
+            speakerNames = emptyMap(),
+        )
+        val fakeInfo = uniffi.weft.RetainedAudioInfo(
+            path = wav.path,
+            durationMs = 2_000L,
+            startedAtMs = 10_000L,
+            anchors = emptyList(),
+            totalSamples = 32_000uL,
+        )
+        val coord = DiarizationCoordinator(
+            settingsProvider = { currentSettings },
+            hasModels = { modelsPresent },
+            runner = { _, _, s ->
+                runnerCalls++
+                lastEnabledSeen = s?.diarizationEnabled
+                DiarizeWavResult.Turns(listOf(SpeakerTurn(0L, 2_000L, 5L)))
+            },
+            loadConversation = { fakeConv },
+            loadRetainedAudio = { fakeInfo },
+            applyTurns = { _, turns ->
+                appliedTurns = turns
+                1
+            },
+        )
+
+        // 1) 비활성/미설치 시 isReady=false 및 rediarizeAfterSession 즉시 조기 종료
+        assertEquals(false, coord.isReady(SENSE_VOICE_MODEL_ID))
+        assertEquals(RediarizeOutcome.Disabled, coord.rediarizeAfterSession("c1"))
+        currentSettings = testSettings(enabled = true)
+        assertEquals(false, coord.isReady(SENSE_VOICE_MODEL_ID))
+        assertEquals(RediarizeOutcome.NotInstalled, coord.rediarizeAfterSession("c1"))
+        assertEquals(0, runnerCalls)
+
+        // 2) 모델 설치 + 활성화 시 isReady=true
+        modelsPresent = true
+        assertTrue(coord.isReady(SENSE_VOICE_MODEL_ID))
+
+        // 3) 자동 구분이 꺼져 있어도 수동 실행(isManual=true)은 1회 오버라이드한다.
+        currentSettings = testSettings(enabled = false)
+        val manual = coord.rediarizeConversation("c1", isManual = true)
+        assertEquals(RediarizeOutcome.Done(speakerCount = 1, changedSegments = 1), manual)
+        assertEquals(true, lastEnabledSeen)
+        assertEquals(listOf(0L), appliedTurns.map { it.speakerId })
     }
 
     @Test

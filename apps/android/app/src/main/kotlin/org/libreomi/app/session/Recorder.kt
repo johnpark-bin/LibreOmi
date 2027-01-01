@@ -108,6 +108,7 @@ class Recorder(
 
     // 아래 값은 inbox의 일만 바꾼다.
     @Volatile private var running: Source? = null
+    private var activeConvId: String? = null
     private var link = DeviceLink.DISCONNECTED
 
     /** 끊긴 기기를 기다리며 서비스를 남겨 두는 동안. */
@@ -122,6 +123,7 @@ class Recorder(
         scope.launch { for (task in inbox) task() }
         scope.launch { data.events.collect(::onEvent) }
         scope.launch { device.state.collect { state -> post { linkChanged(state.link) } } }
+        scope.launch { snapshot.collect { snap -> post { observeConversationSplit(snap?.conversationId) } } }
         scope.launch {
             foreground.collect { visible -> if (visible) post { if (startWhenVisible) beginUnlessPaused() } }
         }
@@ -231,13 +233,14 @@ class Recorder(
             )
         }
         running = source
+        activeConvId = runCatching { data.io { session() }.conversationId }.getOrNull()?.takeIf { it.isNotBlank() }
         val receiving = if (source == Source.PHONE_MIC) {
             microphone.start(onFailed = { post { microphoneFailed() } })
         } else {
             device.setStreaming(true)
         }
         if (!receiving) {
-            end()
+            end(notifyEnded = false)
             fail(if (source == Source.PHONE_MIC) SessionProblem.MicrophoneFailed else SessionProblem.NotConnected, source)
         }
         Log.i(AndroidLog.TAG, "task=session.start result=${if (receiving) "ok" else "failed"} source=$source")
@@ -283,22 +286,38 @@ class Recorder(
         }
     }
 
+    /** 자동 침묵 분할(`SILENCE_MS`)이나 `saveNow()`로 활성 대화가 바뀔 때 앞 대화도 재화자구분한다. */
+    private fun observeConversationSplit(nextRaw: String?) {
+        if (running == null) {
+            activeConvId = null
+            return
+        }
+        val next = nextRaw?.takeIf { it.isNotBlank() } ?: return
+        val prev = activeConvId
+        if (prev != null && prev != next) {
+            onSessionEnded(prev)
+        }
+        activeConvId = next
+    }
+
     /** [keepService]면 끊긴 기기를 기다리며 서비스를 남긴다. */
-    private suspend fun end(keepService: Boolean = false) {
+    private suspend fun end(keepService: Boolean = false, notifyEnded: Boolean = true) {
         startWhenVisible = false
         val source = running
         if (source != null) {
             val endedConvId = runCatching { data.io { session() }.conversationId }.getOrNull()
                 ?.takeIf { it.isNotBlank() }
+                ?: activeConvId
                 ?: snapshot.value?.conversationId?.takeIf { it.isNotBlank() }
             closeInput(source)
             core.stop()
             // 마지막 조각이 저장될 때까지 프로세스를 붙들어 둔다. 코어는 10초 안에 끝낸다.
             withTimeoutOrNull(STOP_MS) { snapshot.first { it == null || it.state == State.IDLE } }
             running = null
+            activeConvId = null
             Log.i(AndroidLog.TAG, "task=session.stop result=ok source=$source waiting=$keepService")
             // `CONNECTED -> RECONNECTING`(`keepService = true`)에서도 코어 세션은 저장·종료되므로 재화자구분을 빠뜨리지 않는다.
-            if (endedConvId != null) {
+            if (notifyEnded && endedConvId != null) {
                 onSessionEnded(endedConvId)
             }
         }

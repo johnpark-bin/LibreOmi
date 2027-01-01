@@ -36,15 +36,30 @@ sealed interface RediarizeOutcome {
  * - 실제 네이티브 `OfflineSpeakerDiarization` 상호 배제는 `SherpaDiarizer.processLock`이 전담한다.
  */
 internal class DiarizationCoordinator(
-    private val core: Core,
-    private val inference: LocalInference,
     private val settingsProvider: () -> Settings?,
-    private val runner: (File, String, Settings?) -> DiarizeWavResult = { wav, modelId, settings ->
-        inference.diarizeWavTurns(wav, modelId, settings)
-    },
+    private val hasModels: (Settings) -> Boolean,
+    private val runner: (File, String, Settings?) -> DiarizeWavResult,
+    private val loadConversation: (String) -> uniffi.weft.Conversation?,
+    private val loadRetainedAudio: (String) -> uniffi.weft.RetainedAudioInfo?,
+    private val applyTurns: (String, List<SpeakerTurn>) -> Int,
 ) : PostDiarizer {
+    constructor(core: Core, inference: LocalInference, settingsProvider: () -> Settings?) : this(
+        settingsProvider = settingsProvider,
+        hasModels = inference::hasDiarizationModels,
+        runner = inference::diarizeWavTurns,
+        loadConversation = core::conversation,
+        loadRetainedAudio = core::retainedAudioInfo,
+        applyTurns = { cid, turns -> core.applySpeakerTurns(cid, turns).toInt() },
+    )
+
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
+
+    override fun isReady(modelId: String): Boolean {
+        val settings = settingsProvider() ?: return false
+        val effectiveModelId = modelId.ifBlank { settings.onDeviceSttModel }
+        return shouldDiarizeOnDevice(settings, effectiveModelId) && hasModels(settings)
+    }
 
     override fun diarize(
         wavPath: String,
@@ -83,16 +98,19 @@ internal class DiarizationCoordinator(
     /** 실시간 녹음 종료 직후 보관된 16 kHz 모노 PCM16 WAV 전체로 대화를 재화자구분한다. */
     suspend fun rediarizeAfterSession(conversationId: String): RediarizeOutcome {
         if (conversationId.isBlank()) return RediarizeOutcome.UnsupportedAudio("missing conversation")
-        val settings = settingsProvider()
-        if (!shouldDiarizeOnDevice(settings, settings?.onDeviceSttModel.orEmpty())) {
+        val settings = settingsProvider() ?: return RediarizeOutcome.Disabled
+        if (!shouldDiarizeOnDevice(settings, settings.onDeviceSttModel)) {
             return RediarizeOutcome.Disabled
+        }
+        if (!hasModels(settings)) {
+            return RediarizeOutcome.NotInstalled
         }
         // `core.stop()` 직후 저장·보관 원음 연결이 반영될 때까지 짧게 대기한다.
         var ready = false
         for (attempt in 0 until 20) {
             val hasBoth = withContext(Dispatchers.IO) {
                 try {
-                    core.conversation(conversationId) != null && core.retainedAudioInfo(conversationId) != null
+                    loadConversation(conversationId) != null && loadRetainedAudio(conversationId) != null
                 } catch (_: CoreException) {
                     false
                 }
@@ -126,8 +144,8 @@ internal class DiarizationCoordinator(
         conversationId: String,
         isManual: Boolean = true,
     ): RediarizeOutcome = withContext(Dispatchers.IO) {
-        val settings = settingsProvider()
-        val modelId = settings?.onDeviceSttModel.orEmpty()
+        val settings = settingsProvider() ?: return@withContext RediarizeOutcome.Disabled
+        val modelId = settings.onDeviceSttModel
         if (!isManual && !shouldDiarizeOnDevice(settings, modelId)) {
             return@withContext RediarizeOutcome.Disabled
         }
@@ -136,7 +154,7 @@ internal class DiarizationCoordinator(
         }
         try {
             val conv = try {
-                core.conversation(conversationId)
+                loadConversation(conversationId)
             } catch (e: CoreException) {
                 return@withContext RediarizeOutcome.Failed(e.javaClass.simpleName)
             } ?: return@withContext RediarizeOutcome.UnsupportedAudio("missing conversation")
@@ -144,7 +162,7 @@ internal class DiarizationCoordinator(
                 return@withContext RediarizeOutcome.UnsupportedAudio("no absolute timestamps")
             }
             val info = try {
-                core.retainedAudioInfo(conversationId)
+                loadRetainedAudio(conversationId)
             } catch (e: CoreException) {
                 return@withContext RediarizeOutcome.Failed(e.javaClass.simpleName)
             } ?: return@withContext RediarizeOutcome.UnsupportedAudio("no retained wav")
@@ -153,7 +171,7 @@ internal class DiarizationCoordinator(
                 return@withContext RediarizeOutcome.UnsupportedAudio("only 16kHz mono PCM16 WAV is supported")
             }
             // 수동 `화자 다시 구분`은 macOS와 동일하게 자동 구분 설정이 꺼져 있어도 1회 실행을 허용한다.
-            val effectiveSettings = if (isManual && settings != null && !settings.diarizationEnabled) {
+            val effectiveSettings = if (isManual && !settings.diarizationEnabled) {
                 settings.copy(diarizationEnabled = true)
             } else {
                 settings
@@ -172,7 +190,7 @@ internal class DiarizationCoordinator(
             if (wallTurns.isEmpty()) return@withContext RediarizeOutcome.EmptyAudio
             val speakerCount = wallTurns.map { it.speakerId }.distinct().size
             val changed = try {
-                core.applySpeakerTurns(conversationId, wallTurns).toInt()
+                applyTurns(conversationId, wallTurns)
             } catch (e: CoreException) {
                 return@withContext RediarizeOutcome.Failed(e.javaClass.simpleName)
             }

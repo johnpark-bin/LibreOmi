@@ -220,9 +220,12 @@ internal fun readWav16kMonoPcm16(
                         val dataLen = if (size > 0L && size <= avail) size else avail
                         if (dataLen < 2L) return WavFloatReadResult.Empty
                         val sampleCount = (dataLen / 2L)
-                        if (sampleCount > MAX_DIARIZATION_WAV_SAMPLES ||
-                            (freeMemoryBytes < Long.MAX_VALUE && sampleCount * 4L > freeMemoryBytes / 2L)
+                        if (freeMemoryBytes < Long.MAX_VALUE &&
+                            (freeMemoryBytes <= 0L || sampleCount * 4L > freeMemoryBytes / 2L)
                         ) {
+                            return WavFloatReadResult.Unsupported("not enough memory")
+                        }
+                        if (sampleCount > MAX_DIARIZATION_WAV_SAMPLES) {
                             return WavFloatReadResult.Unsupported("audio file too large")
                         }
                         val out = FloatArray(sampleCount.toInt())
@@ -348,9 +351,9 @@ internal class SherpaDiarizer(
         val activeSettings = settings ?: return segments
         val paths = pathsResolver(root, activeSettings.diarizationEmbeddingModel) ?: return segments
         if (!processLock.tryLock()) return segments
-        val config = buildDiarizationConfig(paths, activeSettings)
-        val key = diarizationPoolKey(paths, config)
         return try {
+            val config = buildDiarizationConfig(paths, activeSettings)
+            val key = diarizationPoolKey(paths, config)
             val lease = pool.acquire(key) {
                 if (freeMemory() < paths.memoryBytes) {
                     throw InferenceFailure.Retryable("diarization: not enough memory")
@@ -396,7 +399,11 @@ internal class SherpaDiarizer(
             val samples = when (val read = readWav16kMonoPcm16(wavFile, freeMemory())) {
                 is WavFloatReadResult.Audio -> read.samples
                 WavFloatReadResult.Empty -> return DiarizeWavResult.EmptyAudio
-                is WavFloatReadResult.Unsupported -> return DiarizeWavResult.UnsupportedAudio(read.reason)
+                is WavFloatReadResult.Unsupported -> return if (read.reason == "not enough memory") {
+                    DiarizeWavResult.Failed(read.reason)
+                } else {
+                    DiarizeWavResult.UnsupportedAudio(read.reason)
+                }
             }
             val config = buildDiarizationConfig(paths, activeSettings)
             val key = diarizationPoolKey(paths, config)

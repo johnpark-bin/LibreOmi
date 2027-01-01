@@ -180,6 +180,9 @@ impl CancelHandle {
 /// `wav_path`는 16 kHz 모노 PCM16 WAV이며 반환 시각은 파일 시작 기준 상대 ms(`0..duration_ms`)다.
 #[uniffi::export(with_foreign)]
 pub trait PostDiarizer: Send + Sync {
+    /// 임시 WAV 생성·디코딩 전에 현재 설정과 모델 설치 상태로 실행 가능한지 반환한다.
+    fn is_ready(&self, model_id: String) -> bool;
+
     fn diarize(
         &self,
         wav_path: String,
@@ -204,7 +207,7 @@ pub(crate) fn wrap_post_diarizer(cb: Arc<dyn PostDiarizer>) -> CorePostDiarizer 
     }
 
     Arc::new(move |recording, model_id, segments, cancel| {
-        if segments.is_empty() || cancel.is_cancelled() {
+        if segments.is_empty() || cancel.is_cancelled() || !cb.is_ready(model_id.to_owned()) {
             return Vec::new();
         }
         let is_ready_wav = recording
@@ -685,10 +688,14 @@ mod tests {
     #[test]
     fn wrap_post_diarizer_writes_cleans_temp_wav_and_respects_cancel() {
         struct FakeDiarizer {
+            ready: std::sync::atomic::AtomicBool,
             seen_paths: Mutex<Vec<String>>,
             seen_valid_header: Mutex<Vec<bool>>,
         }
         impl PostDiarizer for FakeDiarizer {
+            fn is_ready(&self, _model_id: String) -> bool {
+                self.ready.load(std::sync::atomic::Ordering::SeqCst)
+            }
             fn diarize(
                 &self,
                 wav_path: String,
@@ -737,12 +744,18 @@ mod tests {
             user_edited: false,
         }];
         let fake = Arc::new(FakeDiarizer {
+            ready: std::sync::atomic::AtomicBool::new(false),
             seen_paths: Mutex::new(Vec::new()),
             seen_valid_header: Mutex::new(Vec::new()),
         });
         let wrapped = wrap_post_diarizer(fake.clone());
 
+        // 비활성/미설치(is_ready=false) 시 임시 WAV 변환 없이 즉시 건너뛴다.
+        assert!(wrapped(&rec, "sense-voice-small-int8", &segs, &Cancel::default()).is_empty());
+        assert!(fake.seen_paths.lock().unwrap().is_empty());
+
         // 취소 상태에서는 임시 파일을 만들거나 콜백을 부르지 않는다.
+        fake.ready.store(true, std::sync::atomic::Ordering::SeqCst);
         let cancelled = Cancel::default();
         cancelled.cancel();
         assert!(wrapped(&rec, "sense-voice-small-int8", &segs, &cancelled).is_empty());

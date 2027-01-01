@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -779,7 +780,7 @@ private fun Details(
             val diarizingId by ui.services.diarizingConversationId.collectAsStateWithLifecycle()
             val canRediarize = ui.services.rediarizeConversation != null &&
                 audioPath?.endsWith(".wav", ignoreCase = true) == true &&
-                conversation.segments.isNotEmpty()
+                conversation.segments.any { !it.isUser && it.startAt != null && it.endAt != null }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -790,8 +791,11 @@ private fun Details(
                     if (canRediarize) {
                         val isThisRunning = diarizingId == conversation.id
                         if (isThisRunning) {
+                            val loadingLabel = stringResource(R.string.speakers_rediarize_running)
                             Box(
-                                Modifier.size(Sizes.touch),
+                                Modifier
+                                    .size(Sizes.touch)
+                                    .semantics { contentDescription = loadingLabel },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CircularProgressIndicator(Modifier.size(Sizes.iconSmall), strokeWidth = 2.dp)
@@ -800,7 +804,13 @@ private fun Details(
                             IconAction(R.drawable.ic_refresh_cw, R.string.speakers_rediarize) {
                                 val runner = ui.services.rediarizeConversation
                                 if (diarizingId != null) {
-                                    ui.act.show(R.string.speakers_rediarize_busy_other)
+                                    ui.act.show(
+                                        if (diarizingId == conversation.id) {
+                                            R.string.speakers_rediarize_busy_self
+                                        } else {
+                                            R.string.speakers_rediarize_busy_other
+                                        },
+                                    )
                                     return@IconAction
                                 }
                                 val targetId = conversation.id
@@ -816,7 +826,13 @@ private fun Details(
                                         )
                                         RediarizeOutcome.Disabled -> ui.act.show(R.string.speakers_rediarize_disabled)
                                         RediarizeOutcome.NotInstalled -> ui.act.show(R.string.speakers_rediarize_missing)
-                                        is RediarizeOutcome.UnsupportedAudio -> ui.act.show(R.string.speakers_rediarize_unsupported)
+                                        is RediarizeOutcome.UnsupportedAudio -> ui.act.show(
+                                            when (outcome.reason) {
+                                                "audio file too large" -> text(R.string.speakers_rediarize_too_large)
+                                                "no absolute timestamps" -> text(R.string.speakers_rediarize_no_timestamps)
+                                                else -> text(R.string.speakers_rediarize_unsupported)
+                                            },
+                                        )
                                         RediarizeOutcome.EmptyAudio -> ui.act.show(R.string.speakers_rediarize_empty)
                                         RediarizeOutcome.Busy -> ui.act.show(
                                             if (ui.services.diarizingConversationId.value == targetId) {

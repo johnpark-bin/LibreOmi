@@ -11,7 +11,7 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
   `merge_speakers`, 세그먼트–화자 구간 겹침 정렬(`assign_speakers_by_overlap`)
 - `crates/ffi`: 화자 이름 변경·병합 API 노출
 - `apps/macos`: `DT-50` 선정 로컬 화자 분리 모델 내려받기(SHA-256)·추론 워커 및 UI
-- `apps/android`: 클라우드/서버/백업의 `speaker_id`·`speaker_names` 표시 및 수동 이름 변경·병합(로컬 신경망 화자 분리는 생략, DD-10)
+- `apps/android`: 클라우드/서버/백업의 `speaker_id`·`speaker_names` 표시 및 수동 이름 변경·병합 + `UM-04`–`UM-05` 공용 온디바이스 화자 구분(`SherpaDiarizer`·`DiarizationCoordinator`·`화자 다시 구분`)
 - 2차(`DT-52`): 로컬 `speaker_profiles` 저장·코사인 유사도 매칭·즉시 삭제
 
 ## 후보 모델 비교 (2026-12-31 확인, `DT-50`)

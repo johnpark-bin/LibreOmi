@@ -247,6 +247,10 @@ class LocalInference internal constructor(
         startedAtMs = startedAtMs,
     )
 
+    /** 공용 화자 구분 모델(`pyannote` + 설정 임베딩)이 로컬에 설치돼 있는지 확인한다. */
+    internal fun hasDiarizationModels(settings: Settings? = runtimeSettings()): Boolean =
+        settings != null && resolveDiarizationModelPaths(root, settings.diarizationEmbeddingModel) != null
+
     /** 16 kHz 모노 PCM16 WAV 파일 전체에 공용 화자 구분을 실행하고 압축된 상대 ms `SpeakerTurn`을 돌려준다. */
     internal fun diarizeWavTurns(
         wavFile: File,
