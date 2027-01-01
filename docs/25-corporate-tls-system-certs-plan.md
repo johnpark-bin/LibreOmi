@@ -189,11 +189,11 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-05 — Android `network_security_config.xml` 및 `ModelStore.kt` TLS 오류 안내
 - **선행**: `TLS-01` (`TLS-02`·`TLS-03`·`TLS-04`와 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `apps/android/app/src/main/res/xml/network_security_config.xml`을 추가해 `system` + `user` CA 신뢰(평문 차단 유지)를 구성하고 `AndroidManifest.xml`에 연결한다. `ModelStore.kt`에서 `SSLException`/`CertPathValidatorException` 등 인증서 오류를 일반 네트워크 오류와 구분해 로깅·안내하고, `values/strings.xml`과 `values-ko/strings.xml`을 동시 갱신한다.
 - **완료 조건**: `TLSAC-5` 충족, `./build.sh test --target app --platform android` (`lintDebug` 포함) 및 `./build.sh build` 통과.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: `TLSO-1` 확인 필요 시 기본안 적용.
+- **검증 근거**: `network_security_config.xml`(`cleartextTrafficPermitted="false"`, `system`+`user` CA)·`AndroidManifest.xml` 연결, `ModelFailure.TLS`·`isTlsCertificateFailure`(순환 cause 방어)·즉시 실패·`models_error_tls`(한/영) 반영 및 `ModelStoreTest` 회귀 테스트(SSLServerSocket 재시도 0회 포함). `./build.sh test --target app --platform android`(201 passed, 2 skipped opt-in `NativeInferenceTest`, `lintDebug` 통과), `./build.sh build`(APK) 통과.
+- **남은 쟁점**: Android `crates/core` HTTP/WSS 경로는 `AndroidCAStore`의 `user:*` CA를 아직 FFI(`set_platform_extra_ca_ders`)로 전달받지 않음(`TLS-07` Cycle 1 검수 후보). `lintDebug`의 `AcceptsUserCertificates`는 `TLSO-1` 기본안에 따른 의도된 안내 항목.
 
 #### TLS-06 — 전 표면 통합 검증 및 매뉴얼·스펙 문서 정합
 - **선행**: `TLS-02`, `TLS-03`, `TLS-04`, `TLS-05`
@@ -261,3 +261,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-02` | `http.rs`(`try_agent`/`try_agent_recv_timeout`/`try_agent_no_proxy`, `agent` 폴백 안전성, `transport_error` TLS 힌트)·`live.rs`(`Connector::Rustls` 전환)·5대 백엔드 배선 및 `wss://`/HTTPS 회귀 테스트. `./build.sh test --target core` 통과 | `feat/2027-01-02-core-http-wss-tls` |
 | 2027-01-02 | `TLS-03` | `apps/macos` `model_download.rs`·`offline_models.rs` 공용 TLS 빌더 전환, `local_runtime.rs` `agent_no_proxy` 일원화, TLS 오류 힌트·회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-macos`(116 passed) 통과 | `feat/2027-01-02-macos-tls` |
 | 2027-01-02 | `TLS-04` | `crates/server` `models.rs` TLS 오류 무음 삼킴 제거·즉시 실패·로그 정제, `infer.rs` loopback `agent_no_proxy` 전환, 사설 CA 회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-server`(104 passed) 통과 | `feat/2027-01-02-server-tls` |
+| 2027-01-02 | `TLS-05` | Android `network_security_config.xml`(`system`+`user` CA, 평문 차단)·`ModelFailure.TLS`·`isTlsCertificateFailure`·한/영 안내 및 회귀 테스트 추가. Android 테스트(201 passed, 2 skipped)·`lintDebug`·APK 빌드 통과 | `feat/2027-01-02-android-tls` |
