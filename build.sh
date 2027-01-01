@@ -21,35 +21,35 @@ usage() {
 
 명령
   build     빌드한다
-  run       Android 기기에 설치하고 바로 실행한다
-  install   Android 기기에 설치만 한다
+  run       Android 기기에 설치하고 바로 실행한다 (macos는 빌드 후 바로 실행)
+  install   Android 기기 또는 macOS(/Applications/Weft.app)에 설치만 한다
   test      테스트와 정적 검사를 실행한다
 
 옵션
   --target <app|core|server>   대상 (기본 app, test에서 생략하면 전부).
-                               app은 Android 앱과 iOS 셸, core와 server는 Rust이고 build·test만 받는다
-  --platform <android|ios|macos> app을 build·run·test할 때의 플랫폼 (기본 android, ios/macos는 macOS 전용)
+                               app은 Android 앱·macOS 앱·iOS 셸, core와 server는 Rust이고 build·test만 받는다
+  --platform <android|ios|macos> app을 build·run·install·test할 때의 플랫폼 (기본 android, ios/macos는 macOS 전용)
   --mode <dev|release>         빌드 모드 (기본 dev)
-  --device <ID>                run·install 대상 기기 (adb devices의 ID, 한 대면 생략 가능)
+  --device <ID>                Android run·install 대상 기기 (adb devices의 ID, 한 대면 생략 가능)
   -h, --help                   도움말
 
 테스트
   core·server   rustfmt 검사, clippy(경고도 실패), cargo test
-  app           호스트용 코어를 빌드해 JVM 테스트와 Android 린트
+  app           android는 호스트용 코어를 빌드해 JVM 테스트와 Android 린트, macos는 rustfmt·clippy·cargo test
   BLE와 실기기 동작은 docs/09-device-verification.md로 확인한다.
 
 요구사항 (해당 작업에 필요한 것만 점검한다)
   server          mise.toml의 Rust
   core            Rust. build는 cargo-ndk와 Android NDK도 필요
-  app             core와 같고 mise.toml의 JDK, Android SDK도 필요. ios는 Rust와 Xcode
-  run·install     app과 같고 adb와 기기도 필요
+  app             android는 core와 같고 mise.toml의 JDK, Android SDK도 필요. ios는 Rust와 Xcode, macos는 Rust(위젯은 swiftc 선택)
+  run·install     android는 app과 같고 adb와 기기도 필요. macos install은 ditto·codesign도 필요
 SDK와 시스템 도구는 설치하지 않는다.
 
 산출물
   app android   apps/android/app/build/outputs/apk/{debug,release}/ (arm64)
                 (release는 서명 설정이 없으면 app-release-unsigned.apk이고 설치할 수 없음)
   app ios       apps/ios/build/{Debug,Release}-iphoneos/Weft.app (서명 없음, 설치 불가)
-  app macos     target/macos/Weft.app (Ad-hoc 서명, Weft.icns 포함)
+  app macos     target/macos/Weft.app (로컬 서명, Weft.icns 포함. install 시 /Applications/Weft.app)
   core          target/jniLibs/arm64-v8a/libweft.so
   server        target/{debug,release}/weft-server
 정리는 cargo clean과 apps/android의 ./gradlew clean을 쓴다.
@@ -59,6 +59,7 @@ SDK와 시스템 도구는 설치하지 않는다.
   ./build.sh run --device R3CN30XXXXX
   ./build.sh build --mode release
   ./build.sh build --platform ios
+  ./build.sh install --platform macos --mode release
   ./build.sh test --target core
   ./build.sh build --target server --mode release
 EOF
@@ -123,7 +124,7 @@ case "$command_name/$target" in
     run/core|run/server|install/core|install/server) die "$target 대상은 build와 test만 지원합니다." 2 ;;
 esac
 case "$command_name/$target" in
-    build/app|test/app|run/app) ;;
+    build/app|test/app|run/app|install/app) ;;
     *) reject --platform "$platform" ;;
 esac
 case "${platform:=android}" in
@@ -133,8 +134,14 @@ esac
 if [ "$command_name" = run ] && [ "$platform" = ios ]; then
     die "run 명령은 --platform ios를 받지 않습니다." 2
 fi
+if [ "$command_name" = install ] && [ "$platform" = ios ]; then
+    die "install 명령은 --platform ios를 받지 않습니다." 2
+fi
 if [ "$command_name" = test ] && [ "$platform" = ios ]; then
     die "test 명령은 --platform ios를 받지 않습니다." 2
+fi
+if [ "$platform" = macos ] && [ -n "$device" ]; then
+    die "$command_name 명령은 --platform macos에서 --device 옵션을 받지 않습니다." 2
 fi
 case "${mode:=dev}" in
     dev|release) ;;
@@ -389,7 +396,155 @@ select_device() {
     fi
 }
 
+macos_stage_dir=""
+macos_backup_app=""
+macos_dest=""
+macos_swapped=0
+macos_had_existing=0
+
+cleanup_macos_install() {
+    local status=$?
+    if [ "$status" -ne 0 ] && [ "$macos_swapped" -eq 1 ]; then
+        if [ "$macos_had_existing" -eq 1 ] && [ -n "$macos_backup_app" ] && { [ -e "$macos_backup_app" ] || [ -L "$macos_backup_app" ]; }; then
+            if [ -n "$macos_dest" ] && [ "$macos_dest" != "/" ]; then
+                rm -rf "$macos_dest" 2>/dev/null || true
+            fi
+            if ! mv "$macos_backup_app" "$macos_dest"; then
+                echo "오류: 기존 앱 롤백에 실패했습니다. 백업 위치: $macos_backup_app" >&2
+                return
+            fi
+        elif [ "$macos_had_existing" -eq 0 ] && [ -n "$macos_dest" ] && [ "$macos_dest" != "/" ]; then
+            rm -rf "$macos_dest" 2>/dev/null || true
+        fi
+    fi
+    if [ -n "$macos_stage_dir" ] && [ -d "$macos_stage_dir" ]; then
+        rm -rf "$macos_stage_dir"
+    fi
+}
+
+macos_matching_pids() {
+    local target_exec="$1"
+    command -v pgrep >/dev/null 2>&1 || return 0
+    pgrep -fl weft-macos 2>/dev/null | awk -v exec="$target_exec" '
+        {
+            pid = $1
+            cmd = $0
+            sub(/^[0-9]+[[:space:]]+/, "", cmd)
+            if (cmd == exec || index(cmd, exec " ") == 1) print pid
+        }
+    ' || true
+}
+
+macos_other_pids() {
+    local target_exec="$1"
+    command -v pgrep >/dev/null 2>&1 || return 0
+    pgrep -fl weft-macos 2>/dev/null | awk -v exec="$target_exec" '
+        {
+            pid = $1
+            cmd = $0
+            sub(/^[0-9]+[[:space:]]+/, "", cmd)
+            if (cmd != exec && index(cmd, exec " ") != 1) print pid
+        }
+    ' || true
+}
+
+stop_macos_app() {
+    local dest="$1" dest_exec="$1/Contents/MacOS/weft-macos" pids others escaped_dest i=0
+    pids="$(macos_matching_pids "$dest_exec")"
+    [ -n "$pids" ] || return 0
+    echo "==> 실행 중인 기존 앱 종료 요청: $dest"
+    if command -v osascript >/dev/null 2>&1; then
+        escaped_dest="$(printf '%s' "$dest" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+        osascript -e "tell application \"$escaped_dest\" to quit" >/dev/null 2>&1 || true
+    fi
+    while [ "$i" -lt 20 ]; do
+        pids="$(macos_matching_pids "$dest_exec")"
+        [ -n "$pids" ] || return 0
+        sleep 0.25
+        i=$((i + 1))
+    done
+    echo "참고: 정상 종료 응답이 지연되어 weft-macos 프로세스 종료를 시도합니다."
+    others="$(macos_other_pids "$dest_exec")"
+    if [ -z "$others" ] && command -v pkill >/dev/null 2>&1; then
+        pkill -x weft-macos >/dev/null 2>&1 || true
+    else
+        # 다른 경로의 weft-macos를 건드리지 않도록 대상 PID만 종료한다.
+        # shellcheck disable=SC2086 # PID 목록은 공백/개행으로 나뉜다.
+        kill $pids >/dev/null 2>&1 || true
+    fi
+    i=0
+    while [ "$i" -lt 12 ]; do
+        pids="$(macos_matching_pids "$dest_exec")"
+        [ -n "$pids" ] || return 0
+        sleep 0.25
+        i=$((i + 1))
+    done
+    die "기존 Weft.app($dest)을 종료하지 못했습니다. 실행 중인 녹음이나 확인 창을 닫고 직접 종료한 뒤 다시 실행하세요."
+}
+
+# WEFT_MACOS_INSTALL_DIR로 설치 폴더를 바꿀 수 있다(기본 /Applications, 계약 테스트용).
+install_macos() {
+    local install_dir="${WEFT_MACOS_INSTALL_DIR:-/Applications}" src="target/macos/Weft.app"
+    local stage_app="" verify_out=""
+    [ "$(uname -s)" = Darwin ] || die "macos 설치는 macOS에서만 됩니다. 감지: $(uname -s)"
+    command -v ditto >/dev/null 2>&1 || die "ditto가 필요합니다."
+    command -v codesign >/dev/null 2>&1 || die "codesign이 필요합니다. Xcode Command Line Tools를 설치하세요."
+    install_dir="${install_dir%/}"
+    [ -n "$install_dir" ] || install_dir="/"
+    [ -d "$install_dir" ] || die "설치 폴더가 없습니다: $install_dir"
+    local dest="$install_dir/Weft.app"
+    [ "$install_dir" != "/" ] || dest="/Weft.app"
+
+    build_macos
+    [ -d "$src" ] || die "빌드 산출물이 없습니다: $src"
+
+    macos_stage_dir="$(mktemp -d "$install_dir/.Weft.install.XXXXXX")" ||
+        die "임시 스테이징 폴더를 만들지 못했습니다: $install_dir"
+    macos_backup_app="$macos_stage_dir/Weft.app.bak"
+    macos_dest="$dest"
+    macos_swapped=0
+    macos_had_existing=0
+    stage_app="$macos_stage_dir/Weft.app"
+    trap cleanup_macos_install EXIT
+
+    echo "==> 스테이징: $src -> $stage_app"
+    ditto "$src" "$stage_app" || die "앱 스테이징(ditto)에 실패했습니다."
+
+    stop_macos_app "$dest"
+
+    echo "==> 설치: $dest"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        macos_had_existing=1
+        mv "$dest" "$macos_backup_app" || die "기존 앱 백업 이동에 실패했습니다: $dest"
+        macos_swapped=1
+    fi
+    if ! mv "$stage_app" "$dest"; then
+        die "새 앱 이동에 실패했습니다: $dest"
+    fi
+    macos_swapped=1
+
+    if ! verify_out="$(codesign --verify --deep --strict "$dest" 2>&1)"; then
+        [ -z "$verify_out" ] || echo "$verify_out" >&2
+        if [ "$macos_had_existing" -eq 1 ]; then
+            die "서명 검증에 실패했습니다. 기존 앱을 복원합니다."
+        fi
+        die "서명 검증에 실패했습니다. 설치를 취소합니다."
+    fi
+
+    macos_swapped=0
+    rm -rf "$macos_stage_dir"
+    macos_stage_dir=""
+    macos_backup_app=""
+    macos_dest=""
+    echo "==> 서명 검증 통과"
+    echo "==> 설치 완료: $dest"
+}
+
 do_install() {
+    if [ "$platform" = macos ]; then
+        install_macos
+        return
+    fi
     local apk output
     find_adb
     select_device

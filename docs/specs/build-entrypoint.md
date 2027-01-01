@@ -47,7 +47,11 @@
     빌드하고 `apps/macos/Info.plist.in`, `Weft.icns`, 그리고 `swiftc`가 있으면 `WeftWidget.appex`를
     `Contents/PlugIns/`에 넣어 `target/macos/Weft.app` 번들을 조립·서명한다(`WEFT_SIGNING_IDENTITY` →
     `Apple Development:` → `-`, `WEFT_SIGNING_TEAM`이 있으면 App Group entitlement, 없으면 로컬 최소 권한
-    `WeftWidget.local.entitlements`). `install`은 `build` 후 실행 중인 기존 앱을 안전하게 정리하고 `/Applications/Weft.app`에 원자적으로 설치한 뒤 `codesign --verify --deep --strict`로 재검증한다(`--device` 옵션은 macOS에서 거부). `test`는 `weft-macos`에 `cargo fmt --check`, `clippy -D warnings`,
+    `WeftWidget.local.entitlements`). `install`은 `build` 후 같은 파일시스템 임시 폴더에 `ditto`로 스테이징하고,
+    설치 경로의 실행 중인 기존 `Weft.app`을 안전 종료(`osascript` 종료 요청 → 대기 → 필요 시 `pkill -x weft-macos`
+    폴백)한 뒤 `/Applications/Weft.app`(`WEFT_MACOS_INSTALL_DIR`로 폴더 변경 가능)에 원자적으로 교체하고
+    `codesign --verify --deep --strict`로 재검증한다(교체·재검증 실패 시 기존 앱 복원, `--device` 옵션은
+    macOS `run`·`install`에서 거부). `test`는 `weft-macos`에 `cargo fmt --check`, `clippy -D warnings`,
     `cargo test`를 실행한다.
 
 ## 수용 기준과 검증
