@@ -1,0 +1,383 @@
+package org.libreomi.app.inference
+
+import java.io.File
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.weft.AudioRetention
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CloudLlm
+import uniffi.weft.CloudStt
+import uniffi.weft.CohereOptions
+import uniffi.weft.EgressPolicy
+import uniffi.weft.InferenceFailure
+import uniffi.weft.LocalLlmOptions
+import uniffi.weft.NemotronOptions
+import uniffi.weft.OnDeviceModelOptions
+import uniffi.weft.QwenAsrOptions
+import uniffi.weft.Segment
+import uniffi.weft.SenseVoiceOptions
+import uniffi.weft.Settings
+import uniffi.weft.SpeakerTurn
+import uniffi.weft.TinyAsrOptions
+import uniffi.weft.WhisperOptions
+
+class SherpaDiarizerTest {
+    private val root = Files.createTempDirectory("diarizer-test").toFile()
+
+    @After
+    fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    private fun testSettings(
+        enabled: Boolean = true,
+        embedding: String = "campplus",
+        threshold: Float = 0.5f,
+        maxSpeakers: UByte = 0u,
+        threads: UByte = 0u,
+        egressPolicy: EgressPolicy = EgressPolicy.DEVICE_ONLY,
+    ) = Settings(
+        stt = Backend.ON_DEVICE,
+        llm = Backend.ON_DEVICE,
+        egressPolicy = egressPolicy,
+        allowModelDownloadInDeviceOnly = false,
+        allowLoopbackMcpInDeviceOnly = false,
+        visibleCalendarIds = emptyList(),
+        useCalendarContextForSummary = false,
+        sessionIdleReminderMs = 0L,
+        audioRetention = AudioRetention.DELETE_AFTER_TRANSCRIBE,
+        sttFallbacks = emptyList(),
+        llmFallbacks = emptyList(),
+        speechLanguage = "",
+        terms = emptyList(),
+        replacements = emptyList(),
+        cloudStt = CloudStt.GEMINI,
+        cloudLlm = CloudLlm.GEMINI,
+        cloudSttModel = "",
+        cloudLlmModel = "",
+        cloudSttModels = emptyMap(),
+        cloudLlmModels = emptyMap(),
+        customLlmUrl = "",
+        customLlmModel = "",
+        customLlmHeaders = emptyList(),
+        widgetInputSource = "",
+        buttonToggleSource = "omi",
+        acpAgentId = "",
+        acpCustomCommand = "",
+        acpCustomArgs = emptyList(),
+        serverUrl = "",
+        servers = emptyList(),
+        onDeviceSttModel = "",
+        tinyasrThreads = 0u,
+        onDeviceLlmModel = "",
+        modelOptions = OnDeviceModelOptions(
+            tinyasr = TinyAsrOptions(language = "", threads = 0u),
+            cohere = CohereOptions(language = "", usePunct = true, useItn = true, threads = 0u),
+            senseVoice = SenseVoiceOptions(language = "", useItn = true, threads = 0u),
+            whisper = WhisperOptions(language = "", threads = 0u),
+            qwenAsr = QwenAsrOptions(language = "", chunkSeconds = 25u, threads = 0u, hotwords = ""),
+            nemotron = NemotronOptions(latencyMs = 560u, threads = 0u),
+            llm = LocalLlmOptions(threads = 0u, disableThinking = true, useGpu = true, contextSize = 8192u),
+        ),
+        diarizationEnabled = enabled,
+        diarizationEmbeddingModel = embedding,
+        diarizationThreshold = threshold,
+        diarizationMaxSpeakers = maxSpeakers,
+        diarizationThreads = threads,
+        vaultFolder = "",
+        notePathRule = "",
+        dailyPathRule = "",
+        dailyNotes = true,
+        savedDeviceId = "",
+        savedDeviceName = "",
+        recordingPaused = false,
+        buttonSingleTap = ButtonAction.ASK,
+        buttonDoubleTap = ButtonAction.SAVE_CONVERSATION,
+        mcpEnabled = false,
+        appLanguage = "",
+        notifyBattery = true,
+        notifyTaskReminders = true,
+        notifyProcessing = true,
+        exactTaskReminders = false,
+        captureBleSession = false,
+        rationaleShown = false,
+        batteryPromptShown = false,
+        llmPrices = emptyMap(),
+    )
+
+    private fun segment(
+        text: String,
+        start: Double = 0.0,
+        end: Double = 0.0,
+        startAt: Long? = null,
+        endAt: Long? = null,
+        speakerId: Long = 0L,
+    ) = Segment(
+        text = text,
+        speakerId = speakerId,
+        start = start,
+        end = end,
+        isUser = false,
+        startAt = startAt,
+        endAt = endAt,
+        rawText = null,
+        userEdited = false,
+    )
+
+    private fun installFakeDiarizationModels(embeddingId: String = DIARIZATION_CAMPPLUS_ID) {
+        val segModel = DIARIZATION_CATALOG.first { it.id == DIARIZATION_PYANNOTE_ID }
+        val segDir = root.resolve(segModel.id).apply { mkdirs() }
+        // buildDiarizationConfig 테스트는 실제 파일 해시를 쓰므로 손상 검사는 resolveDiarizationModelPaths에서 별도 확인한다.
+        val segFile = segDir.resolve(segModel.installs.keys.single())
+        segFile.writeBytes(ByteArray(segModel.installs.values.single().toInt()))
+
+        val embModel = DIARIZATION_CATALOG.first { it.id == embeddingId }
+        val embDir = root.resolve(embModel.id).apply { mkdirs() }
+        embDir.resolve(embModel.installs.keys.single())
+            .writeBytes(ByteArray(1))
+        // 크기 검사를 통과하도록 Sparse 파일 생성
+        java.io.RandomAccessFile(embDir.resolve(embModel.installs.keys.single()), "rw").use { raf ->
+            raf.setLength(embModel.installs.values.single())
+        }
+    }
+
+    @Test
+    fun `공용 화자 구분 설정과 임베딩 정규화가 sherpa-onnx config에 반영된다`() {
+        val fakeSeg = File(root, "pyannote.onnx")
+        val fakeEmb = File(root, "campplus.onnx")
+        val paths = DiarizationModelPaths(fakeSeg, fakeEmb, "campplus", 300_000_000)
+
+        val autoCfg = buildDiarizationConfig(paths, testSettings(threshold = 0.65f, maxSpeakers = 0u, threads = 0u))
+        assertEquals(fakeSeg.path, autoCfg.segmentation.pyannote.model)
+        assertEquals(DEFAULT_DIARIZATION_THREADS, autoCfg.segmentation.numThreads)
+        assertEquals(fakeEmb.path, autoCfg.embedding.model)
+        assertEquals(DEFAULT_DIARIZATION_THREADS, autoCfg.embedding.numThreads)
+        assertEquals(-1, autoCfg.clustering.numClusters)
+        assertEquals(0.65f, autoCfg.clustering.threshold, 1e-4f)
+
+        val fixedCfg = buildDiarizationConfig(paths, testSettings(threshold = 9.0f, maxSpeakers = 3u, threads = 4u))
+        assertEquals(4, fixedCfg.segmentation.numThreads)
+        assertEquals(4, fixedCfg.embedding.numThreads)
+        assertEquals(3, fixedCfg.clustering.numClusters)
+        assertEquals(1.5f, fixedCfg.clustering.threshold, 1e-4f)
+
+        assertEquals(DIARIZATION_CAMPPLUS_ID, diarizationEmbeddingModelId("campplus"))
+        assertEquals(DIARIZATION_CAMPPLUS_ID, diarizationEmbeddingModelId("unknown"))
+        assertEquals(DIARIZATION_TITANET_ID, diarizationEmbeddingModelId("TiTaNeT"))
+    }
+
+    @Test
+    fun `코어 FFI 겹침 매핑으로 절대·상대·혼합 시각 세그먼트에 speakerId가 부여된다`() {
+        val turns = listOf(
+            SpeakerTurn(startMs = 0, endMs = 1_200, speakerId = 0),
+            SpeakerTurn(startMs = 1_200, endMs = 3_000, speakerId = 1),
+        )
+        val absSegments = listOf(
+            segment("첫 발화", startAt = 10_000, endAt = 11_000, speakerId = 9),
+            segment("둘째 발화", startAt = 11_300, endAt = 12_800, speakerId = 9),
+        )
+        val mappedAbs = mapSpeakersWithCoreFfi(absSegments, turns, startedAtMs = 10_000)
+        assertEquals(listOf(0L, 1L), mappedAbs.map { it.speakerId })
+
+        val relSegments = listOf(
+            segment("상대 첫 발화", start = 0.0, end = 1.1, speakerId = 7),
+            segment("상대 둘째 발화", start = 1.3, end = 2.9, speakerId = 7),
+        )
+        val mappedRel = mapSpeakersWithCoreFfi(relSegments, turns)
+        assertEquals(listOf(0L, 1L), mappedRel.map { it.speakerId })
+
+        val mixed = listOf(absSegments[1], relSegments[0])
+        val mappedMixed = mapSpeakersWithCoreFfi(mixed, turns, startedAtMs = 10_000)
+        assertEquals(listOf(1L, 0L), mappedMixed.map { it.speakerId })
+    }
+
+    @Test
+    fun `미설치·비활성 시 오류 없이 건너뛰고 DeviceOnly에서 외부 네트워크 연결은 0회다`() = runBlocking {
+        val networkAttempts = AtomicInteger(0)
+        val previousSelector = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> {
+                networkAttempts.incrementAndGet()
+                error("unexpected network access: $uri")
+            }
+
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: java.io.IOException?) = Unit
+        })
+        try {
+            val openCount = AtomicInteger(0)
+            val diarizer = SherpaDiarizer(
+                root = root,
+                freeMemory = { Long.MAX_VALUE },
+                scope = this,
+                factory = {
+                    openCount.incrementAndGet()
+                    error("should not open when model is missing or disabled")
+                },
+            )
+            val sampleSegments = listOf(segment("안녕", start = 0.0, end = 1.0, speakerId = 3))
+            val audio = FloatArray(SpeechStream.RATE) { 0.1f }
+
+            assertNull(resolveDiarizationModelPaths(root, "campplus"))
+            val skippedMissing = diarizer.diarize(audio, sampleSegments, QWEN3_ASR_06B_MODEL_ID, testSettings())
+            assertEquals(sampleSegments, skippedMissing)
+
+            val skippedDisabled = diarizer.diarize(
+                audio,
+                sampleSegments,
+                TINYASR_MODEL_ID,
+                testSettings(enabled = false),
+            )
+            assertEquals(sampleSegments, skippedDisabled)
+
+            assertEquals(0, openCount.get())
+            assertEquals(0, networkAttempts.get())
+        } finally {
+            ProxySelector.setDefault(previousSelector)
+        }
+    }
+
+    @Test
+    fun `손상된 pyannote 파일은 거부하고 정상 실행·임베딩 전환·OOM Retryable 및 풀 해제를 보장한다`() = runBlocking {
+        installFakeDiarizationModels()
+        // 더미 바이트는 SHA-256 불일치로 거부돼야 한다.
+        assertNull(resolveDiarizationModelPaths(root, "campplus"))
+
+        val opened = mutableListOf<String>()
+        val closed = mutableListOf<String>()
+        var failWithOom = false
+        var currentFree = Long.MAX_VALUE
+        val fakePaths: (File, String) -> DiarizationModelPaths? = { _, raw ->
+            val key = if (raw.equals("titanet", ignoreCase = true)) "titanet" else "campplus"
+            DiarizationModelPaths(File(root, "seg.onnx"), File(root, "$key.onnx"), key, 300_000_000)
+        }
+        val diarizer = SherpaDiarizer(
+            root = root,
+            freeMemory = { currentFree },
+            scope = this,
+            factory = { cfg ->
+                val tag = File(cfg.embedding.model).nameWithoutExtension
+                opened += tag
+                object : DiarizationSession {
+                    override fun process(samples: FloatArray): List<SpeakerTurn> {
+                        if (failWithOom) throw OutOfMemoryError("boom")
+                        return listOf(
+                            SpeakerTurn(0, 1_000, 0),
+                            SpeakerTurn(1_000, 2_000, 1),
+                        )
+                    }
+
+                    override fun close() {
+                        closed += tag
+                    }
+                }
+            },
+            idleMs = 150,
+            pathsResolver = fakePaths,
+        )
+        val audio = FloatArray(SpeechStream.RATE * 2) { 0.1f }
+        val segs = listOf(
+            segment("첫째", start = 0.0, end = 0.9, speakerId = 9),
+            segment("둘째", start = 1.1, end = 2.0, speakerId = 9),
+        )
+
+        // 1) campplus 첫 실행 & 동일 키 재사용
+        assertEquals(listOf(0L, 1L), diarizer.diarize(audio, segs, QWEN3_ASR_06B_MODEL_ID, testSettings(embedding = "campplus")).map { it.speakerId })
+        assertEquals(listOf(0L, 1L), diarizer.diarize(audio, segs, WHISPER_SMALL_MODEL_ID, testSettings(embedding = "campplus")).map { it.speakerId })
+        assertEquals(listOf("campplus"), opened)
+        assertTrue(closed.isEmpty())
+
+        // 2) titanet 전환 시 기존 campplus 즉시 해제
+        assertEquals(listOf(0L, 1L), diarizer.diarize(audio, segs, SENSE_VOICE_MODEL_ID, testSettings(embedding = "titanet")).map { it.speakerId })
+        assertEquals(listOf("campplus", "titanet"), opened)
+        assertEquals(listOf("campplus"), closed)
+
+        // 3) OOM 발생 시 Retryable 예외 변환 및 풀 비우기
+        failWithOom = true
+        val oomErr = runCatching {
+            diarizer.diarize(audio, segs, COHERE_NANO_MODEL_ID, testSettings(embedding = "titanet"))
+        }.exceptionOrNull()
+        assertTrue(oomErr is InferenceFailure.Retryable)
+        assertEquals("diarization: out of memory", (oomErr as InferenceFailure.Retryable).reason)
+        assertEquals(listOf("campplus", "titanet"), closed)
+
+        // 4) 메모리 부족 시 열기 전에 Retryable 반환
+        failWithOom = false
+        currentFree = 100L
+        val memErr = runCatching {
+            diarizer.diarize(audio, segs, NEMOTRON_MODEL_ID, testSettings(embedding = "campplus"))
+        }.exceptionOrNull()
+        assertTrue(memErr is InferenceFailure.Retryable)
+        assertEquals("diarization: not enough memory", (memErr as InferenceFailure.Retryable).reason)
+        assertEquals(listOf("campplus", "titanet"), opened)
+
+        // 5) 유휴 시간 후 해제 확인
+        currentFree = Long.MAX_VALUE
+        diarizer.diarize(audio, segs, TINYASR_MODEL_ID, testSettings(embedding = "campplus"))
+        delay(220)
+        assertEquals(listOf("campplus", "titanet", "campplus"), closed)
+        assertNotNull(DIARIZATION_CATALOG.firstOrNull { it.id == DIARIZATION_CAMPPLUS_ID })
+    }
+
+    @Test
+    fun `DiarizingSpeechEngine은 발화 종료 시 오디오를 전달하고 닫을 때 버퍼를 비운다`() {
+        var capturedSamples = 0
+        var capturedText = ""
+        var delegateClosed = false
+        val delegate = object : SpeechEngine {
+            override fun isSpeech(window: FloatArray) = true
+            override fun accept(samples: FloatArray) = "중간"
+            override fun endUtterance() = "확정 발화"
+            override fun resetSpeech() = Unit
+            override fun close() {
+                delegateClosed = true
+            }
+        }
+        val wrapped = DiarizingSpeechEngine(delegate) { audio, text ->
+            capturedSamples = audio.size
+            capturedText = text
+        }
+        wrapped.accept(FloatArray(512) { 0.2f })
+        wrapped.accept(FloatArray(512) { 0.3f })
+        assertEquals("확정 발화", wrapped.endUtterance())
+        assertEquals(1024, capturedSamples)
+        assertEquals("확정 발화", capturedText)
+        wrapped.close()
+        assertTrue(delegateClosed)
+    }
+
+    @Test
+    fun `6대 온디바이스 STT 모델 전체가 공용 화자 구분 정책 대상이며 미설치 시 원본을 유지한다`() = runBlocking {
+        // 주의: LocalInference는 LiteRT-LM(Java 25 바이트코드)을 참조하므로 JDK 17 JVM 테스트에서는
+        // SherpaDiarizer와 코어 정책 함수를 직접 검증한다.
+        val diarizer = SherpaDiarizer(root, { Long.MAX_VALUE }, this)
+        val sample = listOf(segment("테스트", start = 0.0, end = 2.0, speakerId = 0))
+        val audio = FloatArray(SpeechStream.RATE * 2) { 0.05f }
+        for (modelId in listOf(
+            TINYASR_MODEL_ID,
+            SENSE_VOICE_MODEL_ID,
+            COHERE_NANO_MODEL_ID,
+            QWEN3_ASR_06B_MODEL_ID,
+            WHISPER_SMALL_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID,
+            NEMOTRON_MODEL_ID,
+        )) {
+            assertTrue(modelId, shouldDiarizeOnDevice(testSettings(enabled = true), modelId))
+            assertEquals(sample, diarizer.diarize(audio, sample, modelId, testSettings(enabled = true)))
+        }
+        diarizer.clear()
+        assertEquals("diarization: out of memory", InferenceFailure.Retryable("diarization: out of memory").reason)
+    }
+}

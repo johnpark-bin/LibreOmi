@@ -62,6 +62,14 @@ internal class KeyedIdlePool<K : Any, T>(
         }
     }
 
+    /** 유휴 상태인 객체를 즉시 닫고 슬롯을 비운다. 사용 중인 객체는 반환 시점에 닫힌다. */
+    @Synchronized
+    fun clear() {
+        val old = current
+        current = null
+        if (old != null && old.users == 0) shut(old)
+    }
+
     private fun shut(entry: Entry<K, T>) {
         entry.timer?.cancel()
         close(entry.value)
@@ -79,4 +87,6 @@ internal class IdlePool<T>(
 
     fun acquire(model: CatalogModel): KeyedIdlePool<String, T>.Lease =
         pool.acquire(model.id) { open(model) }
+
+    fun clear() = pool.clear()
 }

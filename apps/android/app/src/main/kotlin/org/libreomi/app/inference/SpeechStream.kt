@@ -27,6 +27,8 @@ internal interface SpeechEngine : AutoCloseable {
 internal class SpeechStream(
     private val engine: SpeechEngine,
     private val sink: SttSinkHandleInterface,
+    private val maxUtteranceSamples: Int = MAX_UTTERANCE,
+    private val onOutOfMemory: (() -> Unit)? = null,
 ) : SttStream {
     private class Chunk(val samples: FloatArray, val at: Long)
 
@@ -101,7 +103,13 @@ internal class SpeechStream(
             }
             if (!aborted) sink.finished()
         } catch (e: Throwable) {
-            // 메모리 부족도 여기로 온다. 앱은 살아 있고 코어가 처리하지 못한 오디오를 파일로 남긴다.
+            // 메모리 부족도 여기로 온다. 앱은 살아 있고 풀을 비워 추가 종료를 막으며 코어가 파일로 남긴다.
+            if (e is OutOfMemoryError || "alloc" in e.message.orEmpty()) {
+                try {
+                    onOutOfMemory?.invoke()
+                } catch (_: Throwable) {
+                }
+            }
             synchronized(lock) {
                 closed = true
                 queue.clear()
@@ -158,7 +166,7 @@ internal class SpeechStream(
             endUtterance(tail - MIN_SILENCE)
             // 앞 발화의 말이 다음 발화에 다시 들어가지 않게 침묵만 남긴다.
             while (recent.size > MIN_SILENCE / WINDOW) recent.removeFirst()
-        } else if (tail - start >= MAX_UTTERANCE) {
+        } else if (tail - start >= maxUtteranceSamples) {
             endUtterance(tail)
             recent.clear()
         }

@@ -13,7 +13,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.weft.AudioRetention
+import uniffi.weft.Backend
+import uniffi.weft.ButtonAction
+import uniffi.weft.CloudLlm
+import uniffi.weft.CloudStt
+import uniffi.weft.CohereOptions
+import uniffi.weft.EgressPolicy
+import uniffi.weft.LocalLlmOptions
+import uniffi.weft.NemotronOptions
+import uniffi.weft.OnDeviceModelOptions
+import uniffi.weft.QwenAsrOptions
+import uniffi.weft.SenseVoiceOptions
+import uniffi.weft.Settings
 import uniffi.weft.SttSinkHandleInterface
+import uniffi.weft.TinyAsrOptions
+import uniffi.weft.WhisperOptions
 
 private const val T0 = 1_700_000_000_000L
 
@@ -284,6 +299,128 @@ class SpeechStreamTest {
 
         val rejected = runCatching { offlineRecognizerConfig(nemotron, dir, "ko") }
         assertTrue(rejected.isFailure)
+
+        // 신규 6대 STT 엔진(Qwen3-ASR, Whisper small/turbo, Nemotron 변형) config·옵션 반영 검증
+        val qwen = CATALOG.first { it.id == QWEN3_ASR_06B_MODEL_ID }
+        val whisperSmall = CATALOG.first { it.id == WHISPER_SMALL_MODEL_ID }
+        val whisperTurbo = CATALOG.first { it.id == WHISPER_TURBO_MODEL_ID }
+        val nemotron160 = CATALOG.first { it.id == NEMOTRON_160MS_MODEL_ID }
+        assertEquals(SpeechBackendKind.OFFLINE_UTTERANCE, speechBackendKindFor(qwen))
+        assertEquals(SpeechBackendKind.OFFLINE_UTTERANCE, speechBackendKindFor(whisperSmall))
+        assertEquals(SpeechBackendKind.OFFLINE_UTTERANCE, speechBackendKindFor(whisperTurbo))
+        assertEquals(SpeechBackendKind.ONLINE_STREAMING, speechBackendKindFor(nemotron160))
+
+        val customSettings = Settings(
+            stt = Backend.ON_DEVICE, llm = Backend.ON_DEVICE,
+            egressPolicy = EgressPolicy.DEVICE_ONLY,
+            allowModelDownloadInDeviceOnly = false,
+            allowLoopbackMcpInDeviceOnly = false,
+            visibleCalendarIds = emptyList(),
+            useCalendarContextForSummary = false,
+            sessionIdleReminderMs = 0L,
+            audioRetention = AudioRetention.DELETE_AFTER_TRANSCRIBE,
+            sttFallbacks = emptyList(), llmFallbacks = emptyList(),
+            speechLanguage = "", terms = emptyList(), replacements = emptyList(),
+            cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
+            cloudSttModels = emptyMap(), cloudLlmModels = emptyMap(),
+            customLlmUrl = "", customLlmModel = "", customLlmHeaders = emptyList(), widgetInputSource = "",
+            buttonToggleSource = "omi", acpAgentId = "", acpCustomCommand = "", acpCustomArgs = emptyList(),
+            serverUrl = "", servers = emptyList(),
+            onDeviceSttModel = "", tinyasrThreads = 0.toUByte(), onDeviceLlmModel = "",
+            modelOptions = OnDeviceModelOptions(
+                tinyasr = TinyAsrOptions(language = "", threads = 0.toUByte()),
+                cohere = CohereOptions(language = "ja", usePunct = false, useItn = false, threads = 3.toUByte()),
+                senseVoice = SenseVoiceOptions(language = "ko", useItn = false, threads = 4.toUByte()),
+                whisper = WhisperOptions(language = "en", threads = 3.toUByte()),
+                qwenAsr = QwenAsrOptions(language = "ko", chunkSeconds = 12.toUByte(), threads = 4.toUByte(), hotwords = "Weft,Omi"),
+                nemotron = NemotronOptions(latencyMs = 160.toUShort(), threads = 3.toUByte()),
+                llm = LocalLlmOptions(threads = 0.toUByte(), disableThinking = true, useGpu = true, contextSize = 8192u),
+            ),
+            diarizationEnabled = true, diarizationEmbeddingModel = "campplus",
+            diarizationThreshold = 0.5f, diarizationMaxSpeakers = 0.toUByte(), diarizationThreads = 0.toUByte(),
+            vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,
+            buttonSingleTap = ButtonAction.ASK, buttonDoubleTap = ButtonAction.SAVE_CONVERSATION, mcpEnabled = false, appLanguage = "",
+            notifyBattery = true, notifyTaskReminders = true, notifyProcessing = true, exactTaskReminders = false,
+            captureBleSession = false, rationaleShown = false, batteryPromptShown = false, llmPrices = emptyMap(),
+        )
+
+        val cohereOptKey = sttPoolKey(cohere, "", "ko", customSettings)
+        val cohereOptCfg = offlineRecognizerConfig(cohere, dir, cohereOptKey)
+        assertEquals("ja", cohereOptCfg.modelConfig.cohereTranscribe.language)
+        assertFalse(cohereOptCfg.modelConfig.cohereTranscribe.usePunct)
+        assertFalse(cohereOptCfg.modelConfig.cohereTranscribe.useItn)
+        assertEquals(3, cohereOptCfg.modelConfig.numThreads)
+
+        val senseOptKey = sttPoolKey(senseVoice, "", "en", customSettings)
+        val senseOptCfg = offlineRecognizerConfig(senseVoice, dir, senseOptKey)
+        assertEquals("ko", senseOptCfg.modelConfig.senseVoice.language)
+        assertFalse(senseOptCfg.modelConfig.senseVoice.useInverseTextNormalization)
+        assertEquals(4, senseOptCfg.modelConfig.numThreads)
+
+        val qwenKey = sttPoolKey(qwen, "", "en", customSettings)
+        assertEquals(12, qwenKey.chunkSeconds)
+        assertEquals("ko", qwenKey.language)
+        assertEquals("Weft,Omi", qwenKey.hotwords)
+        assertEquals(4, qwenKey.threads)
+        val qwenCfg = offlineRecognizerConfig(qwen, dir, qwenKey)
+        assertEquals(dir.resolve("conv_frontend.onnx").path, qwenCfg.modelConfig.qwen3Asr.convFrontend)
+        assertEquals(dir.resolve("encoder.int8.onnx").path, qwenCfg.modelConfig.qwen3Asr.encoder)
+        assertEquals(dir.resolve("decoder.int8.onnx").path, qwenCfg.modelConfig.qwen3Asr.decoder)
+        assertEquals(dir.resolve("tokenizer").path, qwenCfg.modelConfig.qwen3Asr.tokenizer)
+        assertEquals("Weft,Omi", qwenCfg.modelConfig.qwen3Asr.hotwords)
+        assertEquals(4, qwenCfg.modelConfig.numThreads)
+
+        val whisperSmallKey = sttPoolKey(whisperSmall, "", "ko", customSettings)
+        val whisperSmallCfg = offlineRecognizerConfig(whisperSmall, dir, whisperSmallKey)
+        assertEquals(dir.resolve("small-encoder.int8.onnx").path, whisperSmallCfg.modelConfig.whisper.encoder)
+        assertEquals(dir.resolve("small-decoder.int8.onnx").path, whisperSmallCfg.modelConfig.whisper.decoder)
+        assertEquals(dir.resolve("small-tokens.txt").path, whisperSmallCfg.modelConfig.tokens)
+        assertEquals("en", whisperSmallCfg.modelConfig.whisper.language)
+        assertEquals(3, whisperSmallCfg.modelConfig.numThreads)
+
+        val whisperTurboKey = sttPoolKey(whisperTurbo, "auto", "ko", null)
+        val whisperTurboCfg = offlineRecognizerConfig(whisperTurbo, dir, whisperTurboKey)
+        assertEquals(dir.resolve("turbo-encoder.int8.onnx").path, whisperTurboCfg.modelConfig.whisper.encoder)
+        assertEquals(dir.resolve("turbo-decoder.int8.onnx").path, whisperTurboCfg.modelConfig.whisper.decoder)
+        assertEquals(dir.resolve("turbo-tokens.txt").path, whisperTurboCfg.modelConfig.tokens)
+        assertEquals("", whisperTurboCfg.modelConfig.whisper.language)
+
+        val nemotronOptKey = sttPoolKey(nemotron160, "ko", "ko", customSettings)
+        assertEquals(3, nemotronOptKey.threads)
+        assertEquals("", nemotronOptKey.language)
+    }
+
+    @Test
+    fun `KeyedIdlePool clear와 SpeechStream OOM 콜백이 유휴 자원을 즉시 해제한다`() = runBlocking {
+        val log = LinkedBlockingQueue<String>()
+        val pool = KeyedIdlePool<String, String>(this, 60_000) { log += "close $it" }
+        val lease = pool.acquire("m") { "m".also { log += "open $it" } }
+        lease.close()
+        pool.clear()
+        assertEquals(listOf("open m", "close m"), log.toList())
+
+        var oomNotified = 0
+        val oomEngine = FakeEngine().apply { error = OutOfMemoryError() }
+        val oomStream = SpeechStream(oomEngine, sink, onOutOfMemory = { oomNotified++ })
+        oomStream.start()
+        val chunk = ByteArray(3_200) { 1 }
+        oomStream.feed(chunk, T0)
+        assertEquals("failed recognizer: OutOfMemoryError", next())
+        assertEquals(1, oomNotified)
+        assertTrue(oomEngine.closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `Qwen VAD 청킹 시뮬레이션은 maxUtteranceSamples 주기로 조각을 분할한다`() {
+        val customStream = SpeechStream(engine, sink, maxUtteranceSamples = 5 * SpeechStream.RATE)
+        customStream.start()
+        val loudChunk = ByteArray(3_200) { 1 }
+        repeat(120) { customStream.feed(loudChunk, T0 + it * 100L) }
+        customStream.finish()
+        assertSegment(0, 5_000)
+        assertSegment(5_000, 10_000)
+        assertSegment(10_000, 12_000)
+        assertEquals("finished", generateSequence { next() }.first { it != "ready" })
     }
 
     @Test

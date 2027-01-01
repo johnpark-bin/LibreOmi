@@ -19,6 +19,7 @@ import java.security.MessageDigest
 private const val NEMOTRON_TOKENS_SHA256 =
     "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a"
 private const val FRAGILE_MAX_BYTES = 5L * 1024 * 1024
+internal const val ONLINE_NUM_THREADS = 2
 
 internal fun fragileFilesFor(model: CatalogModel): Map<String, String> = buildMap {
     for (file in model.files) {
@@ -26,7 +27,7 @@ internal fun fragileFilesFor(model: CatalogModel): Map<String, String> = buildMa
             put(file.installs.keys.single(), file.sha256)
         }
     }
-    if (model.sttEngine == SttEngine.ONLINE_NEMOTRON) {
+    if (model.id == NEMOTRON_MODEL_ID) {
         putIfAbsent("tokens.txt", NEMOTRON_TOKENS_SHA256)
     }
 }
@@ -40,7 +41,7 @@ internal fun fragileFilesIntact(dir: File, model: CatalogModel): Boolean =
 internal fun fragileFilesIntact(dir: File): Boolean =
     fragileFilesIntact(dir, CATALOG.first { it.id == NEMOTRON_MODEL_ID })
 
-internal fun openRecognizer(dir: File) = OnlineRecognizer(
+internal fun openRecognizer(dir: File, numThreads: Int = ONLINE_NUM_THREADS) = OnlineRecognizer(
     config = OnlineRecognizerConfig(
         modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
@@ -49,7 +50,7 @@ internal fun openRecognizer(dir: File) = OnlineRecognizer(
                 joiner = dir.resolve("joiner.int8.onnx").path,
             ),
             tokens = dir.resolve("tokens.txt").path,
-            numThreads = 2,
+            numThreads = numThreads,
         ),
         // 발화는 VAD로 나눈다.
         enableEndpoint = false,

@@ -14,16 +14,24 @@ class RemoteFile(
      * - 비어 있으면 받은 파일을 그대로 쓴다.
      */
     val unpack: Map<String, Long> = emptyMap(),
+    /** 압축이 없는 파일을 설치 폴더 내 하위 경로(예: `"tokenizer/vocab.json"`)에 둘 때 지정한다. */
+    val installPath: String? = null,
 ) {
-    /** 설치되는 파일의 이름과 크기. */
+    /** 설치되는 파일의 이름(또는 상대 경로)과 크기. */
     val installs: Map<String, Long>
-        get() = if (unpack.isEmpty()) mapOf(baseName(url) to bytes) else unpack.mapKeys { baseName(it.key) }
+        get() = if (unpack.isEmpty()) {
+            mapOf((installPath ?: baseName(url)) to bytes)
+        } else {
+            unpack.mapKeys { baseName(it.key) }
+        }
 }
 
 enum class SttEngine {
     ONLINE_NEMOTRON,
     OFFLINE_COHERE,
     OFFLINE_SENSE_VOICE,
+    OFFLINE_QWEN3_ASR,
+    OFFLINE_WHISPER,
 }
 
 class CatalogModel(
@@ -40,6 +48,8 @@ class CatalogModel(
     val sttEngine: SttEngine = SttEngine.ONLINE_NEMOTRON,
     /** `true`이면 자동 언어 감지 없이 명시적 전사 언어 코드가 필요하다. */
     val requiresExplicitLanguage: Boolean = false,
+    /** 고RAM 모델(예: Qwen3-ASR 0.6B ~1.9GB, Whisper turbo ~1.7GB) 안내 플래그. */
+    val highMemoryWarning: Boolean = false,
 ) {
     val info get() = ModelInfo(id, kind, name, downloadBytes, recommended, memoryBytes, cpuMemoryBytes)
     val downloadBytes get() = files.sumOf { it.bytes }
@@ -53,11 +63,24 @@ class CatalogModel(
 private fun baseName(path: String) = path.substringAfterLast('/')
 
 private const val SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+private const val SHERPA_SPEAKER =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
+private const val NEMOTRON_160 = "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11"
+private const val NEMOTRON_320 = "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11"
 private const val NEMOTRON = "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
+private const val NEMOTRON_1120 = "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-1120ms-int8-2026-06-11"
 private const val COHERE_NANO =
     "https://huggingface.co/MerriWit/sherpa-onnx-cohere-transcribe-2.0-nano-int8-android/resolve/8c220d855c79aeeab664f04d56c0ad803c4d4521"
 private const val SENSE_VOICE =
     "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07"
+private const val QWEN3_ASR_06B =
+    "https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a"
+private const val WHISPER_SMALL =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b358db4d1f2fc1eae49d75cd20989e4309"
+private const val WHISPER_TURBO =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff"
+private const val PYANNOTE_SEG_30 =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0"
 private const val LITERT = "https://huggingface.co/litert-community"
 private const val TINYASR =
     "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
@@ -70,9 +93,33 @@ const val TINYASR_JA_ID = "tinyasr-ja"
 const val TINYASR_ZH_ID = "tinyasr-zh"
 const val TINYASR_LID_ID = "tinyasr-lid"
 const val TINYASR_VAD_ID = "tinyasr-vad"
+const val NEMOTRON_160MS_MODEL_ID = "nemotron-3.5-streaming-160ms"
+const val NEMOTRON_320MS_MODEL_ID = "nemotron-3.5-streaming-320ms"
 const val NEMOTRON_MODEL_ID = "nemotron-3.5-streaming-560ms"
+const val NEMOTRON_1120MS_MODEL_ID = "nemotron-3.5-streaming-1120ms"
 const val COHERE_NANO_MODEL_ID = "cohere-transcribe-2.0-nano-int8"
 const val SENSE_VOICE_MODEL_ID = "sense-voice-small-int8"
+const val QWEN3_ASR_06B_MODEL_ID = "qwen3-asr-0.6b-int8"
+const val WHISPER_SMALL_MODEL_ID = "whisper-small-int8"
+const val WHISPER_TURBO_MODEL_ID = "whisper-turbo-int8"
+
+/** 공용 화자 구분(`pyannote-segmentation-3.0` + 임베딩 2종) 모델 ID. */
+const val DIARIZATION_PYANNOTE_ID = "pyannote-segmentation-3.0"
+const val DIARIZATION_CAMPPLUS_ID = "3dspeaker-campplus"
+const val DIARIZATION_TITANET_ID = "nemo-titanet-large"
+
+fun nemotronModelIdForLatency(latencyMs: Int): String = when (latencyMs) {
+    160 -> NEMOTRON_160MS_MODEL_ID
+    320 -> NEMOTRON_320MS_MODEL_ID
+    1120 -> NEMOTRON_1120MS_MODEL_ID
+    else -> NEMOTRON_MODEL_ID
+}
+
+fun diarizationEmbeddingModelId(raw: String): String =
+    when (uniffi.weft.normalizeDiarizationEmbedding(raw)) {
+        "titanet" -> DIARIZATION_TITANET_ID
+        else -> DIARIZATION_CAMPPLUS_ID
+    }
 
 /** 기본 노출되는 주요 4개 TinyASR 언어팩(표시 순서). */
 val TINYASR_PRIMARY_PACK_IDS: List<String> = listOf(
@@ -852,10 +899,228 @@ val CATALOG = listOf(
         memoryBytes = 710_000_000,
         cpuMemoryBytes = 3_283_000_000,
     ),
+    CatalogModel(
+        id = QWEN3_ASR_06B_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Qwen3-ASR 0.6B (int8)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$QWEN3_ASR_06B/conv_frontend.onnx",
+                44_148_281,
+                "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e",
+            ),
+            RemoteFile(
+                "$QWEN3_ASR_06B/encoder.int8.onnx",
+                182_491_662,
+                "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9",
+            ),
+            RemoteFile(
+                "$QWEN3_ASR_06B/decoder.int8.onnx",
+                755_914_231,
+                "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771",
+            ),
+            RemoteFile(
+                "$QWEN3_ASR_06B/tokenizer/vocab.json",
+                2_776_833,
+                "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+                installPath = "tokenizer/vocab.json",
+            ),
+            RemoteFile(
+                "$QWEN3_ASR_06B/tokenizer/merges.txt",
+                1_671_853,
+                "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+                installPath = "tokenizer/merges.txt",
+            ),
+            RemoteFile(
+                "$QWEN3_ASR_06B/tokenizer/tokenizer_config.json",
+                12_487,
+                "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+                installPath = "tokenizer/tokenizer_config.json",
+            ),
+            VAD,
+        ),
+        // docs/13-model-selection.md §13.2: 고RAM 주의 (~1.9 GB).
+        memoryBytes = 1_900_000_000,
+        sttEngine = SttEngine.OFFLINE_QWEN3_ASR,
+        requiresExplicitLanguage = false,
+        highMemoryWarning = true,
+    ),
+    CatalogModel(
+        id = WHISPER_SMALL_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Whisper small (int8)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$WHISPER_SMALL/small-encoder.int8.onnx",
+                112_442_483,
+                "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9",
+            ),
+            RemoteFile(
+                "$WHISPER_SMALL/small-decoder.int8.onnx",
+                262_226_114,
+                "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee",
+            ),
+            RemoteFile(
+                "$WHISPER_SMALL/small-tokens.txt",
+                816_730,
+                "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+            ),
+            VAD,
+        ),
+        memoryBytes = 650_000_000,
+        sttEngine = SttEngine.OFFLINE_WHISPER,
+        requiresExplicitLanguage = false,
+    ),
+    CatalogModel(
+        id = WHISPER_TURBO_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Whisper large-v3-turbo (int8)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$WHISPER_TURBO/turbo-encoder.int8.onnx",
+                674_716_297,
+                "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b",
+            ),
+            RemoteFile(
+                "$WHISPER_TURBO/turbo-decoder.int8.onnx",
+                361_080_764,
+                "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547",
+            ),
+            RemoteFile(
+                "$WHISPER_TURBO/turbo-tokens.txt",
+                816_730,
+                "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+            ),
+            VAD,
+        ),
+        // docs/13-model-selection.md §13.2: 고RAM 주의 (~1.7 GB).
+        memoryBytes = 1_700_000_000,
+        sttEngine = SttEngine.OFFLINE_WHISPER,
+        requiresExplicitLanguage = false,
+        highMemoryWarning = true,
+    ),
+    CatalogModel(
+        id = NEMOTRON_160MS_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Nemotron 3.5 ASR Streaming 0.6B (160ms)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$SHERPA/$NEMOTRON_160.tar.bz2",
+                475_273_363,
+                "a81909a1780d84cff16d73c15e13e67d9d81d8839faf14870d507d8499f7a61a",
+                mapOf(
+                    "$NEMOTRON_160/encoder.int8.onnx" to 657_601_518,
+                    "$NEMOTRON_160/decoder.int8.onnx" to 14_978_075,
+                    "$NEMOTRON_160/joiner.int8.onnx" to 9_504_438,
+                    "$NEMOTRON_160/tokens.txt" to 131_440,
+                ),
+            ),
+            VAD,
+        ),
+        memoryBytes = 900_000_000,
+        sttEngine = SttEngine.ONLINE_NEMOTRON,
+    ),
+    CatalogModel(
+        id = NEMOTRON_320MS_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Nemotron 3.5 ASR Streaming 0.6B (320ms)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$SHERPA/$NEMOTRON_320.tar.bz2",
+                475_272_949,
+                "5f311142337a5c161e92d49f7a3009d8607d3836f39d610bff5307c74d1d2c53",
+                mapOf(
+                    "$NEMOTRON_320/encoder.int8.onnx" to 657_601_518,
+                    "$NEMOTRON_320/decoder.int8.onnx" to 14_978_075,
+                    "$NEMOTRON_320/joiner.int8.onnx" to 9_504_438,
+                    "$NEMOTRON_320/tokens.txt" to 131_440,
+                ),
+            ),
+            VAD,
+        ),
+        memoryBytes = 900_000_000,
+        sttEngine = SttEngine.ONLINE_NEMOTRON,
+    ),
+    CatalogModel(
+        id = NEMOTRON_1120MS_MODEL_ID,
+        kind = ModelKind.STT,
+        name = "Nemotron 3.5 ASR Streaming 0.6B (1120ms)",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$SHERPA/$NEMOTRON_1120.tar.bz2",
+                475_276_334,
+                "adbdd5e9fef87300c37cebfcfc4f1ebe56845c860c8a760af0a1dd65ce9beed3",
+                mapOf(
+                    "$NEMOTRON_1120/encoder.int8.onnx" to 657_601_521,
+                    "$NEMOTRON_1120/decoder.int8.onnx" to 14_978_075,
+                    "$NEMOTRON_1120/joiner.int8.onnx" to 9_504_438,
+                    "$NEMOTRON_1120/tokens.txt" to 131_440,
+                ),
+            ),
+            VAD,
+        ),
+        memoryBytes = 900_000_000,
+        sttEngine = SttEngine.ONLINE_NEMOTRON,
+    ),
+)
+
+/**
+ * 공용 화자 구분(`pyannote-segmentation-3.0` + 임베딩 2종) 모델 카탈로그(docs/13-model-selection.md §13.4).
+ * `LocalInference` STT/LLM 탐색과 섞이지 않도록 `CATALOG`와 분리해 둔다.
+ */
+val DIARIZATION_CATALOG: List<CatalogModel> = listOf(
+    CatalogModel(
+        id = DIARIZATION_PYANNOTE_ID,
+        kind = ModelKind.DIARIZATION,
+        name = "pyannote-segmentation-3.0",
+        recommended = true,
+        files = listOf(
+            RemoteFile(
+                "$PYANNOTE_SEG_30/model.int8.onnx",
+                1_540_506,
+                "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+            ),
+        ),
+        memoryBytes = 120_000_000,
+    ),
+    CatalogModel(
+        id = DIARIZATION_CAMPPLUS_ID,
+        kind = ModelKind.DIARIZATION,
+        name = "3D-Speaker CAM++",
+        recommended = true,
+        files = listOf(
+            RemoteFile(
+                "$SHERPA_SPEAKER/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+                28_281_165,
+                "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+            ),
+        ),
+        memoryBytes = 180_000_000,
+    ),
+    CatalogModel(
+        id = DIARIZATION_TITANET_ID,
+        kind = ModelKind.DIARIZATION,
+        name = "NVIDIA NeMo TitaNet Large",
+        recommended = false,
+        files = listOf(
+            RemoteFile(
+                "$SHERPA_SPEAKER/nemo_en_titanet_large.onnx",
+                101_405_493,
+                "d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77",
+            ),
+        ),
+        memoryBytes = 350_000_000,
+    ),
 )
 
 /**
  * `ModelDownloads`가 내려받기·삭제·상태 조회·고아 정리 시 관리하는 전체 목록.
- * `LocalInference`는 계속 `CATALOG`만 읽어 `.tzf` 폴더를 잘못 열지 않는다.
+ * `LocalInference`는 계속 `CATALOG`만 읽어 `.tzf`/화자 구분 폴더를 STT·LLM으로 잘못 열지 않는다.
  */
-val DOWNLOAD_CATALOG: List<CatalogModel> = CATALOG + TINYASR_CATALOG
+val DOWNLOAD_CATALOG: List<CatalogModel> = CATALOG + TINYASR_CATALOG + DIARIZATION_CATALOG

@@ -2,7 +2,7 @@ package org.libreomi.app.inference
 
 import kotlinx.coroutines.flow.StateFlow
 
-enum class ModelKind { STT, LLM }
+enum class ModelKind { STT, LLM, DIARIZATION }
 
 /** 고를 수 있는 온디바이스 모델. 이름은 제품명이라 번역하지 않는다. */
 data class ModelInfo(
@@ -35,6 +35,9 @@ interface ModelManager {
 
     /** 코어 내장 Telegram TinyASR 언어팩·보조 파일. 플랫폼 `models`와는 분리한다. */
     val tinyAsrPacks: List<ModelInfo> get() = emptyList()
+
+    /** 공용 화자 구분 모델(`pyannote-segmentation-3.0` + 임베딩). 플랫폼 `models`와는 분리한다. */
+    val diarizationModels: List<ModelInfo> get() = emptyList()
 
     /** 모델 ID마다의 상태. */
     val states: StateFlow<Map<String, ModelState>>

@@ -153,7 +153,14 @@ class ModelStore(
         for (file in model.files) {
             val part = part(model, file)
             if (file.unpack.isEmpty()) {
-                if (!part.renameTo(out.resolve(file.installs.keys.single()))) throw Failure(ModelFailure.STORAGE)
+                val rel = file.installs.keys.single()
+                val segments = rel.split('/')
+                if (rel.isEmpty() || rel.startsWith('/') || '\\' in rel || segments.any { it.isEmpty() || it == "." || it == ".." }) {
+                    throw Failure(ModelFailure.CORRUPT)
+                }
+                val dest = out.resolve(rel)
+                if (dest.parentFile?.let { it.exists() || it.mkdirs() } == false) throw Failure(ModelFailure.STORAGE)
+                if (!part.renameTo(dest)) throw Failure(ModelFailure.STORAGE)
             } else {
                 unpack(part, file, out)
                 part.delete()

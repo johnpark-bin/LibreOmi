@@ -45,6 +45,7 @@ class ModelDownloads(
 
     override val models = CATALOG.map { it.info }
     override val tinyAsrPacks = TINYASR_CATALOG.map { it.info }
+    override val diarizationModels = DIARIZATION_CATALOG.map { it.info }
     override val states = store.states
     override val orphans = store.orphans
 
