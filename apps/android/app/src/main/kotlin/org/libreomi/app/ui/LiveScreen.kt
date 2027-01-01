@@ -725,7 +725,8 @@ private fun ProblemCard(problem: SessionProblem) {
 private fun GapsCard(gaps: List<Gap>) {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
-    val lines = gaps.map { it.displayText(settings, ui.services.models.models) }
+    val modelStates by ui.services.models.states.collectAsStateWithLifecycle()
+    val lines = gaps.map { it.displayText(settings, ui.services.models.models, modelStates) }
     // 전사를 못 하는 것과 요약만 못 하는 것은 다르다.
     val title = if (gaps.any { it.blocksSpeech }) R.string.live_gap_speech else R.string.live_gap_summary
     val shortcuts = remember(gaps) { gapShortcuts(gaps) }

@@ -613,7 +613,7 @@
     <string name="models_stt">전사 모델</string>
     <string name="models_llm">요약 모델</string>
     <string name="models_recommended">권장</string>
-    <string name="models_not_downloaded">%1$s (받지 않음)</string>
+    <string name="models_not_downloaded">%1$s · 미설치</string>
     <string name="models_download_size">내려받기 %1$s</string>
     <string name="models_download">내려받기</string>
     <string name="models_confirm_title">%1$s 모델을 받을까요?</string>
@@ -668,6 +668,9 @@
     <string name="models_tinyasr_specs">팩당 33–39MB (4팩 합계 약 145MB) · RAM 약 120MB · 한/영/일/중</string>
     <string name="models_tinyasr_packs">TinyASR 언어팩</string>
     <string name="models_tinyasr_aux">TinyASR 보조 파일</string>
+    <string name="models_tinyasr_packs_toggle">TinyASR 언어팩 및 보조 파일</string>
+    <string name="models_tinyasr_packs_collapsed_count">%1$d개 설치됨 · 눌러서 펼치기</string>
+    <string name="models_tinyasr_packs_collapsed_hint">눌러서 언어팩 검색·내려받기</string>
     <string name="models_tinyasr_pack_ko">한국어</string>
     <string name="models_tinyasr_pack_en">영어(러시아어·우크라이나어 포함)</string>
     <string name="models_tinyasr_pack_ja">일본어</string>
@@ -888,6 +891,8 @@
     <string name="about_licenses">라이선스 및 모델 고지</string>
     <string name="about_license_tinyasr_title">Telegram TinyASR</string>
     <string name="about_license_tinyasr_body">dkaraush/tinyasr 런타임 및 TelegramMessenger/TinyASR 모델 · Apache-2.0</string>
+    <string name="about_license_cohere_nano_title">Cohere Transcribe 2.0 Nano</string>
+    <string name="about_license_cohere_nano_body">별도 내려받기 · CohereLabs / MerriWit · Apache-2.0</string>
     <string name="about_license_sensevoice_title">SenseVoice Small</string>
     <string name="about_license_sensevoice_body">별도 내려받기 · modelscope/FunASR (csukuangfj/sherpa-onnx) · FunASR 모델 라이선스</string>
     <string name="about_license_nemotron_title">Nemotron 3.5 ASR Streaming</string>

@@ -807,7 +807,10 @@ class ScreenLogicTest {
         )
 
         val platform = CATALOG.map { it.info }
-        assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, ""))
+        val legacyNemotronReady = mapOf(NEMOTRON_MODEL_ID to ModelState.Ready)
+        assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(platform, ""))
+        assertEquals(TINYASR_MODEL_ID, effectiveOnDeviceSttId(emptyList(), ""))
+        assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, "", legacyNemotronReady))
         assertEquals(NEMOTRON_MODEL_ID, effectiveOnDeviceSttId(platform, NEMOTRON_MODEL_ID))
         assertEquals(COHERE_NANO_MODEL_ID, effectiveOnDeviceSttId(platform, COHERE_NANO_MODEL_ID))
         assertEquals(SENSE_VOICE_MODEL_ID, effectiveOnDeviceSttId(platform, SENSE_VOICE_MODEL_ID))
@@ -857,11 +860,25 @@ class ScreenLogicTest {
         assertEquals("Cohere Transcribe 2.0 Nano", onDeviceSttDisplayName(COHERE_NANO_MODEL_ID, platform))
         assertEquals("SenseVoice Small", onDeviceSttDisplayName(SENSE_VOICE_MODEL_ID, platform))
         assertEquals("Nemotron 3.5", onDeviceSttDisplayName(NEMOTRON_MODEL_ID, platform))
-        assertEquals("Nemotron 3.5", onDeviceSttDisplayName("", platform))
-        assertNull(onDeviceSttDisplayName("", emptyList()))
+        assertEquals("TinyASR", onDeviceSttDisplayName("", platform))
+        assertEquals("TinyASR", onDeviceSttDisplayName("", emptyList()))
+        assertEquals("Nemotron 3.5", onDeviceSttDisplayName("", platform, legacyNemotronReady))
+        assertNull(onDeviceSttDisplayName("unknown-stt", emptyList()))
         assertEquals(
             GapMessage(R.string.gap_stt_model_named, "TinyASR"),
             Gap.STT_MODEL.message(tinyAsrSettings, platform),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "TinyASR"),
+            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_fallback_stt_model_named, "TinyASR"),
+            Gap.FALLBACK_STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "Nemotron 3.5"),
+            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = ""), platform, legacyNemotronReady),
         )
         assertEquals(
             GapMessage(R.string.gap_stt_model_named, "Cohere Transcribe 2.0 Nano"),
@@ -881,11 +898,11 @@ class ScreenLogicTest {
         )
         assertEquals(
             GapMessage(R.string.failure_no_stt_model),
-            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = "unknown-stt"), emptyList()),
         )
         assertEquals(
             GapMessage(R.string.gap_fallback_stt_model),
-            Gap.FALLBACK_STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+            Gap.FALLBACK_STT_MODEL.message(settings.copy(onDeviceSttModel = "unknown-stt"), emptyList()),
         )
         assertEquals(
             GapMessage(R.string.failure_no_llm_model),
@@ -1223,6 +1240,26 @@ class ScreenLogicTest {
         assertEquals("Cohere Transcribe 2.0 Nano (int8)", cohereSummary.sttName)
         assertEquals(true, cohereSummary.sttReady)
         assertEquals(0, cohereSummary.sttPackCount)
+
+        // TinyASR 기본 4팩은 활성 상태 다음으로 ko → en → ja → zh 순서를 유지한다.
+        val tinyPacks = TINYASR_CATALOG.filter { it.id in TINYASR_LANGUAGE_PACK_IDS.values }.map { it.info }
+        assertEquals(
+            listOf(TINYASR_KO_ID, TINYASR_EN_ID, TINYASR_JA_ID, TINYASR_ZH_ID),
+            sortTinyAsrLanguagePacks(tinyPacks.reversed(), emptyMap()).take(4).map { it.id },
+        )
+        assertEquals(
+            listOf(TINYASR_JA_ID, "tinyasr-fr-de", TINYASR_KO_ID, TINYASR_EN_ID, TINYASR_ZH_ID),
+            sortTinyAsrLanguagePacks(
+                tinyPacks,
+                mapOf(TINYASR_JA_ID to ModelState.Ready, "tinyasr-fr-de" to ModelState.Downloading(1, 2)),
+            ).take(5).map { it.id },
+        )
+
+        // TinyASR 언어팩/보조 파일 기본 펼침은 TinyASR 선택 또는 언어팩 1개 이상 설치 시에만 true.
+        assertEquals(true, shouldExpandTinyAsrPacksByDefault(TINYASR_MODEL_ID, 0))
+        assertEquals(false, shouldExpandTinyAsrPacksByDefault(COHERE_NANO_MODEL_ID, 0))
+        assertEquals(true, shouldExpandTinyAsrPacksByDefault(COHERE_NANO_MODEL_ID, 1))
+        assertEquals(false, shouldExpandTinyAsrPacksByDefault(SENSE_VOICE_MODEL_ID, 0))
     }
 
     @Test

@@ -56,6 +56,7 @@ import uniffi.weft.Settings
 fun ProcessingScreen() {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
+    val modelStates by ui.services.models.states.collectAsStateWithLifecycle()
     val gaps = rememberGaps()
     fun save(change: Settings.() -> Settings) = ui.act.run { ui.data.updateSettings(change) }
     val stages = listOf(settings.stt, settings.llm)
@@ -95,7 +96,7 @@ fun ProcessingScreen() {
             val target = gap.targetRoute()
             NoticeCard(
                 R.drawable.ic_triangle_exclamation_point,
-                gap.displayText(settings, ui.services.models.models),
+                gap.displayText(settings, ui.services.models.models, modelStates),
                 actions = if (target == Routes.PROCESSING) {
                     null
                 } else {
@@ -417,7 +418,7 @@ private fun OnDeviceSection(settings: Settings, save: (Settings.() -> Settings) 
                 put(SENSE_VOICE_MODEL_ID, stringResource(R.string.models_sense_voice_badge))
                 put(NEMOTRON_MODEL_ID, stringResource(R.string.models_nemotron_badge))
             }
-            val selectedStt = effectiveOnDeviceSttId(models.models, settings.onDeviceSttModel)
+            val selectedStt = effectiveOnDeviceSttId(models.models, settings.onDeviceSttModel, states)
             ChoiceLine(
                 stringResource(R.string.models_stt),
                 selectedStt,

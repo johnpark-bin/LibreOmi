@@ -92,16 +92,30 @@ val KNOWN_PLATFORM_STT_IDS: Set<String> = setOf(
     SENSE_VOICE_MODEL_ID,
 )
 
-/** 현재 `onDeviceSttModel`이 UI에서 가리키는 실효 모델 ID(`tinyasr` 또는 플랫폼 모델 ID). */
-fun effectiveOnDeviceSttId(platformModels: List<ModelInfo>, id: String): String = when {
+/**
+ * 현재 `onDeviceSttModel`이 UI에서 가리키는 실효 모델 ID(`tinyasr` 또는 플랫폼 모델 ID).
+ * 빈 값(`""`)은 `Nemotron 3.5`가 이미 설치된 경우에만 호환을 위해 `Nemotron`으로 유지하고,
+ * 별도 권장 플랫폼 STT 모델이 없으면 기본 권장 엔진인 `TinyASR`로 해석한다.
+ */
+fun effectiveOnDeviceSttId(
+    platformModels: List<ModelInfo>,
+    id: String,
+    states: Map<String, ModelState> = emptyMap(),
+): String = when {
     isTinyAsrModelId(id) -> TINYASR_MODEL_ID
     id in KNOWN_PLATFORM_STT_IDS -> id
+    id.isBlank() && states[NEMOTRON_MODEL_ID] == ModelState.Ready -> NEMOTRON_MODEL_ID
+    id.isBlank() -> platformModels.find { it.kind == ModelKind.STT && it.recommended }?.id ?: TINYASR_MODEL_ID
     else -> platformModels.chosen(ModelKind.STT, id)?.id ?: id
 }
 
 /** 미설치 경고 카드에 표시할 온디바이스 전사 모델 이름. 알 수 없으면 `null`. */
-fun onDeviceSttDisplayName(modelId: String, platformModels: List<ModelInfo> = emptyList()): String? {
-    val effectiveId = effectiveOnDeviceSttId(platformModels, modelId)
+fun onDeviceSttDisplayName(
+    modelId: String,
+    platformModels: List<ModelInfo> = emptyList(),
+    states: Map<String, ModelState> = emptyMap(),
+): String? {
+    val effectiveId = effectiveOnDeviceSttId(platformModels, modelId, states)
     return when {
         isTinyAsrModelId(effectiveId) -> "TinyASR"
         effectiveId == COHERE_NANO_MODEL_ID -> "Cohere Transcribe 2.0 Nano"
@@ -117,10 +131,14 @@ fun onDeviceSttDisplayName(modelId: String, platformModels: List<ModelInfo> = em
 data class GapMessage(@param:StringRes val text: Int, val arg: String? = null)
 
 /** 온디바이스 STT 미설치 경고에는 실제 선택 모델명을 넣고, 나머지 항목은 기본 문구를 쓴다. */
-fun Gap.message(settings: Settings, platformModels: List<ModelInfo> = emptyList()): GapMessage {
+fun Gap.message(
+    settings: Settings,
+    platformModels: List<ModelInfo> = emptyList(),
+    states: Map<String, ModelState> = emptyMap(),
+): GapMessage {
     val modelName = when (this) {
         Gap.STT_MODEL, Gap.FALLBACK_STT_MODEL ->
-            onDeviceSttDisplayName(settings.onDeviceSttModel, platformModels)
+            onDeviceSttDisplayName(settings.onDeviceSttModel, platformModels, states)
         else -> null
     }
     return when {
@@ -132,8 +150,12 @@ fun Gap.message(settings: Settings, platformModels: List<ModelInfo> = emptyList(
 }
 
 @Composable
-fun Gap.displayText(settings: Settings, platformModels: List<ModelInfo>): String {
-    val msg = message(settings, platformModels)
+fun Gap.displayText(
+    settings: Settings,
+    platformModels: List<ModelInfo>,
+    states: Map<String, ModelState> = emptyMap(),
+): String {
+    val msg = message(settings, platformModels, states)
     return if (msg.arg != null) stringResource(msg.text, msg.arg) else stringResource(msg.text)
 }
 
@@ -778,8 +800,14 @@ fun rememberGaps(): List<Gap> {
         tinyAsrStatus(settings.speechLanguage, states)
     }
     return remember(settings, states, secrets, serverTokens, tinyAsr) {
-        gaps(settings, secrets, serverTokens, tinyAsrStatus = tinyAsr) { kind ->
-            val id = if (kind == ModelKind.STT) settings.onDeviceSttModel else settings.onDeviceLlmModel
+        val sttId = effectiveOnDeviceSttId(ui.services.models.models, settings.onDeviceSttModel, states)
+        val effectiveSettings = if (sttId == settings.onDeviceSttModel) {
+            settings
+        } else {
+            settings.copy(onDeviceSttModel = sttId)
+        }
+        gaps(effectiveSettings, secrets, serverTokens, tinyAsrStatus = tinyAsr) { kind ->
+            val id = if (kind == ModelKind.STT) sttId else settings.onDeviceLlmModel
             ui.services.models.isReady(kind, id, states, settings.speechLanguage)
         }
     }
