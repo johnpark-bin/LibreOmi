@@ -1,0 +1,289 @@
+# 24 — 통합 온디바이스 모델 확장(6대 전사·3대 추론·공용 화자 구분) 및 유형별/모델 하위 설정 UI 개편 계획 (UM-nn)
+
+이 문서는 `8cc6d22`(2027-01-01, `OM-01`–`OM-12` 완료) 이후 소유자가 Weft·Oris·Tolk 3개 프로젝트의 온디바이스 AI 기반을 통일 확장하기 위해 요청한 목표—**(1) 6대 온디바이스 전사 모델 군(`SenseVoice` · `TinyASR` · `Cohere Transcribe 2 / Nano` · `Qwen3-ASR` · `Whisper small / large` · `Nemotron ASR / Streaming`), (2) 3대 온디바이스 추론·번역 모델 군(`Gemma` · `Qwen` · `Hy-MT`), (3) 자체 화자 분리가 없는 모든 전사 모델용 공용 화자 구분 모델(`pyannote-segmentation-3.0` + 임베딩 `3D-Speaker CAM++` 기본 / `NVIDIA NeMo TitaNet` 고정밀 대안), (4) 유형별 그룹핑 + 특정 모델 종속 설정의 모델 카드 하위 귀속 UI/UX, (5) 최소 3회 독립 검수·개선 루프**—중 **Weft(Android · macOS · 자체 서버)** 범위를 별도 실행 세션이 이전 대화 없이 끝까지 구현·검증할 수 있도록 정리한 독립 실행 계획서다.
+
+- 기준 커밋: `8cc6d22` (2027-01-01, GitHub 원격 `johnpark-bin/Weft`)
+- 선행 계획: [`docs/23-ondevice-model-switching-plan.md`](23-ondevice-model-switching-plan.md) (`OM-01`–`OM-12` 완료)
+- 상위 기준 문서: [`AGENTS.md`](../AGENTS.md), [`docs/08-dev-workflow.md`](08-dev-workflow.md), [`docs/11-ui-guide.md`](11-ui-guide.md), [`docs/13-model-selection.md`](13-model-selection.md), [`docs/14-server-ui-guide.md`](14-server-ui-guide.md), [`docs/18-desktop-ui-guide.md`](18-desktop-ui-guide.md), [`docs/specs/processing-backends.md`](specs/processing-backends.md), [`docs/specs/diarization.md`](specs/diarization.md)
+
+---
+
+## 1. 목표와 배경 (실측 기반 플랫폼별 커버리지 매트릭스)
+
+Weft는 **모바일(Android) + macOS 회의록 데스크톱 + 자체 서버(`weft-server`)** 3개 표면을 모두 지원하므로, 각 표면의 메모리·런타임 특성에 맞춰 아래 온디바이스 모델 커버리지를 완성한다(클라우드 설정은 본 계획 범위 밖).
+
+### 1.1 온디바이스 모델 군별 커버리지 및 실측 가용성
+
+| 유형 | 모델 군 | Android (`Weft`) | macOS (`Weft.app`) | 자체 서버 (`weft-server`) | 비고 · 실측 근거 |
+|------|---------|------------------|--------------------|---------------------------|------------------|
+| **전사 (STT)** | **SenseVoice** | `SenseVoice Small (int8)` (`sherpa-onnx 2.0.4`, 완료) | `SenseVoice Small (int8)` (`sherpa-onnx` 로컬 런타임 신규) | `SenseVoice Small (int8)` (`sherpa-onnx` 신규) | **`SenseVoice-Large`는 Alibaba 공식 오픈웨이트 미공개** — 가짜 URL 금지, 공개 시 추가 가능한 확장 슬롯만 문서화 |
+| **전사 (STT)** | **TinyASR** | `Telegram TinyASR` 38언어팩 (`crates/core`, 완료) | `Telegram TinyASR` 38언어팩 (`crates/core`, 완료) | `Telegram TinyASR` (`crates/core` 공용, 신규) | 순수 Rust, 초경량·실시간 권장 |
+| **전사 (STT)** | **Cohere Transcribe 2 / Nano** | `Cohere Transcribe 2.0 Nano (int8)` (`sherpa-onnx 2.0.4`, 완료) | `Cohere Transcribe 2 (2B Q8 GGUF)` (`llama-server`, 완료) + `Nano` 경량 선택 | `Cohere Transcribe 2 (2B Q8 GGUF)` (`llama-server`, 완료) | Nano는 명시 언어 필요(모델 하위 설정) |
+| **전사 (STT)** | **Qwen3-ASR / Streaming** | `Qwen3-ASR 0.6B (int8)` (`sherpa-onnx 2.0.4` `OfflineQwen3AsrModelConfig` + VAD 시뮬레이션 스트리밍, 고RAM 경고) | `Qwen3-ASR 0.6B` / `1.7B` (VAD 청킹 스트리밍, `sherpa-onnx`/`llama-server`) | `Qwen3-ASR 1.7B` / `0.6B` | 실행 세션 1단계에서 공식 스트리밍 ONNX/GGUF 공개 여부 확인·채택 |
+| **전사 (STT)** | **Whisper small / large** | `Whisper small (int8 ONNX)` + `Whisper large-v3-turbo (int8 ONNX)` (`sherpa-onnx 2.0.4` `OfflineWhisperModelConfig`) | `Whisper small` + `Whisper large-v3-turbo (Q8)` (`whisper-cli`/`whisper-rs`, turbo 완료) | `Whisper large-v3-turbo` / `small` | `sherpa-onnx 2.0.4`에 `OfflineWhisperModelConfig` 이미 내장 |
+| **전사 (STT)** | **Nemotron ASR / Streaming** | `Nemotron 3.5 Streaming (560ms)` (`OnlineTransducer`, 완료) + 오프라인 NeMo/Nemotron 확인분 | `Nemotron 3.5 Streaming` (`sherpa-onnx` 런타임) | `Nemotron 3.5 Streaming` (`sherpa-onnx` 런타임) | `sherpa-onnx 2.0.4` `OnlineTransducer` / `OfflineTransducer` / `OfflineNemoEncDecCtc` 내장 |
+| **추론 · 번역 (LLM)** | **Gemma** | `Gemma 4 E2B` / `E4B` (`LiteRT-LM`, 완료) | `Gemma 4 12B` / `26B-A4B (QAT Q4 GGUF)` (`llama-server`, 완료) | `Gemma 4 12B` / `26B-A4B (QAT Q4 GGUF)` (`llama-server`, 완료) | — |
+| **추론 · 번역 (LLM)** | **Qwen** | `Qwen3 / Qwen3.5` 모바일 경량 Q4 GGUF (**심볼 격리 `libweft_llama` 신규**, `UMD-2`) | `Qwen3 / Qwen3.5` (4B/8B/14B Q4 GGUF, `llama-server`) | `Qwen3 / Qwen3.5` (Q4 GGUF, `llama-server`) | 사고 모드 끄기(`/no_think`, `--reasoning off`) 모델 하위 설정 |
+| **추론 · 번역 (LLM)** | **Hy-MT** | `Hy-MT3-1.8B (Q4_K_M GGUF)` (**`libweft_llama` 신규**, 번역·다국어 요약 보조) | `Hy-MT3-1.8B` (GGUF, `llama-server`) | `Hy-MT3-1.8B` (GGUF, `llama-server`) | 초경량 번역 특화 |
+| **공용 화자 구분 (Diarization)** | **`pyannote-segmentation-3.0` + 임베딩 2종** | `pyannote-segmentation-3.0` + **`3D-Speaker CAM++`**(기본, 34MB) / **`NeMo TitaNet`**(고정밀 대안) (`sherpa-onnx 2.0.4` `OfflineSpeakerDiarization`) | 동일 `pyannote-segmentation-3.0` + `CAM++` / `TitaNet` (`sherpa-onnx` 런타임) | 동일 `pyannote-segmentation-3.0` + `CAM++` / `TitaNet` | **화자 구분 없는 모든 온디바이스 STT에 자동 배선** (`UMD-1`). `WhisperX`(무거운 Python)·`SpeechBrain`(중첩 발화 약세) 제외 |
+
+### 1.2 온디바이스 모델 설정 UI/UX 재정립
+
+- **유형별 3대 그룹핑 (전 플랫폼 통일)**:
+  1. **`전사 모델 (STT)`** — 모델 군별 카드(`TinyASR`, `SenseVoice`, `Cohere Transcribe`, `Qwen3-ASR`, `Whisper`, `Nemotron`)
+  2. **`추론 · 번역 모델 (LLM)`** — 모델 군별 카드(`Gemma`, `Qwen`, `Hy-MT`)
+  3. **`공용 화자 구분 모델 (Diarization)`** — `pyannote-segmentation-3.0` + 임베딩(`CAM++` / `NeMo TitaNet`)
+- **특정 모델 종속 설정의 하위 귀속 원칙**:
+  - 기존 전역/상단에 흩어져 있던 `TinyASR` 언어팩·스레드·언어 고정이나 모델별 언어·ITN·청크·GPU/CPU·화자 임계값 설정을 **해당 모델 카드의 하위 설정 영역(선택/확장 시 노출)**으로 이동·정리한다.
+
+---
+
+## 2. 범위와 제외 대상
+
+### 2.1 포함 범위
+
+- **코어 · 스키마**: `crates/core/src/settings.rs`에 모델 종속 설정 구조(`model_options` 맵 또는 타입화된 모델별 옵션: `tinyasr`, `cohere`, `sense_voice`, `whisper`, `qwen_asr`, `nemotron`, `llm`, `diarization`) 및 `on_device_diarization_enabled` / `diarization_embedding_model` / `diarization_threshold` / `diarization_max_speakers` 추가(`#[serde(default)]` 하위 호환). `crates/core/src/diarization.rs`에 `SpeakerSegment` ↔ `Segment` 시간 겹침(overlap) 기반 화자 ID 자동 매핑 순수 알고리즘 및 단위 테스트 추가.
+- **Android**:
+  - **`sherpa-onnx 2.0.4` 유지(`apps/android/app/build.gradle.kts` `sherpaVersion` 미변경!)** 상태에서 `Qwen3-ASR 0.6B`, `Whisper small / large-v3-turbo`, `Nemotron` 오프라인/스트리밍 및 **공용 화자 구분(`OfflineSpeakerDiarization`: `pyannote-segmentation-3.0` + `CAM++` / `NeMo TitaNet`)** 배선.
+  - **심볼 격리 `libweft_llama` (`crates/weft-llama` cdylib, `Oris` `liboris_llama` 검증 패턴 적용)** 추가해 Android에서 **`Qwen` · `Hy-MT` (및 GGUF `Gemma`)** 실행, 기존 `LiteRT-LM`(`Gemma 4 E2B/E4B`)과 공존!
+  - `ModelsScreen.kt`를 3대 유형 그룹핑(`전체 | 전사 | 추론 | 화자 구분`) + 각 모델 카드 하위 종속 설정 아코디언으로 개편.
+- **macOS (`apps/macos/`)**:
+  - `sherpa-onnx` 로컬 런타임(또는 FFI/사이드카) + 기존 `llama-server`·`Whisper`·`TinyASR`로 6대 STT 군, 3대 LLM 군(`Gemma`·`Qwen`·`Hy-MT`), 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`) 전량 배선.
+  - `SettingsTab::Models`를 3대 유형 그룹핑 + 모델 카드 하위 종속 설정 패널로 개편(`TinyASR` 언어팩·스레드를 `TinyASR` 카드 하위로 이동).
+- **자체 서버 (`crates/server/`)**:
+  - `models.rs`·`infer.rs`·TUI/Web `모델` 화면에 6대 STT 군(TinyASR·SenseVoice·Cohere 2B·Qwen3-ASR·Whisper·Nemotron), 3대 LLM 군(Gemma·Qwen·Hy-MT), 공용 화자 구분(`pyannote` + `CAM++`/`TitaNet`) 확장 및 유형별 그룹핑·모델 하위 설정 반영.
+- **재귀 검수 (`UM-11`–`UM-13`)**: 최소 3회 독립 검수·개선 사이클 + 최종 검증·설치·서버 재배포(`UM-14`).
+
+### 2.2 제외 대상
+
+- **클라우드 STT/LLM 제공자·API 변경**: 온디바이스 전용 계획.
+- **`sherpa-onnx` Android 버전 변경**: `2.0.4` 유지(`AGENTS.md` §2 엄수).
+- **`SenseVoice-Large` 비공식/임의 가중치 추가**: 공식 오픈웨이트 미공개 확인. 공개 전까지 확장 슬롯만 문서화.
+- **`WhisperX`(Python 의존성) · `SpeechBrain`(중첩 발화 약세)**: 공용 화자 구분 후보에서 제외.
+- **iOS 기능 확장, 유료 Apple Developer 서명, 무단 `v*` 태그·Release·Play 게시·`git push`**.
+
+---
+
+## 3. 제약, 확정 사항, 가정 및 미결 사항
+
+### 3.1 절대 제약 (`AGENTS.md` 승계)
+
+- `sherpa-onnx` Android 버전(`2.0.4`) 미변경, 모든 모델·런타임 파일은 커밋 고정 URL + 소문자 SHA-256 검증 + `.part` 이어받기·원자적 설치.
+- 온디바이스 모델·화자 구분 실행 중 외부 네트워크 요청 **0회**(`DeviceOnly` Fail-Closed 유지, 공개 모델 내려받기만 사용자 명시 클릭 허용).
+- `crates/weft-llama` 동적 라이브러리는 `weft_llama_*` C ABI 심볼만 export해 `ggml_`/`llama_` 심볼 충돌을 원천 차단한다(`nm -gU` 검증 필수).
+- Android 한/영 `strings.xml` 동시 추가, macOS i18n 회귀 테스트, Catppuccin AA 4.5:1 유지, 테스트 보호, [`docs/08-dev-workflow.md`](08-dev-workflow.md) §2.4 4단계 `--no-ff` 병합.
+
+### 3.2 확정 사항 (2027-01-01 소유자 요청·답변 반영)
+
+| ID | 확정 내용 | 근거 |
+|----|-----------|------|
+| UMD-1 | 공용 화자 구분은 **`pyannote-segmentation-3.0` + 임베딩 2종(`3D-Speaker CAM++` 경량 기본 / `NVIDIA NeMo TitaNet` 고정밀 대안)**을 Weft 전 표면(Android·macOS·Server)에 배선해 자체 화자 분리가 없는 모든 온디바이스 STT 모델에 자동 연결한다 | 2027-01-01 소유자 확정 |
+| UMD-2 | Weft Android에도 **심볼 격리 `llama.cpp` GGUF(`libweft_llama`)**를 추가해 `Gemma`(LiteRT-LM/GGUF)·`Qwen`·`Hy-MT` 3대 추론 모델 군을 모두 지원한다(macOS·Server는 `llama-server`로 3계열 지원) | 2027-01-01 소유자 확정 |
+| UMD-3 | Weft 전 표면(Android·macOS·Server)에서 6대 전사 모델 군(`SenseVoice Small`·`TinyASR`·`Cohere Transcribe 2/Nano`·`Qwen3-ASR`·`Whisper small/large`·`Nemotron ASR/Streaming`)을 플랫폼 RAM·특성에 맞게 커버한다(`SenseVoice-Large`는 공식 가중치 미공개로 제외·슬롯 문서화) | 2027-01-01 소유자 요청·확정 |
+| UMD-4 | 온디바이스 모델 설정 UI는 **유형별 그룹핑(`전사` / `추론·번역` / `공용 화자 구분`)**과 **특정 모델 종속 설정의 해당 모델 카드 하위 배선**을 전 플랫폼(Android·macOS·Server)에 동일 적용한다 | 2027-01-01 소유자 요청 |
+| UMD-5 | 구현 완료 후 독립 검수 에이전트 기반 **최소 3회 재귀 검수·개선 사이클**을 수행하고, 로컬 `main` `--no-ff` 병합 + 이 머신 `/Applications/Weft.app`·연결 Android 설치 + 로컬·`darkshire` 서버 재배포까지 완료한다(`push`는 별도 요청 시) | 2027-01-01 소유자 요청 |
+
+### 3.3 가정
+
+| ID | 가정 내용 | 근거 / 위험 완화 |
+|----|-----------|------------------|
+| UMA-1 | `UM-01` 조사에서 `Qwen3-ASR` 공식 스트리밍 ONNX/GGUF와 `Nemotron` 오프라인 ONNX의 최신 공개 체크포인트·라이선스·SHA-256을 확정한다. 네이티브 스트리밍 가중치가 없으면 `Silero VAD` 청킹 시뮬레이션 스트리밍으로 배선하고 근거를 [`docs/13-model-selection.md`](13-model-selection.md)에 기록한다 | 추측 URL·미검증 가중치 방지 |
+| UMA-2 | `pyannote-segmentation-3.0` + `CAM++`/`TitaNet`은 발화 종료 또는 녹음 완료 시(파일 전사·실시간 세그먼트 확정 후) 오디오 버퍼에서 화자 구간을 추출해 `crates/core/src/diarization.rs`로 `Segment.speaker_id`에 병합한다(기존 수동 `화자 이름 사전`·`화자 병합`과 100% 호환) | 실시간 지연 최소화 + 화자 정확도 확보 |
+| UMA-3 | 모바일 메모리 보호: `Qwen3-ASR 0.6B`(추정 RAM ~1.9 GB)나 대형 GGUF 등 고메모리 모델 선택 시 UI에 권장 RAM·동시 사용 주의 배너를 표시하고, 유휴 60초 자동 언로드 + `OutOfMemory` 시 안전한 `Retryable` 폴백을 보장한다 | 모바일 OOM 종료 방지 |
+| UMA-4 | `crates/weft-llama`는 Android `arm64-v8a`로 크로스컴파일하며, `TinyASR`·`sherpa-onnx`·`LiteRT-LM`과 정적 심볼 충돌이 없도록 `RTLD_LOCAL` 지연 `dlopen` + C ABI 2–3개 심볼만 노출한다 | `Oris` `liboris_llama` 실증 패턴 재사용 |
+
+### 3.4 미결 사항
+
+**현재 설계 미결 사항 없음** — `UMD-1`–`UMD-5` 모두 2027-01-01 소유자 답변으로 확정됐다. (`UM-01`에서 신규 모델 체크포인트 SHA-256과 라이선스 원문만 실측 확정해 `docs/13-model-selection.md`에 기록한다.)
+
+---
+
+## 4. 읽을 문서와 영향받는 코드
+
+| 순서 | 문서 | 목적 |
+|------|------|------|
+| 1 | [`AGENTS.md`](../AGENTS.md), [`docs/08-dev-workflow.md`](08-dev-workflow.md) | 전역 규칙, `sherpa-onnx` 고정, 4단계 `--no-ff` 병합 |
+| 2 | [`docs/24-unified-ondevice-models-diarization-plan.md`](24-unified-ondevice-models-diarization-plan.md) (본 문서) | 6대 STT·3대 LLM·공용 화자 구분 범위, 확정·가정, 작업 상태 |
+| 3 | [`docs/11-ui-guide.md`](11-ui-guide.md), [`docs/18-desktop-ui-guide.md`](18-desktop-ui-guide.md), [`docs/14-server-ui-guide.md`](14-server-ui-guide.md) | 유형별 그룹핑·모델 종속 하위 설정 UI 기준 |
+| 4 | [`docs/specs/processing-backends.md`](specs/processing-backends.md), [`docs/specs/diarization.md`](specs/diarization.md), [`docs/13-model-selection.md`](13-model-selection.md) | 백엔드·화자 구분·SHA-256 카탈로그 정본 |
+
+**주요 영향 코드**:
+- **Core / Llama / FFI**: `crates/core/src/{settings.rs,diarization.rs}`, `crates/core/src/engine/providers.rs`, `crates/weft-llama/`(신규 cdylib), `crates/ffi/src/{lib.rs,types.rs}`
+- **Android**: `apps/android/app/src/main/kotlin/org/libreomi/app/inference/{ModelCatalog,LocalInference,OfflineSherpaSpeech,SherpaDiarizer(신규),LlamaLlm(신규)}.kt`, `ui/{ModelsScreen,ProcessingScreen}.kt`, `res/values*/strings.xml`
+- **macOS**: `apps/macos/src/platform/{offline_models,local_runtime,whisper_stt,sherpa_runtime(신규),diarizer(신규)}.rs`, `apps/macos/src/{state,main,i18n}.rs`
+- **Server**: `crates/server/src/{models,infer,config,admin,tui}.rs`, `crates/server/web/{admin.html,admin.js}`
+
+---
+
+## 5. 수용 기준 (`UMAC-1`–`UMAC-10`)
+
+| ID | 수용 기준 | 확인 방법 |
+|----|-----------|-----------|
+| UMAC-1 | 신규 모델(Qwen3-ASR, Whisper ONNX, Nemotron, Qwen/Hy-MT GGUF, `pyannote-segmentation-3.0`, `CAM++`, `NeMo TitaNet`)의 공식 출처·라이선스·커밋 고정 URL·SHA-256이 [`docs/13-model-selection.md`](13-model-selection.md)에 기록됐다 | 문서·해시 무결성 단위 테스트 |
+| UMAC-2 | `crates/core/src/diarization.rs`가 화자 구간(`SpeakerSegment`)과 전사 조각(`Segment`)을 시간 겹침으로 매핑해 `speaker_id`를 부여하고 수동 화자 이름/병합과 호환된다 | 코어 단위 테스트 |
+| UMAC-3 | Android에서 `sherpa-onnx 2.0.4` 미변경 상태로 6대 STT 군(`TinyASR`·`SenseVoice Small`·`Cohere Nano`·`Qwen3-ASR 0.6B`·`Whisper small/turbo`·`Nemotron`)이 모두 카탈로그 등록·선택·실행 배선됐다 | `git diff apps/android/app/build.gradle.kts` (`sherpaVersion` 무변경) + `ModelStoreTest`·`SpeechStreamTest` |
+| UMAC-4 | `crates/weft-llama` cdylib가 `weft_llama_*` 심볼만 노출(`ggml_`/`llama_` 유출 0)하고 Android에서 `Gemma`·`Qwen`·`Hy-MT` 3대 LLM 군을 모두 실행·취소·유휴 해제한다 | `nm -gU` 심볼 검증 + Android/호스트 단위 테스트 |
+| UMAC-5 | macOS `Weft.app`에서 6대 STT 군, 3대 LLM 군(`Gemma`·`Qwen`·`Hy-MT`), 공용 화자 구분(`pyannote` + `CAM++`/`TitaNet`)이 선택·실행 배선됐다 | `weft-macos` 단위/통합 테스트 + 실앱 확인 |
+| UMAC-6 | 자체 서버(`crates/server`)에서 6대 STT 군(TinyASR 포함), 3대 LLM 군, 공용 화자 구분이 TUI/Web에서 선택·실행 배선됐다 | `cargo test -p weft-server` + `admin_preview` 확인 |
+| UMAC-7 | 화자 분리가 없는 모든 온디바이스 STT 모델에서 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` 기본 / `NeMo TitaNet` 대안)이 자동 배선돼 다화자 `speaker_id`를 생성한다 | Android·macOS·Server 화자 구분 통합 테스트 |
+| UMAC-8 | Android·macOS·Server 모두 온디바이스 모델 설정 화면이 3대 유형 그룹핑(`전사`/`추론·번역`/`공용 화자 구분`)과 모델 종속 설정의 모델 카드 하위 배선 구조를 따른다 | 전 플랫폼 화면 캡처 대조 + 단위/린트 테스트 |
+| UMAC-9 | `DeviceOnly` 모드에서 모든 온디바이스 STT·LLM·화자 구분 실행 시 외부 네트워크 연결이 0회다 | 코어·플랫폼 정책 테스트 |
+| UMAC-10 | 독립 검수 에이전트 기반 재귀 검수·개선 사이클이 **최소 3회**(`UM-11`–`UM-13`) 완료되고 치명 결함 0건이며 전체 회귀 검증·앱 설치·서버 재배포가 통과한다 | §8.2·§8.3 기록 + §6 명령 출력 |
+
+---
+
+## 6. 회귀 검증 방법
+
+```bash
+cargo fmt --check -p weft-core -p weft-ffi -p weft-macos -p weft-server
+./build.sh test
+./build.sh test --target app --platform macos
+./scripts/build_test.sh
+./build.sh install --platform macos --mode release
+codesign --verify --deep --strict /Applications/Weft.app
+./build.sh build --target app --platform android --mode dev
+./build.sh build --platform ios
+```
+
+---
+
+## 7. 구현 순서, 의존 관계 및 작업 목록 (`UM-01`–`UM-14`)
+
+```mermaid
+flowchart TD
+    UM01["UM-01: 신규 모델 SHA-256·라이선스 조사 및 docs/13 정본 등록"] --> UM02["UM-02: 코어 모델별 설정 스키마·화자 매핑·FFI"]
+    UM02 --> UM03["UM-03: Android 심볼 격리 weft-llama(GGUF: Qwen·Hy-MT·Gemma)"]
+    UM02 --> UM04["UM-04: Android 6대 STT 군 + 공용 화자 구분(pyannote)"]
+    UM03 --> UM05["UM-05: Android 유형별 그룹핑·모델 하위 설정 UI 개편"]
+    UM04 --> UM05
+    UM02 --> UM06["UM-06: macOS 6대 STT·3대 LLM·공용 화자 구분 런타임 배선"]
+    UM06 --> UM07["UM-07: macOS 유형별 그룹핑·모델 하위 설정 UI 개편"]
+    UM02 --> UM08["UM-08: 자체 서버 6대 STT·3대 LLM·공용 화자 구분·TUI/Web 개편"]
+    UM05 --> UM09["UM-09: 전 표면 온디바이스 통합 검증"]
+    UM07 --> UM09
+    UM08 --> UM09
+    UM09 --> UM10["UM-10: 문서·가이드·스펙·매뉴얼 최종 정합"]
+    UM10 --> UM11["UM-11: Cycle 1 독립 검수·개선"]
+    UM11 --> UM12["UM-12: Cycle 2 독립 검수·개선"]
+    UM12 --> UM13["UM-13: Cycle 3 독립 검수·개선"]
+    UM13 --> UM14["UM-14: 최종 검증·설치·서버 재배포"]
+```
+
+### Phase 0 — 조사·코어·전 표면 배선 및 UI 개편
+
+#### UM-01 — 신규 온디바이스 모델·화자 구분 체크포인트 조사 및 `docs/13-model-selection.md` 정본 등록
+- **선행**: 없음
+- **상태**: `대기`
+- **범위**: `Qwen3-ASR 0.6B/1.7B`(및 공식 스트리밍 ONNX/GGUF 가용성), `Whisper small/large-v3-turbo ONNX`, `Nemotron` 오프라인/스트리밍 ONNX, `Qwen3/3.5`·`Hy-MT3-1.8B` GGUF, `pyannote-segmentation-3.0` ONNX, `3D-Speaker CAM++` ONNX, `NVIDIA NeMo TitaNet` ONNX의 공식 URL·크기·SHA-256·라이선스·추정 RAM을 검증해 [`docs/13-model-selection.md`](13-model-selection.md)에 등록한다(`SenseVoice-Large` 공식 미공개 여부 재확인).
+- **완료 조건**: `UMAC-1` 충족.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-02 — 코어 모델 종속 설정 스키마, 공용 화자 매핑(`diarization.rs`) 및 FFI 확장
+- **선행**: `UM-01`
+- **상태**: `대기`
+- **범위**: `Settings`에 모델 종속 옵션(`model_options` 또는 모델별 구조체: 언어·ITN·구두점·스레드·청크·사고 모드 끄기·GPU/CPU) 및 공용 화자 구분 설정(`diarization_enabled`, `diarization_embedding_model`, `diarization_threshold`, `diarization_max_speakers`) 추가(`#[serde(default)]` 하위 호환). `crates/core/src/diarization.rs`에 `SpeakerSegment` ↔ `Segment` 시간 겹침 기반 `speaker_id` 할당 순수 함수 및 단위 테스트 추가. `crates/ffi` 노출.
+- **완료 조건**: `UMAC-2` 충족, `./build.sh test --target core` 통과.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-03 — Android 심볼 격리 `crates/weft-llama` (GGUF: `Qwen` · `Hy-MT` · `Gemma`) 배선
+- **선행**: `UM-02`
+- **상태**: `대기`
+- **범위**: `crates/weft-llama` cdylib 신설(`weft_llama_*` C ABI만 export, `ggml_`/`llama_` 비노출 `nm -gU` 검증, 취소 콜백·컨텍스트 상한·`/no_think` 제어 토큰 격리), Android `LlamaLlm.kt`에서 `RTLD_LOCAL` 로드·60초 유휴 해제·`LiteRT-LM`(`Gemma 4 E2B/E4B`)과 공존 배선.
+- **완료 조건**: `UMAC-4` 충족, Android arm64 빌드·단위 테스트 통과.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-04 — Android 6대 STT 군 완성 및 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` / `TitaNet`) 배선
+- **선행**: `UM-02` (`UM-03`과 병렬 가능)
+- **상태**: `대기`
+- **범위**: **`sherpa-onnx 2.0.4` 유지** 상태에서 `ModelCatalog.kt`·`OfflineSherpaSpeech.kt`·`LocalInference.kt`에 `Qwen3-ASR 0.6B`(VAD 시뮬레이션 스트리밍), `Whisper small / large-v3-turbo`(ONNX), `Nemotron` 오프라인/스트리밍 추가. `SherpaDiarizer.kt`(신규)에서 `OfflineSpeakerDiarization` + `OfflineSpeakerSegmentationPyannoteModelConfig` + `CAM++`/`TitaNet` 임베딩을 구현해 자체 화자 분리가 없는 모든 온디바이스 STT 결과에 자동 배선.
+- **완료 조건**: `UMAC-3`, `UMAC-7` Android 충족.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-05 — Android `ModelsScreen` · `ProcessingScreen` 유형별 그룹핑 및 모델 하위 설정 UI 개편
+- **선행**: `UM-03`, `UM-04`
+- **상태**: `대기`
+- **범위**: `ModelsScreen.kt`를 3대 유형 그룹(`전체 | 전사 | 추론 | 화자 구분`)으로 재편하고, 각 모델 카드 하위에 해당 모델 종속 설정(TinyASR 언어팩·스레드·언어 고정, Cohere 언어·구두점/ITN, SenseVoice 언어·ITN, Whisper 언어·스레드, Qwen3-ASR 언어·청킹/메모리 주의, Nemotron 청크, LLM 스레드·사고 모드·GPU/CPU, pyannote 켜기/끄기·임베딩 `CAM++`/`TitaNet`·민감도·최대 화자 수)을 아코디언으로 배치. 한/영 `strings.xml` 동시 갱신 및 `ScreenLogicTest` 추가.
+- **완료 조건**: `UMAC-8` Android 충족, `./build.sh test --target app --platform android` 통과.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-06 — macOS 6대 STT 군, 3대 LLM 군 및 공용 화자 구분 런타임 배선
+- **선행**: `UM-02` (Android 트랙과 병렬 가능)
+- **상태**: `대기`
+- **범위**: `apps/macos/src/platform/`에 `sherpa-onnx` 로컬 런타임(`SenseVoice Small`, `Cohere Nano`, `Qwen3-ASR 0.6B`, `Whisper small`, `Nemotron Streaming`, 공용 화자 구분 `pyannote-segmentation-3.0` + `CAM++`/`TitaNet`) 및 `llama-server` 카탈로그 확장(`Qwen3/3.5`, `Hy-MT3`, `Qwen3-ASR 1.7B` GGUF) 배선. `MacOnDevice` 통합 및 `DeviceOnly` 외부 연결 0회 테스트.
+- **완료 조건**: `UMAC-5`, `UMAC-7`·`UMAC-9` macOS 충족.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-07 — macOS `SettingsTab::Models` 유형별 그룹핑 및 모델 하위 설정 UI 개편
+- **선행**: `UM-06`
+- **상태**: `대기`
+- **범위**: macOS `SettingsTab::Models`를 `전사 모델 (STT)` / `추론 · 번역 모델 (LLM)` / `공용 화자 구분 모델 (Diarization)` 3대 유형 그룹으로 재편하고, 기존 상단에 흩어져 있던 `TinyASR` 언어팩·스레드·언어 고정을 `TinyASR` 카드 하위로 이동하며 전 모델 종속 설정을 각 모델 카드 하위 패널로 통일. i18n 회귀 테스트 통과.
+- **완료 조건**: `UMAC-8` macOS 충족, `./build.sh test --target app --platform macos` 통과.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-08 — 자체 서버(`crates/server`) 6대 STT·3대 LLM·공용 화자 구분 및 TUI/Web 유형별 UI 개편
+- **선행**: `UM-02` (Android/macOS 트랙과 병렬 가능)
+- **상태**: `대기`
+- **범위**: `crates/server/src/{models,infer,config,admin,tui}.rs` 및 `web/{admin.html,admin.js}`에 `TinyASR`(코어 공용)·`SenseVoice Small`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`, `Gemma`·`Qwen`·`Hy-MT`, 공용 화자 구분(`pyannote` + `CAM++`/`TitaNet`)을 배선하고, TUI·Web `모델` 화면을 3대 유형 그룹핑 + 모델 종속 하위 설정 구조로 정비한다.
+- **완료 조건**: `UMAC-6`, `UMAC-7`·`UMAC-8` 서버 충족, `cargo test -p weft-server` 통과.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-09 — 전 표면 온디바이스 통합 검증
+- **선행**: `UM-05`, `UM-07`, `UM-08`
+- **상태**: `대기`
+- **범위**: Android·macOS·Server 전 표면의 모델 전환, 화자 구분 자동 배선, `DeviceOnly` 외부 연결 0회, 메모리 해제 및 회귀 통합 검증.
+- **완료 조건**: `UMAC-1`–`UMAC-9` 통합 확인, 사이클 1 증거 묶음 준비.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+#### UM-10 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
+- **선행**: `UM-09`
+- **상태**: `대기`
+- **범위**: `docs/11`, `13`, `14`, `18`, `specs/{processing-backends,diarization,server}.md`, `manual/{macos,server}.md`, `README.md`(≤150줄), `SUMMARY.ko.md` 최종 정합.
+- **완료 조건**: 불일치·깨진 링크 0건, `README.md` ≤ 150줄.
+- **검증 근거**: 미실행
+- **남은 쟁점**: 없음.
+
+### Phase 1–3 — 재귀적 검수·개선 루프 (최소 3사이클)
+
+매 사이클마다 구현 문맥 없는 새 `research` 읽기 전용 독립 검수 에이전트에 Android·macOS·Server 캡처와 테스트 출력·diff를 투입해 **Top 3 가장 어색하거나 고쳐야 할 점**(+ 가치 있는 초과 항목 허용, 사소한 즉시 수정 미산입)을 도출·가이드 선교정·재구현·검증·`--no-ff` 병합한다. 3회차 치명 결함 잔존 시 `Cycle 4` 추가.
+
+#### UM-11 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
+- **선행**: `UM-10` | **상태**: `대기` | **완료 조건**: 증거 수집→독립 검수→§8.2 기록→가이드 선교정→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
+
+#### UM-12 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
+- **선행**: `UM-11` | **상태**: `대기` | **완료 조건**: Cycle 1 병합본 재투입→독립 검수→§8.2 기록→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
+
+#### UM-13 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 구현·검증·병합
+- **선행**: `UM-12` | **상태**: `대기` | **완료 조건**: Cycle 2 병합본 재투입→치명 결함 0건 판정(잔존 시 Cycle 4)→§8.2·§8.3 갱신→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
+
+#### UM-14 — 최종 전체 검증·앱 설치·서버 재배포 및 소유자 플레이 준비
+- **선행**: `UM-13` | **상태**: `대기` | **범위**: §6 전체 검증, `./build.sh install --platform macos --mode release`, 연결 Android(`SM-F966N` 등) `adb install -r --user 0`, 로컬·`darkshire` 서버 재배포(`UMD-5`), 소유자 플레이 체크리스트 작성(`push`는 별도 요청 시). | **완료 조건**: `UMAC-10` 충족, `git status` 클린, `main` 병합 완료. | **검증 근거**: 미실행 | **남은 쟁점**: `origin/main` `push`는 별도 요청 시까지 보류.
+
+---
+
+## 8. 인계 방법 및 진행 기록
+
+### 8.1 세션 인계 규칙
+1. 실행 세션 시작 시 §3(확정·가정·제약), §4(읽을 문서), §7(작업 상태)을 먼저 읽는다(`UMD-1`–`UMD-5` 확정 완료).
+2. 작업 상태(`대기`/`진행`/`차단`/`완료`), 검증 근거, 남은 쟁점과 §8.3 진행 기록을 같은 브랜치에서 갱신한다.
+3. 문맥 압축 전·마일스톤마다 핵심 결정과 다음 단계를 §8.2·§8.3에 남긴다.
+
+### 8.2 사이클별 독립 검수 기록
+| 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
+|--------|-------------|-------------------------|---------------------------|-------------------------|
+| Cycle 1 (`UM-11`) | 대기 | — | — | — |
+| Cycle 2 (`UM-12`) | 대기 | — | — | — |
+| Cycle 3 (`UM-13`) | 대기 | — | — | — |
+
+### 8.3 진행 기록
+| 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
+|------|------|-------------------|--------|
+| 2027-01-01 | 계획 수립 | `8cc6d22` 기준 코드·`sherpa-onnx-2.0.4.aar` 실측 및 소유자 확정(`UMD-1`–`UMD-5`)을 반영해 6대 STT·3대 LLM·공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`)·유형별 그룹핑/모델 하위 설정 UI 개편 계획(`UM-01`–`UM-14`) 작성 및 가이드·스펙·목차 연결 | `docs/2027-01-01-ondevice-model-suite-diarization` |

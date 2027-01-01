@@ -8,7 +8,8 @@
 [타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 계획](docs/20-ux-parity-models-timestamp-plan.md),
 [설정 계층·클라우드·오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 계획](docs/21-parity-settings-audio-fold-plan.md),
 [3종 위젯·Omi 버튼·Fold/Live 재설계·macOS ACP·권한/캘린더/검색 계획](docs/22-widgets-omi-fold-acp-search-plan.md),
-[macOS·Android 온디바이스 전사/요약 모델 교체·실행 계획](docs/23-ondevice-model-switching-plan.md)이고, 다르면 그쪽이 맞습니다.
+[macOS·Android 온디바이스 전사/요약 모델 교체·실행 계획](docs/23-ondevice-model-switching-plan.md),
+[통합 온디바이스 모델 확장·공용 화자 구분·유형별 UI 계획](docs/24-unified-ondevice-models-diarization-plan.md)이고, 다르면 그쪽이 맞습니다.
 
 ## 1. 지금의 결정
 
@@ -53,7 +54,8 @@
 | 타임스탬프·장치 영속화·권장 모델·모바일 UX 정합 | **완료(`UX-01`–`UX-10`, `UXD-9`–`UXD-12`)**: 시작 날짜·시각/상대 시각 동시 표기, 장치/UI 영속화 및 소스 구분, macOS 고정확도 모델 설치 제안·Android Gemma 상단 노출, macOS→Android UX 이식 및 3회 재귀 검수·로컬 설치 완료 | [`20`](docs/20-ux-parity-models-timestamp-plan.md) |
 | 설정 계층 분리·클라우드(OpenCode Go)·Android 오디오 버그·Galaxy Fold·플랫폼 동등화·위젯 소스 | **완료(`PF-01`–`PF-15`, `PFD-1`–`PFD-10`)**: 무요약 제목 수동 편집, Android 오디오 무음 버그 해결, `처리 구성`↔`온디바이스`/`클라우드`/`자체 서버` 분리 및 서버 편집, Custom 조건부 노출+범용 헤더/`{{session_id}}`+OpenCode Go 프리셋+전 제공자 `/models`+연결 테스트, Galaxy Fold 연속성·2패인·가로/세로, OS 비제약 전 기능 동등화, 위젯 소스 전환 및 3회 재귀 검수·설치 완료 | [`21`](docs/21-parity-settings-audio-fold-plan.md) |
 | 3종 위젯·Omi 버튼 소스 분리·Fold 연속성/Live 재설계·macOS ACP/메모리·권한/캘린더/검색 | **완료(`WF-01`–`WF-15`, `WFD-1`–`WFD-13`)**: Android·macOS 3종 위젯, Omi 버튼 소스 분리·문법 통일, Fold 연속성·`LiveScreen` 단일 시선 캔버스, macOS 메모리·태스크·질문·로컬 ACP·`build.sh install`, 통합 권한·캘린더 그룹핑/인라인 상세·대화 내 검색 및 3회 재귀 검수·설치 완료 | [`22`](docs/22-widgets-omi-fold-acp-search-plan.md) |
-| macOS·Android 온디바이스 전사/요약 모델 교체·실행 배선 | **Phase 0·문서 정합 완료(`OM-01`–`OM-06`, `OM-08`; `OM-07` 통합 검증·`OM-09`–`OM-12` 3회 재귀 검수 잔여)**: macOS STT(`TinyASR`·`Cohere Transcribe 2 2B`·`Whisper large-v3-turbo`) + LLM(`Gemma 4 12B`·`26B-A4B`) 선택·실행(`llama.cpp b13678` `/v1/audio/transcriptions` 감독기 + `whisper-cli` 외부 서브프로세스), Android `sherpa-onnx 2.0.4` 유지 + `TinyASR`↔`Cohere Nano`↔`SenseVoice Small`(+`Nemotron` 호환) `OfflineRecognizer`·`KeyedIdlePool` 배선 | [`23`](docs/23-ondevice-model-switching-plan.md) |
+| macOS·Android 온디바이스 전사/요약 모델 교체·실행 배선 | **완료(`OM-01`–`OM-12`, `OMD-1`–`OMD-4`)**: macOS STT(`TinyASR`·`Cohere Transcribe 2 2B`·`Whisper large-v3-turbo`) + LLM(`Gemma 4 12B`·`26B-A4B`) 선택·실행(`llama.cpp b13678` + `whisper-cli`), Android `sherpa-onnx 2.0.4` 유지 + `TinyASR`↔`Cohere Nano`↔`SenseVoice Small`(+`Nemotron` 호환) 배선 및 3회 재귀 검수·설치 완료 | [`23`](docs/23-ondevice-model-switching-plan.md) |
+| 통합 온디바이스 모델 확장(6대 전사·3대 추론·공용 화자 구분) 및 유형별/모델 하위 설정 UI | **결정 확정(`UMD-1`–`UMD-5`, 구현 대기 `UM-01`–`UM-14`)**: Android·macOS·Server 전 표면 6대 STT 군(`SenseVoice Small`·`TinyASR`·`Cohere 2/Nano`·`Qwen3-ASR`·`Whisper small/large`·`Nemotron`) + 3대 LLM 군(`Gemma`·`Qwen`·`Hy-MT`, Android 심볼 격리 `libweft_llama` 추가) + 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` 기본/`NeMo TitaNet` 대안), 유형별 3대 그룹핑 및 모델 종속 설정의 모델 카드 하위 배선, 3회 재귀 검수 | [`24`](docs/24-unified-ondevice-models-diarization-plan.md) |
 | `DQ-1`/`DQ-2`/`DQ-4`/`DQ-5`/`DQ-7`/`DQ-8`/`OQ-1`–`OQ-6`/`FQ-5`–`FQ-7` | **수용 확정** (`DQ-4` 글로벌 단축키·`DQ-8` 화상회의 배너는 기본 꺼짐·설정 토글 유지) | 각 계획 문서 |
 
 소유자만 할 수 있는 일: 앱에 API 키 넣기, Codex의 서버 전용 로그인, 릴리스 서명 키 보관
