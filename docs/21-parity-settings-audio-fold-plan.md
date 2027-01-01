@@ -319,16 +319,16 @@ flowchart TD
 
 #### PF-05 — Android 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 클라우드 UX
 - **선행**: `PF-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
-  - `Routes.CLOUD_MODELS`, `Routes.SERVERS` 추가 및 `SettingsScreen.kt` `처리 · AI` 그룹을 `처리 구성` / `온디바이스 모델` / `클라우드 모델` / `자체 서버` / `대기열` / `화자 이름 사전` 순으로 macOS와 정합.
+  - `Routes.CLOUD_MODELS`, `Routes.SERVERS` 추가 및 `SettingsScreen.kt` `처리 · AI` 그룹을 `처리 구성` / `온디바이스 모델` / `클라우드 모델` / `자체 서버` / `대기열` / `화자 이름 사전` 순으로 macOS와 정합(`화자 이름 사전`은 `PF-09`에서 추가).
   - `ProcessingScreen.kt`: 전송 정책·프리셋·STT/LLM 1순위·Fallback·전사 언어·오디오 보관·용어/치환 진입 등 시나리오만 유지하고, 클라우드/서버 설정 블록은 각 전용 화면으로 이동(미설정 `gaps` 카드에서 해당 화면으로 직행).
   - `CloudModelsScreen.kt`(신규): 제공자별 API 키(`SecretField`), 제공자별 선택 모델 보존, 전 제공자 `ModelPicker`(`listCloudLlmModels`), `Custom` 선택 시에만 프리셋(`OpenCode Go`, `OpenRouter`, `Ollama`)·URL·**커스텀 HTTP 헤더 편집기** 노출, `ConnectionTest`.
   - `ServersScreen.kt`(신규): 기존 `ServerSection`/`ServerProfileEditor`/`AddServerDialog`를 독립 화면으로 승격·정리.
   - 한/영 `strings.xml` 동시 갱신 및 `ScreenLogicTest` 추가.
 - **완료 조건**: `PFAC-3`·`PFAC-4`·`PFAC-5`·`PFAC-7` Android 충족, `./build.sh test --target app --platform android` 0경고·통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo build --locked -p weft-ffi --lib`(17.28s) 통과, `apps/android/gradlew -p apps/android --console=plain :app:generateBindings --rerun-tasks :app:testDebugUnitTest :app:lintDebug` 및 수정 후 `:app:testDebugUnitTest :app:lintDebug` 통과(총 132건 실행, 0 실패, 0 오류, 2 건너뜀 `NativeInferenceTest`; `ScreenLogicTest` 44건 및 `ThemeTest` 2건 포함). `lintDebug` 오류 0건(신규 Kotlin·drawable 경고 0건, 기존 규칙과 동일한 `servers_summary_count` `PluralsCandidate` 정보 경고 1건). `scripts/lucide_icon.py cloud server`로 `ic_cloud.xml`·`ic_server.xml` 추가.
+- **남은 쟁점**: (1) `화자 이름 사전` 메뉴는 `PF-09` 구현 시 추가한다(죽은 메뉴 방지). (2) 코어 `test_llm()`이 현재 `settings.llm`(1순위) 백엔드를 사용하므로 `CloudModelsScreen` 연결 테스트는 `settings.llm == Backend.CLOUD`이고 전송 정책상 허용될 때만 활성화하며 그 외에는 안내와 `처리 구성 열기`를 표시한다(추후 `test_cloud_llm(provider)` 확장 검토). (3) `./build.sh test` 전체 및 에뮬레이터/실기기 스크린샷 점검은 메인 병합 및 `PF-12`–`PF-15`에서 수행한다.
 
 #### PF-06 — 자체 서버 (`crates/server`) TUI·Web 관리 화면 Custom 조건부 노출 및 OpenCode Go 헤더 정합
 - **선행**: `PF-02`
@@ -480,3 +480,4 @@ flowchart TD
 | 2027-01-01 | `PF-01` | Android 오디오 무음/재생 결함 원인 A/B/C 수정 및 원인 D 진단 로깅 보강: 코어 `AudioTimelineSync`(`retained_audio_anchors:<id>`, macOS JSON 포맷 호환)·`wav_duration_ms`·`slice_pcm16_wav`·`is_playable_audio_path`, `LiveCapture` 앵커 및 Opus 디코드 실패 카운트/경고 로그, `retained_audio_path`/`.rec` 오등록·반환 차단, `transcribed()` `others` 분할 WAV 슬라이스/앵커 연결, FFI `retained_audio_info`, Android `MediaPlayer`(`USAGE_MEDIA`+`CONTENT_TYPE_SPEECH`, `AudioFocus`, `setOnErrorListener`, `prepareAsync`, 실제 WAV 길이, 선행 무음 시크/안내, 앵커 매핑), `Microphone.kt` 진단/무음 경고 로그. 재현 테스트 3건 실패→통과, `weft-core`/`weft-ffi` fmt·clippy·test, Android `:app:testDebugUnitTest :app:lintDebug` 통과(`SM-F966N` 미연결로 원인 D 실측은 소유자 확인 절차로 이관) | `fix/2027-01-01-pf01-android-audio` |
 | 2027-01-01 | `PF-06` | 서버 `SetLlmRouting.custom_headers: Option<Vec<CustomHeader>>`(생략 시 보존·검증 유지·`Debug` 값 마스킹)·한국어 오류 매핑, Web(`admin.html`/`admin.js`)·TUI(`tui.rs` `RoutingRow` 동적 행) `custom` 조건부 노출·`custom_llm_headers` 조회/추가/수정/삭제·`OpenCode Go` 프리셋·`{{session_id}}` 안내(비밀 키 경계 유지, `Popup::Input` 래핑 높이·60×16 라벨 보정), `tests/custom_llm_ui.rs` 및 `tui` 단위 테스트 추가. `weft-server`(89 passed), `clippy -D warnings`, `fmt --check`, `node --check`, `admin_preview` 스냅샷 통과 | `feat/2027-01-01-pf06-server-ui` |
 | 2027-01-01 | `PF-04` | macOS `SettingsTab` 3분리(`처리 구성` / `클라우드 모델` / `자체 서버`, 사이드바 `처리 구성`·`온디바이스 모델`·`클라우드 모델`·`자체 서버`·`대기열`·`화자 이름 사전`), `처리 구성` 내 전송 정책·1순위·자동 요약·전사 언어·오디오 보관·미설정 백엔드 바로가기, `클라우드 모델` 제공자별 Keychain 키 상태/저장/삭제 확인·제공자별 모델 보존·`Custom` 조건부 노출(OpenCode Go/OpenRouter/Ollama 프리셋 + 검증/마스킹 헤더 편집기)·비동기 전 제공자 `/models` 조회 및 `test_llm()` 연결 테스트, `자체 서버` 추가·인라인 편집·토큰 교체/삭제·↑/↓ 이동·비동기 연결 시험·삭제 확인, Lucide 아이콘 4종 추가. `fmt --check`·`cargo test -p weft-macos`(40 passed)·`clippy -D warnings` 통과 | `feat/2027-01-01-pf04-macos-settings-cloud-servers` |
+| 2027-01-01 | `PF-05` | Android 설정 계층 분리(`처리 구성`/`온디바이스 모델`/`클라우드 모델`/`자체 서버`/`대기열`), `CloudModelsScreen` 신규(제공자별 API 키·상태·모델 보존, 전 제공자 `listCloudLlmModels` 조회+수동 폴백, `Custom` 조건부 프리셋·`opencodeGoPreset`·`validateCustomHeader` HTTP 헤더 편집기·값 마스킹/비저장 상태, `ConnectionTest`), `ServersScreen` 신규 승격, `ProcessingScreen` 슬림화 및 `GapsCard`·`ProcessingScreen` 백엔드 직행 연결, `ic_cloud`/`ic_server` Lucide 아이콘·한/영 문자열·`ScreenLogicTest` 추가. `weft-ffi` 빌드, `:app:generateBindings :app:testDebugUnitTest :app:lintDebug`(132건 통과, 0 실패, 2 건너뜀, lint 오류 0) 통과 | `feat/2027-01-01-pf05-android-settings-cloud-servers` |

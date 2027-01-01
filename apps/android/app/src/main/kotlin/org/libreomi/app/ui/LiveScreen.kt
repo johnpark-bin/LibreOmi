@@ -214,8 +214,11 @@ private fun GapsCard(gaps: List<Gap>) {
     val lines = gaps.map { stringResource(it.text) }
     // 전사를 못 하는 것과 요약만 못 하는 것은 다르다.
     val title = if (gaps.any { it.blocksSpeech }) R.string.live_gap_speech else R.string.live_gap_summary
+    val shortcuts = remember(gaps) { gapShortcuts(gaps) }
     NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(title), detail = lines.joinToString("\n")) {
-        TextAction(R.string.processing_open) { ui.go(Routes.PROCESSING) }
+        for ((route, label) in shortcuts) {
+            TextAction(label) { ui.go(route) }
+        }
     }
 }
 

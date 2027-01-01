@@ -42,6 +42,8 @@ enum class SettingsGroup(@param:StringRes val titleRes: Int, @param:StringRes va
 enum class SettingsEntryKey {
     PROCESSING,
     MODELS,
+    CLOUD_MODELS,
+    SERVERS,
     QUEUE,
     OMI_DEVICE,
     OMI_BUTTON,
@@ -64,6 +66,8 @@ val SETTINGS_GROUP_ENTRIES: Map<SettingsGroup, List<SettingsEntryKey>> = linkedM
     SettingsGroup.PROCESSING_AI to listOf(
         SettingsEntryKey.PROCESSING,
         SettingsEntryKey.MODELS,
+        SettingsEntryKey.CLOUD_MODELS,
+        SettingsEntryKey.SERVERS,
         SettingsEntryKey.QUEUE,
     ),
     SettingsGroup.AUDIO_DEVICE to listOf(
@@ -112,6 +116,18 @@ fun SettingsScreen() {
             }
             Line(stringResource(R.string.processing_title), stages, R.drawable.ic_sliders_horizontal, onClick = { ui.go(Routes.PROCESSING) })
             Line(stringResource(R.string.models_title), stringResource(R.string.models_hint), R.drawable.ic_box, onClick = { ui.go(Routes.MODELS) })
+            Line(
+                stringResource(R.string.cloud_models_title),
+                cloudModelsSummaryText(settings),
+                R.drawable.ic_cloud,
+                onClick = { ui.go(Routes.CLOUD_MODELS) },
+            )
+            Line(
+                stringResource(R.string.servers_title),
+                serversSummaryText(settings),
+                R.drawable.ic_server,
+                onClick = { ui.go(Routes.SERVERS) },
+            )
             Line(
                 stringResource(R.string.queue_title),
                 queueProgress?.let { queueSummaryText(resources, it) } ?: stringResource(R.string.queue_empty),

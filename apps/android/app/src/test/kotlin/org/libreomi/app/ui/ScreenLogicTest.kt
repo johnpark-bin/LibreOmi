@@ -47,6 +47,7 @@ import uniffi.weft.Conversation
 import uniffi.weft.ConversationSummary
 import uniffi.weft.CopyPreset
 import uniffi.weft.CoreException
+import uniffi.weft.CustomHeader
 import uniffi.weft.DayBucket
 import uniffi.weft.EgressPolicy
 import uniffi.weft.Failure
@@ -63,6 +64,7 @@ import uniffi.weft.ServerProfile
 import uniffi.weft.Settings
 import uniffi.weft.StageProgress
 import uniffi.weft.Task
+import uniffi.weft.opencodeGoPreset
 
 class ScreenLogicTest {
     private val settings = Settings(
@@ -1161,8 +1163,134 @@ class ScreenLogicTest {
         assertEquals(SettingsEntryKey.entries.toSet(), allGrouped.toSet())
         assertEquals(listOf(SettingsEntryKey.DEVELOPER_BLE_CAPTURE), DEVELOPER_SETTINGS_ENTRIES)
 
+        assertEquals(
+            listOf(
+                SettingsEntryKey.PROCESSING,
+                SettingsEntryKey.MODELS,
+                SettingsEntryKey.CLOUD_MODELS,
+                SettingsEntryKey.SERVERS,
+                SettingsEntryKey.QUEUE,
+            ),
+            SETTINGS_GROUP_ENTRIES[SettingsGroup.PROCESSING_AI],
+        )
+        assertEquals("cloud-models", Routes.CLOUD_MODELS)
+        assertEquals("servers", Routes.SERVERS)
+
         val aboutText = formatAboutDetails("Weft", listOf("Version" to "0.1.0 (1)", "Build" to "abc12345"))
         assertEquals("Weft\nVersion: 0.1.0 (1)\nBuild: abc12345", aboutText)
+    }
+
+    @Test
+    fun cloudProviderSwitchPreservesModelsAndCustomConfigIsConditional() {
+        // STT 제공자별 모델 보존 및 하위 호환 단일 필드 마이그레이션
+        val sttLegacy = settings.copy(cloudStt = CloudStt.GEMINI, cloudSttModel = "gemini-2.5-flash")
+        val sttSwitched = sttLegacy.withCloudSttProvider(CloudStt.DEEPGRAM)
+        assertEquals(CloudStt.DEEPGRAM, sttSwitched.cloudStt)
+        assertEquals("gemini-2.5-flash", sttSwitched.cloudSttModelFor(CloudStt.GEMINI))
+        assertEquals("", sttSwitched.cloudSttModelFor(CloudStt.DEEPGRAM))
+        val sttBoth = sttSwitched.withCloudSttModel(CloudStt.DEEPGRAM, "nova-3")
+        val sttBack = sttBoth.withCloudSttProvider(CloudStt.GEMINI)
+        assertEquals("gemini-2.5-flash", sttBack.cloudSttModel)
+        assertEquals("nova-3", sttBack.cloudSttModelFor(CloudStt.DEEPGRAM))
+
+        // LLM 제공자별 모델 보존(OpenAI · Gemini · Anthropic · Custom)
+        val llm1 = settings.copy(cloudLlm = CloudLlm.OPEN_AI, cloudLlmModel = "gpt-5-mini")
+        val llm2 = llm1.withCloudLlmProvider(CloudLlm.GEMINI).withCloudLlmModel(CloudLlm.GEMINI, "gemini-2.5-pro")
+        val llm3 = llm2.withCloudLlmProvider(CloudLlm.ANTHROPIC).withCloudLlmModel(CloudLlm.ANTHROPIC, "claude-sonnet-4")
+        val llm4 = llm3.withCloudLlmProvider(CloudLlm.CUSTOM).withCloudLlmModel(CloudLlm.CUSTOM, "glm-5")
+        assertEquals("gpt-5-mini", llm4.cloudLlmModelFor(CloudLlm.OPEN_AI))
+        assertEquals("gemini-2.5-pro", llm4.cloudLlmModelFor(CloudLlm.GEMINI))
+        assertEquals("claude-sonnet-4", llm4.cloudLlmModelFor(CloudLlm.ANTHROPIC))
+        assertEquals("glm-5", llm4.cloudLlmModelFor(CloudLlm.CUSTOM))
+        assertEquals("glm-5", llm4.customLlmModel)
+
+        val llmBackOpenAi = llm4.withCloudLlmProvider(CloudLlm.OPEN_AI)
+        assertEquals("gpt-5-mini", llmBackOpenAi.cloudLlmModel)
+        assertEquals("glm-5", llmBackOpenAi.customLlmModel)
+
+        // Custom LLM 완료 판별은 맵 기반 모델명도 인식한다.
+        val mapOnlyCustom = settings.copy(
+            llm = Backend.CLOUD,
+            cloudLlm = CloudLlm.CUSTOM,
+            customLlmUrl = "https://opencode.ai/inference/go/openai/v1",
+            customLlmModel = "",
+            cloudLlmModels = mapOf("custom" to "kimi-k2"),
+        )
+        assertEquals(true, cloudLlmComplete(mapOnlyCustom, emptySet()))
+        assertEquals(emptyList<Gap>(), gaps(mapOnlyCustom, emptySet()) { true })
+
+        // Custom 조건부 노출
+        assertEquals(false, shouldShowCustomLlmConfig(CloudLlm.OPEN_AI))
+        assertEquals(false, shouldShowCustomLlmConfig(CloudLlm.GEMINI))
+        assertEquals(false, shouldShowCustomLlmConfig(CloudLlm.ANTHROPIC))
+        assertEquals(true, shouldShowCustomLlmConfig(CloudLlm.CUSTOM))
+
+        // 전 제공자 /models 조회 가능 여부
+        assertEquals(false, canLoadCloudLlmModels(settings, emptySet(), CloudLlm.OPEN_AI))
+        assertEquals(true, canLoadCloudLlmModels(settings, setOf(SecretKey.OPEN_AI), CloudLlm.OPEN_AI))
+        assertEquals(true, canLoadCloudLlmModels(settings, setOf(SecretKey.GEMINI), CloudLlm.GEMINI))
+        assertEquals(true, canLoadCloudLlmModels(settings, setOf(SecretKey.ANTHROPIC), CloudLlm.ANTHROPIC))
+        assertEquals(false, canLoadCloudLlmModels(settings, emptySet(), CloudLlm.CUSTOM))
+        assertEquals(true, canLoadCloudLlmModels(mapOnlyCustom, emptySet(), CloudLlm.CUSTOM))
+    }
+
+    @Test
+    fun opencodeGoPresetHeadersValidationAndGapShortcutsWork() {
+        val preset = opencodeGoPreset()
+        assertEquals("https://opencode.ai/inference/go/openai/v1", preset.baseUrl)
+        assertEquals("x-opencode-session", preset.headerName)
+        assertEquals(true, headerUsesSessionTemplate(preset.headerValue))
+
+        // 프리셋 적용은 기존 다른 헤더를 보존하고 동일 이름 헤더(대소문자 무시)는 교체한다.
+        val initial = settings.copy(
+            customLlmHeaders = listOf(
+                CustomHeader("X-Trace-Source", "weft"),
+                CustomHeader("X-OpenCode-Session", "old-{{session_id}}"),
+            ),
+        )
+        val applied = initial.applyOpenCodeGoPreset(preset)
+        assertEquals(preset.baseUrl, applied.customLlmUrl)
+        assertEquals(
+            listOf(
+                CustomHeader("X-Trace-Source", "weft"),
+                CustomHeader(preset.headerName, preset.headerValue),
+            ),
+            applied.customLlmHeaders,
+        )
+
+        // 수정·삭제 CRUD
+        val edited = updateCustomHeaderAt(applied.customLlmHeaders, 0, CustomHeader(" X-Env ", " prod "))
+        assertEquals(CustomHeader("X-Env", "prod"), edited[0])
+        val removed = removeCustomHeaderAt(edited, 1)
+        assertEquals(listOf(CustomHeader("X-Env", "prod")), removed)
+
+        // 코어 FFI 헤더 검증 재사용
+        assertNull(validateCustomHeaderError(preset.headerName, preset.headerValue))
+        assertEquals(R.string.cloud_header_error_empty, validateCustomHeaderError("  ", "v"))
+        assertEquals(R.string.cloud_header_error_reserved, validateCustomHeaderError("Authorization", "Bearer x"))
+        assertEquals(R.string.cloud_header_error_reserved, validateCustomHeaderError("Host", "example.com"))
+        assertEquals(R.string.cloud_header_error_reserved, validateCustomHeaderError("Content-Length", "10"))
+        assertEquals(R.string.cloud_header_error_reserved, validateCustomHeaderError("Transfer-Encoding", "chunked"))
+        assertEquals(R.string.cloud_header_error_value, validateCustomHeaderError("X-Custom", "line1\r\nline2"))
+        assertEquals(R.string.cloud_header_error_name, validateCustomHeaderError("Bad Header", "ok"))
+
+        // Gap 직행 라우팅과 우선순위(전사 차단 우선 · 중복 제거)
+        assertEquals(Routes.models(ModelFilter.STT), Gap.STT_MODEL.targetRoute())
+        assertEquals(Routes.models(ModelFilter.LLM), Gap.LLM_MODEL.targetRoute())
+        assertEquals(Routes.CLOUD_MODELS, Gap.STT_KEY.targetRoute())
+        assertEquals(Routes.CLOUD_MODELS, Gap.LLM_KEY.targetRoute())
+        assertEquals(Routes.CLOUD_MODELS, Gap.LLM_ADDRESS.targetRoute())
+        assertEquals(Routes.SERVERS, Gap.SERVER_ADDRESS.targetRoute())
+        assertEquals(Routes.SERVERS, Gap.SERVER_TOKEN.targetRoute())
+        assertEquals(Routes.SERVERS, Gap.LLM_SERVER.targetRoute())
+        assertEquals(Routes.PROCESSING, Gap.STT_BLOCKED_BY_POLICY.targetRoute())
+        assertEquals(
+            listOf(
+                Routes.CLOUD_MODELS to R.string.gap_open_cloud_models,
+                Routes.SERVERS to R.string.gap_open_servers,
+            ),
+            gapShortcuts(listOf(Gap.LLM_SERVER, Gap.STT_KEY, Gap.LLM_KEY)),
+        )
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.net.URI
 import java.util.UUID
@@ -28,11 +29,14 @@ import uniffi.weft.Backend
 import uniffi.weft.CloudLlm
 import uniffi.weft.CloudStt
 import uniffi.weft.CoreException
+import uniffi.weft.CustomHeader
 import uniffi.weft.EgressPolicy
+import uniffi.weft.OpenCodeGoPreset
 import uniffi.weft.SecretKey
 import uniffi.weft.ServerProfile
 import uniffi.weft.Settings
 import uniffi.weft.Topic
+import uniffi.weft.validateCustomHeader
 
 const val DEFAULT_SERVER_ID = "default"
 
@@ -106,9 +110,78 @@ fun TinyAsrStatus.choiceLabel(): Int = when (this) {
     TinyAsrStatus.UNSUPPORTED_LANGUAGE -> R.string.models_tinyasr_choice_unsupported
 }
 
+fun Gap.targetRoute(): String = when (this) {
+    Gap.STT_MODEL,
+    Gap.STT_VAD_MODEL,
+    Gap.STT_LID_MODEL,
+    Gap.FALLBACK_STT_MODEL,
+    Gap.FALLBACK_STT_VAD_MODEL,
+    Gap.FALLBACK_STT_LID_MODEL,
+    -> Routes.models(ModelFilter.STT)
+    Gap.LLM_MODEL,
+    Gap.FALLBACK_LLM_MODEL,
+    -> Routes.models(ModelFilter.LLM)
+    Gap.STT_KEY,
+    Gap.LLM_KEY,
+    Gap.LLM_ADDRESS,
+    Gap.FALLBACK_STT_KEY,
+    Gap.FALLBACK_LLM_KEY,
+    Gap.FALLBACK_LLM_ADDRESS,
+    -> Routes.CLOUD_MODELS
+    Gap.SERVER_ADDRESS,
+    Gap.SERVER_NONE_ACTIVE,
+    Gap.SERVER_TOKEN,
+    Gap.SERVER_PARTIAL_TOKEN,
+    Gap.LLM_SERVER,
+    Gap.FALLBACK_SERVER,
+    -> Routes.SERVERS
+    Gap.STT_LANGUAGE_UNSUPPORTED,
+    Gap.FALLBACK_STT_LANGUAGE_UNSUPPORTED,
+    Gap.STT_BLOCKED_BY_POLICY,
+    Gap.LLM_BLOCKED_BY_POLICY,
+    -> Routes.PROCESSING
+}
+
+@StringRes
+fun Gap.actionLabel(): Int = when (targetRoute()) {
+    Routes.models(ModelFilter.STT) -> R.string.gap_open_stt_models
+    Routes.models(ModelFilter.LLM) -> R.string.gap_open_llm_models
+    Routes.CLOUD_MODELS -> R.string.gap_open_cloud_models
+    Routes.SERVERS -> R.string.gap_open_servers
+    else -> R.string.processing_open
+}
+
+/** 전사 차단 항목을 우선해 중복 없는 바로가기 `(route, labelRes)` 목록을 만든다. */
+fun gapShortcuts(gaps: List<Gap>): List<Pair<String, Int>> {
+    val seen = mutableSetOf<String>()
+    return buildList {
+        for (gap in gaps.sortedByDescending { it.blocksSpeech }) {
+            val route = gap.targetRoute()
+            if (seen.add(route)) add(route to gap.actionLabel())
+        }
+    }
+}
+
 fun CloudStt.secret(): SecretKey = when (this) {
     CloudStt.GEMINI -> SecretKey.GEMINI
     CloudStt.DEEPGRAM -> SecretKey.DEEPGRAM
+}
+
+fun CloudStt.modelKey(): String = when (this) {
+    CloudStt.GEMINI -> "gemini"
+    CloudStt.DEEPGRAM -> "deepgram"
+}
+
+@StringRes
+fun CloudStt.label(): Int = when (this) {
+    CloudStt.GEMINI -> R.string.cloud_provider_gemini
+    CloudStt.DEEPGRAM -> R.string.cloud_provider_deepgram
+}
+
+@StringRes
+fun CloudStt.shortLabel(): Int = when (this) {
+    CloudStt.GEMINI -> R.string.cloud_provider_gemini_short
+    CloudStt.DEEPGRAM -> R.string.cloud_provider_deepgram
 }
 
 fun CloudLlm.secret(): SecretKey = when (this) {
@@ -117,6 +190,191 @@ fun CloudLlm.secret(): SecretKey = when (this) {
     CloudLlm.ANTHROPIC -> SecretKey.ANTHROPIC
     CloudLlm.CUSTOM -> SecretKey.CUSTOM_LLM
 }
+
+fun CloudLlm.modelKey(): String = when (this) {
+    CloudLlm.GEMINI -> "gemini"
+    CloudLlm.OPEN_AI -> "open_ai"
+    CloudLlm.ANTHROPIC -> "anthropic"
+    CloudLlm.CUSTOM -> "custom"
+}
+
+@StringRes
+fun CloudLlm.label(): Int = when (this) {
+    CloudLlm.OPEN_AI -> R.string.cloud_provider_openai
+    CloudLlm.GEMINI -> R.string.cloud_provider_gemini
+    CloudLlm.ANTHROPIC -> R.string.cloud_provider_anthropic
+    CloudLlm.CUSTOM -> R.string.processing_custom
+}
+
+@StringRes
+fun CloudLlm.shortLabel(): Int = when (this) {
+    CloudLlm.OPEN_AI -> R.string.cloud_provider_openai
+    CloudLlm.GEMINI -> R.string.cloud_provider_gemini_short
+    CloudLlm.ANTHROPIC -> R.string.cloud_provider_anthropic_short
+    CloudLlm.CUSTOM -> R.string.processing_custom_short
+}
+
+/** 지정한 클라우드 STT 제공자의 선택 모델명(코어 `Settings::cloud_stt_model_for` 미러링). */
+fun Settings.cloudSttModelFor(provider: CloudStt = cloudStt): String {
+    cloudSttModels[provider.modelKey()]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    return if (cloudStt == provider) cloudSttModel.trim() else ""
+}
+
+/** 클라우드 STT 제공자를 바꾸면서 기존 제공자 모델명을 맵에 보존하고 대상 제공자 모델을 복원한다. */
+fun Settings.withCloudSttProvider(next: CloudStt): Settings {
+    val map = cloudSttModels.toMutableMap()
+    val currentKey = cloudStt.modelKey()
+    val currentSingle = cloudSttModel.trim()
+    if (currentKey !in map && currentSingle.isNotEmpty()) {
+        map[currentKey] = currentSingle
+    }
+    return copy(
+        cloudStt = next,
+        cloudSttModels = map,
+        cloudSttModel = map[next.modelKey()].orEmpty(),
+    )
+}
+
+/** 지정한 클라우드 STT 제공자의 선택 모델명을 갱신하고 활성 제공자면 단일 필드를 미러링한다. */
+fun Settings.withCloudSttModel(provider: CloudStt, model: String): Settings {
+    val trimmed = model.trim()
+    val map = cloudSttModels.toMutableMap()
+    if (trimmed.isEmpty()) map.remove(provider.modelKey()) else map[provider.modelKey()] = trimmed
+    return copy(
+        cloudSttModels = map,
+        cloudSttModel = if (cloudStt == provider) trimmed else cloudSttModel,
+    )
+}
+
+/** 지정한 클라우드 LLM 제공자의 선택 모델명(코어 `Settings::cloud_llm_model_for` 미러링). */
+fun Settings.cloudLlmModelFor(provider: CloudLlm = cloudLlm): String {
+    cloudLlmModels[provider.modelKey()]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    if (provider == CloudLlm.CUSTOM) {
+        customLlmModel.trim().takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return if (cloudLlm == provider) cloudLlmModel.trim() else ""
+}
+
+/** 클라우드 LLM 제공자를 바꾸면서 기존 제공자 모델명을 맵에 보존하고 대상 제공자 모델을 복원한다. */
+fun Settings.withCloudLlmProvider(next: CloudLlm): Settings {
+    val map = cloudLlmModels.toMutableMap()
+    val customKey = CloudLlm.CUSTOM.modelKey()
+    val customSingle = customLlmModel.trim()
+    if (customKey !in map && customSingle.isNotEmpty()) {
+        map[customKey] = customSingle
+    }
+    val currentKey = cloudLlm.modelKey()
+    val currentSingle = cloudLlmModel.trim()
+    if (currentKey !in map && currentSingle.isNotEmpty()) {
+        map[currentKey] = currentSingle
+    }
+    return copy(
+        cloudLlm = next,
+        cloudLlmModels = map,
+        cloudLlmModel = map[next.modelKey()].orEmpty(),
+        customLlmModel = map[customKey].orEmpty(),
+    )
+}
+
+/** 지정한 클라우드 LLM 제공자의 선택 모델명을 갱신하고 하위 호환 단일 필드를 미러링한다. */
+fun Settings.withCloudLlmModel(provider: CloudLlm, model: String): Settings {
+    val trimmed = model.trim()
+    val map = cloudLlmModels.toMutableMap()
+    if (trimmed.isEmpty()) map.remove(provider.modelKey()) else map[provider.modelKey()] = trimmed
+    return copy(
+        cloudLlmModels = map,
+        customLlmModel = if (provider == CloudLlm.CUSTOM) trimmed else customLlmModel,
+        cloudLlmModel = if (cloudLlm == provider) trimmed else cloudLlmModel,
+    )
+}
+
+/** Custom LLM 선택 시에만 엔드포인트 URL·프리셋·추가 헤더 UI를 노출한다. */
+fun shouldShowCustomLlmConfig(provider: CloudLlm): Boolean = provider == CloudLlm.CUSTOM
+
+/** 전 제공자 `/models` 조회 가능 여부. */
+fun canLoadCloudLlmModels(
+    settings: Settings,
+    secrets: Set<SecretKey>,
+    provider: CloudLlm = settings.cloudLlm,
+): Boolean = when (provider) {
+    CloudLlm.CUSTOM -> settings.customLlmUrl.isNotBlank()
+    else -> provider.secret() in secrets
+}
+
+/** 클라우드 모델 요약(설정 메뉴·처리 구성 바로가기용). */
+@Composable
+fun cloudModelsSummaryText(settings: Settings): String = stringResource(
+    R.string.cloud_models_summary,
+    stringResource(settings.cloudStt.shortLabel()),
+    stringResource(settings.cloudLlm.shortLabel()),
+)
+
+/** 자체 서버 요약(설정 메뉴·처리 구성 바로가기용). */
+@Composable
+fun serversSummaryText(settings: Settings): String {
+    val servers = effectiveServers(settings)
+    return if (servers.isEmpty()) {
+        stringResource(R.string.servers_summary_empty)
+    } else {
+        stringResource(R.string.servers_summary_count, servers.activeServers().size, servers.size)
+    }
+}
+
+// --- Custom LLM 프리셋 및 HTTP 헤더 -------------------------------------------
+
+/** OpenCode Go 프리셋(URL + 세션 ID 헤더)을 적용하고 다른 커스텀 헤더는 유지한다. */
+fun Settings.applyOpenCodeGoPreset(preset: OpenCodeGoPreset): Settings = copy(
+    customLlmUrl = preset.baseUrl,
+    customLlmHeaders = upsertCustomHeader(
+        customLlmHeaders,
+        CustomHeader(name = preset.headerName, value = preset.headerValue),
+    ),
+)
+
+/** 같은 이름(대소문자 무시) 헤더는 교체하고, 없으면 끝에 추가한다. */
+fun upsertCustomHeader(existing: List<CustomHeader>, header: CustomHeader): List<CustomHeader> {
+    val target = CustomHeader(name = header.name.trim(), value = header.value.trim())
+    val index = existing.indexOfFirst { it.name.equals(target.name, ignoreCase = true) }
+    return if (index >= 0) {
+        existing.toMutableList().apply { set(index, target) }
+    } else {
+        existing + target
+    }
+}
+
+fun updateCustomHeaderAt(existing: List<CustomHeader>, index: Int, header: CustomHeader): List<CustomHeader> {
+    if (index !in existing.indices) return existing
+    val target = CustomHeader(name = header.name.trim(), value = header.value.trim())
+    return existing.toMutableList().apply { set(index, target) }
+}
+
+fun removeCustomHeaderAt(existing: List<CustomHeader>, index: Int): List<CustomHeader> {
+    if (index !in existing.indices) return existing
+    return existing.toMutableList().apply { removeAt(index) }
+}
+
+/** 헤더 검증 오류 사유를 사용자 문구로 바꾼다. 헤더 값 원문은 절대 포함하지 않는다. */
+@StringRes
+fun customHeaderErrorRes(reason: String): Int = when {
+    reason.contains("empty", ignoreCase = true) -> R.string.cloud_header_error_empty
+    reason.contains("reserved", ignoreCase = true) -> R.string.cloud_header_error_reserved
+    reason.contains("value", ignoreCase = true) -> R.string.cloud_header_error_value
+    reason.contains("name", ignoreCase = true) -> R.string.cloud_header_error_name
+    else -> R.string.cloud_header_error_invalid
+}
+
+/** 코어 FFI `validateCustomHeader`로 헤더 이름·값을 검증한다. */
+@StringRes
+fun validateCustomHeaderError(name: String, value: String): Int? = try {
+    validateCustomHeader(name.trim(), value.trim())
+    null
+} catch (e: CoreException) {
+    val reason = if (e is CoreException.Backend) e.reason else e.message.orEmpty()
+    customHeaderErrorRes(reason)
+}
+
+/** 헤더 목록에서 원문 대신 안전한 요약만 보여 준다(공개된 OpenCode Go 템플릿만 예외). */
+fun headerUsesSessionTemplate(value: String): Boolean = value.contains("{{session_id}}")
 
 // --- 다중 자체 서버 프로파일 ---------------------------------------------------
 
@@ -273,7 +531,7 @@ private fun <T, K> List<T>.moveItem(key: K, delta: Int, keyOf: (T) -> K): List<T
 }
 
 fun cloudLlmComplete(settings: Settings, secrets: Set<SecretKey>): Boolean = when (settings.cloudLlm) {
-    CloudLlm.CUSTOM -> settings.customLlmUrl.isNotBlank() && settings.customLlmModel.isNotBlank()
+    CloudLlm.CUSTOM -> settings.customLlmUrl.isNotBlank() && settings.cloudLlmModelFor(CloudLlm.CUSTOM).isNotBlank()
     else -> settings.cloudLlm.secret() in secrets
 }
 
@@ -338,7 +596,7 @@ fun gaps(
                 Backend.CLOUD -> when (settings.cloudLlm) {
                     // 직접 입력한 주소는 키가 없어도 된다.
                     CloudLlm.CUSTOM ->
-                        if (settings.customLlmUrl.isBlank() || settings.customLlmModel.isBlank()) add(Gap.LLM_ADDRESS)
+                        if (settings.customLlmUrl.isBlank() || settings.cloudLlmModelFor(CloudLlm.CUSTOM).isBlank()) add(Gap.LLM_ADDRESS)
                     else -> if (settings.cloudLlm.secret() !in secrets) add(Gap.LLM_KEY)
                 }
                 // 전사도 서버면 위에서 이미 알렸다.

@@ -79,6 +79,8 @@ object Routes {
     const val BUTTON_SETTINGS = "button-settings"
     const val SD_CARD = "sd"
     const val PROCESSING = "processing"
+    const val CLOUD_MODELS = "cloud-models"
+    const val SERVERS = "servers"
     const val REPLACEMENTS = "replacements"
     const val MODELS = "models"
     const val MODELS_FILTERED = "models/{filter}"
@@ -192,6 +194,8 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.BUTTON_SETTINGS) { ButtonSettingsScreen() }
                 composable(Routes.SD_CARD) { SdCardScreen() }
                 composable(Routes.PROCESSING) { ProcessingScreen() }
+                composable(Routes.CLOUD_MODELS) { CloudModelsScreen() }
+                composable(Routes.SERVERS) { ServersScreen() }
                 composable(Routes.REPLACEMENTS) { ReplacementsScreen() }
                 composable(Routes.MODELS) { ModelsScreen() }
                 composable(Routes.MODELS_FILTERED) {
