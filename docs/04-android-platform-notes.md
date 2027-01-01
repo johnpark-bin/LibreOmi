@@ -111,7 +111,7 @@ Doze 중에는 네트워크가 미뤄질 수 있어 전사와 요약은 대기�
   `WindowMetricsCalculator.computeCurrentWindowMetrics`를 결합해 커버 화면 복귀 시 즉시 `Compact` 1패인으로 재정리한다.
 - **삼성 One UI OS 제약 안내**: Galaxy Fold 기본 설정에서는 기기를 접으면 화면이 잠기고 잠금 해제 시 앱이 백그라운드로
   내려갈 수 있다. 이는 앱이 우회할 수 없는 OS 동작이므로 커버 화면에서도 Weft를 계속 보려면
-  **`설정 → 디스플레이 → 커버 화면에서 앱 계속 사용`**에서 Weft를 허용해야 한다(`PermissionsScreen` 안내는 `WF-08`에서 연결).
+  **`설정 → 디스플레이 → 커버 화면에서 앱 계속 사용`**에서 Weft를 허용해야 한다(`PermissionsScreen` 안내 연결됨).
 
 ## 11. iOS 셸
 

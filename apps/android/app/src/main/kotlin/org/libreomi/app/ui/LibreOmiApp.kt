@@ -106,6 +106,7 @@ object Routes {
     const val QUEUE = "queue"
     const val AUDIO_TEST = "audio-test"
     const val BATTERY = "battery"
+    const val PERMISSIONS = "permissions"
     const val PRIVACY = "privacy"
     const val ABOUT = "about"
 
@@ -372,6 +373,7 @@ private fun Main(ui: Ui, nav: NavHostController) {
                 composable(Routes.QUEUE) { QueueScreen() }
                 composable(Routes.AUDIO_TEST) { AudioTestScreen() }
                 composable(Routes.BATTERY) { BatteryScreen() }
+                composable(Routes.PERMISSIONS) { PermissionsScreen() }
                 composable(Routes.PRIVACY) { PrivacyScreen() }
                 composable(Routes.ABOUT) { AboutScreen() }
             }

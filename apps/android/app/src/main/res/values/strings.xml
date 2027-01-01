@@ -100,6 +100,30 @@
     <string name="permission_notifications_denied">Without notification permission you won\'t see answers and reminders.</string>
     <string name="permission_calendar_denied">Calendar permission is optional and only needed to overlay local calendar events.</string>
     <string name="permission_blocked">%1$s Turn it on in app settings.</string>
+    <string name="permissions_title">Permissions</string>
+    <string name="permissions_summary">%1$d of %2$d allowed</string>
+    <string name="permissions_summary_hint">Weft also asks when you first use each feature. Manage all app permissions here.</string>
+    <string name="permissions_section_app">App permissions</string>
+    <string name="permissions_section_system">System &amp; background</string>
+    <string name="permissions_req_required">Required</string>
+    <string name="permissions_req_recommended">Recommended</string>
+    <string name="permissions_req_optional">Optional</string>
+    <string name="permissions_status_granted">Allowed</string>
+    <string name="permissions_status_denied">Not allowed</string>
+    <string name="permissions_status_not_required">Not needed on this Android version</string>
+    <string name="permissions_request">Request permission</string>
+    <string name="permissions_open_system_settings">Open system settings</string>
+    <string name="permissions_notifications_purpose">Shows recording status, answers, task reminders, and background start prompts.</string>
+    <string name="permissions_bluetooth_purpose">Finds and connects to your Omi wearable.</string>
+    <string name="permissions_bluetooth_legacy_purpose">Needed on Android 11 and older to scan for your Omi wearable. Location data is not read.</string>
+    <string name="permissions_microphone_purpose">Records audio with this phone\'s microphone when selected.</string>
+    <string name="permissions_calendar_purpose">Reads local calendar events to show them alongside your recordings (read-only).</string>
+    <string name="permissions_battery_purpose">Helps keep Omi reconnecting and recording reliably when Weft is in the background.</string>
+    <string name="permissions_exact_alarm_purpose">Delivers task reminders at the exact minute instead of a few minutes late.</string>
+    <string name="permissions_fold_section">Galaxy Fold cover screen</string>
+    <string name="permissions_fold_title">Continue app on cover screen</string>
+    <string name="permissions_fold_body">On Samsung One UI, folding your Galaxy Fold may lock the screen and send Weft to the background after unlocking. To keep Weft visible when folded, turn on Weft under Settings → Display → Continue apps on cover screen.</string>
+    <string name="permissions_open_display_settings">Open display settings</string>
 
     <!-- 실시간 -->
     <string name="live_start_title">Ready when you are</string>
@@ -819,7 +843,7 @@
     <string name="settings_group_editing_automation">Editing · Automation</string>
     <string name="settings_group_editing_automation_desc">Configure Markdown note sync, correction dictionary, AI assistant access, and notifications.</string>
     <string name="settings_group_data_app">Data · App</string>
-    <string name="settings_group_data_app_desc">Back up or restore JSON data, view usage costs, and manage language, privacy, and app info.</string>
+    <string name="settings_group_data_app_desc">Back up or restore JSON data, view usage costs, and manage permissions, language, privacy, and app info.</string>
     <string name="settings_developer_summary_on">BLE session capture on</string>
     <string name="settings_developer_summary_off">BLE session capture off</string>
     <string name="settings_developer_hint">Diagnostics for BLE testing and troubleshooting.</string>

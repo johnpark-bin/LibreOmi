@@ -70,6 +70,7 @@ enum class SettingsEntryKey {
     BACKUP,
     STATS,
     LANGUAGE,
+    PERMISSIONS,
     PRIVACY,
     ABOUT,
     DEVELOPER_BLE_CAPTURE,
@@ -103,6 +104,7 @@ val SETTINGS_GROUP_ENTRIES: Map<SettingsGroup, List<SettingsEntryKey>> = linkedM
         SettingsEntryKey.BACKUP,
         SettingsEntryKey.STATS,
         SettingsEntryKey.LANGUAGE,
+        SettingsEntryKey.PERMISSIONS,
         SettingsEntryKey.PRIVACY,
         SettingsEntryKey.ABOUT,
     ),
@@ -131,6 +133,7 @@ internal val SETTINGS_DETAIL_ROUTES: Set<String> = setOf(
     Routes.REPLACEMENTS,
     Routes.MCP,
     Routes.STATS,
+    Routes.PERMISSIONS,
     Routes.PRIVACY,
     Routes.ABOUT,
 )
@@ -226,6 +229,7 @@ private fun SettingsDetailPane(route: String, onSpeakersChanged: () -> Unit) = k
         route == Routes.REPLACEMENTS -> ReplacementsScreen()
         route == Routes.MCP -> McpScreen()
         route == Routes.STATS -> StatsScreen()
+        route == Routes.PERMISSIONS -> PermissionsScreen()
         route == Routes.PRIVACY -> PrivacyScreen()
         route == Routes.ABOUT -> AboutScreen()
         else -> ProcessingScreen()
@@ -337,6 +341,14 @@ private fun SettingsListPane(
                 ),
                 R.drawable.ic_languages,
             ) { save { copy(appLanguage = it) } }
+            val context = LocalContext.current
+            Line(
+                stringResource(R.string.permissions_title),
+                permissionsSummaryText(context),
+                R.drawable.ic_list_checks,
+                selected = selectedBaseRoute == Routes.PERMISSIONS,
+                onClick = { openDetail(Routes.PERMISSIONS) },
+            )
             Line(
                 stringResource(R.string.privacy_title),
                 stringResource(R.string.privacy_hint),
