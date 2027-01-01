@@ -121,6 +121,8 @@
   .form-grid { display: grid; gap: .75rem; }
   .field { display: grid; gap: .25rem; }
   .field label, .field-label { font-size: .875rem; font-weight: 600; color: var(--soft); }
+  .field-label-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .5rem; }
+  .field-label-row label { flex: 0 1 auto; }
   .field-error { color: var(--error); font-size: .875rem; font-weight: 600; }
   .custom-section { display: grid; gap: .75rem; padding: .875rem; border-radius: 1rem; background: var(--bg); }
   .custom-section input { background: var(--card); }
@@ -282,7 +284,7 @@
             <button type="button" id="add-custom-header"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>헤더 추가</button>
           </div>
           <small id="custom-preset-note" class="soft" role="status" hidden></small>
-          <small class="soft">헤더 값의 <code>{{session_id}}</code>는 대화별 안정 세션 ID로 자동 치환됩니다. OpenCode Go는 <code>x-opencode-session: weft-{{session_id}}</code> 헤더가 필요하며, 세션 ID가 없는 조회 요청에서는 동적 헤더를 생략합니다. <code>Authorization</code>, <code>Host</code>, <code>Content-Length</code>, <code>Transfer-Encoding</code> 예약 헤더는 사용할 수 없습니다.</small>
+          <small class="soft">저장된 임의 헤더 값은 다시 표시하지 않으며, 비워 두고 저장하면 기존 값을 유지합니다. 헤더 값의 <code>{{session_id}}</code>는 대화별 안정 세션 ID로 자동 치환됩니다. OpenCode Go는 <code>x-opencode-session: weft-{{session_id}}</code> 헤더가 필요하며, 세션 ID가 없는 조회 요청에서는 동적 헤더를 생략합니다. <code>Authorization</code>, <code>Host</code>, <code>Content-Length</code>, <code>Transfer-Encoding</code> 예약 헤더는 사용할 수 없습니다.</small>
         </div>
       </div>
       <div class="field"><label for="acp-model">ACP 에이전트</label>

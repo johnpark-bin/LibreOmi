@@ -1,6 +1,7 @@
 //! 관리 화면. 상태를 갖지 않고 관리 소켓에서 받은 스냅샷을 그린다. 기준: docs/14-server-ui-guide.md.
 
 use std::{
+    borrow::Cow,
     io,
     path::Path,
     time::{Duration, Instant},
@@ -16,13 +17,13 @@ use ratatui::{
 };
 
 use weft_core::settings::{
-    CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, opencode_go_header,
-    validate_custom_header,
+    CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, OPENCODE_GO_SESSION_VALUE,
+    opencode_go_header, validate_custom_header,
 };
 
 use crate::{
     BUILD, VERSION, acp,
-    admin::{Command, Health, JobRow, Level, ModelRow, Reply, Snapshot, request},
+    admin::{Command, CustomHeaderView, Health, JobRow, Level, ModelRow, Reply, Snapshot, request},
     config::{
         Config, LlmProvider, SecretKey, SecretsStatus, SttProvider, custom_header_error_message,
     },
@@ -41,7 +42,7 @@ const ACCENT: Color = Color::Magenta;
 /// 이보다 작으면 줄이 깨진다.
 const SMALLEST: (u16, u16) = (60, 16);
 
-type SubmitFn = Box<dyn Fn(&str, &Config) -> Result<Command, String>>;
+type SubmitFn = Box<dyn Fn(&str, &Snapshot) -> Result<Option<Command>, String>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoutingRow {
@@ -68,7 +69,7 @@ enum RoutingRow {
 enum Popup {
     Input {
         title: &'static str,
-        hint: &'static str,
+        hint: Cow<'static, str>,
         text: String,
         masked: bool,
         trim_input: bool,
@@ -166,7 +167,7 @@ impl App {
             s.config.tokens.len(),
             s.jobs.len(),
             s.logs.len(),
-            routing_rows(&s.config).len(),
+            routing_rows(s).len(),
         ][self.tab]
     }
 
@@ -212,11 +213,12 @@ impl App {
                             text.as_str()
                         };
                         let result = match self.snapshot.as_ref() {
-                            Some(s) => submit(submitted, &s.config),
+                            Some(s) => submit(submitted, s),
                             None => Err("서버 상태를 아직 받지 못했습니다".into()),
                         };
                         match result {
-                            Ok(command) => return Some(command),
+                            Ok(Some(command)) => return Some(command),
+                            Ok(None) => return None,
                             Err(error) => self.message = error,
                         }
                     }
@@ -292,13 +294,13 @@ impl App {
             (0, KeyCode::Char('a')) => {
                 self.popup = Some(Popup::Input {
                     title: "여는 주소",
-                    hint: "이 컴퓨터만 127.0.0.1:7443, 모든 망 0.0.0.0:7443",
+                    hint: Cow::Borrowed("이 컴퓨터만 127.0.0.1:7443, 모든 망 0.0.0.0:7443"),
                     text: s.config.listen.to_string(),
                     masked: false,
                     trim_input: true,
                     submit: Box::new(|text, _| {
                         text.parse()
-                            .map(Command::Listen)
+                            .map(|addr| Some(Command::Listen(addr)))
                             .map_err(|_| "IP:포트 형식으로 적으세요".into())
                     }),
                 });
@@ -306,13 +308,13 @@ impl App {
             (0, KeyCode::Char('u')) => {
                 self.popup = Some(Popup::Input {
                     title: "받아 줄 Tailscale 로그인",
-                    hint: "쉼표로 나눕니다. 비우면 토큰만 확인합니다",
+                    hint: Cow::Borrowed("쉼표로 나눕니다. 비우면 토큰만 확인합니다"),
                     text: s.config.users.join(", "),
                     masked: false,
                     trim_input: true,
                     submit: Box::new(|text, _| {
                         let users = text.split(',').map(str::trim).filter(|u| !u.is_empty());
-                        Ok(Command::Users(users.map(str::to_owned).collect()))
+                        Ok(Some(Command::Users(users.map(str::to_owned).collect())))
                     }),
                 });
             }
@@ -329,13 +331,13 @@ impl App {
             (2, KeyCode::Char('n')) => {
                 self.popup = Some(Popup::Input {
                     title: "새 토큰의 이름",
-                    hint: "어느 폰의 것인지 알아볼 이름. 예: 내 폰",
+                    hint: Cow::Borrowed("어느 폰의 것인지 알아볼 이름. 예: 내 폰"),
                     text: String::new(),
                     masked: false,
                     trim_input: true,
                     submit: Box::new(|text, _| match text {
                         "" => Err("이름을 적으세요".into()),
-                        name => Ok(Command::IssueToken(name.into())),
+                        name => Ok(Some(Command::IssueToken(name.into()))),
                     }),
                 });
             }
@@ -361,36 +363,33 @@ impl App {
                 Some(Err(command)) => return Some(command),
                 None => {}
             },
-            (ROUTING, KeyCode::Char('d')) => {
-                match routing_rows(&s.config).get(self.selected).copied() {
-                    Some(RoutingRow::CustomHeader(index)) => {
-                        if let Some(header) = s.config.custom_llm_headers.get(index) {
-                            let mut next = s.config.custom_llm_headers.clone();
-                            next.remove(index);
-                            let cmd =
-                                llm_command(&s.config, s.config.llm_primary, None, |cmd, _| {
-                                    if let Command::SetLlmRouting { custom_headers, .. } = cmd {
-                                        *custom_headers = Some(next);
-                                    }
-                                });
-                            self.popup = Some(Popup::Confirm(
-                                format!("'{}' 커스텀 헤더를 삭제할까요?", header.name),
-                                Some(cmd),
-                            ));
-                        }
-                    }
-                    Some(RoutingRow::Secret(key)) if secret_configured(s.secrets, key) => {
+            (ROUTING, KeyCode::Char('d')) => match routing_rows(s).get(self.selected).copied() {
+                Some(RoutingRow::CustomHeader(index)) => {
+                    if let Some(header) = s.custom_llm_header_views.get(index) {
+                        let mut next = draft_headers(s);
+                        next.remove(index);
+                        let cmd = llm_command(&s.config, s.config.llm_primary, None, |cmd, _| {
+                            if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                *custom_headers = Some(next);
+                            }
+                        });
                         self.popup = Some(Popup::Confirm(
-                            format!(
-                                "'{}' API 키를 삭제할까요? 이 키를 쓰는 클라우드 경로는 동작하지 않습니다.",
-                                key.as_str()
-                            ),
-                            Some(Command::SetSecret { key, value: None }),
+                            format!("'{}' 커스텀 헤더를 삭제할까요?", header.name),
+                            Some(cmd),
                         ));
                     }
-                    _ => {}
                 }
-            }
+                Some(RoutingRow::Secret(key)) if secret_configured(s.secrets, key) => {
+                    self.popup = Some(Popup::Confirm(
+                        format!(
+                            "'{}' API 키를 삭제할까요? 이 키를 쓰는 클라우드 경로는 동작하지 않습니다.",
+                            key.as_str()
+                        ),
+                        Some(Command::SetSecret { key, value: None }),
+                    ));
+                }
+                _ => {}
+            },
             _ => {}
         }
         None
@@ -398,13 +397,15 @@ impl App {
 
     fn routing_enter(&self, s: &Snapshot) -> Option<Result<Popup, Command>> {
         let cfg = &s.config;
-        let input = |title, hint, text, masked, trim_input, submit: SubmitFn| Popup::Input {
-            title,
-            hint,
-            text,
-            masked,
-            trim_input,
-            submit,
+        let input = |title, hint: Cow<'static, str>, text, masked, trim_input, submit: SubmitFn| {
+            Popup::Input {
+                title,
+                hint,
+                text,
+                masked,
+                trim_input,
+                submit,
+            }
         };
         let list = |items: &[String]| items.join(", ");
         let stt_fb: Vec<String> = cfg
@@ -417,7 +418,7 @@ impl App {
             .iter()
             .map(|p| p.as_str().into())
             .collect();
-        let row = routing_rows(cfg).get(self.selected).copied()?;
+        let row = routing_rows(s).get(self.selected).copied()?;
         Some(Ok(match row {
             RoutingRow::SttPrimary => {
                 return Some(Err(stt_command(
@@ -430,30 +431,55 @@ impl App {
             }
             RoutingRow::SttFallbacks => input(
                 "전사 Fallback (순서대로)",
-                "쉼표 구분: local, gemini, deepgram (비우면 없음)",
+                Cow::Borrowed("쉼표 구분: local, gemini, deepgram (비우면 없음)"),
                 list(&stt_fb),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let fallbacks = parse_stt_list(text)?;
-                    Ok(stt_command(c, c.stt_primary, Some(fallbacks), None, None))
+                    Ok(Some(stt_command(
+                        c,
+                        c.stt_primary,
+                        Some(fallbacks),
+                        None,
+                        None,
+                    )))
                 }),
             ),
             RoutingRow::GeminiSttModel => input(
                 "Gemini 전사 모델",
-                "비우면 기본값 (gemini-transcribe-1)",
+                Cow::Borrowed("비우면 기본값 (gemini-transcribe-1)"),
                 cfg.gemini_stt_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| Ok(stt_command(c, c.stt_primary, None, Some(opt(text)), None))),
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(stt_command(
+                        c,
+                        c.stt_primary,
+                        None,
+                        Some(opt(text)),
+                        None,
+                    )))
+                }),
             ),
             RoutingRow::DeepgramModel => input(
                 "Deepgram 모델",
-                "비우면 기본값 (nova-3)",
+                Cow::Borrowed("비우면 기본값 (nova-3)"),
                 cfg.deepgram_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| Ok(stt_command(c, c.stt_primary, None, None, Some(opt(text))))),
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(stt_command(
+                        c,
+                        c.stt_primary,
+                        None,
+                        None,
+                        Some(opt(text)),
+                    )))
+                }),
             ),
             RoutingRow::LlmPrimary => {
                 return Some(Err(llm_command(
@@ -465,96 +491,107 @@ impl App {
             }
             RoutingRow::LlmFallbacks => input(
                 "요약 Fallback (순서대로)",
-                "local, acp, openai, gemini, anthropic, custom (비우면 없음)",
+                Cow::Borrowed("local, acp, openai, gemini, anthropic, custom (비우면 없음)"),
                 list(&llm_fb),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let fallbacks = parse_llm_list(text)?;
-                    Ok(llm_command(c, c.llm_primary, Some(fallbacks), |_, _| {}))
+                    Ok(Some(llm_command(
+                        c,
+                        c.llm_primary,
+                        Some(fallbacks),
+                        |_, _| {},
+                    )))
                 }),
             ),
             RoutingRow::OpenaiModel => input(
                 "OpenAI 모델",
-                "비우면 기본값 (gpt-6-luna)",
+                Cow::Borrowed("비우면 기본값 (gpt-6-luna)"),
                 cfg.openai_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { openai_model, .. } = cmd {
                             *openai_model = opt(text);
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::GeminiLlmModel => input(
                 "Gemini 요약 모델",
-                "비우면 기본값 (gemini-3.5-flash-lite)",
+                Cow::Borrowed("비우면 기본값 (gemini-3.5-flash-lite)"),
                 cfg.gemini_llm_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { gemini_model, .. } = cmd {
                             *gemini_model = opt(text);
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::AnthropicModel => input(
                 "Anthropic 모델",
-                "비우면 기본값 (claude-haiku-5-5)",
+                Cow::Borrowed("비우면 기본값 (claude-haiku-5-5)"),
                 cfg.anthropic_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting {
                             anthropic_model, ..
                         } = cmd
                         {
                             *anthropic_model = opt(text);
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::CustomLlmUrl => input(
                 "Custom LLM 주소",
-                "http:// 또는 https://로 시작 (비우면 해제)",
+                Cow::Borrowed("http:// 또는 https://로 시작 (비우면 해제)"),
                 cfg.custom_llm_url.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let value = opt(text);
                     if let Some(url) = &value
                         && !(url.starts_with("http://") || url.starts_with("https://"))
                     {
                         return Err("http:// 또는 https://로 시작해야 합니다".into());
                     }
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { custom_url, .. } = cmd {
                             *custom_url = value.clone();
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::CustomLlmModel => input(
                 "Custom LLM 모델",
-                "OpenAI 호환 엔드포인트 모델명 (비우면 해제)",
+                Cow::Borrowed("OpenAI 호환 엔드포인트 모델명 (비우면 해제)"),
                 cfg.custom_llm_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { custom_model, .. } = cmd {
                             *custom_model = opt(text);
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::CustomPresetOpenCodeGo => {
-                let next_headers = opencode_go_headers(&cfg.custom_llm_headers);
+                let next_headers = opencode_go_headers(&draft_headers(s));
                 return Some(Err(llm_command(cfg, cfg.llm_primary, None, |cmd, _| {
                     if let Command::SetLlmRouting {
                         custom_url,
@@ -568,53 +605,102 @@ impl App {
                 })));
             }
             RoutingRow::CustomHeader(index) => {
-                let existing = cfg.custom_llm_headers.get(index)?;
-                input(
-                    "커스텀 헤더 편집",
-                    "이름: 값 형식. {{session_id}} 치환 지원 (삭제는 d)",
-                    format!("{}: {}", existing.name, existing.value),
-                    false,
-                    false,
-                    Box::new(move |text, c| {
-                        let header = parse_header_entry(text)?;
-                        let mut next = c.custom_llm_headers.clone();
-                        if index < next.len() {
-                            next[index] = header;
-                        } else {
-                            next.push(header);
-                        }
-                        Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
-                            if let Command::SetLlmRouting { custom_headers, .. } = cmd {
-                                *custom_headers = Some(next);
+                let existing = s.custom_llm_header_views.get(index)?;
+                if existing.public_value == OPENCODE_GO_SESSION_VALUE {
+                    input(
+                        "커스텀 헤더 편집",
+                        Cow::Borrowed("이름: 값 형식. {{session_id}} 치환 지원 (삭제는 d)"),
+                        format!("{}: {}", existing.name, existing.public_value),
+                        false,
+                        false,
+                        Box::new(move |text, snap| {
+                            let header = parse_header_entry(text)?;
+                            let mut next = draft_headers(snap);
+                            if index < next.len() {
+                                next[index] = header;
+                            } else {
+                                next.push(header);
                             }
-                        }))
-                    }),
-                )
+                            Ok(Some(llm_command(
+                                &snap.config,
+                                snap.config.llm_primary,
+                                None,
+                                |cmd, _| {
+                                    if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                        *custom_headers = Some(next);
+                                    }
+                                },
+                            )))
+                        }),
+                    )
+                } else {
+                    let header_name = existing.name.clone();
+                    let hint = format!("{header_name} 새 값 (비우면 유지·취소, 삭제는 d)");
+                    input(
+                        "커스텀 헤더 값 교체",
+                        Cow::Owned(hint),
+                        String::new(),
+                        true,
+                        false,
+                        Box::new(move |text, snap| {
+                            if text.is_empty() {
+                                return Ok(None);
+                            }
+                            validate_custom_header(&header_name, text)
+                                .map_err(|reason| custom_header_error_message(reason).to_owned())?;
+                            let mut next = draft_headers(snap);
+                            if index < next.len() {
+                                next[index].value = text.to_owned();
+                            } else {
+                                next.push(CustomHeader {
+                                    name: header_name.clone(),
+                                    value: text.to_owned(),
+                                });
+                            }
+                            Ok(Some(llm_command(
+                                &snap.config,
+                                snap.config.llm_primary,
+                                None,
+                                |cmd, _| {
+                                    if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                        *custom_headers = Some(next);
+                                    }
+                                },
+                            )))
+                        }),
+                    )
+                }
             }
             RoutingRow::CustomHeaderAdd => input(
                 "커스텀 헤더 추가",
-                "이름: 값 형식. {{session_id}} 치환 지원 (예약 헤더 금지)",
+                Cow::Borrowed("이름: 값 형식. {{session_id}} 치환 지원 (예약 헤더 금지)"),
                 String::new(),
                 false,
                 false,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
                     let header = parse_header_entry(text)?;
-                    let mut next = c.custom_llm_headers.clone();
+                    let mut next = draft_headers(snap);
                     next.push(header);
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
-                        if let Command::SetLlmRouting { custom_headers, .. } = cmd {
-                            *custom_headers = Some(next);
-                        }
-                    }))
+                    Ok(Some(llm_command(
+                        &snap.config,
+                        snap.config.llm_primary,
+                        None,
+                        |cmd, _| {
+                            if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                *custom_headers = Some(next);
+                            }
+                        },
+                    )))
                 }),
             ),
             RoutingRow::AcpModel => input(
                 "ACP 에이전트",
-                "claude-haiku, claude-sonnet, codex, antigravity (비우면 기본)",
+                Cow::Borrowed("claude-haiku, claude-sonnet, codex, antigravity (비우면 기본)"),
                 cfg.acp_model.clone().unwrap_or_default(),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let value = opt(text);
                     if let Some(id) = &value
                         && acp::find(id).is_none()
@@ -624,41 +710,43 @@ impl App {
                                 .into(),
                         );
                     }
-                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                    Ok(Some(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { acp_model, .. } = cmd {
                             *acp_model = value.clone();
                         }
-                    }))
+                    })))
                 }),
             ),
             RoutingRow::MaxQueuedJobs => input(
                 "최대 대기 건수",
-                "초과 시 503 overloaded. 0 또는 빈 값은 무제한",
+                Cow::Borrowed("초과 시 503 overloaded. 0 또는 빈 값은 무제한"),
                 cfg.max_queued_jobs
                     .map_or_else(String::new, |n| n.to_string()),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let max_queued_jobs = parse_limit(text)?;
-                    Ok(Command::SetOverloadLimits {
+                    Ok(Some(Command::SetOverloadLimits {
                         max_queued_jobs,
                         max_pending_audio_minutes: c.max_pending_audio_minutes,
-                    })
+                    }))
                 }),
             ),
             RoutingRow::MaxPendingAudioMinutes => input(
                 "최대 대기 오디오(분)",
-                "초과 시 503 overloaded. 0 또는 빈 값은 무제한",
+                Cow::Borrowed("초과 시 503 overloaded. 0 또는 빈 값은 무제한"),
                 cfg.max_pending_audio_minutes
                     .map_or_else(String::new, |n| n.to_string()),
                 false,
                 true,
-                Box::new(|text, c| {
+                Box::new(|text, snap| {
+                    let c = &snap.config;
                     let max_pending_audio_minutes = parse_limit(text)?;
-                    Ok(Command::SetOverloadLimits {
+                    Ok(Some(Command::SetOverloadLimits {
                         max_queued_jobs: c.max_queued_jobs,
                         max_pending_audio_minutes,
-                    })
+                    }))
                 }),
             ),
             RoutingRow::Secret(key) => secret_input(key),
@@ -804,7 +892,7 @@ impl App {
                 }
                 3 if self.rows() > 0 => keys.push(("d", "지우기")),
                 ROUTING => {
-                    let selected = routing_rows(&s.config).get(self.selected).copied();
+                    let selected = routing_rows(s).get(self.selected).copied();
                     let action = match selected {
                         Some(RoutingRow::SttPrimary | RoutingRow::LlmPrimary) => "전환",
                         Some(RoutingRow::CustomPresetOpenCodeGo) => "프리셋 적용",
@@ -1048,7 +1136,7 @@ impl App {
         let row = |kind: &'static str, name: &'static str, value: Cell<'static>| {
             Row::new([Cell::from(kind).dim(), Cell::from(name), value])
         };
-        let rows = routing_rows(cfg)
+        let rows = routing_rows(s)
             .into_iter()
             .map(|entry| match entry {
                 RoutingRow::SttPrimary => row(
@@ -1114,10 +1202,10 @@ impl App {
                     Cell::from("URL·x-opencode-session"),
                 ),
                 RoutingRow::CustomHeader(index) => {
-                    let text = cfg
-                        .custom_llm_headers
+                    let text = s
+                        .custom_llm_header_views
                         .get(index)
-                        .map(|h| format!("{}: {}", h.name, h.value))
+                        .map(|h| format!("{}: {}", h.name, format_header_view(h)))
                         .unwrap_or_default();
                     row("헤더", "추가 헤더", Cell::from(text))
                 }
@@ -1288,7 +1376,7 @@ fn draw_popup(frame: &mut Frame, popup: &Popup, error: &str) {
             let lines = vec![
                 Line::from(shown).underlined(),
                 Line::default(),
-                hint_line(hint),
+                hint_line(hint.as_ref()),
             ];
             let keys = vec![("Enter", "확인"), ("Esc", "취소")];
             (*title, lines, keys, Style::new().fg(ACCENT), Some(cursor))
@@ -1689,7 +1777,8 @@ fn llm_uses_custom(cfg: &Config) -> bool {
     cfg.llm_primary == LlmProvider::Custom || cfg.llm_fallbacks.contains(&LlmProvider::Custom)
 }
 
-fn routing_rows(cfg: &Config) -> Vec<RoutingRow> {
+fn routing_rows(s: &Snapshot) -> Vec<RoutingRow> {
+    let cfg = &s.config;
     let mut rows = vec![
         RoutingRow::SttPrimary,
         RoutingRow::SttFallbacks,
@@ -1705,7 +1794,7 @@ fn routing_rows(cfg: &Config) -> Vec<RoutingRow> {
         rows.push(RoutingRow::CustomLlmUrl);
         rows.push(RoutingRow::CustomLlmModel);
         rows.push(RoutingRow::CustomPresetOpenCodeGo);
-        for index in 0..cfg.custom_llm_headers.len() {
+        for index in 0..s.custom_llm_header_views.len() {
             rows.push(RoutingRow::CustomHeader(index));
         }
         rows.push(RoutingRow::CustomHeaderAdd);
@@ -1721,6 +1810,34 @@ fn routing_rows(cfg: &Config) -> Vec<RoutingRow> {
         RoutingRow::Secret(SecretKey::CustomLlm),
     ]);
     rows
+}
+
+fn draft_headers(s: &Snapshot) -> Vec<CustomHeader> {
+    s.custom_llm_header_views
+        .iter()
+        .map(|view| CustomHeader {
+            name: view.name.clone(),
+            value: if view.public_value == OPENCODE_GO_SESSION_VALUE {
+                view.public_value.clone()
+            } else {
+                String::new()
+            },
+        })
+        .collect()
+}
+
+fn format_header_view(view: &CustomHeaderView) -> String {
+    if view.public_value == OPENCODE_GO_SESSION_VALUE {
+        view.public_value.clone()
+    } else if view.configured {
+        if view.has_session_placeholder {
+            "설정됨 ({{session_id}})".to_owned()
+        } else {
+            "설정됨".to_owned()
+        }
+    } else {
+        "미설정".to_owned()
+    }
 }
 
 fn opencode_go_headers(existing: &[CustomHeader]) -> Vec<CustomHeader> {
@@ -1807,7 +1924,7 @@ fn secret_input(key: SecretKey) -> Popup {
     };
     Popup::Input {
         title,
-        hint: "입력값은 화면에 표시되지 않습니다. 삭제는 d를 누르세요",
+        hint: Cow::Borrowed("입력값은 화면에 표시되지 않습니다. 삭제는 d를 누르세요"),
         text: String::new(),
         masked: true,
         trim_input: true,
@@ -1815,14 +1932,44 @@ fn secret_input(key: SecretKey) -> Popup {
     }
 }
 
-fn require_secret(key: SecretKey, text: &str) -> Result<Command, String> {
+fn require_secret(key: SecretKey, text: &str) -> Result<Option<Command>, String> {
     if text.trim().is_empty() {
         return Err("API 키를 입력하세요. 삭제하려면 d를 누르세요".into());
     }
-    Ok(Command::SetSecret {
+    Ok(Some(Command::SetSecret {
         key,
         value: Some(text.trim().to_owned()),
-    })
+    }))
+}
+
+#[doc(hidden)]
+pub fn render_routing_for_test(
+    snapshot: Snapshot,
+    width: u16,
+    height: u16,
+    selected: usize,
+    open_popup: bool,
+) -> String {
+    let mut app = App::new(false);
+    app.receive(Ok(Reply {
+        snapshot: Some(snapshot),
+        ..Reply::default()
+    }));
+    app.open_tab(ROUTING);
+    app.selected = selected.min(app.rows().saturating_sub(1));
+    if open_popup {
+        let _ = app.key(KeyCode::Enter.into());
+    }
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+        .expect("test terminal");
+    terminal.draw(|f| app.draw(f)).expect("draw routing");
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect()
 }
 
 /// 하루 안이면 얼마나 지났는지, 넘으면 날짜.
@@ -1917,6 +2064,7 @@ mod tests {
                 local_only_capable: true,
                 ..Default::default()
             },
+            custom_llm_header_views: Vec::new(),
         }
     }
 
@@ -2418,9 +2566,15 @@ mod tests {
 
         // Fallback에 custom이 포함되면 즉시 노출되고 모든 해상도에서 깨지지 않는다.
         {
-            let cfg = &mut app.snapshot.as_mut().unwrap().config;
-            cfg.llm_fallbacks = vec![LlmProvider::Custom];
-            cfg.custom_llm_headers = vec![CustomHeader {
+            let s = app.snapshot.as_mut().unwrap();
+            s.config.llm_fallbacks = vec![LlmProvider::Custom];
+            s.custom_llm_header_views = vec![CustomHeaderView {
+                name: "x-team".into(),
+                public_value: String::new(),
+                configured: true,
+                has_session_placeholder: false,
+            }];
+            s.config.custom_llm_headers = vec![CustomHeader {
                 name: "x-team".into(),
                 value: "alpha".into(),
             }];
@@ -2437,14 +2591,15 @@ mod tests {
             app.selected = 13; // 커스텀 헤더 추가 행까지 스크롤
             let add_shown = sized(&app, width, height);
             assert!(
-                add_shown.contains("x-team:alpha")
+                add_shown.contains("x-team:설정됨")
+                    && !add_shown.contains("alpha")
                     && add_shown.contains("{{session_id}}")
                     && add_shown.contains("Enter추가"),
                 "{width}×{height} add: {add_shown}"
             );
         }
 
-        // OpenCode Go 프리셋 적용: 기존 헤더(x-team)는 보존하고 x-opencode-session을 추가한다.
+        // OpenCode Go 프리셋 적용: 기존 헤더(x-team)는 빈 값으로 보존 요청하고 x-opencode-session을 추가한다.
         app.selected = 11;
         let preset_cmd = press(&mut app, &[KeyCode::Enter]);
         assert_eq!(
@@ -2460,7 +2615,7 @@ mod tests {
                 custom_headers: Some(vec![
                     CustomHeader {
                         name: "x-team".into(),
-                        value: "alpha".into(),
+                        value: String::new(),
                     },
                     opencode_go_header(),
                 ]),
@@ -2468,23 +2623,59 @@ mod tests {
             })
         );
 
-        // 커스텀 헤더 편집 (Row 12: x-team) — 예약 헤더·CR/LF·빈 이름 거부 및 값 원문 비노출.
+        // 커스텀 헤더 값 교체 (Row 12: x-team) — 빈 입력·마스킹, 빈 Enter는 유지/취소, CR/LF 거부 및 값 비노출.
         app.selected = 12;
         assert!(sized(&app, 80, 24).contains("d헤더삭제"));
         press(&mut app, &[KeyCode::Enter]);
-        press(&mut app, &[KeyCode::Backspace; 13]);
+        let popup_shown = sized(&app, 80, 24);
+        assert!(popup_shown.contains("커스텀헤더값교체"));
+        assert!(!popup_shown.contains("alpha"));
+        assert_eq!(
+            press(&mut app, &[KeyCode::Enter]),
+            None,
+            "빈 값이면 유지·취소"
+        );
+        assert!(app.popup.is_none());
+
+        press(&mut app, &[KeyCode::Enter]);
         let canary = "canary-val-no-leak";
-        press(&mut app, &typed(&format!("Authorization: {canary}")));
+        press(&mut app, &typed(canary));
+        let masked_popup = sized(&app, 80, 24);
+        assert!(!masked_popup.contains(canary));
+        assert!(masked_popup.contains("••••"));
+        press(&mut app, &[KeyCode::Char('\r')]);
         assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
         let err_screen = sized(&app, 80, 24);
-        assert!(err_screen.contains("예약헤더"), "{err_screen}");
-        assert!(err_screen.contains("사용할수없습니다"), "{err_screen}");
+        assert!(err_screen.contains("줄바꿈"), "{err_screen}");
         assert!(!app.message.contains(canary));
-        press(&mut app, &[KeyCode::Esc]);
+        press(&mut app, &[KeyCode::Backspace]);
+        let replace_cmd = press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(
+            replace_cmd,
+            Some(Command::SetLlmRouting {
+                primary: LlmProvider::Local,
+                fallbacks: vec![LlmProvider::Custom],
+                openai_model: None,
+                gemini_model: None,
+                anthropic_model: None,
+                custom_url: None,
+                custom_model: None,
+                custom_headers: Some(vec![CustomHeader {
+                    name: "x-team".into(),
+                    value: canary.into(),
+                }]),
+                acp_model: None,
+            })
+        );
 
-        // 커스텀 헤더 추가 (Row 13) — 후행 CR 거부, 빈 이름 거부, 정상 입력.
+        // 커스텀 헤더 추가 (Row 13) — 예약 헤더·후행 CR·빈 이름 거부, 정상 입력.
         app.selected = 13;
         press(&mut app, &[KeyCode::Enter]);
+        press(&mut app, &typed(&format!("Authorization: {canary}")));
+        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
+        assert!(sized(&app, 80, 24).contains("예약헤더"));
+        assert!(!app.message.contains(canary));
+        press(&mut app, &[KeyCode::Backspace; 33]);
         press(&mut app, &typed(": empty-name"));
         assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
         assert!(app.message.contains("헤더 이름"));
@@ -2503,7 +2694,11 @@ mod tests {
             Some(Command::SetLlmRouting {
                 custom_headers: Some(ref hs),
                 ..
-            }) if hs.len() == 2 && hs[1].name == "x-env" && hs[1].value == "prod"
+            }) if hs.len() == 2
+                && hs[0].name == "x-team"
+                && hs[0].value.is_empty()
+                && hs[1].name == "x-env"
+                && hs[1].value == "prod"
         ));
 
         // 커스텀 헤더 삭제 (Row 12) — 확인 팝업에 헤더 값 원문을 노출하지 않는다.
