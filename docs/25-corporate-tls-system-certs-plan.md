@@ -197,11 +197,11 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 
 #### TLS-06 — 전 표면 통합 검증 및 매뉴얼·스펙 문서 정합
 - **선행**: `TLS-02`, `TLS-03`, `TLS-04`, `TLS-05`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `docs/manual/{build,macos,server}.md`, `docs/specs/processing-backends.md`, `README.md`(≤150줄 유지)에 폐쇄망·Zscaler 환경 시스템 인증서 자동 신뢰, `WEFT_CA_BUNDLE`/`SSL_CERT_FILE`, Gradle 빌드 타임 `KeychainStore` 안내를 반영하고, §6 전체 회귀 검증(Android APK·iOS 셸·macOS 앱 포함)을 통과시킨다.
 - **완료 조건**: `TLSAC-1`–`TLSAC-7` 모두 충족, 깨진 링크 0건, 사이클 1 검수 입력본 준비.
-- **검증 근거**: (미실행)
-- **남은 쟁점**: 없음.
+- **검증 근거**: `README.md`(147줄)·`docs/manual/{build,macos,server}.md`·`docs/specs/processing-backends.md` 갱신. `cargo fmt --check -p weft-core -p weft-ffi -p weft-server -p weft-macos` 통과(`--all`은 외부 `vendor/tinyasr` 포함이라 워크스페이스 4종 기준 확인), `./build.sh test`·`./build.sh test --target app --platform macos`·`./build.sh build`(Android APK)·`./build.sh build --platform ios`(`Weft.app`)·`./build.sh build --platform macos`(`Weft.app` + `WeftWidget.appex`) 전부 통과(보안 가드 프로덕션 우회 0건).
+- **남은 쟁점**: Cycle 1 독립 검수(`TLS-07`) 투입 준비 완료.
 
 ### Phase 1–3 — 재귀적 검수·개선 루프 (최소 3사이클)
 
@@ -262,3 +262,4 @@ TLS-10 (최종 전체 검증 · 로컬 설치 및 소유자 플레이 준비)
 | 2027-01-02 | `TLS-03` | `apps/macos` `model_download.rs`·`offline_models.rs` 공용 TLS 빌더 전환, `local_runtime.rs` `agent_no_proxy` 일원화, TLS 오류 힌트·회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-macos`(116 passed) 통과 | `feat/2027-01-02-macos-tls` |
 | 2027-01-02 | `TLS-04` | `crates/server` `models.rs` TLS 오류 무음 삼킴 제거·즉시 실패·로그 정제, `infer.rs` loopback `agent_no_proxy` 전환, 사설 CA 회귀 테스트 추가. `cargo clippy`/`cargo test -p weft-server`(104 passed) 통과 | `feat/2027-01-02-server-tls` |
 | 2027-01-02 | `TLS-05` | Android `network_security_config.xml`(`system`+`user` CA, 평문 차단)·`ModelFailure.TLS`·`isTlsCertificateFailure`·한/영 안내 및 회귀 테스트 추가. Android 테스트(201 passed, 2 skipped)·`lintDebug`·APK 빌드 통과 | `feat/2027-01-02-android-tls` |
+| 2027-01-02 | `TLS-06` | `README.md`(147줄)·`docs/manual/{build,macos,server}.md`·`docs/specs/processing-backends.md` 폐쇄망/Zscaler TLS 안내 반영. 전체 테스트·Android/iOS/macOS 빌드 전부 통과 | `docs/2027-01-02-tls-docs-and-integration` |

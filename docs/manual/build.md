@@ -76,3 +76,17 @@ mise exec -- apps/android/gradlew -p apps/android :app:testDebugUnitTest --rerun
 - **버전이 맞지 않는다는 오류**: `mise trust && mise install`을 실행한다.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: 설치된 앱과 서명이 다르다. 앱을 지우면 대화와 녹음도
   지워지므로 먼저 설정에서 데이터를 내보낸다. SD 카드에서 동기화한 녹음 파일은 내보내기에 들어가지 않는다.
+- **폐쇄망·Zscaler 보안 프록시 환경(TLS 인증서 오류)**:
+  - **런타임(Rust 코어·macOS·자체 서버)**: OS 신뢰 저장소(macOS Keychain, Linux `/etc/ssl/certs`, Android 시스템 CA)를 기본 신뢰하며, 인증서 검증 비활성화 우회는 제공하지 않는다. 추가 사내 루트 CA가 필요하면 PEM 파일 경로를 `WEFT_CA_BUNDLE`(또는 `SSL_CERT_FILE`) 환경변수로 지정한다(OS 저장소와 병합, 손상·누락 시 fail-closed).
+  - **Android 앱**: `network_security_config.xml`로 `system` + `user` CA를 신뢰하고 평문 HTTP는 계속 차단한다. (단, Rust 코어의 클라우드·자체 서버 통신은 현재 시스템 CA 디렉터리와 `WEFT_CA_BUNDLE`/`SSL_CERT_FILE`만 참조한다.)
+  - **빌드 타임(Gradle `fetchSherpa` AAR 다운로드 등)**: JVM은 기본 `cacerts`만 참조하므로 사내 TLS Inspection 프록시 환경에서는 macOS Keychain 저장소나 별도 trustStore·프록시 옵션을 전달한다.
+    ```bash
+    # macOS Keychain 신뢰 (임시 실행 예)
+    JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStoreType=KeychainStore" \
+      ./build.sh build
+
+    # Linux/커스텀 JKS trustStore 및 HTTP/HTTPS 프록시 사용 예
+    JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/path/to/corp-truststore.jks -Djavax.net.ssl.trustStorePassword=<pw> -Dhttps.proxyHost=<proxy> -Dhttps.proxyPort=<port>" \
+      ./build.sh build
+    ```
+    보안상 인증서 검증을 끄는 옵션은 쓰지 않는다.
