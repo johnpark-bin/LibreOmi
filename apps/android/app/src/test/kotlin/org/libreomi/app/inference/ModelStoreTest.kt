@@ -2,12 +2,20 @@ package org.libreomi.app.inference
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.security.cert.CertPathBuilderException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLServerSocketFactory
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +34,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.libreomi.app.R
+import org.libreomi.app.ui.text
 
 class ModelStoreTest {
     private val base = Files.createTempDirectory("models").toFile()
@@ -496,6 +506,58 @@ class ModelStoreTest {
             )
             assertEquals(badPath, ModelState.Failed(ModelFailure.CORRUPT), store(bad).install("m"))
             assertFalse(root.resolve("m").exists())
+        }
+    }
+
+    @Test
+    fun `isTlsCertificateFailure는 TLS 예외와 중첩·순환 cause를 안전하게 판별한다`() {
+        assertTrue(isTlsCertificateFailure(SSLHandshakeException("handshake failed")))
+        assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathValidatorException("untrusted"))))
+        assertTrue(isTlsCertificateFailure(IOException("wrapped", CertPathBuilderException("no path"))))
+        assertTrue(isTlsCertificateFailure(IOException("wrapped", CertificateException("expired"))))
+        assertFalse(isTlsCertificateFailure(IOException("connection reset")))
+
+        val first = IOException("loop-a")
+        val second = IOException("loop-b", first)
+        first.initCause(second)
+        assertFalse(isTlsCertificateFailure(first))
+
+        val tlsLeaf = CertPathValidatorException("bad cert")
+        val outer = IOException("outer", IOException("middle", tlsLeaf))
+        assertTrue(isTlsCertificateFailure(outer))
+        assertEquals(R.string.models_error_tls, ModelFailure.TLS.text())
+    }
+
+    @Test
+    fun `TLS 핸드셰이크 오류는 재시도 없이 즉시 TLS 실패로 종료한다`() = runBlocking {
+        val tlsServer = SSLServerSocketFactory.getDefault().createServerSocket(0) as SSLServerSocket
+        val accepted = AtomicInteger(0)
+        val worker = thread(isDaemon = true) {
+            while (!tlsServer.isClosed) {
+                val client = try {
+                    tlsServer.accept()
+                } catch (_: IOException) {
+                    break
+                }
+                accepted.incrementAndGet()
+                try {
+                    client.inputStream.read()
+                } catch (_: IOException) {
+                } finally {
+                    try {
+                        client.close()
+                    } catch (_: IOException) {
+                    }
+                }
+            }
+        }
+        try {
+            val file = RemoteFile("https://127.0.0.1:${tlsServer.localPort}/m.bin", content.size.toLong(), sha(content))
+            assertEquals(ModelState.Failed(ModelFailure.TLS), store(model(file)).install("m"))
+            assertEquals(1, accepted.get())
+        } finally {
+            tlsServer.close()
+            worker.join(2_000)
         }
     }
 

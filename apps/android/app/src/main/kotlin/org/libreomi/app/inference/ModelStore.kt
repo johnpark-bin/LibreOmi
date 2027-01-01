@@ -1,5 +1,6 @@
 package org.libreomi.app.inference
 
+import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -7,8 +8,14 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.security.cert.CertPathBuilderException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -224,6 +231,13 @@ class ModelStore(
             }
             http.inputStream.use { copy(it, part, append = code == 206, limit = file.bytes, progress) }
             if (part.length() < file.bytes) throw IOException("short")
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            if (isTlsCertificateFailure(e)) {
+                logTlsError(e)
+                throw Failure(ModelFailure.TLS)
+            }
+            throw e
         } finally {
             hangUp.cancel()
         }
@@ -330,13 +344,39 @@ class ModelStore(
         if (model.installedIn(root) != null) ModelState.Ready else ModelState.Missing
     private fun set(id: String, state: ModelState) = mutableStates.update { it + (id to state) }
 
+    private fun logTlsError(error: Throwable) {
+        // JVM 단위 테스트에는 android.util.Log 목이 없으므로 예외를 삼켜 실패 분류를 유지한다.
+        try {
+            Log.w(LOG_TAG, "tls_cert_error type=${error.javaClass.simpleName}")
+        } catch (_: RuntimeException) {
+        }
+    }
+
     private companion object {
+        const val LOG_TAG = "WeftModelStore"
         /** 설치한 뒤에도 남겨 둘 자리. LLM의 가중치 캐시(E2B는 호스트에서 약 790 MB)와 녹음이 쓴다. */
         const val RESERVE = 1_000_000_000L
         const val PROGRESS_STEP = 1_000_000L
         /** 조금도 받지 못한 채 이만큼 이어서 실패하면 그만둔다. */
         const val ATTEMPTS = 4
     }
+}
+
+/** 예외 `cause` 체인을 순회하며 TLS 인증서·핸드셰이크 오류 여부를 판별한다. */
+internal fun isTlsCertificateFailure(error: Throwable): Boolean {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var current: Throwable? = error
+    while (current != null && seen.add(current)) {
+        if (current is SSLException ||
+            current is CertPathValidatorException ||
+            current is CertPathBuilderException ||
+            current is CertificateException
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
 }
 
 internal fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
