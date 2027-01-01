@@ -190,6 +190,94 @@ pub fn filter_events(
     out
 }
 
+/// 로컬 캘린더를 계정(`source_name`)별로 정렬·그룹핑한다. 계정명이 비어 있으면 `fallback_label`을 사용한다.
+pub fn group_calendars_by_source<'a>(
+    calendars: &'a [LocalCalendar],
+    fallback_label: &str,
+) -> Vec<(String, Vec<&'a LocalCalendar>)> {
+    let mut grouped: std::collections::BTreeMap<String, Vec<&'a LocalCalendar>> =
+        std::collections::BTreeMap::new();
+    for cal in calendars {
+        let key = if cal.source_name.trim().is_empty() {
+            fallback_label.to_owned()
+        } else {
+            cal.source_name.clone()
+        };
+        grouped.entry(key).or_default().push(cal);
+    }
+    grouped.into_iter().collect()
+}
+
+/// 계정 그룹 내 `(선택된 개수, 전체 개수)`를 계산한다.
+pub fn account_selection_counts(
+    account_cals: &[&LocalCalendar],
+    visible_ids: &[String],
+) -> (usize, usize) {
+    let selected = account_cals
+        .iter()
+        .filter(|cal| visible_ids.iter().any(|id| id == &cal.id))
+        .count();
+    (selected, account_cals.len())
+}
+
+/// 계정 그룹 단위 전체 선택/전체 해제 결과 목록을 돌려준다.
+/// 그룹의 모든 캘린더가 이미 선택돼 있으면 모두 해제하고, 하나라도 꺼져 있으면 모두 선택한다.
+pub fn toggle_account_calendars(
+    visible_ids: &[String],
+    account_cals: &[&LocalCalendar],
+) -> Vec<String> {
+    if account_cals.is_empty() {
+        return visible_ids.to_vec();
+    }
+    let (selected, total) = account_selection_counts(account_cals, visible_ids);
+    let mut out = visible_ids.to_vec();
+    if selected == total {
+        out.retain(|id| !account_cals.iter().any(|cal| &cal.id == id));
+    } else {
+        for cal in account_cals {
+            if !out.iter().any(|id| id == &cal.id) {
+                out.push(cal.id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// 캘린더 뷰 날짜 클릭 상태 전이: 인라인 대화 상세를 닫고 아젠다로 복귀하며 월 변경 여부를 반환한다.
+pub fn apply_calendar_date_click(
+    cal_year: &mut i32,
+    cal_month: &mut u32,
+    cal_selected_day: &mut u32,
+    cal_selected_conversation_id: &mut Option<String>,
+    target_year: i32,
+    target_month: u32,
+    target_day: u32,
+) -> bool {
+    let month_changed = *cal_year != target_year || *cal_month != target_month;
+    *cal_year = target_year;
+    *cal_month = target_month;
+    *cal_selected_day = target_day;
+    *cal_selected_conversation_id = None;
+    month_changed
+}
+
+/// 캘린더 뷰 월 이동 상태 전이: 말일 클램핑을 적용하고 인라인 대화 상세를 닫아 아젠다로 복귀한다.
+pub fn apply_calendar_month_shift(
+    cal_year: &mut i32,
+    cal_month: &mut u32,
+    cal_selected_day: &mut u32,
+    cal_selected_conversation_id: &mut Option<String>,
+    delta: i32,
+) {
+    let total = *cal_year * 12 + (*cal_month as i32 - 1) + delta;
+    let next_year = total.div_euclid(12);
+    let next_month = (total.rem_euclid(12) + 1) as u32;
+    *cal_year = next_year;
+    *cal_month = next_month;
+    *cal_selected_day = (*cal_selected_day).min(days_in_month(next_year, next_month));
+    *cal_selected_conversation_id = None;
+}
+
 /// 윤년 판정.
 pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
@@ -563,5 +651,117 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, "e1");
         assert!(query_events_safe(CalendarAuthState::Denied, 0, 5_000).is_empty());
+    }
+
+    #[test]
+    fn groups_and_toggles_calendars_by_account_source() {
+        let calendars = vec![
+            LocalCalendar {
+                id: "w1".into(),
+                title: "Work A".into(),
+                source_name: "iCloud".into(),
+                color_rgb: 0x112233,
+            },
+            LocalCalendar {
+                id: "w2".into(),
+                title: "Work B".into(),
+                source_name: "iCloud".into(),
+                color_rgb: 0x223344,
+            },
+            LocalCalendar {
+                id: "g1".into(),
+                title: "Personal".into(),
+                source_name: "Google".into(),
+                color_rgb: 0x334455,
+            },
+            LocalCalendar {
+                id: "l1".into(),
+                title: "Local Only".into(),
+                source_name: "   ".into(),
+                color_rgb: 0x445566,
+            },
+        ];
+
+        let groups = group_calendars_by_source(&calendars, "Other");
+        let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["Google", "Other", "iCloud"]);
+
+        let icloud_cals = &groups[2].1;
+        assert_eq!(account_selection_counts(icloud_cals, &[]), (0, 2));
+
+        // 일부만 선택된 상태에서 토글하면 해당 계정 전체가 선택되고 타 계정 선택은 유지된다.
+        let initial = vec!["g1".to_owned(), "w1".to_owned()];
+        assert_eq!(account_selection_counts(icloud_cals, &initial), (1, 2));
+        let all_on = toggle_account_calendars(&initial, icloud_cals);
+        assert_eq!(all_on, vec!["g1", "w1", "w2"]);
+        assert_eq!(account_selection_counts(icloud_cals, &all_on), (2, 2));
+
+        // 모두 선택된 상태에서 다시 토글하면 해당 계정만 해제되고 타 계정 선택은 유지된다.
+        let icloud_off = toggle_account_calendars(&all_on, icloud_cals);
+        assert_eq!(icloud_off, vec!["g1"]);
+        assert_eq!(account_selection_counts(icloud_cals, &icloud_off), (0, 2));
+
+        // 빈 계정 그룹은 기존 목록을 변경하지 않는다.
+        assert_eq!(toggle_account_calendars(&icloud_off, &[]), vec!["g1"]);
+    }
+
+    #[test]
+    fn calendar_inline_selection_resets_on_date_change_and_month_shift() {
+        let mut year = 2027;
+        let mut month = 1;
+        let mut day = 31;
+        let mut inline_conv: Option<String> = Some("conv-1".into());
+
+        // 같은 월의 다른 날짜를 클릭하면 월 재조회는 없이 아젠다로 복귀한다.
+        let changed = apply_calendar_date_click(
+            &mut year,
+            &mut month,
+            &mut day,
+            &mut inline_conv,
+            2027,
+            1,
+            15,
+        );
+        assert!(!changed);
+        assert_eq!((year, month, day), (2027, 1, 15));
+        assert_eq!(inline_conv, None);
+
+        // 다른 월의 날짜(예: 격자 인접 월 셀)를 클릭하면 month_changed=true와 함께 아젠다로 복귀한다.
+        inline_conv = Some("conv-2".into());
+        let changed = apply_calendar_date_click(
+            &mut year,
+            &mut month,
+            &mut day,
+            &mut inline_conv,
+            2027,
+            2,
+            1,
+        );
+        assert!(changed);
+        assert_eq!((year, month, day), (2027, 2, 1));
+        assert_eq!(inline_conv, None);
+
+        // 같은 날짜를 다시 클릭해도 인라인 상세가 열려 있었다면 아젠다로 복귀한다.
+        inline_conv = Some("conv-3".into());
+        let changed = apply_calendar_date_click(
+            &mut year,
+            &mut month,
+            &mut day,
+            &mut inline_conv,
+            2027,
+            2,
+            1,
+        );
+        assert!(!changed);
+        assert_eq!(inline_conv, None);
+
+        // 말일(1/31)에서 다음 달로 이동하면 2/28로 클램핑되고 인라인 상세가 닫힌다.
+        year = 2027;
+        month = 1;
+        day = 31;
+        inline_conv = Some("conv-4".into());
+        apply_calendar_month_shift(&mut year, &mut month, &mut day, &mut inline_conv, 1);
+        assert_eq!((year, month, day), (2027, 2, 28));
+        assert_eq!(inline_conv, None);
     }
 }

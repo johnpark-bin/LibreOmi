@@ -71,10 +71,12 @@ use crate::{
             clamp_omi_mic_gain, omi_gatt_ids,
         },
         calendar::{
-            CalendarAuthState, CalendarEvent, LocalCalendar, cell_day_range_ms, civil_from_unix_ms,
-            conv_overlaps_day, days_from_civil, days_in_month, event_overlaps_day, filter_events,
-            format_cell_day_label, list_local_calendars, month_grid_42_cells,
-            query_calendar_auth_state, query_events_safe, request_calendar_access,
+            CalendarAuthState, CalendarEvent, LocalCalendar, account_selection_counts,
+            apply_calendar_date_click, apply_calendar_month_shift, cell_day_range_ms,
+            civil_from_unix_ms, conv_overlaps_day, days_from_civil, days_in_month,
+            event_overlaps_day, filter_events, format_cell_day_label, group_calendars_by_source,
+            list_local_calendars, month_grid_42_cells, query_calendar_auth_state,
+            query_events_safe, request_calendar_access, toggle_account_calendars,
         },
         keychain::KeychainSecrets,
         menubar::{
@@ -587,6 +589,7 @@ struct WeftView {
     editing_conversation_id: Option<String>,
     conv_edit_error: Option<String>,
     cal_conversations: Vec<ConversationSummary>,
+    cal_selected_conversation_id: Option<String>,
     memories: Vec<Memory>,
     tasks: Vec<Task>,
     chat_messages: Vec<ChatMessage>,
@@ -1487,6 +1490,7 @@ impl WeftView {
             editing_conversation_id: None,
             conv_edit_error: None,
             cal_conversations: Vec::new(),
+            cal_selected_conversation_id: None,
             memories: Vec::new(),
             tasks: Vec::new(),
             chat_messages: Vec::new(),
@@ -2030,14 +2034,13 @@ impl WeftView {
     }
 
     fn shift_calendar_month(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let total = self.cal_year * 12 + (self.cal_month as i32 - 1) + delta;
-        let next_year = total.div_euclid(12);
-        let next_month = (total.rem_euclid(12) + 1) as u32;
-        self.cal_year = next_year;
-        self.cal_month = next_month;
-        self.cal_selected_day = self
-            .cal_selected_day
-            .min(days_in_month(next_year, next_month));
+        apply_calendar_month_shift(
+            &mut self.cal_year,
+            &mut self.cal_month,
+            &mut self.cal_selected_day,
+            &mut self.cal_selected_conversation_id,
+            delta,
+        );
         self.refresh_calendar_data();
         cx.notify();
     }
@@ -3713,6 +3716,13 @@ impl WeftView {
             for id in &ids {
                 let _ = engine.delete_conversation(id);
             }
+        }
+        if self
+            .cal_selected_conversation_id
+            .as_ref()
+            .is_some_and(|cid| ids.iter().any(|id| id == cid))
+        {
+            self.cal_selected_conversation_id = None;
         }
         if self
             .selected_conversation
@@ -7366,34 +7376,152 @@ impl WeftView {
             .child(list_scroll);
 
         let detail = if let Some(conv) = &self.selected_conversation {
-            let conv_id = conv.id.clone();
-            let conv_id_sp = conv.id.clone();
-            // 구간마다 SQLite/파일 시스템을 반복 조회하지 않도록 선택된 대화의 원음 메타를 한 번만 읽는다.
-            let retained_audio = self
-                .selected_audio
-                .as_ref()
-                .filter(|a| a.conversation_id == conv.id)
-                .map(|a| (a.path.clone(), a.duration_s, a.sync.clone()));
-            let is_playing_this = self.playing_conversation_id.as_deref() == Some(conv.id.as_str());
-            let active_seg_idx = self
-                .playing_segment
-                .as_ref()
-                .filter(|(cid, _)| cid == &conv.id)
-                .map(|(_, idx)| *idx);
-            let mut panel = div()
-                .id("history-detail-scroll")
+            self.render_conversation_detail(conv, p, "history-detail-scroll", None, cx)
+        } else {
+            div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
                 .flex_1()
                 .w_full()
                 .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .p(px(18.))
                 .rounded(px(14.))
                 .bg(p.surface)
-                .child({
+                .justify_center()
+                .child(ui::components::empty_state(
+                    "icons/file-text.svg",
+                    i18n::tr(lang, "목록에서 대화를 선택하세요", "Select a conversation from the list"),
+                    i18n::tr(lang, "왼쪽 목록에서 대화를 누르면 요약·마커·전사문·원음 재생을 확인할 수 있습니다.", "Choose a conversation on the left to view its summary, markers, transcript, and audio playback."),
+                    p,
+                ))
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/history.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(tr(Key::NavHistory)),
+                            ),
+                    )
+                    .child(
+                        ui::components::segmented_track(p)
+                            .child(ui::components::segmented_item(
+                                tr(Key::HistoryList),
+                                Some("icons/file-text.svg"),
+                                true,
+                                p,
+                                cx.listener(|_, _, _, _| {}),
+                            ))
+                            .child(ui::components::segmented_item(
+                                tr(Key::HistoryCalendar),
+                                Some("icons/calendar.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.page = Page::Calendar;
+                                    this.refresh_calendar_data();
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(p.border)
+                            .text_xs()
+                            .text_color(p.text)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh_data(cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(i18n::tr(lang, "검색", "Search")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap(px(14.))
+                    .child(list)
+                    .child(detail),
+            )
+            .into_any_element()
+    }
+
+    fn render_conversation_detail(
+        &self,
+        conv: &Conversation,
+        p: Palette,
+        scroll_id: &'static str,
+        header_prefix: Option<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let lang = self.lang;
+        let conv_id = conv.id.clone();
+        let conv_id_sp = conv.id.clone();
+        // 구간마다 SQLite/파일 시스템을 반복 조회하지 않도록 선택된 대화의 원음 메타를 한 번만 읽는다.
+        let retained_audio = self
+            .selected_audio
+            .as_ref()
+            .filter(|a| a.conversation_id == conv.id)
+            .map(|a| (a.path.clone(), a.duration_s, a.sync.clone()));
+        let is_playing_this = self.playing_conversation_id.as_deref() == Some(conv.id.as_str());
+        let active_seg_idx = self
+            .playing_segment
+            .as_ref()
+            .filter(|(cid, _)| cid == &conv.id)
+            .map(|(_, idx)| *idx);
+        let mut panel = div()
+            .id(scroll_id)
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(18.))
+            .rounded(px(14.))
+            .bg(p.surface);
+        if let Some(prefix) = header_prefix {
+            panel = panel.child(prefix);
+        }
+        panel = panel
+            .child({
                     let title_empty = conv.title.trim().is_empty();
                     let is_editing_conv =
                         self.editing_conversation_id.as_deref() == Some(conv.id.as_str());
@@ -7919,6 +8047,11 @@ impl WeftView {
                                                         this.playing_segment = None;
                                                     }
                                                     let _ = engine.delete_conversation(&cid);
+                                                    if this.cal_selected_conversation_id.as_deref()
+                                                        == Some(cid.as_str())
+                                                    {
+                                                        this.cal_selected_conversation_id = None;
+                                                    }
                                                     this.selected_conversation = None;
                                                     this.selected_audio = None;
                                                     this.selected_markers.clear();
@@ -8304,278 +8437,276 @@ impl WeftView {
                                 ),
                         )
                 });
-            let undo_for_this = self
-                .last_correction_undo
-                .as_ref()
-                .filter(|u| u.conversation_id == conv.id);
-            if !self.selected_correction_suggestions.is_empty() || undo_for_this.is_some() {
-                let mut card = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .p(px(10.))
-                    .rounded(px(8.))
-                    .bg(p.elevated);
-                card = card.child(div().text_xs().text_color(p.muted).child(i18n::tr(
-                    lang,
-                    "전사 교정 제안",
-                    "Correction Suggestions",
-                )));
-                if let Some(undo) = undo_for_this {
-                    card = card.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(8.))
-                            .child(div().flex_1().min_w_0().text_xs().text_color(p.text).child(
-                                match lang {
-                                    Lang::Ko => {
-                                        format!("방금 적용됨: {} → {}", undo.from, undo.to)
-                                    }
-                                    Lang::En => format!("Applied: {} → {}", undo.from, undo.to),
-                                },
-                            ))
-                            .child(
-                                ui::components::soft_button(
-                                    i18n::tr(lang, "되돌리기", "Undo"),
-                                    Some("icons/refresh-cw.svg"),
-                                    false,
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.undo_last_correction(cx);
-                                    }),
-                                )
-                                .flex_shrink_0(),
-                            ),
-                    );
-                }
-                for sug in &self.selected_correction_suggestions {
-                    let cid_acc = conv.id.clone();
-                    let cid_dis = conv.id.clone();
-                    let from_acc = sug.from.clone();
-                    let to_acc = sug.to.clone();
-                    let from_dis = sug.from.clone();
-                    card = card.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(p.text)
-                                    .child(format!("{} → {}", sug.from, sug.to)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(3.))
-                                            .rounded(px(6.))
-                                            .bg(p.accent)
-                                            .text_xs()
-                                            .text_color(p.on_accent)
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.accept_correction_with_undo(
-                                                        &cid_acc, &from_acc, &to_acc, cx,
-                                                    );
-                                                }),
-                                            )
-                                            .child(i18n::tr(lang, "수락", "Accept")),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(3.))
-                                            .rounded(px(6.))
-                                            .bg(p.surface)
-                                            .text_xs()
-                                            .text_color(p.muted)
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    if let Some(engine) = &this.engine {
-                                                        let _ = engine
-                                                            .dismiss_correction_suggestion(
-                                                                &cid_dis, &from_dis,
-                                                            );
-                                                        this.select_conversation(&cid_dis, cx);
-                                                    }
-                                                }),
-                                            )
-                                            .child(i18n::tr(lang, "무시", "Dismiss")),
-                                    ),
-                            ),
-                    );
-                }
-                panel = panel.child(card);
-            }
-            for m in &self.selected_markers {
-                let mid = m.id;
-                let cid = conv.id.clone();
-                panel = panel.child(
+        let undo_for_this = self
+            .last_correction_undo
+            .as_ref()
+            .filter(|u| u.conversation_id == conv.id);
+        if !self.selected_correction_suggestions.is_empty() || undo_for_this.is_some() {
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(6.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(p.elevated);
+            card = card.child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                lang,
+                "전사 교정 제안",
+                "Correction Suggestions",
+            )));
+            if let Some(undo) = undo_for_this {
+                card = card.child(
                     div()
                         .flex()
+                        .items_center()
                         .justify_between()
-                        .text_xs()
-                        .text_color(p.warn)
-                        .child(format!("[{}] {}", m.kind.as_str(), m.note))
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().text_xs().text_color(p.text).child(
+                            match lang {
+                                Lang::Ko => {
+                                    format!("방금 적용됨: {} → {}", undo.from, undo.to)
+                                }
+                                Lang::En => format!("Applied: {} → {}", undo.from, undo.to),
+                            },
+                        ))
                         .child(
-                            div()
-                                .text_color(p.danger)
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(engine) = &this.engine {
-                                            let _ = engine.delete_marker(mid);
-                                            this.selected_markers =
-                                                engine.markers_for(&cid).unwrap_or_default();
-                                            cx.notify();
-                                        }
-                                    }),
-                                )
-                                .child(i18n::tr(lang, "삭제", "Delete")),
+                            ui::components::soft_button(
+                                i18n::tr(lang, "되돌리기", "Undo"),
+                                Some("icons/refresh-cw.svg"),
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.undo_last_correction(cx);
+                                }),
+                            )
+                            .flex_shrink_0(),
                         ),
                 );
             }
-            for (idx, seg) in conv.segments.iter().enumerate() {
-                let cid = conv.id.clone();
-                let is_editing = self
-                    .editing_segment
-                    .as_ref()
-                    .is_some_and(|(ecid, eidx)| ecid == &cid && *eidx == idx);
-                let speaker = weft_core::diarization::display_speaker_name(
-                    &conv.speaker_names,
-                    seg.speaker_id,
-                    self.lang == Lang::Ko,
+            for sug in &self.selected_correction_suggestions {
+                let cid_acc = conv.id.clone();
+                let cid_dis = conv.id.clone();
+                let from_acc = sug.from.clone();
+                let to_acc = sug.to.clone();
+                let from_dis = sug.from.clone();
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text)
+                                .child(format!("{} → {}", sug.from, sug.to)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .bg(p.accent)
+                                        .text_xs()
+                                        .text_color(p.on_accent)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.accept_correction_with_undo(
+                                                    &cid_acc, &from_acc, &to_acc, cx,
+                                                );
+                                            }),
+                                        )
+                                        .child(i18n::tr(lang, "수락", "Accept")),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .bg(p.surface)
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(engine) = &this.engine {
+                                                    let _ = engine.dismiss_correction_suggestion(
+                                                        &cid_dis, &from_dis,
+                                                    );
+                                                    this.select_conversation(&cid_dis, cx);
+                                                }
+                                            }),
+                                        )
+                                        .child(i18n::tr(lang, "무시", "Dismiss")),
+                                ),
+                        ),
                 );
-                if is_editing {
-                    let cid_save = cid.clone();
-                    panel = panel.child(
+            }
+            panel = panel.child(card);
+        }
+        for m in &self.selected_markers {
+            let mid = m.id;
+            let cid = conv.id.clone();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(p.warn)
+                    .child(format!("[{}] {}", m.kind.as_str(), m.note))
+                    .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .p(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.accent)
-                            .child(div().text_xs().text_color(p.muted).child(speaker))
-                            .child(self.segment_edit_input.clone())
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .px(px(10.))
-                                            .py(px(4.))
-                                            .rounded(px(6.))
-                                            .bg(p.accent)
-                                            .text_xs()
-                                            .text_color(p.on_accent)
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    let edited = this
-                                                        .segment_edit_input
-                                                        .read(cx)
-                                                        .value()
-                                                        .trim()
-                                                        .to_owned();
-                                                    if let Some(engine) = &this.engine
-                                                        && !edited.is_empty()
-                                                    {
-                                                        let _ = engine.edit_segment_text(
-                                                            &cid_save, idx, &edited,
-                                                        );
-                                                        this.editing_segment = None;
-                                                        this.select_conversation(&cid_save, cx);
-                                                        this.status_toast = Some(
-                                                            i18n::tr(
-                                                                this.lang,
-                                                                "구간 텍스트를 수정했습니다",
-                                                                "Updated segment text",
-                                                            )
-                                                            .into(),
-                                                        );
-                                                    }
-                                                }),
-                                            )
-                                            .child(i18n::tr(lang, "저장", "Save")),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(10.))
-                                            .py(px(4.))
-                                            .rounded(px(6.))
-                                            .border_1()
-                                            .border_color(p.border)
-                                            .text_xs()
-                                            .text_color(p.text)
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
+                            .text_color(p.danger)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = &this.engine {
+                                        let _ = engine.delete_marker(mid);
+                                        this.selected_markers =
+                                            engine.markers_for(&cid).unwrap_or_default();
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .child(i18n::tr(lang, "삭제", "Delete")),
+                    ),
+            );
+        }
+        for (idx, seg) in conv.segments.iter().enumerate() {
+            let cid = conv.id.clone();
+            let is_editing = self
+                .editing_segment
+                .as_ref()
+                .is_some_and(|(ecid, eidx)| ecid == &cid && *eidx == idx);
+            let speaker = weft_core::diarization::display_speaker_name(
+                &conv.speaker_names,
+                seg.speaker_id,
+                self.lang == Lang::Ko,
+            );
+            if is_editing {
+                let cid_save = cid.clone();
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.accent)
+                        .child(div().text_xs().text_color(p.muted).child(speaker))
+                        .child(self.segment_edit_input.clone())
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .bg(p.accent)
+                                        .text_xs()
+                                        .text_color(p.on_accent)
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                let edited = this
+                                                    .segment_edit_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_owned();
+                                                if let Some(engine) = &this.engine
+                                                    && !edited.is_empty()
+                                                {
+                                                    let _ = engine
+                                                        .edit_segment_text(&cid_save, idx, &edited);
                                                     this.editing_segment = None;
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child(i18n::tr(lang, "취소", "Cancel")),
-                                    ),
-                            ),
-                    );
+                                                    this.select_conversation(&cid_save, cx);
+                                                    this.status_toast = Some(
+                                                        i18n::tr(
+                                                            this.lang,
+                                                            "구간 텍스트를 수정했습니다",
+                                                            "Updated segment text",
+                                                        )
+                                                        .into(),
+                                                    );
+                                                }
+                                            }),
+                                        )
+                                        .child(i18n::tr(lang, "저장", "Save")),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.editing_segment = None;
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(i18n::tr(lang, "취소", "Cancel")),
+                                ),
+                        ),
+                );
+            } else {
+                let initial_text = seg.text.clone();
+                let mem_text = seg.text.clone();
+                let cid_edit = cid.clone();
+                let cid_mem = cid.clone();
+                let cid_toggle = cid.clone();
+                let showing_raw =
+                    self.show_raw_segments.contains(&(cid.clone(), idx)) && seg.raw_text.is_some();
+                let displayed_text = if showing_raw {
+                    seg.raw_text.as_deref().unwrap_or(&seg.text)
                 } else {
-                    let initial_text = seg.text.clone();
-                    let mem_text = seg.text.clone();
-                    let cid_edit = cid.clone();
-                    let cid_mem = cid.clone();
-                    let cid_toggle = cid.clone();
-                    let showing_raw = self.show_raw_segments.contains(&(cid.clone(), idx))
-                        && seg.raw_text.is_some();
-                    let displayed_text = if showing_raw {
-                        seg.raw_text.as_deref().unwrap_or(&seg.text)
-                    } else {
-                        &seg.text
-                    };
-                    let sync_ref = retained_audio.as_ref().and_then(|(_, _, s)| s.as_ref());
-                    let seg_display = segment_display_seconds(seg, conv, sync_ref);
-                    let seg_start = segment_seek_seconds(seg, conv, sync_ref);
-                    let audio_dur = retained_audio.as_ref().and_then(|(_, d, _)| *d);
-                    let past_audio = audio_dur.is_some_and(|dur| seg_display > dur + 0.5);
-                    let seg_audio = retained_audio
-                        .as_ref()
-                        .filter(|_| !past_audio)
-                        .map(|(path, _, _)| path.clone());
-                    let is_seg_playing = is_playing_this && active_seg_idx == Some(idx);
-                    let seg_rel_ms = (seg_display.max(0.0) * 1_000.0).round() as i64;
-                    let seg_abs_ms = seg
-                        .start_at
-                        .unwrap_or_else(|| conv.created_at.saturating_add(seg_rel_ms));
-                    let ts_label = format_segment_timestamp(
-                        seg_abs_ms,
-                        seg_rel_ms,
-                        local_tz_offset_minutes(seg_abs_ms),
-                    );
-                    panel = panel.child(
+                    &seg.text
+                };
+                let sync_ref = retained_audio.as_ref().and_then(|(_, _, s)| s.as_ref());
+                let seg_display = segment_display_seconds(seg, conv, sync_ref);
+                let seg_start = segment_seek_seconds(seg, conv, sync_ref);
+                let audio_dur = retained_audio.as_ref().and_then(|(_, d, _)| *d);
+                let past_audio = audio_dur.is_some_and(|dur| seg_display > dur + 0.5);
+                let seg_audio = retained_audio
+                    .as_ref()
+                    .filter(|_| !past_audio)
+                    .map(|(path, _, _)| path.clone());
+                let is_seg_playing = is_playing_this && active_seg_idx == Some(idx);
+                let seg_rel_ms = (seg_display.max(0.0) * 1_000.0).round() as i64;
+                let seg_abs_ms = seg
+                    .start_at
+                    .unwrap_or_else(|| conv.created_at.saturating_add(seg_rel_ms));
+                let ts_label = format_segment_timestamp(
+                    seg_abs_ms,
+                    seg_rel_ms,
+                    local_tz_offset_minutes(seg_abs_ms),
+                );
+                panel = panel.child(
                         div()
                             .flex()
                             .justify_between()
@@ -8838,111 +8969,9 @@ impl WeftView {
                                     }),
                             ),
                     );
-                }
             }
-            panel.into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .w_full()
-                .min_w_0()
-                .rounded(px(14.))
-                .bg(p.surface)
-                .justify_center()
-                .child(ui::components::empty_state(
-                    "icons/file-text.svg",
-                    i18n::tr(lang, "목록에서 대화를 선택하세요", "Select a conversation from the list"),
-                    i18n::tr(lang, "왼쪽 목록에서 대화를 누르면 요약·마커·전사문·원음 재생을 확인할 수 있습니다.", "Choose a conversation on the left to view its summary, markers, transcript, and audio playback."),
-                    p,
-                ))
-                .into_any_element()
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .flex_1()
-            .min_h_0()
-            .h_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(assets::icon("icons/history.svg", 20., p.accent))
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .text_color(p.text)
-                                    .child(tr(Key::NavHistory)),
-                            ),
-                    )
-                    .child(
-                        ui::components::segmented_track(p)
-                            .child(ui::components::segmented_item(
-                                tr(Key::HistoryList),
-                                Some("icons/file-text.svg"),
-                                true,
-                                p,
-                                cx.listener(|_, _, _, _| {}),
-                            ))
-                            .child(ui::components::segmented_item(
-                                tr(Key::HistoryCalendar),
-                                Some("icons/calendar.svg"),
-                                false,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.page = Page::Calendar;
-                                    this.refresh_calendar_data();
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(self.search_input.clone()))
-                    .child(
-                        div()
-                            .px(px(12.))
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.border)
-                            .text_xs()
-                            .text_color(p.text)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.refresh_data(cx);
-                                    cx.notify();
-                                }),
-                            )
-                            .child(i18n::tr(lang, "검색", "Search")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .gap(px(14.))
-                    .child(list)
-                    .child(detail),
-            )
-            .into_any_element()
+        }
+        panel.into_any_element()
     }
 
     fn render_calendar(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -9047,11 +9076,15 @@ impl WeftView {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            let month_changed =
-                                this.cal_year != cell.year || this.cal_month != cell.month;
-                            this.cal_year = cell.year;
-                            this.cal_month = cell.month;
-                            this.cal_selected_day = cell.day;
+                            let month_changed = apply_calendar_date_click(
+                                &mut this.cal_year,
+                                &mut this.cal_month,
+                                &mut this.cal_selected_day,
+                                &mut this.cal_selected_conversation_id,
+                                cell.year,
+                                cell.month,
+                                cell.day,
+                            );
                             if month_changed {
                                 this.refresh_calendar_data();
                             }
@@ -9266,7 +9299,7 @@ impl WeftView {
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.page = Page::History;
+                                this.cal_selected_conversation_id = Some(cid.clone());
                                 this.select_conversation(&cid, cx);
                             }),
                         )
@@ -9402,10 +9435,18 @@ impl WeftView {
                                 false,
                                 p,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.cal_year = today_y;
-                                    this.cal_month = today_m;
-                                    this.cal_selected_day = today_d;
-                                    this.refresh_calendar_data();
+                                    let month_changed = apply_calendar_date_click(
+                                        &mut this.cal_year,
+                                        &mut this.cal_month,
+                                        &mut this.cal_selected_day,
+                                        &mut this.cal_selected_conversation_id,
+                                        today_y,
+                                        today_m,
+                                        today_d,
+                                    );
+                                    if month_changed {
+                                        this.refresh_calendar_data();
+                                    }
                                     cx.notify();
                                 }),
                             )),
@@ -9459,7 +9500,55 @@ impl WeftView {
                                     }),
                             ),
                     )
-                    .child(agenda),
+                    .child({
+                        let inline_conv = self.cal_selected_conversation_id.as_deref().and_then(
+                            |cid| self.selected_conversation.as_ref().filter(|c| c.id == cid),
+                        );
+                        if let Some(conv) = inline_conv {
+                            let back_bar = div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .min_w_0()
+                                .pb(px(6.))
+                                .border_b_1()
+                                .border_color(p.border)
+                                .child(
+                                    ui::components::soft_button(
+                                        i18n::tr(
+                                            lang,
+                                            "← 날짜 일정으로",
+                                            "← Back to Date Agenda",
+                                        ),
+                                        None,
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.cal_selected_conversation_id = None;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .flex_shrink_0(),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.subtle)
+                                        .child(format!("{year:04}-{month:02}-{selected_day:02}")),
+                                )
+                                .into_any_element();
+                            self.render_conversation_detail(
+                                conv,
+                                p,
+                                "calendar-detail-scroll",
+                                Some(back_bar),
+                                cx,
+                            )
+                        } else {
+                            agenda.into_any_element()
+                        }
+                    }),
             )
             .into_any_element()
     }
@@ -11348,19 +11437,16 @@ impl WeftView {
                         ),
                     ));
                 } else {
-                    let mut grouped: std::collections::BTreeMap<String, Vec<&LocalCalendar>> =
-                        std::collections::BTreeMap::new();
-                    for cal in &self.local_calendars {
-                        grouped
-                            .entry(if cal.source_name.is_empty() {
-                                i18n::tr(lang, "기타 캘린더", "Other Calendars").into()
-                            } else {
-                                cal.source_name.clone()
-                            })
-                            .or_default()
-                            .push(cal);
-                    }
+                    let grouped = group_calendars_by_source(
+                        &self.local_calendars,
+                        i18n::tr(lang, "기타 캘린더", "Other Calendars"),
+                    );
                     for (source, cals) in grouped {
+                        let (selected_count, total_count) =
+                            account_selection_counts(&cals, &self.visible_calendar_ids);
+                        let all_selected = total_count > 0 && selected_count == total_count;
+                        let group_toggle_cals: Vec<LocalCalendar> =
+                            cals.iter().map(|c| (*c).clone()).collect();
                         let mut group_card = ui::components::inset_group(p);
                         for (i, cal) in cals.into_iter().enumerate() {
                             let cid = cal.id.clone();
@@ -11412,9 +11498,78 @@ impl WeftView {
                                 p,
                             ));
                         }
-                        col = col
-                            .child(ui::components::section_label(source, p))
-                            .child(group_card);
+                        let group_header = div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .px(px(4.))
+                            .pt(px(8.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_xs().text_color(p.subtle).child(source))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px(px(6.))
+                                            .py(px(1.))
+                                            .rounded(px(999.))
+                                            .bg(p.elevated)
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(format!("{selected_count}/{total_count}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(10.))
+                                    .py(px(3.))
+                                    .rounded(px(6.))
+                                    .bg(if all_selected {
+                                        p.accent_soft
+                                    } else {
+                                        p.elevated
+                                    })
+                                    .text_xs()
+                                    .text_color(if all_selected {
+                                        p.on_accent_soft
+                                    } else {
+                                        p.text
+                                    })
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(engine) = &this.engine
+                                                && let Ok(mut s) = engine.settings()
+                                            {
+                                                let refs: Vec<&LocalCalendar> =
+                                                    group_toggle_cals.iter().collect();
+                                                s.visible_calendar_ids = toggle_account_calendars(
+                                                    &s.visible_calendar_ids,
+                                                    &refs,
+                                                );
+                                                let _ = engine.save_settings(&s);
+                                                this.refresh_data(cx);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(if all_selected {
+                                        i18n::tr(lang, "전체 해제", "Deselect All")
+                                    } else {
+                                        i18n::tr(lang, "전체 선택", "Select All")
+                                    }),
+                            );
+                        col = col.child(group_header).child(group_card);
                     }
                 }
                 col.child(ui::components::inset_group(p).child(
@@ -15818,7 +15973,9 @@ impl Render for WeftView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EditConversation, window, cx| {
-                if this.selected_conversation.is_some() {
+                if this.page == Page::Calendar && this.cal_selected_conversation_id.is_some() {
+                    this.open_conversation_editor(true, window, cx);
+                } else if this.selected_conversation.is_some() {
                     this.page = Page::History;
                     this.open_conversation_editor(true, window, cx);
                 }
