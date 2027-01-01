@@ -401,11 +401,11 @@ flowchart TD
 
 #### WF-15 — 최종 전체 검증·앱 설치·서버 재배포 및 소유자 플레이 준비
 - **선행**: `WF-14`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: §6 전체 검증 실행, `./build.sh install --platform macos --mode release`로 `/Applications/Weft.app` 설치·실행 확인, 연결 Android 기기(`SM-F966N` 등) `adb install -r --user 0` 설치, `crates/server` 변경(ACP 공용화)에 따른 로컬(`org.weft.server`)·`darkshire`(`weft-server.service`) 재배포(`WFD-13`), 소유자 플레이 체크리스트 작성(`origin/main` `push`는 별도 요청 시에만).
 - **완료 조건**: `WFAC-12` 충족, `git status` 클린, 모든 브랜치 `main` `--no-ff` 병합 완료.
-- **검증 근거**: 미실행
-- **남은 쟁점**: `origin/main` `push`는 소유자 별도 요청 시까지 보류.
+- **검증 근거**: `2df0a51` 기준 §6 전체 통과 — `cargo fmt --check`(4크레이트), `./build.sh test`, `./build.sh test --target app --platform macos`(74 passed), `./scripts/build_test.sh`(56건), `./build.sh install --platform macos --mode release`(`/Applications/Weft.app` 원자적 교체·`codesign --verify --deep --strict` 통과·실행 PID `76870`), Android dev APK, iOS 빌드(`apps/ios/build/Debug-iphoneos/Weft.app`). 서버 재배포 완료: 로컬 `org.weft.server`(`0.1.0 (2df0a516)`, PID `78114`), `darkshire` `weft-server.service`(`active (running)`, PID `748284`). Android 연결 기기 `2412DPC0AG`(`rodin_global`) `app-debug.apk` 설치(`Success`). `LiveScreen` 200% 캡처 확인 후 에뮬레이터 종료 및 임시 파일 삭제 완료.
+- **남은 쟁점**: Galaxy Fold(`SM_F966N`)는 중간에 Tailscale 오프라인 전환(`adb install` 정지 후 타임아웃)돼 실기기 설치 미완료(재연결 후 `adb install -r --user 0 apps/android/app/build/outputs/apk/debug/app-debug.apk` 필요). `origin/main` `push`는 소유자 별도 요청 시까지 보류. 실기기 확인 체크리스트: (1) `SM_F966N` Fold 펼침↔접힘 연속성·`커버 화면에서 앱 계속 사용` ON/OFF, (2) Omi 버튼 백그라운드 녹음 토글(`button_toggle_source=omi`/`phone_mic`, `recording_alerts` 알림 1탭·햅틱), (3) Android/macOS 3종 위젯 배치 및 대기열 요약·ETA, (4) macOS 로그인된 로컬 ACP CLI(`claude`/`codex`/`agy`/`opencode`/`custom`) 실호출, (5) `Permissions` 시스템 설정 딥링크·알림 권한 요청, (6) 캘린더 다중 계정 그룹핑·인라인 상세 및 긴 회의록 검색 점프.
 
 ---
 
@@ -446,3 +446,4 @@ flowchart TD
 | 2027-01-01 | `WF-09` Android 완료 (`진행`) | `LocalCalendar.kt` `ACCOUNT_TYPE` 조회 및 `groupCalendarsByAccount`·`calendarGroupSelectionCount`·`toggleCalendarAccount`(일반→이름 있는 로컬→이름 없는 로컬 순 정렬), `HistoryCalendar.kt` `CalendarCheckboxList` `TriStateCheckbox` 계정 헤더+`N/M`+전체 선택/해제 토글(중복 계정명만 타입 병기), `CalendarSettingsScreen.kt` 원자적 그룹 저장, `HistoryScreen.kt`·`HistoryCalendar.kt` 1패인 복귀 시 보기·월/일·구간·스크롤 보존(`calendarListState` + `HistoryModel` 메모리 캐시, 권한 해제 시 즉시 폐기) 및 2패인 좌측 유지, 한/영 문자열·단위 테스트 추가(macOS 병합 대기) | `feat/2027-01-01-wf09-10-android` |
 | 2027-01-01 | `WF-10` Android 완료 (`진행`) | `SearchHighlight.kt`로 코어 FFI `searchMatchRanges`/`searchCount`/`conversationSearchSnippet` 재사용(UTF-16 클램프·병합·`AnnotatedString` 강조·JVM 안전 라우트 인코딩/디코딩), `Theme.kt` Catppuccin AA 4.5:1 `searchHighlight`/`searchActiveHighlight` 토큰 및 `ThemeTest` 추가, `HistoryScreen.kt` 검색 시 목록 제목·스니펫 강조 및 2패인 쿼리 공유, `LibreOmiApp.kt` `Routes.conversation(id, query)` 및 Fold 전환 쿼리 보존, `ConversationScreen.kt` 상단 `ic_search` 검색 바·`N / M` 건수·`0 / 0` 안내·`이전(↑)`/`다음(↓)` 순환 점프·첫 매칭 자동 스크롤(제목·요약·마커·전사 원문 토글 정합), `LiveScreen.kt` `SegmentRow` 강조 지원, Lucide `ic_chevron_up`/`ic_chevron_down`·한/영 문자열·단위 테스트 추가(macOS 병합 대기) | `feat/2027-01-01-wf09-10-android` |
 | 2027-01-01 | `WF-11` 완료 | `WF-01`–`WF-10` 구현 기준 문서·가이드·스펙·매뉴얼 최종 정합(`docs/22` 중복 줄 제거·커밋 SHA/테스트명 교정·`WF-01`–`WF-11` 완료, `docs/11`·`docs/18`·`docs/04`·`docs/specs/{widget,button-actions,processing-backends,calendar-view}.md`·`docs/manual/{macos,server}.md`·`README.md`·`SUMMARY.ko.md` 보정). 상대 링크 `checked_links=163 broken=0`, `wf_field_anomalies=0`, `README.md` 143줄(≤150) 확인 | `docs/2027-01-01-wf11-doc-alignment` |
+| 2027-01-01 | `WF-12`–`WF-15` 완료 | 3회 독립 재귀 검수(Cycle 1–3 모두 치명 0건, 최종 통과) 및 `2df0a51` 기준 §6 전체 검증(`fmt`·`./build.sh test`·macOS test 74·`build_test.sh` 56건·`./build.sh install --platform macos --mode release`·Android dev APK·iOS 빌드) 통과. `/Applications/Weft.app`(PID `76870`)·로컬 `org.weft.server`(PID `78114`)·`darkshire` `weft-server.service`(PID `748284`)·Android `2412DPC0AG` 설치·재배포 완료(`SM_F966N`은 오프라인으로 미설치, 재연결 시 설치 명령 안내) | `docs/2027-01-01-wf15-complete` |
