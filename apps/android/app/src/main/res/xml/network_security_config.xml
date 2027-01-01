@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    폐쇄망·기업 보안 프록시(Zscaler 등) 환경에서 MDM이나 사용자가 기기에 명시적으로 설치한 루트 CA만 신뢰한다.
+    평문 HTTP 통신(cleartextTrafficPermitted="false")은 계속 차단하며, 미신뢰 인증서 검증 우회는 허용하지 않는다.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

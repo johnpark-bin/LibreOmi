@@ -628,6 +628,7 @@
     <string name="models_orphans_hint">이 버전의 앱에서 쓸 수 없는 모델입니다. 지우면 저장 공간이 늘어납니다.</string>
     <string name="models_orphan_delete_body">휴대폰에서 모델을 지웁니다. 이 버전에서는 다시 받을 수 없습니다.</string>
     <string name="models_error_network">내려받기가 끊겼습니다. 다시 시도하면 받은 곳부터 잇습니다.</string>
+    <string name="models_error_tls">TLS 인증서 검증에 실패했습니다. 시스템 인증서 또는 보안 프록시 설정을 확인하세요.</string>
     <string name="models_error_space">저장 공간이 모자랍니다.</string>
     <string name="models_error_corrupt">파일이 손상됐습니다. 다시 받으세요.</string>
     <string name="models_error_storage">휴대폰에 저장하지 못했습니다.</string>

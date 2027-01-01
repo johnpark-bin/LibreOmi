@@ -628,6 +628,7 @@
     <string name="models_orphans_hint">This version of the app can\'t use these models. Delete them to free up space.</string>
     <string name="models_orphan_delete_body">The model is removed from this phone. It can\'t be downloaded again in this version.</string>
     <string name="models_error_network">The download was interrupted. Try again to continue from where it stopped.</string>
+    <string name="models_error_tls">TLS certificate verification failed. Check system certificates or security proxy settings.</string>
     <string name="models_error_space">There isn\'t enough free space.</string>
     <string name="models_error_corrupt">The file was damaged. Download it again.</string>
     <string name="models_error_storage">Couldn\'t save to this phone.</string>

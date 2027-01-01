@@ -30,7 +30,7 @@ sealed interface ModelState {
     data class Failed(val reason: ModelFailure) : ModelState
 }
 
-enum class ModelFailure { NETWORK, NO_SPACE, CORRUPT, STORAGE }
+enum class ModelFailure { NETWORK, TLS, NO_SPACE, CORRUPT, STORAGE }
 
 interface ModelManager {
     val models: List<ModelInfo>

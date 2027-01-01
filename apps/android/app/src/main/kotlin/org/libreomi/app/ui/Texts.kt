@@ -160,6 +160,7 @@ fun SdFailureReason.text(): Int = when (this) {
 @StringRes
 fun ModelFailure.text(): Int = when (this) {
     ModelFailure.NETWORK -> R.string.models_error_network
+    ModelFailure.TLS -> R.string.models_error_tls
     ModelFailure.NO_SPACE -> R.string.models_error_space
     ModelFailure.CORRUPT -> R.string.models_error_corrupt
     ModelFailure.STORAGE -> R.string.models_error_storage
