@@ -425,23 +425,23 @@ flowchart TD
 
 #### PF-12 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `PF-11`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: 증거 수집 → 독립 검수 → §9.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `daeeca9` 기준 독립 검수(`research`) → 치명 1건(`custom_llm_headers` 평문 재노출)·높음 2건(Android 2패인 `기록` 제목 `...` 소실·`대화` 중복·가로 과밀, 위젯 `PHONE_MIC` 백그라운드 무음 실패)·추가 3건(`test_cloud_llm`, `AudioImport` 파일 누수, macOS Omi 오류 문구) 도출 → 가이드 선교정(`docs/11`·`14`·`18`·`05`·`docs/manual/server.md`·`widget/README.md`) → 코어/FFI(`8f9e04c`), macOS(`7df4538`), Server(`75d2b5f`), Android(`437a950`) `--no-ff` 병합 및 임시 증거 삭제 완료.
 - **남은 쟁점**: 없음.
 
 #### PF-13 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `PF-12`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 1 병합본 재투입 → 독립 검수 → §9.2 기록 → 가이드 선교정 → 구현·검증 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `437a950` 기준 재검수(`research`) → **치명 결함 0건** 확인, Top 3(macOS `can_test_cloud_llm` `PrivateOnly`/미설정 가드·`처리 구성` 안내, Android 위젯 `PHONE_MIC` 히스토리/잠금화면 방어, Android 메타 `·`·잔여 `Mac`·원시 헤더명·`자체 서버` 중복 제목) 및 추가 2건(Server Web `OpenCode Go` 빈 행 정리·360px 대칭 배치, macOS 고정 라벨·`96px` 버튼 정렬) → Server(`b4b1962`), Android(`8514615`), macOS(`6083a71`) `--no-ff` 병합 및 임시 증거 삭제 완료.
 - **남은 쟁점**: 없음.
 
 #### PF-14 — Cycle 3: Cycle 2 산출물 재투입 검수 → 치명 결함 0건 확인 → 구현·검증·병합
 - **선행**: `PF-13`
-- **상태**: `대기`
+- **상태**: `완료`
 - **완료 조건**: Cycle 2 병합본 재투입 → 치명 결함 0건 판정(잔존 시 `Cycle 4` 추가) → §9.2·§9.3 갱신 → `--no-ff` 병합, 임시 파일 삭제.
-- **검증 근거**: 미실행
+- **검증 근거**: `6083a71` 기준 재검수(`research`) → **치명 결함 0건, `Cycle 3 통과 (PF-15 진행 가능)`** 판정. 마무리 패치(`Audio · Devices` 하단 `'처리 구성'` 탭명 교정, `cloud_llm_test_ready` `Custom` 모델명 공란 차단, `Process Tap`→`시스템 소리 캡처` 문구·`admin.html` `커스텀` 표기 통일) 반영 및 누락 화면 2종(macOS `Self-Hosted Servers`, Android 폰 가로 `Settings`) 재캡처 확인 후 임시 증거 삭제.
 - **남은 쟁점**: 없음.
 
 #### PF-15 — 최종 전체 검증·앱 설치·서버 재배포 및 소유자 확인 체크리스트
@@ -467,9 +467,9 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`PF-12`) | `daeeca9` (태블릿·폰·macOS·Server Web 스크린샷 + 코드 교차 검수) | Top 3: (1) [치명] `custom_llm_headers` 저장 값 평문 재노출(Core `Debug`, Android `CustomHeaderDialog`, Server `Snapshot`/Web/TUI), (2) [높음] Android `Medium` 2패인 `기록` 제목 `...` 소실·`대화` 중복 헤더·`HeightClass.Compact` 가로 과밀, (3) [높음] Android 위젯 `휴대폰 마이크` 백그라운드 시작 무음 실패. 추가 3건: `test_cloud_llm(provider)` 부재 및 macOS 무가드 클릭, `AudioImport.kt` 취소 시 임시 `.wav` 누수, macOS Omi `MIC_GAIN` 범위 표기·원시 `{err:?}`/개발 문구 노출 | `docs/manual/server.md` 구 `libreomi-server` 명칭, `apps/macos/widget/README.md` 신규 URL, `docs/14` 줄71/75 충돌, `docs/05` CV1 `0–8` 주석, `DemoActivity` `configChanges`, Android `strings.xml` `Mac 전사`→`자체 서버`, `HistoryScreen` 메타 줄바꿈, `ConversationScreen` `ic_pencil`, macOS `custom_header_value_input` 마스킹 | 진행 중 (`fix/2027-01-01-pf12-c1-*`) |
-| Cycle 2 (`PF-13`) | 대기 | — | — | — |
-| Cycle 3 (`PF-14`) | 대기 | — | — | — |
+| Cycle 1 (`PF-12`) | `daeeca9` (태블릿·폰·macOS·Server Web 스크린샷 + 코드 교차 검수) | Top 3: (1) [치명] `custom_llm_headers` 저장 값 평문 재노출, (2) [높음] Android `Medium` 2패인 `기록` 제목 `...` 소실·`대화` 중복 헤더·`HeightClass.Compact` 가로 과밀, (3) [높음] Android 위젯 `휴대폰 마이크` 백그라운드 시작 무음 실패. 추가 3건: `test_cloud_llm(provider)` 부재 및 macOS 무가드 클릭, `AudioImport.kt` 취소 시 임시 `.wav` 누수, macOS Omi `MIC_GAIN` 범위·원시 `{err:?}`/개발 문구 | `docs/manual/server.md` 구 `libreomi-server`, `apps/macos/widget/README.md`, `docs/14` 줄71/75, `docs/05` CV1 `0–8`, `DemoActivity` `configChanges`, Android `strings.xml` `Mac`→`자체 서버`, 메타 줄바꿈, `ic_pencil`, macOS 헤더 입력 마스킹 | `8f9e04c`, `7df4538`, `75d2b5f`, `437a950` (`--no-ff` 병합·검증 통과) |
+| Cycle 2 (`PF-13`) | `437a950` (Android·macOS·Server Web 재캡처 + 코드 검수) | **치명 0건**. Top 3: (1) macOS `can_test_cloud_llm` `PrivateOnly`/미설정 가드·`저장 · 보안`→`처리 구성` 안내, (2) Android 위젯 `PHONE_MIC` 히스토리/잠금화면 방어·중복 `nav.open`, (3) Android 메타 `·`·잔여 `Mac`·원시 헤더명·`자체 서버` 중복 제목. 추가: Server Web `OpenCode Go` 빈 행·360px 대칭 폭, macOS 고정 라벨·`96px` 버튼 정렬 | macOS 문구(`Process Tap`, `speech language`), `state.rs`/`audio_capture.rs` raw `{:?}`, `AudioImport.kt` `ensureActive()`, `ServersScreen` `2순위`·`warn` | `b4b1962`, `8514615`, `6083a71` (`--no-ff` 병합·검증 통과) |
+| Cycle 3 (`PF-14`) | `6083a71` (Android·macOS·Server Web 재캡처 + 코드 검수) | **치명 0건, 통과 (`PF-15` 진행 가능)**. 마무리 반영: (1) 누락 화면 2종(macOS `Self-Hosted Servers`, Android 폰 가로 `Settings`) 재캡처 확인, (2) macOS `Audio · Devices` 하단 `'처리 구성'` 탭명 교정, (3) `cloud_llm_test_ready` `Custom` 모델명 공란 차단 | `docs/18` `'오디오 보관'` 탭명, `main.rs` `'speech language'`/`'Process Tap'`, `admin.html` `'커스텀'` 표기 | `fix/2027-01-01-pf14-c3-polish` (`--no-ff` 병합) |
 
 ### 9.3 진행 기록
 

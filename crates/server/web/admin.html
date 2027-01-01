@@ -291,7 +291,7 @@
             <button type="button" id="add-custom-header"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>헤더 추가</button>
           </div>
           <small id="custom-preset-note" class="soft" role="status" hidden></small>
-          <small class="soft">저장된 임의 헤더 값은 다시 표시하지 않으며, 비워 두고 저장하면 기존 값을 유지합니다. 헤더 값의 <code>{{session_id}}</code>는 대화별 세션 ID로 치환됩니다.</small>
+          <small class="soft">저장된 커스텀 헤더 값은 다시 표시하지 않으며, 비워 두고 저장하면 기존 값을 유지합니다. 헤더 값의 <code>{{session_id}}</code>는 대화별 세션 ID로 치환됩니다.</small>
           <details class="soft-details">
             <summary>헤더 · 세션 ID 상세 안내</summary>
             <small class="soft">OpenCode Go는 <code>x-opencode-session: weft-{{session_id}}</code> 헤더가 필요하며, 세션 ID가 없는 조회 요청에서는 동적 헤더를 생략합니다. <code>Authorization</code>, <code>Host</code>, <code>Content-Length</code>, <code>Transfer-Encoding</code> 예약 헤더는 사용할 수 없습니다.</small>
