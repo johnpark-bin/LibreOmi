@@ -505,12 +505,14 @@
     <string name="processing_note">Changes apply from the next recording. Waiting items are processed with the new settings.</string>
     <string name="gap_stt_key">There is no API key for cloud transcription.</string>
     <string name="gap_stt_language_unsupported">The selected spoken language is not supported by Telegram TinyASR. Choose Korean, English, Japanese or Chinese.</string>
+    <string name="gap_stt_model_named">The on-device transcription model (%1$s) is not downloaded.</string>
     <string name="gap_llm_key">There is no API key for cloud summaries.</string>
     <string name="gap_llm_address">The summary service has no address or model name.</string>
     <string name="gap_llm_server">Summaries need an enabled server with an address and token.</string>
     <string name="gap_server_none_active">No own server is enabled with an address.</string>
     <string name="gap_server_partial_token">One or more enabled own servers have no token yet.</string>
     <string name="gap_fallback_stt_model">Fallback transcription model on this phone is not downloaded.</string>
+    <string name="gap_fallback_stt_model_named">Fallback transcription model (%1$s) on this phone is not downloaded.</string>
     <string name="gap_fallback_stt_vad_model">Fallback TinyASR voice detection file (Silero VAD) is not downloaded.</string>
     <string name="gap_fallback_stt_lid_model">Fallback TinyASR needs TinyLID for automatic detection with two or more language packs.</string>
     <string name="gap_fallback_stt_language_unsupported">The selected spoken language is not supported by fallback Telegram TinyASR.</string>
@@ -886,6 +888,8 @@
     <string name="about_licenses">Licenses and model notices</string>
     <string name="about_license_tinyasr_title">Telegram TinyASR</string>
     <string name="about_license_tinyasr_body">dkaraush/tinyasr runtime and TelegramMessenger/TinyASR models · Apache-2.0</string>
+    <string name="about_license_sensevoice_title">SenseVoice Small</string>
+    <string name="about_license_sensevoice_body">Downloaded separately · modelscope/FunASR (csukuangfj/sherpa-onnx) · FunASR Model License</string>
     <string name="about_license_nemotron_title">Nemotron 3.5 ASR Streaming</string>
     <string name="about_license_nemotron_body">Downloaded separately · OpenMDW-1.1</string>
     <string name="about_license_gemma_title">Gemma 4</string>

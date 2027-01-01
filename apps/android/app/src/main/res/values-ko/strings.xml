@@ -505,12 +505,14 @@
     <string name="processing_note">바꾼 구성은 다음 녹음부터 씁니다. 대기 중인 작업도 새 구성으로 처리합니다.</string>
     <string name="gap_stt_key">클라우드 전사에 쓸 API 키가 없습니다.</string>
     <string name="gap_stt_language_unsupported">고른 말하는 언어는 Telegram TinyASR에서 지원하지 않습니다. 한국어·영어·일본어·중국어 중에서 고르세요.</string>
+    <string name="gap_stt_model_named">온디바이스 전사 모델(%1$s)을 아직 받지 않았습니다.</string>
     <string name="gap_llm_key">클라우드 요약에 쓸 API 키가 없습니다.</string>
     <string name="gap_llm_address">요약 서비스의 주소나 모델 이름이 없습니다.</string>
     <string name="gap_llm_server">요약에 쓸 활성 서버의 주소나 토큰이 없습니다.</string>
     <string name="gap_server_none_active">주소가 있는 활성 자체 서버가 없습니다.</string>
     <string name="gap_server_partial_token">켜 둔 자체 서버 중 토큰이 없는 서버가 있습니다.</string>
     <string name="gap_fallback_stt_model">예비 경로용 온디바이스 전사 모델을 아직 받지 않았습니다.</string>
+    <string name="gap_fallback_stt_model_named">예비 경로용 온디바이스 전사 모델(%1$s)을 아직 받지 않았습니다.</string>
     <string name="gap_fallback_stt_vad_model">예비 경로용 TinyASR 음성 감지 파일(Silero VAD)을 아직 받지 않았습니다.</string>
     <string name="gap_fallback_stt_lid_model">예비 경로용 TinyASR에서 2개 이상 언어팩을 자동 감지하려면 TinyLID가 필요합니다.</string>
     <string name="gap_fallback_stt_language_unsupported">고른 말하는 언어는 예비 경로용 Telegram TinyASR에서 지원하지 않습니다.</string>
@@ -886,6 +888,8 @@
     <string name="about_licenses">라이선스 및 모델 고지</string>
     <string name="about_license_tinyasr_title">Telegram TinyASR</string>
     <string name="about_license_tinyasr_body">dkaraush/tinyasr 런타임 및 TelegramMessenger/TinyASR 모델 · Apache-2.0</string>
+    <string name="about_license_sensevoice_title">SenseVoice Small</string>
+    <string name="about_license_sensevoice_body">별도 내려받기 · modelscope/FunASR (csukuangfj/sherpa-onnx) · FunASR 모델 라이선스</string>
     <string name="about_license_nemotron_title">Nemotron 3.5 ASR Streaming</string>
     <string name="about_license_nemotron_body">별도 내려받기 · OpenMDW-1.1</string>
     <string name="about_license_gemma_title">Gemma 4</string>

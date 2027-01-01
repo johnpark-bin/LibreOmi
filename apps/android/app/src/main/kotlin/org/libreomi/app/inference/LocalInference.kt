@@ -65,10 +65,7 @@ class LocalInference internal constructor(
             lease.close()
             throw e
         }
-        SpeechStream(engine, sink).also {
-            sink.ready()
-            it.start()
-        }
+        startSpeechStream(engine, sink)
     }
 
     override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =
@@ -147,4 +144,23 @@ class LocalInference internal constructor(
             return if (info.lowMemory) 0 else info.availMem
         }
     }
+}
+
+/** `SpeechStream` 생성·`sink.ready()`·`start()` 중 예외가 나면 `engine`을 안전히 닫고 예외를 재전파한다. */
+internal fun startSpeechStream(
+    engine: SpeechEngine,
+    sink: SttSinkHandleInterface,
+    start: (SpeechStream) -> Unit = SpeechStream::start,
+): SpeechStream = try {
+    SpeechStream(engine, sink).also {
+        sink.ready()
+        start(it)
+    }
+} catch (e: Throwable) {
+    try {
+        engine.close()
+    } catch (closeError: Throwable) {
+        e.addSuppressed(closeError)
+    }
+    throw e
 }

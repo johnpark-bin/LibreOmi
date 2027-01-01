@@ -95,7 +95,7 @@ fun ProcessingScreen() {
             val target = gap.targetRoute()
             NoticeCard(
                 R.drawable.ic_triangle_exclamation_point,
-                stringResource(gap.text),
+                gap.displayText(settings, ui.services.models.models),
                 actions = if (target == Routes.PROCESSING) {
                     null
                 } else {
