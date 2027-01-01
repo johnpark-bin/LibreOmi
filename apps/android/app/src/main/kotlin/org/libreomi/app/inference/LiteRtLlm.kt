@@ -28,16 +28,27 @@ internal const val MAX_INPUT_CHARS = 6_000
  * GPU로 열고, 안 되면 CPU로 연다. 드라이버가 앱을 통째로 죽일 수도 있어 시도하기 전에 표시를 남긴다.
  * 표시가 남아 있으면 다음부터 바로 CPU를 쓴다. 모델을 지우고 다시 받으면 다시 시도한다.
  */
-internal fun openLlm(model: CatalogModel, dir: File, needMemory: (Long) -> Unit): Engine {
+internal fun openLlm(
+    model: CatalogModel,
+    dir: File,
+    needMemory: (Long) -> Unit,
+    preferGpu: Boolean = true,
+    contextTokens: Int = CONTEXT_TOKENS,
+): Engine {
     // 가중치를 바꿔 둔 사본이 수백 MB라 모델과 함께 지워지는 곳에 둔다.
     val cacheDir = dir.resolve("cache").apply { mkdirs() }
     val path = dir.resolve(model.installs.keys.single()).path
+    val maxTokens = if (contextTokens <= 0) {
+        CONTEXT_TOKENS
+    } else {
+        contextTokens.coerceIn(MIN_LLAMA_CONTEXT_SIZE, MAX_LLAMA_CONTEXT_SIZE)
+    }
     fun open(backend: Backend) =
-        Engine(EngineConfig(path, backend, maxNumTokens = CONTEXT_TOKENS, cacheDir = cacheDir.path))
+        Engine(EngineConfig(path, backend, maxNumTokens = maxTokens, cacheDir = cacheDir.path))
             .also { it.initialize() }
 
     val gpuFailed = cacheDir.resolve("gpu-failed")
-    if (!gpuFailed.exists()) {
+    if (preferGpu && !gpuFailed.exists()) {
         needMemory(model.memoryBytes)
         gpuFailed.createNewFile()
         try {

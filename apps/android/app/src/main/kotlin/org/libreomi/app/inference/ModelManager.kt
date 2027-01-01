@@ -16,6 +16,8 @@ data class ModelInfo(
     val memoryBytes: Long = 0L,
     /** LLM을 CPU로 돌릴 때의 예상 메모리(바이트). */
     val cpuMemoryBytes: Long = memoryBytes,
+    /** 고RAM 모델(예: Qwen3-ASR 0.6B, Whisper turbo, 대형 GGUF) 경고 배너 여부. */
+    val highMemoryWarning: Boolean = false,
 )
 
 sealed interface ModelState {

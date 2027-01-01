@@ -376,6 +376,10 @@ class ModelStoreTest {
                 NEMOTRON_160MS_MODEL_ID,
                 NEMOTRON_320MS_MODEL_ID,
                 NEMOTRON_1120MS_MODEL_ID,
+                GEMMA_4_E2B_GGUF_MODEL_ID,
+                QWEN_3_5_2B_GGUF_MODEL_ID,
+                QWEN_3_5_4B_GGUF_MODEL_ID,
+                HY_MT3_1_8B_GGUF_MODEL_ID,
             ),
             catalogIds,
         )

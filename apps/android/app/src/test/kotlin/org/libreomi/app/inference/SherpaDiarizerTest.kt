@@ -348,10 +348,13 @@ class SherpaDiarizerTest {
         val wrapped = DiarizingSpeechEngine(delegate) { audio, text ->
             capturedSamples = audio.size
             capturedText = text
+            3L
         }
         wrapped.accept(FloatArray(512) { 0.2f })
         wrapped.accept(FloatArray(512) { 0.3f })
-        assertEquals("확정 발화", wrapped.endUtterance())
+        val result = wrapped.endUtteranceWithSpeaker()
+        assertEquals("확정 발화", result.text)
+        assertEquals(3L, result.speakerId)
         assertEquals(1024, capturedSamples)
         assertEquals("확정 발화", capturedText)
         wrapped.close()

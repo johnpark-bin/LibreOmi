@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -1168,8 +1169,13 @@ class ScreensTest {
             compose.onNodeWithText("Nemotron 3.5 ASR Streaming 0.6B").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Not included in this build yet", substring = true).assertDoesNotExist()
 
-            // 자동 감지 + 언어팩 2개 이상(ko·en 설치됨) + VAD/LID 없음 → 3개 플랫폼 STT(0~2) 뒤 첫 미설치 팩인 일본어(3) 확인 창에 보조 파일이 함께 안내된다.
-            compose.onAllNodesWithText("Download")[3].performScrollTo().performClick()
+            // 자동 감지 + 언어팩 2개 이상(ko·en 설치됨) + VAD/LID 없음 → TinyASR 카드 안 첫 미설치 팩(일본어) 확인 창에 보조 파일이 함께 안내된다.
+            compose.onNode(
+                hasText("Download") and
+                    hasAnyAncestor(
+                        hasAnySibling(hasText("TinyASR Japanese")),
+                    ),
+            ).performScrollTo().performClick()
             waitFor(hasText("Also downloads required helper files:", substring = true))
             compose.onNode(hasText("Silero VAD (TinyASR)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
             compose.onNode(hasText("TinyLID (Language ID)", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()

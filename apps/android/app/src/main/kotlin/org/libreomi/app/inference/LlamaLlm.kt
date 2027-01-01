@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import uniffi.weft.InferenceFailure
 import uniffi.weft.LocalLlmMessage
 import uniffi.weft.LocalLlmRequest
+import uniffi.weft.Settings
 
 /** Android `libweft_llama` GGUF 모델 ID. */
 const val GEMMA_4_E2B_GGUF_MODEL_ID = "gemma-4-e2b-qat-q4-gguf"
@@ -52,6 +53,7 @@ data class LlamaModelSpec(
         files = listOf(RemoteFile(url = url, bytes = bytes, sha256 = sha256)),
         memoryBytes = memoryBytes,
         cpuMemoryBytes = memoryBytes,
+        highMemoryWarning = highMemoryWarning,
     )
 }
 
@@ -139,6 +141,85 @@ data class LlamaLlmOptions(
         }
 
     fun clampedThreads(): Int = threads.coerceIn(0, 16)
+}
+
+/** `Settings.modelOptions.llm`을 `LlamaLlmOptions`로 변환한다. */
+internal fun llamaOptionsFromSettings(settings: Settings?): LlamaLlmOptions {
+    val opt = settings?.modelOptions?.llm ?: return LlamaLlmOptions()
+    return LlamaLlmOptions(
+        contextSize = opt.contextSize.toInt(),
+        threads = opt.threads.toInt(),
+        disableThinking = opt.disableThinking,
+    )
+}
+
+/** 컨텍스트 크기(`1024..=8192`)에 맞춰 한국어 기준 안전 입력 글자 수 상한을 계산한다. */
+internal fun maxInputCharsForContext(contextSize: Int, maxChars: Int = 6_000): Int {
+    val clamped = if (contextSize <= 0) {
+        DEFAULT_LLAMA_CONTEXT_SIZE
+    } else {
+        contextSize.coerceIn(MIN_LLAMA_CONTEXT_SIZE, MAX_LLAMA_CONTEXT_SIZE)
+    }
+    return if (clamped >= MAX_LLAMA_CONTEXT_SIZE) {
+        maxChars
+    } else {
+        (clamped - 1_024).coerceIn(512, maxChars)
+    }
+}
+
+/** LiteRT-LM(Java 25 바이트코드) 로드 없이 JVM 17에서 검증할 수 있는 LLM 공존 라우터. */
+internal fun findInstalledCatalogModel(root: File, kind: ModelKind, id: String): CatalogModel? {
+    val known = CATALOG.filter { it.kind == kind }
+    val chosen = known.find { it.id == id }
+    val candidates = if (chosen != null) listOf(chosen) else known.sortedByDescending { it.recommended }
+    return candidates.find { it.installedIn(root) != null }
+}
+
+internal fun hasLocalLlm(root: File, modelId: String): Boolean {
+    val chosen = findInstalledCatalogModel(root, ModelKind.LLM, modelId) ?: return false
+    return if (isLlamaModelId(chosen.id)) {
+        resolveInstalledLlamaModel(root, chosen.id) != null
+    } else {
+        true
+    }
+}
+
+internal fun localLlmMaxInputChars(root: File, modelId: String, settings: Settings?): Int {
+    val chosenId = findInstalledCatalogModel(root, ModelKind.LLM, modelId)?.id ?: modelId
+    val ctx = settings?.modelOptions?.llm?.contextSize?.toInt()
+        ?: if (isLlamaModelId(chosenId)) DEFAULT_LLAMA_CONTEXT_SIZE else MAX_LLAMA_CONTEXT_SIZE
+    return maxInputCharsForContext(ctx)
+}
+
+internal fun routeLocalLlmComplete(
+    root: File,
+    modelId: String,
+    request: LocalLlmRequest,
+    settings: Settings?,
+    llamaLlm: LlamaLlm,
+    releaseLiteRt: () -> Unit,
+    runLiteRt: (chosen: CatalogModel, preferGpu: Boolean, contextTokens: Int) -> String,
+    cancelled: () -> Boolean,
+): String {
+    val chosen = findInstalledCatalogModel(root, ModelKind.LLM, modelId) ?: throw InferenceFailure.ModelMissing()
+    return if (isLlamaModelId(chosen.id)) {
+        releaseLiteRt()
+        llamaLlm.complete(
+            modelId = chosen.id,
+            root = root,
+            request = request,
+            options = llamaOptionsFromSettings(settings),
+            cancelled = cancelled,
+        )
+    } else {
+        llamaLlm.unloadNow()
+        val llmOpt = settings?.modelOptions?.llm
+        val preferGpu = llmOpt?.useGpu ?: true
+        val contextTokens = llmOpt?.contextSize?.toInt()
+            ?.let { if (it <= 0) MAX_LLAMA_CONTEXT_SIZE else it.coerceIn(MIN_LLAMA_CONTEXT_SIZE, MAX_LLAMA_CONTEXT_SIZE) }
+            ?: MAX_LLAMA_CONTEXT_SIZE
+        runLiteRt(chosen, preferGpu, contextTokens)
+    }
 }
 
 /** JVM 단위 테스트에서 네이티브 JNI를 대역으로 교체할 수 있게 분리한 런타임 경계. */

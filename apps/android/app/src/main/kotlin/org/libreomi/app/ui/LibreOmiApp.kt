@@ -125,7 +125,7 @@ object Routes {
 
     fun models(filter: ModelFilter = ModelFilter.ALL): String = when (filter) {
         ModelFilter.ALL -> MODELS
-        ModelFilter.STT, ModelFilter.LLM -> "models/${filter.routeArg}"
+        ModelFilter.STT, ModelFilter.LLM, ModelFilter.DIARIZATION -> "models/${filter.routeArg}"
     }
 }
 

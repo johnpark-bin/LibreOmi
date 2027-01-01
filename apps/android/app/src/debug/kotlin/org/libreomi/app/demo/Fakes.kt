@@ -26,6 +26,7 @@ import org.libreomi.app.device.SdFailureReason
 import org.libreomi.app.device.SdState
 import org.libreomi.app.device.overviews
 import org.libreomi.app.inference.CATALOG
+import org.libreomi.app.inference.DIARIZATION_CATALOG
 import org.libreomi.app.inference.ModelFailure
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
@@ -227,6 +228,9 @@ object DemoModels : ModelManager {
     @Volatile
     var showOfflineStt = false
 
+    @Volatile
+    var showDiarization = false
+
     private val defaultModels = listOf(
         ModelInfo("demo-stt", ModelKind.STT, "Demo Transcribe Nano", 516_000_000, true),
         ModelInfo("demo-stt-stream", ModelKind.STT, "Demo Streaming 0.6B", 475_000_000, false),
@@ -241,6 +245,8 @@ object DemoModels : ModelManager {
         }
     override val tinyAsrPacks: List<ModelInfo>
         get() = if (showTinyAsr) TINYASR_CATALOG.map { it.info } else emptyList()
+    override val diarizationModels: List<ModelInfo>
+        get() = if (showDiarization || showOfflineStt) DIARIZATION_CATALOG.map { it.info } else emptyList()
     override val states = MutableStateFlow(emptyMap<String, ModelState>())
     override val orphans = MutableStateFlow(mapOf("demo-retired-model" to 310_000_000L))
     private val work = mutableMapOf<String, Job>()
@@ -255,7 +261,7 @@ object DemoModels : ModelManager {
     }
 
     override fun download(id: String) {
-        val total = (models + tinyAsrPacks).first { it.id == id }.downloadBytes
+        val total = (models + tinyAsrPacks + diarizationModels).first { it.id == id }.downloadBytes
         work[id] = Demo.scope.launch {
             for (step in 0..30) {
                 set(id, ModelState.Downloading(total * step / 30, total))

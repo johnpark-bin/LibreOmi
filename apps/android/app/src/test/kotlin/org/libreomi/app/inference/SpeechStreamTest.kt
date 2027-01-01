@@ -41,6 +41,8 @@ class SpeechStreamTest {
         override fun finished() = add("finished")
         override fun failed(reason: String) = add("failed $reason")
         override fun segment(text: String, startAt: Long, endAt: Long) = add("$text ${startAt - T0} ${endAt - T0}")
+        override fun segmentWithSpeaker(text: String, startAt: Long, endAt: Long, speakerId: Long) =
+            segment(text, startAt, endAt)
         private fun add(event: String) {
             events += event
         }
@@ -511,6 +513,9 @@ class SpeechStreamTest {
             override fun segment(text: String, startAt: Long, endAt: Long) {
                 segments += "$text ${startAt - T0} ${endAt - T0}"
             }
+            override fun segmentWithSpeaker(text: String, startAt: Long, endAt: Long, speakerId: Long) {
+                segment(text, startAt, endAt)
+            }
         }
         val offlineEngine = OfflineSpeechCore(
             detectSpeech = { window ->
@@ -622,5 +627,42 @@ class SpeechStreamTest {
         assertEquals(readyBoom, readyThrown)
         assertFalse(startCalled)
         assertEquals(0, readyEngine.closed.count)
+    }
+
+    @Test
+    fun `DiarizingSpeechEngine은 배정된 speakerId를 segmentWithSpeaker로 전달한다`() {
+        val captured = LinkedBlockingQueue<Triple<String, Long, Long>>()
+        val done = CountDownLatch(1)
+        val speakerSink = object : SttSinkHandleInterface {
+            override fun ready() = Unit
+            override fun overloaded() = Unit
+            override fun partial(text: String) = Unit
+            override fun finished() = done.countDown()
+            override fun failed(reason: String) = done.countDown()
+            override fun segment(text: String, startAt: Long, endAt: Long) {
+                captured += Triple(text, 0L, endAt - startAt)
+            }
+            override fun segmentWithSpeaker(text: String, startAt: Long, endAt: Long, speakerId: Long) {
+                captured += Triple(text, speakerId, endAt - startAt)
+            }
+        }
+        val diarizing = DiarizingSpeechEngine(FakeEngine()) { audio, text ->
+            assertTrue(audio.isNotEmpty())
+            assertEquals("말", text)
+            2L
+        }
+        val s = SpeechStream(diarizing, speakerSink)
+        s.start()
+        val loud = ByteArray(3_200) { 1 }
+        val quiet = ByteArray(3_200) { 0 }
+        var at = 0L
+        repeat(5) { s.feed(quiet, T0 + at); at += 100 }
+        repeat(10) { s.feed(loud, T0 + at); at += 100 }
+        repeat(10) { s.feed(quiet, T0 + at); at += 100 }
+        s.finish()
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        val emitted = captured.poll()
+        assertEquals("말", emitted?.first)
+        assertEquals(2L, emitted?.second)
     }
 }
