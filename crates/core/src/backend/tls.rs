@@ -147,7 +147,7 @@ fn cache_key(bundles: &[(&str, PathBuf)]) -> CacheKey {
 }
 
 /// 정규 파일(심볼릭 링크 대상 포함)의 PEM에서 모든 `CERTIFICATE` 블록을 읽는다.
-/// `File::open` 후 열린 핸들로 메타데이터·크기 상한을 검사해 TOCTOU를 막는다.
+/// Unix에서 `open_nonblocking_regular`(`O_NONBLOCK`)로 연 핸들에서 메타데이터·크기 상한을 검사해 FIFO 블로킹과 TOCTOU를 막는다.
 /// 비-`CERTIFICATE` 블록은 건너뛰며, 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건은 실패한다.
 /// 오류 메시지에는 파일 경로 원문을 넣지 않는다.
 pub fn load_pem_certs(label: &str, path: &Path) -> BackendResult<Vec<CertificateDer<'static>>> {
@@ -542,6 +542,7 @@ pub fn is_tls_certificate_error(message: &str) -> bool {
         "certificatenotvalidyet",
         "unsupportedcertificate",
         "certificate verify failed",
+        "certificate verification failed",
         "certificate has expired",
         "certificate expired",
         "certificate is not valid",
@@ -687,8 +688,10 @@ fn redact_inline_token(token: &str) -> (Option<String>, bool) {
     if core.contains('?') || core.contains('&') {
         return (Some("[query]".to_owned()), false);
     }
-    if looks_like_secret_assignment(&core_lower) {
-        return (Some("[redacted]".to_owned()), false);
+    if let Some(after) = looks_like_secret_assignment(&core_lower) {
+        let rhs = after.trim_matches(|c: char| matches!(c, '(' | ')' | '"' | '\''));
+        let mask_next = matches!(rhs, "bearer" | "basic");
+        return (Some("[redacted]".to_owned()), mask_next);
     }
     if core_lower.starts_with("path=")
         || looks_like_path_wrapped(&core_lower)
@@ -710,7 +713,7 @@ fn looks_like_userinfo_host(s: &str) -> bool {
     false
 }
 
-fn looks_like_secret_assignment(s: &str) -> bool {
+fn looks_like_secret_assignment(s: &str) -> Option<&str> {
     const SECRET_KEYS: &[&str] = &[
         "token",
         "token_id",
@@ -719,6 +722,10 @@ fn looks_like_secret_assignment(s: &str) -> bool {
         "refresh_token",
         "api_key",
         "apikey",
+        "x_api_key",
+        "x_goog_api_key",
+        "x_auth_token",
+        "x_access_token",
         "password",
         "passwd",
         "secret",
@@ -726,25 +733,25 @@ fn looks_like_secret_assignment(s: &str) -> bool {
         "key",
         "auth",
         "authorization",
+        "proxy_authorization",
         "bearer",
         "signature",
         "sig",
         "session",
         "cookie",
+        "set_cookie",
     ];
-    let Some((lhs, _)) = s.split_once('=') else {
-        return false;
-    };
+    let (lhs, rhs) = s.split_once('=')?;
     let lhs_key = lhs
         .rsplit(['/', '.', ':', '(', '\'', '"'])
         .next()
         .unwrap_or(lhs)
         .replace('-', "_");
-    SECRET_KEYS.contains(&lhs_key.as_str())
+    SECRET_KEYS.contains(&lhs_key.as_str()).then_some(rhs)
 }
 
 fn looks_like_path_wrapped(s: &str) -> bool {
-    if let Some((_, inside)) = s.split_once('(') {
+    if let Some((_, inside)) = s.split_once(['(', '=']) {
         let trimmed = inside.trim_start_matches(['"', '\'']);
         return trimmed.starts_with('/')
             || trimmed.starts_with("./")
@@ -1115,43 +1122,57 @@ mod tests {
         let already = "invalid CA bundle SSL_CERT_FILE: no CERTIFICATE entries found";
         assert_eq!(annotate_transport_error(already), already);
 
-        // 민감 값 정제 검증 (스킴 무공백·추가 헤더·file:/data:·괄호 Bearer·제어 문자·Cycle 3 우회 포함).
-        let raw = "failed\x1b[31m\nhttps://u:p@example.com/a?x=1 access_token=abc password=pw client_secret=cs Authorization:Basic123 Authorization:Bearer supersecret Authorization:\"Bearer qsecret\" Bearer:btok Basic:batok Proxy-Authorization:Basic psecret X-Api-Key: sk-1 X-Goog-Api-Key: gkey X-Auth-Token: authtok X-Access-Token: acctok authorization=eqauth bearer=eqbearer x-api-key=eqxkey api-key=eqakey token_id=tid1 Cookie: sid=999 (Bearer wrappedtok) signature=sig1 file:/tmp/f.pem data:text/plain,hi err='/var/x.pem' alice:bob@proxy:8080 open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem";
-        let scrubbed = sanitize_error_reason(raw);
-        assert!(!scrubbed.contains('\x1b') && !scrubbed.contains('\n'));
-        for leak in [
-            "u:p@example.com",
-            "abc",
-            "pw",
-            "cs",
-            "Basic123",
-            "supersecret",
-            "qsecret",
-            "btok",
-            "batok",
-            "psecret",
-            "sk-1",
-            "gkey",
-            "authtok",
-            "acctok",
-            "eqauth",
-            "eqbearer",
-            "eqxkey",
-            "eqakey",
-            "tid1",
-            "sid=999",
-            "wrappedtok",
-            "sig1",
-            "/tmp/f.pem",
-            "text/plain",
-            "/var/x.pem",
-            "alice:bob",
-            "/tmp/ca.pem",
-            "/etc/ca.pem",
-            "C:\\certs\\ca.pem",
-        ] {
-            assert!(!scrubbed.contains(leak), "leaked {leak} in: {scrubbed}");
+        // 민감 값 정제 검증: 200자 절단으로 인한 공허 통과를 막기 위해 그룹별로 200자 미만에서 단언한다.
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "failed\x1b[31m\nhttps://u:p@example.com/a?x=1 alice:bob@proxy:8080",
+                &["\x1b", "\n", "u:p@example.com", "alice:bob"],
+            ),
+            (
+                "Authorization:Basic123 Authorization:Bearer supersec Authorization:\"Bearer qsec\" Bearer:btok Basic:batok",
+                &["Basic123", "supersec", "qsec", "btok", "batok"],
+            ),
+            (
+                "Proxy-Authorization:Basic psec X-Api-Key: sk-1 X-Goog-Api-Key: gkey X-Auth-Token: atok X-Access-Token: actok Cookie: sid=99",
+                &["psec", "sk-1", "gkey", "atok", "actok", "sid=99"],
+            ),
+            (
+                "access_token=abc password=pw client_secret=cs authorization=eqa bearer=eqb authorization=Bearer eqtok",
+                &["abc", "pw", "cs", "eqa", "eqb", "eqtok"],
+            ),
+            (
+                "x-api-key=eqxk x-goog-api-key=eqgk x-auth-token=eqat x-access-token=eqac proxy-authorization=eqpa set-cookie=eqsc token_id=tid1",
+                &["eqxk", "eqgk", "eqat", "eqac", "eqpa", "eqsc", "tid1"],
+            ),
+            (
+                "(Bearer wrapped) signature=sig1 file:/tmp/f.pem data:text/plain,hi err='/var/x.pem' open(/tmp/ca.pem) path=/etc/ca.pem C:\\certs\\ca.pem",
+                &[
+                    "wrapped",
+                    "sig1",
+                    "/tmp/f.pem",
+                    "text/plain",
+                    "/var/x.pem",
+                    "/tmp/ca.pem",
+                    "/etc/ca.pem",
+                    "C:\\certs\\ca.pem",
+                ],
+            ),
+        ];
+        for (input, leaks) in cases {
+            let scrubbed = sanitize_error_reason(input);
+            assert!(
+                scrubbed.chars().count() < MAX_REASON_CHARS,
+                "test case hit truncation limit: {scrubbed}"
+            );
+            for leak in *leaks {
+                assert!(!scrubbed.contains(leak), "leaked {leak} in: {scrubbed}");
+            }
         }
+        // 200자 초과 원본에 TLS 키워드가 있어도 힌트 부착 결과가 is_tls_permanent_error=true여야 한다.
+        let long_annotated = annotate_transport_error_raw(&long_raw, &display);
+        assert!(is_tls_permanent_error(&BackendError::Permanent(
+            long_annotated
+        )));
         assert!(!is_tls_certificate_error("invalid dns name"));
         assert!(is_tls_certificate_error("BadCertificate"));
         assert!(is_tls_certificate_error("UnknownCA"));

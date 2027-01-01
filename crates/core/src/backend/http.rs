@@ -148,19 +148,24 @@ pub fn is_valid_content_range_206(header: Option<&str>, have: u64, total: u64) -
     let Some(raw) = header else {
         return false;
     };
-    let Some(rest) = raw
-        .trim()
-        .strip_prefix("bytes ")
-        .or_else(|| raw.trim().strip_prefix("BYTES "))
-    else {
+    let trimmed = raw.trim();
+    let Some(prefix) = trimmed.get(..6) else {
         return false;
     };
+    if !prefix.eq_ignore_ascii_case("bytes ") {
+        return false;
+    }
+    let rest = &trimmed[6..];
     let Some((range_part, size_part)) = rest.split_once('/') else {
         return false;
     };
     let Some((start_s, end_s)) = range_part.split_once('-') else {
         return false;
     };
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_digits(start_s) || !is_digits(end_s) || !is_digits(size_part) {
+        return false;
+    }
     let (Ok(start), Ok(end), Ok(reported_total)) = (
         start_s.parse::<u64>(),
         end_s.parse::<u64>(),
@@ -670,6 +675,8 @@ mod tests {
             1000
         ));
         assert!(is_valid_content_range_206(Some("bytes 0-0/1"), 0, 1));
+        assert!(is_valid_content_range_206(Some("Bytes 0-0/1"), 0, 1));
+        assert!(!is_valid_content_range_206(Some("bytes +0-0/1"), 0, 1));
         assert!(!is_valid_content_range_206(None, 0, 10));
         assert!(!is_valid_content_range_206(
             Some("bytes 100-garbage/1000"),

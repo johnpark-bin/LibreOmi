@@ -15,13 +15,16 @@ internal fun loadAndroidCaDers(): List<ByteArray> {
         KeyStore.getInstance("AndroidCAStore").apply { load(null) }
     }.getOrNull() ?: return emptyList()
     var skipped = 0
+    var consecutiveAliasErrors = 0
     val certs = buildList {
         val aliases = runCatching { store.aliases() }.getOrNull() ?: return@buildList
-        while (runCatching { aliases.hasMoreElements() }.getOrDefault(false)) {
+        while (consecutiveAliasErrors < 16 && runCatching { aliases.hasMoreElements() }.getOrDefault(false)) {
             val alias = runCatching { aliases.nextElement() }.getOrNull() ?: run {
                 skipped++
+                consecutiveAliasErrors++
                 continue
             }
+            consecutiveAliasErrors = 0
             if (!alias.startsWith("user:") && !alias.startsWith("system:")) continue
             val encoded = runCatching {
                 (store.getCertificate(alias) as? X509Certificate)?.encoded

@@ -406,6 +406,7 @@ impl Queue {
         };
         let has_fallback = chain.len() > 1;
         let mut saw_tls_error = false;
+        let mut saw_retryable = false;
 
         for (index, &provider) in chain.iter().enumerate() {
             if job.cancel.is_cancelled() {
@@ -415,6 +416,7 @@ impl Queue {
             match provider {
                 SttProvider::Local => {
                     if has_fallback && !infer.status(Role::Stt).ready {
+                        saw_retryable = true;
                         log::info!(
                             "event=job_stt_skip id={} provider=local reason=not_ready",
                             job.id
@@ -425,6 +427,7 @@ impl Queue {
                         Ok(segments) => return Ok(segments),
                         Err(LocalOutcome::Fatal(err)) => return Err(err),
                         Err(LocalOutcome::FallbackNeeded) => {
+                            saw_retryable = true;
                             log::info!(
                                 "event=job_stt_fallback id={} from=local reason=unavailable",
                                 job.id
@@ -485,6 +488,7 @@ impl Queue {
                             ));
                         }
                         Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
+                            saw_retryable = true;
                             log::info!(
                                 "event=job_stt_fallback id={} from={} reason=unavailable",
                                 job.id,
@@ -495,17 +499,18 @@ impl Queue {
                 }
             }
         }
-        if saw_tls_error {
-            Err(failure(
-                "tls_error",
-                "TLS certificate verification failed",
-                false,
-            ))
-        } else {
+        // OA-9 우선순위: 재시도 가능 오류/미준비가 있으면 비재시도 tls_error로 덮지 않는다.
+        if saw_retryable || !saw_tls_error {
             Err(failure(
                 "inference_failed",
                 "the model stopped responding",
                 true,
+            ))
+        } else {
+            Err(failure(
+                "tls_error",
+                "TLS certificate verification failed",
+                false,
             ))
         }
     }
@@ -645,11 +650,12 @@ impl Queue {
             ) {
                 Ok(piece) => return Ok(piece),
                 Err(InferError::Rejected(code)) => {
-                    return Err(LocalOutcome::Fatal(failure(
-                        code,
-                        "the model rejected the audio",
-                        false,
-                    )));
+                    let message = if code == "tls_error" {
+                        "TLS certificate verification failed"
+                    } else {
+                        "the model rejected the audio"
+                    };
+                    return Err(LocalOutcome::Fatal(failure(code, message, false)));
                 }
                 Err(InferError::Unavailable) => return Err(LocalOutcome::FallbackNeeded),
             }
@@ -745,6 +751,7 @@ pub(crate) fn transcribe_utterance_cloud(
         terms: Vec::new(),
     };
     let mut saw_tls_error = false;
+    let mut saw_retryable = false;
     for &provider in candidates {
         if !provider.is_cloud() {
             continue;
@@ -777,6 +784,7 @@ pub(crate) fn transcribe_utterance_cloud(
                 return Err(InferError::Rejected("local_only_required"));
             }
             Err(BackendError::Retryable(_) | BackendError::NotConfigured(_)) => {
+                saw_retryable = true;
                 log::info!(
                     "event=utterance_stt_fallback from={} reason=unavailable",
                     provider.as_str()
@@ -784,10 +792,10 @@ pub(crate) fn transcribe_utterance_cloud(
             }
         }
     }
-    if saw_tls_error {
-        Err(InferError::Rejected("tls_error"))
-    } else {
+    if saw_retryable || !saw_tls_error {
         Err(InferError::Unavailable)
+    } else {
+        Err(InferError::Rejected("tls_error"))
     }
 }
 
