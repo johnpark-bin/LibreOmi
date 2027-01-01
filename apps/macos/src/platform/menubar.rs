@@ -3,6 +3,7 @@
 //! 전사 원문·제목·요약은 `WidgetSnapshot` 타입 레벨에서 배제된다.
 
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
@@ -18,8 +19,8 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::NSString;
-use serde::Serialize;
-use weft_core::settings::EgressPolicy;
+use serde::{Deserialize, Serialize};
+use weft_core::{engine::QueueProgress, settings::EgressPolicy};
 
 use crate::{
     i18n::{self, Lang},
@@ -58,21 +59,58 @@ pub fn start_with_source_label(lang: Lang, mode: CaptureMode) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueCounts {
     pub active: u32,
     pub queued: u32,
     pub held: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl QueueCounts {
+    /// 진행률을 0–100으로 클램프하고 0초 ETA는 `None`으로 정규화한다.
+    pub fn normalized(self) -> Self {
+        Self {
+            active: self.active,
+            queued: self.queued,
+            held: self.held,
+            progress_pct: self.progress_pct.map(|p| p.min(100)),
+            eta_seconds: self.eta_seconds.filter(|&s| s > 0),
+        }
+    }
+
+    /// 코어 `QueueProgress`에서 비민감 건수·진행률(0–100)·ETA(초)만 추출한다.
+    pub fn from_progress(qp: &QueueProgress) -> Self {
+        let progress_pct = qp
+            .progress
+            .filter(|v| v.is_finite())
+            .map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8);
+        let eta_seconds = qp
+            .eta_ms
+            .filter(|&ms| ms > 0)
+            .map(|ms| (ms as u64).div_ceil(1_000));
+        Self {
+            active: qp.active,
+            queued: qp.queued,
+            held: qp.held,
+            progress_pct,
+            eta_seconds,
+        }
+        .normalized()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WidgetSnapshot {
     pub recording: bool,
     pub paused: bool,
     pub elapsed_seconds: u64,
-    pub egress_policy: &'static str,
-    pub input_source: &'static str,
-    pub app_language: &'static str,
+    pub egress_policy: Cow<'static, str>,
+    pub input_source: Cow<'static, str>,
+    pub app_language: Cow<'static, str>,
     pub queue: QueueCounts,
 }
 
@@ -531,10 +569,10 @@ impl WidgetSnapshot {
             recording,
             paused,
             elapsed_seconds,
-            egress_policy,
-            input_source,
-            app_language,
-            queue,
+            egress_policy: Cow::Borrowed(egress_policy),
+            input_source: Cow::Borrowed(input_source),
+            app_language: Cow::Borrowed(app_language),
+            queue: queue.normalized(),
         }
     }
 }
@@ -556,12 +594,16 @@ mod tests {
                 active: 1,
                 queued: 2,
                 held: 0,
+                progress_pct: Some(42),
+                eta_seconds: Some(180),
             },
         );
         let json = serde_json::to_string(&snap).unwrap();
         assert!(json.contains("\"device_only\""));
         assert!(json.contains("\"input_source\":\"mic\""));
         assert!(json.contains("\"app_language\":\"ko\""));
+        assert!(json.contains("\"progress_pct\":42"));
+        assert!(json.contains("\"eta_seconds\":180"));
         for forbidden in [
             "transcript",
             "title",
@@ -575,6 +617,7 @@ mod tests {
             "mac",
             "token",
             "secret",
+            "api_key",
         ] {
             assert!(
                 !json.contains(forbidden),
@@ -610,6 +653,109 @@ mod tests {
         assert_eq!(menubar_title(true, false, 65), "Weft ● 01:05");
         assert_eq!(menubar_title(true, true, 65), "Weft ⏸ 01:05");
         assert_eq!(menubar_title(false, false, 0), "Weft");
+    }
+
+    #[test]
+    fn queue_counts_clamps_progress_and_preserves_legacy_json_compatibility() {
+        let clamped = QueueCounts {
+            active: 1,
+            queued: 2,
+            held: 1,
+            progress_pct: Some(250),
+            eta_seconds: Some(0),
+        }
+        .normalized();
+        assert_eq!(clamped.progress_pct, Some(100));
+        assert_eq!(clamped.eta_seconds, None);
+
+        let qp_over = QueueProgress {
+            active: 1,
+            queued: 3,
+            held: 2,
+            progress: Some(1.4),
+            eta_ms: Some(500),
+            ..QueueProgress::default()
+        };
+        let from_over = QueueCounts::from_progress(&qp_over);
+        assert_eq!(from_over.active, 1);
+        assert_eq!(from_over.queued, 3);
+        assert_eq!(from_over.held, 2);
+        assert_eq!(from_over.progress_pct, Some(100));
+        assert_eq!(from_over.eta_seconds, Some(1));
+
+        let qp_neg_nan = QueueProgress {
+            active: 1,
+            queued: 0,
+            held: 0,
+            progress: Some(-0.5),
+            eta_ms: Some(-20),
+            ..QueueProgress::default()
+        };
+        assert_eq!(
+            QueueCounts::from_progress(&qp_neg_nan),
+            QueueCounts {
+                active: 1,
+                queued: 0,
+                held: 0,
+                progress_pct: Some(0),
+                eta_seconds: None,
+            }
+        );
+
+        let qp_nan = QueueProgress {
+            active: 1,
+            queued: 0,
+            held: 0,
+            progress: Some(f32::NAN),
+            eta_ms: Some(0),
+            ..QueueProgress::default()
+        };
+        assert_eq!(QueueCounts::from_progress(&qp_nan).progress_pct, None);
+        assert_eq!(QueueCounts::from_progress(&qp_nan).eta_seconds, None);
+
+        // None 선택 필드는 직렬화 시 생략되어 기존 스냅샷 형태와 동일하다.
+        let idle = WidgetSnapshot::from_state(
+            false,
+            false,
+            0,
+            EgressPolicy::Standard,
+            "mic",
+            Lang::Ko,
+            QueueCounts::default(),
+        );
+        let idle_json = serde_json::to_string(&idle).unwrap();
+        assert!(!idle_json.contains("progress_pct"));
+        assert!(!idle_json.contains("eta_seconds"));
+
+        // progress_pct/eta_seconds 없는 구버전 JSON 역직렬화 하위 호환 확인
+        let legacy_json = r#"{
+            "recording": true,
+            "paused": false,
+            "elapsed_seconds": 33,
+            "egress_policy": "private_only",
+            "input_source": "system",
+            "app_language": "en",
+            "queue": { "active": 2, "queued": 1, "held": 0 }
+        }"#;
+        let decoded: WidgetSnapshot = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(decoded.queue.active, 2);
+        assert_eq!(decoded.queue.queued, 1);
+        assert_eq!(decoded.queue.held, 0);
+        assert_eq!(decoded.queue.progress_pct, None);
+        assert_eq!(decoded.queue.eta_seconds, None);
+
+        // 알 수 없는 정책 값은 표준으로 폴백되지 않고 원문 그대로 보존된다.
+        let unknown_policy_json = r#"{
+            "recording": false,
+            "paused": false,
+            "elapsed_seconds": 0,
+            "egress_policy": "future_policy",
+            "input_source": "mic",
+            "app_language": "ko",
+            "queue": { "active": 0, "queued": 0, "held": 1 }
+        }"#;
+        let unknown_policy: WidgetSnapshot = serde_json::from_str(unknown_policy_json).unwrap();
+        assert_eq!(unknown_policy.egress_policy, "future_policy");
     }
 
     #[test]

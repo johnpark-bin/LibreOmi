@@ -66,11 +66,11 @@ Android와 macOS 모두 **3종 위젯**을 동등하게 제공한다(`WF-03`):
     "egress_policy": "standard",
     "input_source": "mic",
     "app_language": "ko",
-    "queue": { "active": 0, "queued": 0, "held": 0 }
+    "queue": { "active": 0, "queued": 0, "held": 0, "progress_pct": 42, "eta_seconds": 180 }
   }
   ```
 
-  `app_language`(`"ko"`/`"en"`, 생략 시 OS 로케일 폴백)는 앱 내 언어 전환을 위젯 문구에도 반영한다.
+  `queue.progress_pct`(0–100 클램프)와 `queue.eta_seconds`(양수 초)는 선택 필드이며, 진행 중 작업이 없으면 직렬화 시 생략되고 누락된 구버전 JSON도 하위 호환으로 읽는다. `app_language`(`"ko"`/`"en"`, 생략 시 OS 로케일 폴백)는 앱 내 언어 전환을 위젯 문구에도 반영한다.
 
 - **개인정보 불변식.** 전사 원문, 대화 제목, 요약, 캘린더 일정은 스냅샷 모델·UI 어디에도 포함하지 않는다. 알 수 없는 `egress_policy` 값은 `standard`로 폴백하지 않고 `"정책 확인 필요"`로 표시한다.
 - **URL 액션 및 입력 소스 전환 (`PF-10`).** `Link(destination:)`(및 Small `.widgetURL`)로 `weft://action/toggle-recording`(현재 선택 소스로 녹음 시작/종료 토글), `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`(입력 소스 변경), `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`(지정 소스로 녹음 시작), `weft://open/queue`(대기열 화면 열기)를 메인 앱으로 전달한다. `parse_weft_url`은 대소문자·끝 슬래시를 정규화하고 알 수 없는 소스·빈 쿼리·중복/추가 파라미터·제어 문자·프래그먼트를 거부한다. 메뉴 막대(`NSMenu`)의 `입력 소스` 서브메뉴(체크 표시·`선택한 소스로 녹음 시작`·소스별 즉시 시작), WidgetKit `.systemSmall`(현재 소스 상시 표시)/`.systemMedium`(4개 소스 선택 칩), 앱 설정(`일반` → `위젯 기본 입력 소스`)이 동일한 입력 소스 상태를 공유한다.

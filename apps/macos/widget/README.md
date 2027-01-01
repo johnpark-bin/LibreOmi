@@ -5,7 +5,10 @@ Android 위젯과 동일한 개인정보 원칙을 따르며, 전사 원문·제
 
 ## 파일 구성
 
-- `WeftWidget.swift`: `WidgetBundle` 및 `.systemSmall`/`.systemMedium` 위젯 뷰, App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`)
+- `WeftWidget.swift`: `WeftWidgetBundle` **3종 위젯**(`WeftStatusWidget` · `WeftQueueWidget` · `WeftQuickRecordWidget`), App Group JSON 로더, URL 액션(`weft://action/toggle-recording`, `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`, `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`, `weft://open/queue`)
+  - ① `WeftStatusWidget` (`org.weft.app.widget.status`, `.systemSmall`·`.systemMedium`): 녹음 상태·경과 시간·선택 소스·전송 정책 배지·녹음 토글 + 대기열 요약 1줄(Medium 4개 입력 소스 칩 유지)
+  - ② `WeftQueueWidget` (`org.weft.app.widget.queue`, `.systemSmall`·`.systemMedium`): 진행/대기/보류 건수, 진행률 막대(`ProgressView`), ETA(`약 N분`), 보류 안내, `weft://open/queue`
+  - ③ `WeftQuickRecordWidget` (`org.weft.app.widget.quick-record`, `.systemSmall`): 원탭 녹음 시작/중지 + 현재 선택 소스 + 전송 정책 배지
 - `Info.plist`: `org.weft.app.widget` (`com.apple.widgetkit-extension`, 최소 macOS 14.4)
 - `WeftWidget.entitlements`: 샌드박스 및 App Group `group.org.weft.app`
 
@@ -21,9 +24,11 @@ App Group `group.org.weft.app` 컨테이너의 `widget_state.json`에서 비민�
   "egress_policy": "standard",
   "input_source": "mic",
   "app_language": "ko",
-  "queue": { "active": 0, "queued": 0, "held": 0 }
+  "queue": { "active": 0, "queued": 0, "held": 0, "progress_pct": 42, "eta_seconds": 180 }
 }
 ```
+
+`progress_pct`(0–100 클램프)와 `eta_seconds`(양수 초)는 선택 필드이며, 진행 중 작업이 없으면 JSON에서 생략되고 구버전 스냅샷(누락)도 하위 호환 역직렬화된다. 세 위젯 모두 `app_language`(`"ko"`/`"en"`) 전환을 따르며, 알 수 없는 `egress_policy`는 `standard`로 폴백하지 않고 `"정책 확인 필요"`로 표시한다.
 
 ## 빌드 및 서명 안내 (DQ-6)
 

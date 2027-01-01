@@ -1961,6 +1961,7 @@ impl WeftView {
         self.refresh_selected_audio();
         self.sync_calendar_context_to_store();
         self.refresh_secret_statuses();
+        self.sync_widget_snapshot();
     }
 
     fn secret_store_get(&self, key: &str) -> Result<Option<String>, String> {
@@ -4927,8 +4928,22 @@ impl WeftView {
     }
 
     fn widget_snapshot(&self) -> WidgetSnapshot {
-        let held = self.jobs.iter().filter(|j| j.held).count() as u32;
-        let queued = self.jobs.len().saturating_sub(held as usize) as u32;
+        let queue = self
+            .engine
+            .as_ref()
+            .and_then(|e| e.queue_progress().ok())
+            .map(|qp| QueueCounts::from_progress(&qp))
+            .unwrap_or_else(|| {
+                let held = self.jobs.iter().filter(|j| j.held).count() as u32;
+                let queued = self.jobs.len().saturating_sub(held as usize) as u32;
+                QueueCounts {
+                    active: 0,
+                    queued,
+                    held,
+                    progress_pct: None,
+                    eta_seconds: None,
+                }
+            });
         WidgetSnapshot::from_state(
             self.recording,
             self.paused,
@@ -4940,11 +4955,7 @@ impl WeftView {
                 &self.widget_input_source,
             ),
             self.lang,
-            QueueCounts {
-                active: 0,
-                queued,
-                held,
-            },
+            queue,
         )
     }
 
