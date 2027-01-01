@@ -10,6 +10,7 @@ use weft_core::{
     backend::{BackendError, BackendResult, LlmBackend, SttBackend, tinyasr},
     engine::{Engine, EngineError, Event, Platform},
     platform::OnDevice,
+    sdcard::SdError,
 };
 
 use crate::{
@@ -51,12 +52,23 @@ impl EngineErrorNotice {
     }
 }
 
+/// 코어 엔진 SD 카드 동기화 이벤트(UI 스레드에서 CoreBluetooth 쓰기로 전달).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SdBridgeEvent {
+    Command(Vec<u8>),
+    Clear(Vec<u8>),
+    Progress(f32),
+    Done,
+    Failed(SdError),
+}
+
 /// 코어 엔진 백그라운드 이벤트를 UI 스레드로 전달하는 공유 피드.
 #[derive(Debug, Default)]
 pub struct EngineEventFeed {
     pub last_error: Option<EngineErrorNotice>,
     pub data_changed: bool,
     pub notice: Option<String>,
+    pub sd_events: Vec<SdBridgeEvent>,
 }
 
 /// 기본 macOS 앱 데이터 폴더(`~/Library/Application Support/Weft/`).
@@ -165,6 +177,21 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
                     }
                     Event::Notice(n) => {
                         f.notice = Some(format!("{n:?}"));
+                    }
+                    Event::SdCommand(bytes) => {
+                        f.sd_events.push(SdBridgeEvent::Command(bytes));
+                    }
+                    Event::SdClear(bytes) => {
+                        f.sd_events.push(SdBridgeEvent::Clear(bytes));
+                    }
+                    Event::SdProgress(progress) => {
+                        f.sd_events.push(SdBridgeEvent::Progress(progress));
+                    }
+                    Event::SdDone => {
+                        f.sd_events.push(SdBridgeEvent::Done);
+                    }
+                    Event::SdFailed(err) => {
+                        f.sd_events.push(SdBridgeEvent::Failed(err));
                     }
                     _ => {}
                 }

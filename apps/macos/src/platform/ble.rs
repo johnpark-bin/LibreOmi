@@ -2,7 +2,10 @@
 //! macOS 직접 Omi BLE 어댑터(`objc2-core-bluetooth`, DT-22).
 //! GATT UUID 상수와 패킷 파싱은 반드시 `weft_core::protocol` 단일 원본을 재사용한다.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use objc2::{
     AnyThread, DefinedClass, Message, define_class, msg_send,
@@ -10,11 +13,31 @@ use objc2::{
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_core_bluetooth::{
-    CBCentralManager, CBCentralManagerDelegate, CBCharacteristic, CBManagerAuthorization,
-    CBManagerState, CBPeripheral, CBPeripheralDelegate, CBService, CBUUID,
+    CBCentralManager, CBCentralManagerDelegate, CBCharacteristic, CBCharacteristicProperties,
+    CBCharacteristicWriteType, CBManagerAuthorization, CBManagerState, CBPeripheral,
+    CBPeripheralDelegate, CBService, CBUUID,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
 use weft_core::protocol;
+
+/// Omi CV1 펌웨어·Android `BleController` 기준 마이크 게인 범위(`0..=8`).
+/// 참고: `docs/05-omi-ble-protocol.md`의 원시 바이트 사양은 0–100(u8)이다.
+pub const OMI_MIC_GAIN_MAX: u8 = 8;
+/// Omi LED 밝기 범위(`0..=100%`, `docs/05-omi-ble-protocol.md`).
+pub const OMI_LED_DIM_MAX: u8 = 100;
+
+pub fn clamp_omi_mic_gain(level: u8) -> u8 {
+    level.min(OMI_MIC_GAIN_MAX)
+}
+
+pub fn clamp_omi_led_dim(percent: u8) -> u8 {
+    percent.min(OMI_LED_DIM_MAX)
+}
+
+/// Omi 시간 동기화 특성(`TIME_SYNC`)에 쓰는 uint32 LE 유닉스 초 인코딩.
+pub fn encode_time_sync(unix_secs: u64) -> [u8; 4] {
+    (unix_secs as u32).to_le_bytes()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BleAuthState {
@@ -31,7 +54,7 @@ pub struct DiscoveredPeripheral {
     pub rssi: i32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BleSnapshot {
     pub powered_on: bool,
     pub scanning: bool,
@@ -39,6 +62,12 @@ pub struct BleSnapshot {
     pub connected_id: Option<String>,
     pub connected_name: Option<String>,
     pub battery_pct: Option<u8>,
+    pub codec_id: Option<u8>,
+    pub led_dim: Option<u8>,
+    pub mic_gain: Option<u8>,
+    pub has_button: bool,
+    pub has_storage: bool,
+    pub storage_control_raw: Option<Vec<u8>>,
     pub audio_packets: u64,
     pub last_error: Option<String>,
 }
@@ -57,12 +86,18 @@ pub fn bluetooth_auth_state() -> BleAuthState {
     }
 }
 
-type AudioPacketCallback = Arc<Mutex<Option<Box<dyn FnMut(&[u8]) + Send>>>>;
+type PacketCallback = Arc<Mutex<Option<Box<dyn FnMut(&[u8]) + Send>>>>;
+type DisconnectCallback = Arc<Mutex<Option<Box<dyn FnMut() + Send>>>>;
 
 struct BleDelegateIvars {
     snapshot: Arc<Mutex<BleSnapshot>>,
     peripherals: Mutex<Vec<Retained<CBPeripheral>>>,
-    audio_cb: AudioPacketCallback,
+    active_peripheral: Mutex<Option<Retained<CBPeripheral>>>,
+    characteristics: Mutex<HashMap<String, Retained<CBCharacteristic>>>,
+    audio_cb: PacketCallback,
+    button_cb: PacketCallback,
+    sd_packet_cb: PacketCallback,
+    disconnect_cb: DisconnectCallback,
 }
 
 define_class!(
@@ -132,18 +167,28 @@ define_class!(
             let name = unsafe { peripheral.name() }
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "Omi".into());
+            if let Ok(mut active) = self.ivars().active_peripheral.lock() {
+                *active = Some(peripheral.retain());
+            }
+            if let Ok(mut chars) = self.ivars().characteristics.lock() {
+                chars.clear();
+            }
             if let Ok(mut snap) = self.ivars().snapshot.lock() {
                 snap.connected_id = Some(id);
                 snap.connected_name = Some(name);
+                snap.codec_id = None;
+                snap.led_dim = None;
+                snap.mic_gain = None;
+                snap.has_button = false;
+                snap.has_storage = false;
+                snap.storage_control_raw = None;
                 snap.last_error = None;
             }
             let delegate_proto = ProtocolObject::from_ref(self);
             unsafe {
                 peripheral.setDelegate(Some(delegate_proto));
-                let svc_uuid = CBUUID::UUIDWithString(&NSString::from_str(protocol::OMI_SERVICE));
-                let bat_svc = CBUUID::UUIDWithString(&NSString::from_str("180F"));
-                let services = NSArray::from_retained_slice(&[svc_uuid, bat_svc]);
-                peripheral.discoverServices(Some(&services));
+                // 모든 서비스를 탐색해 오디오·설정·버튼·저장소·배터리·시간 동기화 특성을 한 번에 확보한다.
+                peripheral.discoverServices(None);
             }
         }
 
@@ -154,13 +199,30 @@ define_class!(
             _peripheral: &CBPeripheral,
             error: Option<&NSError>,
         ) {
+            if let Ok(mut active) = self.ivars().active_peripheral.lock() {
+                *active = None;
+            }
+            if let Ok(mut chars) = self.ivars().characteristics.lock() {
+                chars.clear();
+            }
             if let Ok(mut snap) = self.ivars().snapshot.lock() {
                 snap.connected_id = None;
                 snap.connected_name = None;
                 snap.battery_pct = None;
+                snap.codec_id = None;
+                snap.led_dim = None;
+                snap.mic_gain = None;
+                snap.has_button = false;
+                snap.has_storage = false;
+                snap.storage_control_raw = None;
                 if let Some(err) = error {
                     snap.last_error = Some(err.localizedDescription().to_string());
                 }
+            }
+            if let Ok(mut slot) = self.ivars().disconnect_cb.lock()
+                && let Some(cb) = slot.as_mut()
+            {
+                cb();
             }
         }
     }
@@ -200,19 +262,58 @@ define_class!(
                 return;
             };
             let audio_uuid = protocol::AUDIO_DATA.to_ascii_lowercase();
+            let codec_uuid = protocol::AUDIO_CODEC.to_ascii_lowercase();
             let bat_uuid = protocol::BATTERY_LEVEL.to_ascii_lowercase();
+            let led_uuid = protocol::LED_DIM.to_ascii_lowercase();
+            let gain_uuid = protocol::MIC_GAIN.to_ascii_lowercase();
+            let button_uuid = protocol::BUTTON_TRIGGER.to_ascii_lowercase();
             let stor_uuid = protocol::STORAGE_DATA.to_ascii_lowercase();
+            let stor_ctrl_uuid = protocol::STORAGE_CONTROL.to_ascii_lowercase();
+            let time_uuid = protocol::TIME_SYNC.to_ascii_lowercase();
             for ch in chars.iter() {
                 let uuid = unsafe { ch.UUID().UUIDString() }
                     .to_string()
                     .to_ascii_lowercase();
-                if uuid == audio_uuid || uuid == stor_uuid {
+                if let Ok(mut map) = self.ivars().characteristics.lock() {
+                    map.insert(uuid.clone(), ch.retain());
+                }
+                if uuid == audio_uuid {
                     unsafe { peripheral.setNotifyValue_forCharacteristic(true, &ch) };
+                } else if uuid == codec_uuid {
+                    unsafe { peripheral.readValueForCharacteristic(&ch) };
                 } else if uuid == bat_uuid || uuid.ends_with("2a19") {
                     unsafe {
                         peripheral.readValueForCharacteristic(&ch);
                         peripheral.setNotifyValue_forCharacteristic(true, &ch);
                     }
+                } else if uuid == led_uuid || uuid == gain_uuid {
+                    unsafe { peripheral.readValueForCharacteristic(&ch) };
+                } else if uuid == button_uuid {
+                    if let Ok(mut snap) = self.ivars().snapshot.lock() {
+                        snap.has_button = true;
+                    }
+                    unsafe { peripheral.setNotifyValue_forCharacteristic(true, &ch) };
+                } else if uuid == stor_ctrl_uuid {
+                    unsafe { peripheral.readValueForCharacteristic(&ch) };
+                } else if uuid == stor_uuid {
+                    // STORAGE_DATA 알림은 SD 동기화 시작 시 명시적으로 구독한다.
+                    if let Ok(mut snap) = self.ivars().snapshot.lock() {
+                        snap.has_storage = true;
+                    }
+                } else if uuid == time_uuid {
+                    let secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let payload = encode_time_sync(secs);
+                    let data = NSData::with_bytes(&payload);
+                    let props = unsafe { ch.properties() };
+                    let write_type = if props.contains(CBCharacteristicProperties::Write) {
+                        CBCharacteristicWriteType::WithResponse
+                    } else {
+                        CBCharacteristicWriteType::WithoutResponse
+                    };
+                    unsafe { peripheral.writeValue_forCharacteristic_type(&data, &ch, write_type) };
                 }
             }
         }
@@ -224,7 +325,10 @@ define_class!(
             characteristic: &CBCharacteristic,
             error: Option<&NSError>,
         ) {
-            if error.is_some() {
+            if let Some(err) = error {
+                if let Ok(mut snap) = self.ivars().snapshot.lock() {
+                    snap.last_error = Some(err.localizedDescription().to_string());
+                }
                 return;
             }
             let Some(data) = (unsafe { characteristic.value() }) else {
@@ -239,6 +343,41 @@ define_class!(
                     && let Ok(mut snap) = self.ivars().snapshot.lock()
                 {
                     snap.battery_pct = Some(pct);
+                }
+            } else if uuid == protocol::AUDIO_CODEC.to_ascii_lowercase() {
+                if let Some(&codec) = bytes.first()
+                    && let Ok(mut snap) = self.ivars().snapshot.lock()
+                {
+                    snap.codec_id = Some(codec);
+                }
+            } else if uuid == protocol::LED_DIM.to_ascii_lowercase() {
+                if let Some(&val) = bytes.first()
+                    && let Ok(mut snap) = self.ivars().snapshot.lock()
+                {
+                    snap.led_dim = Some(val);
+                }
+            } else if uuid == protocol::MIC_GAIN.to_ascii_lowercase() {
+                if let Some(&val) = bytes.first()
+                    && let Ok(mut snap) = self.ivars().snapshot.lock()
+                {
+                    snap.mic_gain = Some(val);
+                }
+            } else if uuid == protocol::STORAGE_CONTROL.to_ascii_lowercase() {
+                if let Ok(mut snap) = self.ivars().snapshot.lock() {
+                    snap.has_storage = !bytes.is_empty();
+                    snap.storage_control_raw = Some(bytes.to_vec());
+                }
+            } else if uuid == protocol::BUTTON_TRIGGER.to_ascii_lowercase() {
+                if let Ok(mut slot) = self.ivars().button_cb.lock()
+                    && let Some(cb) = slot.as_mut()
+                {
+                    cb(bytes);
+                }
+            } else if uuid == protocol::STORAGE_DATA.to_ascii_lowercase() {
+                if let Ok(mut slot) = self.ivars().sd_packet_cb.lock()
+                    && let Some(cb) = slot.as_mut()
+                {
+                    cb(bytes);
                 }
             } else if uuid == protocol::AUDIO_DATA.to_ascii_lowercase() {
                 if let Ok(mut snap) = self.ivars().snapshot.lock() {
@@ -259,17 +398,28 @@ pub struct OmiCentralManager {
     manager: Retained<CBCentralManager>,
     delegate: Retained<WeftBleDelegate>,
     snapshot: Arc<Mutex<BleSnapshot>>,
-    audio_cb: AudioPacketCallback,
+    audio_cb: PacketCallback,
+    button_cb: PacketCallback,
+    sd_packet_cb: PacketCallback,
+    disconnect_cb: DisconnectCallback,
 }
 
 impl OmiCentralManager {
     pub fn new() -> Self {
         let snapshot = Arc::new(Mutex::new(BleSnapshot::default()));
-        let audio_cb: AudioPacketCallback = Arc::new(Mutex::new(None));
+        let audio_cb: PacketCallback = Arc::new(Mutex::new(None));
+        let button_cb: PacketCallback = Arc::new(Mutex::new(None));
+        let sd_packet_cb: PacketCallback = Arc::new(Mutex::new(None));
+        let disconnect_cb: DisconnectCallback = Arc::new(Mutex::new(None));
         let delegate = WeftBleDelegate::alloc().set_ivars(BleDelegateIvars {
             snapshot: snapshot.clone(),
             peripherals: Mutex::new(Vec::new()),
+            active_peripheral: Mutex::new(None),
+            characteristics: Mutex::new(HashMap::new()),
             audio_cb: audio_cb.clone(),
+            button_cb: button_cb.clone(),
+            sd_packet_cb: sd_packet_cb.clone(),
+            disconnect_cb: disconnect_cb.clone(),
         });
         // SAFETY: NSObject super init 후 ProtocolObject로 CBCentralManager delegate에 전달한다.
         #[allow(unsafe_code)]
@@ -290,6 +440,9 @@ impl OmiCentralManager {
             delegate,
             snapshot,
             audio_cb,
+            button_cb,
+            sd_packet_cb,
+            disconnect_cb,
         }
     }
 
@@ -300,6 +453,150 @@ impl OmiCentralManager {
         if let Ok(mut slot) = self.audio_cb.lock() {
             *slot = Some(Box::new(cb));
         }
+    }
+
+    pub fn set_button_callback<F>(&self, cb: F)
+    where
+        F: FnMut(&[u8]) + Send + 'static,
+    {
+        if let Ok(mut slot) = self.button_cb.lock() {
+            *slot = Some(Box::new(cb));
+        }
+    }
+
+    pub fn set_sd_packet_callback<F>(&self, cb: F)
+    where
+        F: FnMut(&[u8]) + Send + 'static,
+    {
+        if let Ok(mut slot) = self.sd_packet_cb.lock() {
+            *slot = Some(Box::new(cb));
+        }
+    }
+
+    pub fn set_disconnect_callback<F>(&self, cb: F)
+    where
+        F: FnMut() + Send + 'static,
+    {
+        if let Ok(mut slot) = self.disconnect_cb.lock() {
+            *slot = Some(Box::new(cb));
+        }
+    }
+
+    fn characteristic_target(
+        &self,
+        uuid: &str,
+    ) -> Option<(Retained<CBPeripheral>, Retained<CBCharacteristic>)> {
+        let lower = uuid.to_ascii_lowercase();
+        let peripheral = self
+            .delegate
+            .ivars()
+            .active_peripheral
+            .lock()
+            .ok()?
+            .clone()?;
+        let ch = self
+            .delegate
+            .ivars()
+            .characteristics
+            .lock()
+            .ok()
+            .and_then(|map| {
+                map.get(&lower).cloned().or_else(|| {
+                    if lower == protocol::BATTERY_LEVEL.to_ascii_lowercase() {
+                        map.get("2a19").cloned()
+                    } else {
+                        None
+                    }
+                })
+            })?;
+        Some((peripheral, ch))
+    }
+
+    #[allow(unsafe_code)]
+    pub fn read_characteristic(&self, uuid: &str) -> bool {
+        let Some((peripheral, ch)) = self.characteristic_target(uuid) else {
+            return false;
+        };
+        // SAFETY: 연결 중 retain된 CBPeripheral과 발견된 CBCharacteristic을 읽는다.
+        unsafe { peripheral.readValueForCharacteristic(&ch) };
+        true
+    }
+
+    #[allow(unsafe_code)]
+    pub fn write_characteristic(&self, uuid: &str, bytes: &[u8]) -> bool {
+        let Some((peripheral, ch)) = self.characteristic_target(uuid) else {
+            return false;
+        };
+        let data = NSData::with_bytes(bytes);
+        // SAFETY: 특성 properties에 맞는 write type으로 쓰기를 요청한다.
+        unsafe {
+            let props = ch.properties();
+            let write_type = if props.contains(CBCharacteristicProperties::Write) {
+                CBCharacteristicWriteType::WithResponse
+            } else {
+                CBCharacteristicWriteType::WithoutResponse
+            };
+            peripheral.writeValue_forCharacteristic_type(&data, &ch, write_type);
+        }
+        true
+    }
+
+    #[allow(unsafe_code)]
+    pub fn set_notify(&self, uuid: &str, enabled: bool) -> bool {
+        let Some((peripheral, ch)) = self.characteristic_target(uuid) else {
+            return false;
+        };
+        // SAFETY: 연결 중 retain된 CBPeripheral과 발견된 CBCharacteristic의 알림을 설정한다.
+        unsafe { peripheral.setNotifyValue_forCharacteristic(enabled, &ch) };
+        true
+    }
+
+    pub fn write_led_dim(&self, percent: u8) -> bool {
+        let value = clamp_omi_led_dim(percent);
+        if !self.write_characteristic(protocol::LED_DIM, &[value]) {
+            return false;
+        }
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.led_dim = Some(value);
+        }
+        true
+    }
+
+    pub fn write_mic_gain(&self, level: u8) -> bool {
+        let value = clamp_omi_mic_gain(level);
+        if !self.write_characteristic(protocol::MIC_GAIN, &[value]) {
+            return false;
+        }
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.mic_gain = Some(value);
+        }
+        true
+    }
+
+    pub fn refresh_device_settings(&self) -> bool {
+        let mut any = false;
+        for uuid in [
+            protocol::BATTERY_LEVEL,
+            protocol::AUDIO_CODEC,
+            protocol::LED_DIM,
+            protocol::MIC_GAIN,
+            protocol::STORAGE_CONTROL,
+        ] {
+            any |= self.read_characteristic(uuid);
+        }
+        any
+    }
+
+    pub fn refresh_storage_control(&self) -> bool {
+        self.read_characteristic(protocol::STORAGE_CONTROL)
+    }
+
+    pub fn set_storage_notify(&self, enabled: bool) -> bool {
+        self.set_notify(protocol::STORAGE_DATA, enabled)
+    }
+
+    pub fn send_storage_command(&self, bytes: &[u8]) -> bool {
+        self.write_characteristic(protocol::STORAGE_DATA, bytes)
     }
 
     pub fn snapshot(&self) -> BleSnapshot {
@@ -403,8 +700,14 @@ pub struct OmiGattIds {
     pub omi_service: &'static str,
     pub audio_data: &'static str,
     pub audio_codec: &'static str,
+    pub settings_service: &'static str,
+    pub led_dim: &'static str,
+    pub mic_gain: &'static str,
+    pub time_sync: &'static str,
     pub battery_level: &'static str,
+    pub button_service: &'static str,
     pub button_trigger: &'static str,
+    pub storage_service: &'static str,
     pub storage_control: &'static str,
     pub storage_data: &'static str,
 }
@@ -414,8 +717,14 @@ pub fn omi_gatt_ids() -> OmiGattIds {
         omi_service: protocol::OMI_SERVICE,
         audio_data: protocol::AUDIO_DATA,
         audio_codec: protocol::AUDIO_CODEC,
+        settings_service: protocol::SETTINGS_SERVICE,
+        led_dim: protocol::LED_DIM,
+        mic_gain: protocol::MIC_GAIN,
+        time_sync: protocol::TIME_SYNC,
         battery_level: protocol::BATTERY_LEVEL,
+        button_service: protocol::BUTTON_SERVICE,
         button_trigger: protocol::BUTTON_TRIGGER,
+        storage_service: protocol::STORAGE_SERVICE,
         storage_control: protocol::STORAGE_CONTROL,
         storage_data: protocol::STORAGE_DATA,
     }
@@ -477,6 +786,27 @@ mod tests {
         let ids = omi_gatt_ids();
         assert_eq!(ids.omi_service, protocol::OMI_SERVICE);
         assert_eq!(ids.audio_data, protocol::AUDIO_DATA);
+        assert_eq!(ids.settings_service, protocol::SETTINGS_SERVICE);
+        assert_eq!(ids.led_dim, protocol::LED_DIM);
+        assert_eq!(ids.mic_gain, protocol::MIC_GAIN);
+        assert_eq!(ids.time_sync, protocol::TIME_SYNC);
+        assert_eq!(ids.button_service, protocol::BUTTON_SERVICE);
+        assert_eq!(ids.button_trigger, protocol::BUTTON_TRIGGER);
+        assert_eq!(ids.storage_service, protocol::STORAGE_SERVICE);
         assert!(!ids.storage_control.is_empty());
+    }
+
+    #[test]
+    fn clamps_omi_gain_led_and_encodes_time_sync_le() {
+        assert_eq!(clamp_omi_mic_gain(0), 0);
+        assert_eq!(clamp_omi_mic_gain(4), 4);
+        assert_eq!(clamp_omi_mic_gain(99), 8);
+        assert_eq!(clamp_omi_led_dim(0), 0);
+        assert_eq!(clamp_omi_led_dim(55), 55);
+        assert_eq!(clamp_omi_led_dim(250), 100);
+        assert_eq!(
+            encode_time_sync(1_735_689_600),
+            1_735_689_600u32.to_le_bytes()
+        );
     }
 }
