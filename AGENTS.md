@@ -26,7 +26,8 @@ Flutter 구현은 2026-12-25에 지웠고 커밋 `6631a3c`에 있다. 옛 동작
 [`docs/21-parity-settings-audio-fold-plan.md`](docs/21-parity-settings-audio-fold-plan.md)가, 다중 위젯·Omi 버튼 소스 분리·Fold 연속성/Live 재설계·macOS ACP/메모리·권한/캘린더/검색과 3회 재귀 검수는
 [`docs/22-widgets-omi-fold-acp-search-plan.md`](docs/22-widgets-omi-fold-acp-search-plan.md)가, macOS·Android 온디바이스 전사/요약 모델 교체·실행 배선과 3회 재귀 검수는
 [`docs/23-ondevice-model-switching-plan.md`](docs/23-ondevice-model-switching-plan.md)가, 6대 전사·3대 추론·공용 화자 구분(`pyannote`) 온디바이스 확장 및 유형별/모델 하위 설정 UI 개편과 3회 재귀 검수는
-[`docs/24-unified-ondevice-models-diarization-plan.md`](docs/24-unified-ondevice-models-diarization-plan.md)가 기준이다. 열 문서의
+[`docs/24-unified-ondevice-models-diarization-plan.md`](docs/24-unified-ondevice-models-diarization-plan.md)가, 폐쇄망·Zscaler 환경 시스템 인증서(TLS) 대응 및 3회 재귀 검수는
+[`docs/25-corporate-tls-system-certs-plan.md`](docs/25-corporate-tls-system-certs-plan.md)가 기준이다. 열 문서의
 작업을 하면 그 문서의 상태와 검증 근거를 같은 브랜치에서 고친다.
 
 - 업무 규칙은 코어에 둔다. 코어는 UI와 플랫폼 API를 쓰지 않는다. 경계는
@@ -83,6 +84,7 @@ mise trust && mise install        # 클론마다 한 번
 | 3종 위젯 확장, Omi 버튼 소스 분리·문법 통일, Fold 연속성·Live 재설계, macOS ACP·메모리·`build.sh install`, 통합 권한·캘린더 그룹핑/인라인 상세·대화 내 검색 및 3회 재귀 검수(WF-nn)를 할 때 | [`docs/22-widgets-omi-fold-acp-search-plan.md`](docs/22-widgets-omi-fold-acp-search-plan.md) |
 | macOS 온디바이스 STT/LLM 선택·실행(`llama-server`/`Whisper`) 및 Android `sherpa-onnx 2.0.4` 다중 STT(`TinyASR`·`Cohere Nano`·`SenseVoice`) 교체 배선과 3회 재귀 검수(OM-nn)를 할 때 | [`docs/23-ondevice-model-switching-plan.md`](docs/23-ondevice-model-switching-plan.md) |
 | 6대 온디바이스 STT·3대 LLM(`Gemma`·`Qwen`·`Hy-MT`)·공용 화자 구분(`pyannote`+`CAM++`/`TitaNet`) 확장, 유형별 그룹핑·모델 하위 설정 UI 및 3회 재귀 검수(UM-nn)를 할 때 | [`docs/24-unified-ondevice-models-diarization-plan.md`](docs/24-unified-ondevice-models-diarization-plan.md) |
+| 폐쇄망·Zscaler 보안 프록시 환경 시스템 인증서(TLS) 대응(모델 다운로드·HTTP/WebSocket·Android CA) 및 3회 재귀 검수(TLS-nn)를 할 때 | [`docs/25-corporate-tls-system-certs-plan.md`](docs/25-corporate-tls-system-certs-plan.md) |
 | 옛 항목(LO-nn)의 요구사항을 볼 때 | [`docs/07-backlog.ko.md`](docs/07-backlog.ko.md), 열린 이슈는 [`docs/06-roadmap.md`](docs/06-roadmap.md) |
 | 기능의 동작 계약과 수용 기준을 확인하거나 바꿀 때 | [`docs/specs/`](docs/specs/)의 해당 스펙 |
 | `build.sh`를 바꿀 때 | [`docs/specs/build-entrypoint.md`](docs/specs/build-entrypoint.md) |
