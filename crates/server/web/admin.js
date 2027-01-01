@@ -455,7 +455,7 @@ function show() {
     }
   }
   const hasEditingOptions = dirtyOptionCards.size > 0;
-  if (!hasEditingOptions) {
+  if (!hasEditingOptions || drawn.models === null) {
     draw("models", [
       modelFilter, s.models, config.stt_model, config.llm_model, s.active_runtime,
       s.active_sherpa_runtime, config.model_options, config.diarization_enabled,
@@ -642,21 +642,15 @@ function buildModelOptionsPanel(m, config) {
       buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.sense_voice.threads)),
     );
   } else if (key === "cohere") {
+    // 자체 서버 Cohere 2B(llama-server)는 언어·스레드만 실제로 소비한다.
     form.append(
       buildOptionField(`${pfx}-lang`, "명시 언어 코드", langInput(opts.cohere.language)),
-      buildCheckField(`${pfx}-punct`, "문장부호 출력", opts.cohere.use_punct),
-      buildCheckField(`${pfx}-itn`, "역텍스트 정규화(ITN) 사용", opts.cohere.use_itn),
       buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.cohere.threads)),
     );
   } else if (key === "qwen_asr") {
+    // 자체 서버 Qwen3-ASR(llama-server)은 언어·스레드만 실제로 소비한다.
     form.append(
       buildOptionField(`${pfx}-lang`, "언어 코드", langInput(opts.qwen_asr.language)),
-      buildOptionField(`${pfx}-chunk`, "VAD 청크 길이(초, 5~30)", make("input", {
-        id: `${pfx}-chunk`, type: "number", min: "5", max: "30", step: "1", value: String(opts.qwen_asr.chunk_seconds ?? 25),
-      })),
-      buildOptionField(`${pfx}-hotwords`, "용어 힌트 (쉼표 구분)", make("input", {
-        id: `${pfx}-hotwords`, value: opts.qwen_asr.hotwords ?? "", placeholder: "예: Weft, Omi", autocomplete: "off",
-      })),
       buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.qwen_asr.threads)),
     );
   } else if (key === "whisper") {
@@ -665,19 +659,15 @@ function buildModelOptionsPanel(m, config) {
       buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.whisper.threads)),
     );
   } else if (key === "nemotron") {
-    const sel = make("select", { id: `${pfx}-latency` });
-    for (const ms of [160, 320, 560, 1120]) {
-      const opt = make("option", { value: String(ms) }, `${ms}ms`);
-      if (Number(opts.nemotron.latency_ms) === ms) opt.selected = true;
-      sel.append(opt);
-    }
     form.append(
-      buildOptionField(`${pfx}-latency`, "스트리밍 지연 (ms)", make("div", { className: "select-wrap" }, sel)),
       buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.nemotron.threads)),
     );
   } else if (key === "llm") {
+    const isQwen = (m.family ?? "").toLowerCase() === "qwen" || m.id.toLowerCase().startsWith("qwen");
+    if (isQwen) {
+      form.append(buildCheckField(`${pfx}-no-think`, "사고 모드 끄기 (--reasoning off)", opts.llm.disable_thinking));
+    }
     form.append(
-      buildCheckField(`${pfx}-no-think`, "사고 모드 끄기 (--reasoning off)", opts.llm.disable_thinking),
       buildCheckField(`${pfx}-gpu`, "GPU/Metal 가속 사용", opts.llm.use_gpu),
       buildOptionField(`${pfx}-ctx`, "컨텍스트 길이 (1024~32768)", make("input", {
         id: `${pfx}-ctx`, type: "number", min: "1024", max: "32768", step: "512", value: String(opts.llm.context_size ?? 8192),
@@ -749,25 +739,24 @@ function buildModelOptionsPanel(m, config) {
         next.sense_voice = { language: $(`${pfx}-lang`).value.trim(), use_itn: $(`${pfx}-itn`).checked, threads };
       } else if (key === "cohere") {
         next.cohere = {
+          ...next.cohere,
           language: $(`${pfx}-lang`).value.trim(),
-          use_punct: $(`${pfx}-punct`).checked,
-          use_itn: $(`${pfx}-itn`).checked,
           threads,
         };
       } else if (key === "qwen_asr") {
         next.qwen_asr = {
+          ...next.qwen_asr,
           language: $(`${pfx}-lang`).value.trim(),
-          chunk_seconds: intVal(`${pfx}-chunk`, 5, 30, "청크 길이는 5~30초 사이입니다"),
-          hotwords: $(`${pfx}-hotwords`).value.trim(),
           threads,
         };
       } else if (key === "whisper") {
         next.whisper = { language: $(`${pfx}-lang`).value.trim(), threads };
       } else if (key === "nemotron") {
-        next.nemotron = { latency_ms: Number($(`${pfx}-latency`).value), threads };
+        next.nemotron = { ...next.nemotron, threads };
       } else if (key === "llm") {
+        const noThink = $(`${pfx}-no-think`);
         next.llm = {
-          disable_thinking: $(`${pfx}-no-think`).checked,
+          disable_thinking: noThink ? noThink.checked : next.llm.disable_thinking,
           use_gpu: $(`${pfx}-gpu`).checked,
           context_size: intVal(`${pfx}-ctx`, 1024, 32768, "컨텍스트 크기는 1024~32768 사이입니다"),
           threads,
@@ -801,7 +790,11 @@ function modelRow(m) {
     used = m.id === config.stt_model || m.id === config.llm_model;
   }
   const mine = download?.id === m.id ? download : null;
-  const metaPrefix = m.family ? `[${m.family}] ` : "";
+  const normName = m.name.toLowerCase();
+  const normFamily = (m.family ?? "").toLowerCase();
+  const metaPrefix = m.family && !normName.includes(normFamily) && m.family !== "런타임"
+    ? `[${m.family}] `
+    : "";
   const detail = [m.size ? size(m.size) : null, m.note].filter(Boolean).join(" · ");
   let li;
   if (mine?.active) {

@@ -256,7 +256,7 @@ flowchart TD
 매 사이클마다 구현 문맥 없는 새 `research` 읽기 전용 독립 검수 에이전트에 Android·macOS·Server 캡처와 테스트 출력·diff를 투입해 **Top 3 가장 어색하거나 고쳐야 할 점**(+ 가치 있는 초과 항목 허용, 사소한 즉시 수정 미산입)을 도출·가이드 선교정·재구현·검증·`--no-ff` 병합한다. 3회차 치명 결함 잔존 시 `Cycle 4` 추가.
 
 #### UM-11 — Cycle 1: 독립 검수 → Top 3(+추가/사소) → 구현·검증·병합
-- **선행**: `UM-10` | **상태**: `대기` | **완료 조건**: 증거 수집→독립 검수→§8.2 기록→가이드 선교정→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
+- **선행**: `UM-10` | **상태**: `완료` | **완료 조건**: 증거 수집→독립 검수→§8.2 기록→가이드 선교정→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 독립 검수(치명 0, 높음 3, 추가 3, 사소 3) 수령, `docs/11`·`docs/14` 선교정 후 수정 구현·검증 통과(`weft-server`, `weft-macos` 114, Android 192 passed / 2 skipped / `lintDebug`, dev APK, macOS dev 앱) 및 `main` `--no-ff` 병합. | **남은 쟁점**: Cycle 2에서 macOS `SettingsTab::Models`·Android 실카탈로그 아코디언 캡처 확보 필수.
 
 #### UM-12 — Cycle 2: Cycle 1 산출물 재투입 검수 → Top 3(+추가/사소) → 구현·검증·병합
 - **선행**: `UM-11` | **상태**: `대기` | **완료 조건**: Cycle 1 병합본 재투입→독립 검수→§8.2 기록→구현·검증→`--no-ff` 병합, 임시 파일 삭제. | **검증 근거**: 미실행 | **남은 쟁점**: 없음.
@@ -279,7 +279,7 @@ flowchart TD
 ### 8.2 사이클별 독립 검수 기록
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`UM-11`) | 대기 | — | — | — |
+| Cycle 1 (`UM-11`) | `7b1f7ec` + 캡처 6종 | ① Android `DiarizingSpeechEngine` 발화 단위 리셋 → 유계 세션 컨텍스트(45초 이하 전체 / 초과 시 25초 앵커+현재 발화) 전환 ② Server `infer.rs` `--clustering.threshold`→`--clustering.cluster-threshold`, ITN `1`/`0`, `--reasoning off` Qwen 한정 및 미배선 옵션(TUI/Web) 제거 ③ Android `Diarizat...`→`Speakers`·미설치 사전 선택 보조 액션화, `admin_preview.py` ID 정본 동기화, `admin.js` 중복 `[Family]` 접두사 제거·필터 즉시 재렌더 (+ `LlamaLlm` 비-OOM/취소 unload, `diarizer.rs` `-->`, `sherpa_runtime.rs` 죽은 분기 제거, `DemoActivity` `--ez full_models`) | `diarizer.rs` `-->`, `sherpa_runtime.rs` `WhisperSmallOnnx` 제거 | `fix/2027-01-01-um11-c1-fixes` (병합·검증 통과: Server, macOS 114, Android 194/`lintDebug`) |
 | Cycle 2 (`UM-12`) | 대기 | — | — | — |
 | Cycle 3 (`UM-13`) | 대기 | — | — | — |
 
@@ -295,3 +295,4 @@ flowchart TD
 | 2027-01-01 | `UM-06`·`UM-07` 완료 | macOS `offline_models.rs` 22종 모델·`sherpa-onnx v2.0.4` CLI 런타임 정본 추가, `sherpa_runtime.rs`·`diarizer.rs` 신설(`unsafe_code = "deny"` 유지), `local_runtime.rs`·`whisper_stt.rs`·`state.rs` 전 모델·옵션·자동 화자 구분 배선, `SettingsTab::Models` 3대 유형 그룹핑·필터·`TinyASR` 하위 이동·전 모델 하위 패널 개편. `./build.sh test --target app --platform macos` 통과(114 passed, 0 failed) | `feat/2027-01-01-um06-07-macos` |
 | 2027-01-01 | `UM-05` 완료 | Android `LLAMA_CATALOG` 통합 연결 및 `LlamaLlm`/`LiteRT-LM` 공존 라우팅(상호 해제·옵션 반영), `SttSinkHandle::segment_with_speaker` FFI 확장 및 `DiarizingSpeechEngine`→`SpeechStream` 화자 ID 배선, `ModelsScreen` 4필터(`전체\|전사\|추론\|화자 구분`)·3대 유형 그룹·`TinyASR` 및 전 모델 하위 설정 아코디언·`ProcessingScreen` 화자 구분 바로가기 개편 완료. `./build.sh test --target core`(`weft-ffi` 6 passed)·`./build.sh test --target app --platform android`(191 passed, 2 skipped, `lintDebug` 통과)·`:app:compileDebugAndroidTestKotlin` 통과 | `feat/2027-01-01-um05-android-models-ui` |
 | 2027-01-01 | `UM-09`·`UM-10` 완료 | `main`(`b93e929`) 전 표면 회귀·빌드(`fmt`, `build_test`, `weft-llama`, `./build.sh test`, macOS 114, Android APK `jniLibs` 5종, iOS 셸, macOS dev) 통과. `docs/14`, 스펙·매뉴얼·`README.md`(145줄)·`SUMMARY.ko.md`·`scripts/admin_preview.py` 정합 및 깨진 링크 0건 확인 | `docs/2027-01-01-um09-um10-sync` |
+| 2027-01-01 | `UM-11` 완료 | Cycle 1 독립 검수(치명 0) Top 3+추가+사소 수정: Android 세션 컨텍스트 화자 구분·`Speakers` 라벨·사전 선택 보조 액션·`LlamaLlm` 전 오류/취소 unload·`DemoActivity` `full_models`, Server `--clustering.cluster-threshold`·ITN `1`/`0`·Qwen 한정 `--reasoning off`·미배선 옵션 제거·`admin_preview.py` 정본 ID·중복 `[Family]` 접두사 제거·필터 즉시 재렌더, macOS `-->` 파싱·죽은 분기 제거. Server/macOS/Android 전체 테스트·빌드 통과 | `fix/2027-01-01-um11-c1-fixes` |

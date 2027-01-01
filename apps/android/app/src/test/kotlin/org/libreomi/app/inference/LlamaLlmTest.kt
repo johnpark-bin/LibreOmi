@@ -204,26 +204,29 @@ class LlamaLlmTest {
         assertEquals("", llm.complete(qwen, file, request()) { true })
         assertEquals(0, fake.callCount)
 
-        // 실행 중 CancellationException -> 빈 문자열 반환
+        // 실행 중 CancellationException -> 빈 문자열 반환 + 로드 시도 후 즉시 unload
         fake.errorToThrow = CancellationException("__WEFT_CANCELLED__")
         assertEquals("", llm.complete(qwen, file, request()) { false })
+        assertEquals(1, fake.unloadCount)
 
         // OutOfMemoryError -> 즉시 unload + Retryable
         fake.errorToThrow = OutOfMemoryError("oom")
         val oomErr = runCatching { llm.complete(qwen, file, request()) { false } }.exceptionOrNull()
         assertTrue(oomErr is InferenceFailure.Retryable)
-        assertEquals(1, fake.unloadCount)
+        assertEquals(2, fake.unloadCount)
 
-        // 문맥 초과 -> Retryable
+        // 문맥 초과 -> 즉시 unload + Retryable
         fake.errorToThrow = RuntimeException("입력이 로컬 추론 문맥 상한을 넘었습니다")
         val ctxErr = runCatching { llm.complete(qwen, file, request()) { false } }.exceptionOrNull()
         assertTrue(ctxErr is InferenceFailure.Retryable)
         assertEquals("llm: context limit exceeded", (ctxErr as InferenceFailure.Retryable).reason)
+        assertEquals(3, fake.unloadCount)
 
-        // 네이티브 라이브러리 미로드 -> Permanent
+        // 네이티브 라이브러리 미로드 -> 즉시 unload + Permanent
         fake.errorToThrow = UnsatisfiedLinkError("missing libweft_llama_jni.so")
         val linkErr = runCatching { llm.complete(qwen, file, request()) { false } }.exceptionOrNull()
         assertTrue(linkErr is InferenceFailure.Permanent)
+        assertEquals(4, fake.unloadCount)
     }
 
     @Test
@@ -380,5 +383,20 @@ class LlamaLlmTest {
         assertEquals(1, liteRtCalls)
         assertFalse(lastLiteRtGpu)
         assertEquals(2_048, lastLiteRtCtx)
+    }
+
+    @Test
+    fun `비-OOM 문맥 초과 오류 시에도 네이티브 캐시를 즉시 해제해 메모리 누수를 막는다`() = runTest {
+        val modelFile = File(tempDir, "model.gguf").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val fake = FakeRuntime().apply {
+            errorToThrow = RuntimeException("입력이 로컬 추론 문맥 상한을 넘었습니다")
+        }
+        val llama = LlamaLlm(this, { Long.MAX_VALUE }, fake)
+        val spec = LLAMA_MODEL_SPECS.first()
+        val err = runCatching {
+            llama.complete(spec, modelFile, request(), LlamaLlmOptions(), cancelled = { false })
+        }.exceptionOrNull()
+        assertTrue(err is InferenceFailure.Retryable)
+        assertEquals(1, fake.unloadCount)
     }
 }

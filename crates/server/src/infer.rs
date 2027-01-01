@@ -668,8 +668,10 @@ fn build_llama_args(
         }
         Role::Llm => {
             args.extend(["-c".into(), opts.llm.context_size.to_string().into()]);
-            // 사고 과정이 max_tokens를 먹으면 요약이 잘린다.
-            if opts.llm.disable_thinking {
+            // 사고 과정이 max_tokens를 먹으면 요약이 잘린다. Qwen 계열에서만 `--reasoning off`를 넘긴다.
+            let is_qwen = model.family.eq_ignore_ascii_case("qwen")
+                || model.id.to_ascii_lowercase().starts_with("qwen");
+            if opts.llm.disable_thinking && is_qwen {
                 args.extend(["--reasoning".into(), "off".into()]);
             }
             if !opts.llm.use_gpu {
@@ -699,7 +701,13 @@ fn build_sherpa_stt_args(
         args.push(format!("--tokens={}", tokens_file.display()).into());
         args.push(format!("--sense-voice-model={}", model_file.display()).into());
         args.push(format!("--sense-voice-language={lang}").into());
-        args.push(format!("--sense-voice-use-itn={}", opts.sense_voice.use_itn).into());
+        args.push(
+            format!(
+                "--sense-voice-use-itn={}",
+                if opts.sense_voice.use_itn { 1 } else { 0 }
+            )
+            .into(),
+        );
         if opts.sense_voice.threads > 0 {
             args.push(format!("--num-threads={}", opts.sense_voice.threads).into());
         }
@@ -804,6 +812,43 @@ pub fn parse_diarization_output(stdout: &str) -> Vec<SpeakerTurn> {
     turns
 }
 
+/// `sherpa-onnx-offline-speaker-diarization` CLI 인자를 구성한다.
+pub fn build_diarization_args(
+    pyannote_model: &Path,
+    embedding_model: &Path,
+    wav_path: &Path,
+    config: &Config,
+) -> Vec<OsString> {
+    let mut args = vec![
+        format!("--segmentation.pyannote-model={}", pyannote_model.display()).into(),
+        format!("--embedding.model={}", embedding_model.display()).into(),
+    ];
+    if config.diarization_max_speakers > 0 {
+        args.push(
+            format!(
+                "--clustering.num-clusters={}",
+                config.diarization_max_speakers
+            )
+            .into(),
+        );
+    } else {
+        args.push(
+            format!(
+                "--clustering.cluster-threshold={:.2}",
+                config.diarization_threshold
+            )
+            .into(),
+        );
+    }
+    if config.diarization_threads > 0 {
+        let t = config.diarization_threads;
+        args.push(format!("--segmentation.num-threads={t}").into());
+        args.push(format!("--embedding.num-threads={t}").into());
+    }
+    args.push(wav_path.as_os_str().to_owned());
+    args
+}
+
 /// `sherpa-onnx-offline-speaker-diarization` 서브프로세스를 실행해 화자 구간을 추출한다.
 pub fn diarize_wav_with_cli(
     cli: &Path,
@@ -813,31 +858,15 @@ pub fn diarize_wav_with_cli(
     config: &Config,
 ) -> io::Result<Vec<SpeakerTurn>> {
     let mut cmd = Command::new(cli);
-    cmd.arg(format!(
-        "--segmentation.pyannote-model={}",
-        pyannote_model.display()
+    cmd.args(build_diarization_args(
+        pyannote_model,
+        embedding_model,
+        wav_path,
+        config,
     ))
-    .arg(format!("--embedding.model={}", embedding_model.display()));
-    if config.diarization_max_speakers > 0 {
-        cmd.arg(format!(
-            "--clustering.num-clusters={}",
-            config.diarization_max_speakers
-        ));
-    } else {
-        cmd.arg(format!(
-            "--clustering.threshold={:.2}",
-            config.diarization_threshold
-        ));
-    }
-    if config.diarization_threads > 0 {
-        let t = config.diarization_threads;
-        cmd.arg(format!("--segmentation.num-threads={t}"));
-        cmd.arg(format!("--embedding.num-threads={t}"));
-    }
-    cmd.arg(wav_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
     apply_sherpa_lib_env(&mut cmd, cli);
     let output = cmd.output()?;
     if !output.status.success() {
@@ -1240,5 +1269,55 @@ bad line
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(!args_no_off.iter().any(|a| a == "--reasoning"));
+
+        // Gemma(비-Qwen)에서는 disable_thinking=true여도 `--reasoning off`를 붙이지 않는다.
+        opts.llm.disable_thinking = true;
+        let gemma = models::find("gemma-4-26b-a4b-qat-q4").unwrap();
+        let gemma_args: Vec<String> = build_llama_args(Role::Llm, gemma, dir.path(), &opts)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!gemma_args.iter().any(|a| a == "--reasoning"));
+
+        // 공용 화자 구분 CLI 임계값 플래그는 `--clustering.cluster-threshold`여야 한다.
+        let cfg = Config::default();
+        let diar_args: Vec<String> = build_diarization_args(
+            Path::new("seg.onnx"),
+            Path::new("emb.onnx"),
+            Path::new("a.wav"),
+            &cfg,
+        )
+        .into_iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            diar_args
+                .iter()
+                .any(|a| a == "--clustering.cluster-threshold=0.50")
+        );
+        assert!(
+            !diar_args
+                .iter()
+                .any(|a| a.starts_with("--clustering.threshold="))
+        );
+
+        // SenseVoice ITN 플래그는 1/0 정수 형식이다.
+        let sv = models::find(models::SENSEVOICE_SMALL_ID).unwrap();
+        opts.sense_voice.use_itn = true;
+        let sv_on: Vec<String> =
+            build_sherpa_stt_args(sv, dir.path(), Path::new("a.wav"), "ko", &opts)
+                .unwrap()
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert!(sv_on.iter().any(|a| a == "--sense-voice-use-itn=1"));
+        opts.sense_voice.use_itn = false;
+        let sv_off: Vec<String> =
+            build_sherpa_stt_args(sv, dir.path(), Path::new("a.wav"), "ko", &opts)
+                .unwrap()
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert!(sv_off.iter().any(|a| a == "--sense-voice-use-itn=0"));
     }
 }

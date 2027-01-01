@@ -148,7 +148,6 @@ pub enum SherpaSttKind {
     SenseVoiceSmall,
     CohereNano,
     Qwen3Asr0_6b,
-    WhisperSmallOnnx,
     NemotronStreaming,
 }
 
@@ -175,7 +174,6 @@ impl SherpaSttKind {
             Self::SenseVoiceSmall => SENSEVOICE_MODEL_ID,
             Self::CohereNano => COHERE_NANO_MODEL_ID,
             Self::Qwen3Asr0_6b => QWEN3_ASR_0_6B_MODEL_ID,
-            Self::WhisperSmallOnnx => "whisper-small-onnx",
             Self::NemotronStreaming => match requested_id.trim() {
                 NEMOTRON_160MS_MODEL_ID => NEMOTRON_160MS_MODEL_ID,
                 NEMOTRON_320MS_MODEL_ID => NEMOTRON_320MS_MODEL_ID,
@@ -312,34 +310,6 @@ pub fn build_sherpa_stt_args(
             let hotwords = opts.qwen_asr.hotwords.trim();
             if !hotwords.is_empty() {
                 args.push(format!("--qwen3-asr-hotwords={hotwords}").into());
-            }
-            args.push(format!("--num-threads={threads}").into());
-        }
-        SherpaSttKind::WhisperSmallOnnx => {
-            let lang_raw = if !opts.whisper.language.trim().is_empty() {
-                &opts.whisper.language
-            } else {
-                global_lang
-            };
-            let lang = normalize_lang_or_auto(lang_raw);
-            let threads = effective_threads(opts.whisper.threads);
-            args.push(
-                format!(
-                    "--whisper-encoder={}",
-                    model_dir.join("small-encoder.int8.onnx").display()
-                )
-                .into(),
-            );
-            args.push(
-                format!(
-                    "--whisper-decoder={}",
-                    model_dir.join("small-decoder.int8.onnx").display()
-                )
-                .into(),
-            );
-            args.push(format!("--tokens={}", model_dir.join("small-tokens.txt").display()).into());
-            if lang != "auto" {
-                args.push(format!("--whisper-language={lang}").into());
             }
             args.push(format!("--num-threads={threads}").into());
         }
@@ -959,16 +929,6 @@ mod tests {
                 .any(|s| s.starts_with("--qwen3-asr-conv-frontend="))
         );
         assert!(qw.iter().any(|s| s == "--qwen3-asr-hotwords=Weft, Omi"));
-
-        let wh = arg_strings(&build_sherpa_stt_args(
-            SherpaSttKind::WhisperSmallOnnx,
-            dir,
-            wav,
-            "ko",
-            &opts,
-        ));
-        assert!(wh.iter().any(|s| s.starts_with("--whisper-encoder=")));
-        assert!(wh.iter().any(|s| s == "--whisper-language=ko"));
 
         let nem = arg_strings(&build_sherpa_stt_args(
             SherpaSttKind::NemotronStreaming,

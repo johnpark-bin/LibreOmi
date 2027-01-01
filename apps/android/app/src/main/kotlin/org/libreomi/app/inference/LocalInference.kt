@@ -40,20 +40,37 @@ internal data class LlmPoolKey(
 )
 
 /**
- * 발화 종료 시 공용 화자 구분을 자동 호출하기 위한 경량 `SpeechEngine` 래퍼.
- * 화자 구분이 비활성이거나 모델 미설치면 래퍼를 씌우지 않아 추가 버퍼를 할당하지 않는다.
+ * 세션 단위 공용 화자 구분을 자동 호출하는 `SpeechEngine` 래퍼.
+ * 단일 발화만 매번 넘기면 화자 ID가 매번 0으로 초기화되므로, 유계 세션 컨텍스트(45초 이하 전체,
+ * 초과 시 초기 25초 앵커 + 현재 발화)를 함께 전달해 A→B→A 화자 일관성과 메모리 상한을 동시에 지킨다.
  */
 internal class DiarizingSpeechEngine(
     private val delegate: SpeechEngine,
     private val maxBufferSamples: Int = UtteranceBuffer.MAX_BUFFER_SAMPLES,
-    private val onDiarize: (audio: FloatArray, text: String) -> Long,
+    private val maxContextSamples: Int = DEFAULT_CONTEXT_SAMPLES,
+    private val anchorSamples: Int = DEFAULT_ANCHOR_SAMPLES,
+    private val onDiarize: (contextAudio: FloatArray, utteranceSeg: Segment) -> Long,
 ) : SpeechEngine {
     private val buffer = UtteranceBuffer(maxBufferSamples)
+    private val sessionAnchor = UtteranceBuffer(anchorSamples)
+    private val sessionAudio = UtteranceBuffer(maxContextSamples)
+    private var sessionSampleCursor = 0L
+    private var utteranceStartInSession = -1L
 
     override fun isSpeech(window: FloatArray): Boolean = delegate.isSpeech(window)
 
     override fun accept(samples: FloatArray): String {
+        if (utteranceStartInSession < 0L) {
+            utteranceStartInSession = sessionSampleCursor
+        }
         buffer.append(samples)
+        if (sessionAnchor.size < anchorSamples) {
+            val room = anchorSamples - sessionAnchor.size
+            val slice = if (samples.size <= room) samples else samples.copyOfRange(0, room)
+            sessionAnchor.append(slice)
+        }
+        sessionAudio.append(samples)
+        sessionSampleCursor += samples.size
         return delegate.accept(samples)
     }
 
@@ -62,8 +79,36 @@ internal class DiarizingSpeechEngine(
     override fun endUtteranceWithSpeaker(): UtteranceResult {
         val text = delegate.endUtterance()
         val audio = buffer.drain()
+        val uttStart = utteranceStartInSession.coerceAtLeast(0L)
+        utteranceStartInSession = -1L
         val speakerId = if (text.isNotBlank() && audio.isNotEmpty()) {
-            onDiarize(audio, text).coerceAtLeast(0L)
+            val (contextAudio, segStartSec, segEndSec) = if (sessionSampleCursor <= maxContextSamples) {
+                val snapshot = sessionAudio.snapshot()
+                val startS = uttStart.coerceIn(0L, snapshot.size.toLong()).toDouble() / SpeechStream.RATE
+                val endS = (uttStart + audio.size).coerceIn(0L, snapshot.size.toLong()).toDouble() / SpeechStream.RATE
+                Triple(snapshot, startS, endS.coerceAtLeast(startS + 0.01))
+            } else {
+                // 긴 세션에서는 초반 화자 앵커(최대 25초)와 현재 발화를 이어 붙여 메모리와 지연 상한을 지킨다.
+                val anchor = sessionAnchor.snapshot()
+                val combined = FloatArray(anchor.size + audio.size)
+                anchor.copyInto(combined, 0)
+                audio.copyInto(combined, anchor.size)
+                val startS = anchor.size.toDouble() / SpeechStream.RATE
+                val endS = combined.size.toDouble() / SpeechStream.RATE
+                Triple(combined, startS, endS.coerceAtLeast(startS + 0.01))
+            }
+            val seg = Segment(
+                text = text,
+                speakerId = 0L,
+                start = segStartSec,
+                end = segEndSec,
+                isUser = false,
+                startAt = null,
+                endAt = null,
+                rawText = null,
+                userEdited = false,
+            )
+            onDiarize(contextAudio, seg).coerceAtLeast(0L)
         } else {
             0L
         }
@@ -72,12 +117,25 @@ internal class DiarizingSpeechEngine(
 
     override fun resetSpeech() {
         buffer.clear()
+        sessionAnchor.clear()
+        sessionAudio.clear()
+        sessionSampleCursor = 0L
+        utteranceStartInSession = -1L
         delegate.resetSpeech()
     }
 
     override fun close() {
         buffer.clear()
+        sessionAnchor.clear()
+        sessionAudio.clear()
+        sessionSampleCursor = 0L
+        utteranceStartInSession = -1L
         delegate.close()
+    }
+
+    companion object {
+        const val DEFAULT_CONTEXT_SAMPLES = 45 * SpeechStream.RATE
+        const val DEFAULT_ANCHOR_SAMPLES = 25 * SpeechStream.RATE
     }
 }
 
@@ -141,21 +199,10 @@ class LocalInference internal constructor(
             DiarizingSpeechEngine(
                 delegate = baseEngine,
                 maxBufferSamples = maxUtteranceSamples + 2 * SpeechStream.RATE,
-            ) { audio, text ->
-                // 발화 단위 자동 화자 구분 배선. 실패·OOM 시에도 전사 텍스트는 보존한다.
+            ) { contextAudio, seg ->
+                // 유계 세션 컨텍스트 자동 화자 구분 배선. 실패·OOM 시에도 전사 텍스트는 보존한다.
                 runCatching {
-                    val seg = Segment(
-                        text = text,
-                        speakerId = 0L,
-                        start = 0.0,
-                        end = audio.size.toDouble() / SpeechStream.RATE,
-                        isUser = false,
-                        startAt = null,
-                        endAt = null,
-                        rawText = null,
-                        userEdited = false,
-                    )
-                    diarizer.diarize(audio, listOf(seg), chosen.id, settings).firstOrNull()?.speakerId ?: 0L
+                    diarizer.diarize(contextAudio, listOf(seg), chosen.id, settings).firstOrNull()?.speakerId ?: 0L
                 }.onFailure { err ->
                     if (err is OutOfMemoryError || "out of memory" in err.message.orEmpty()) {
                         releaseAllPools()

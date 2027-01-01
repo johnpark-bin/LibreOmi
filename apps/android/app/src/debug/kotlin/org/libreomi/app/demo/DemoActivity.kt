@@ -20,6 +20,11 @@ class DemoActivity : MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Demo.fail = intent.getBooleanExtra("fail", false)
+        if (intent.getBooleanExtra("full_models", false)) {
+            DemoModels.showTinyAsr = true
+            DemoModels.showOfflineStt = true
+            DemoModels.showDiarization = true
+        }
         if (savedInstanceState == null && intent.getBooleanExtra("seed", false)) {
             val graph = (application as App).graph
             graph.scope.launch { graph.data.io { importBackup(demoBackup(System.currentTimeMillis()), ImportMode.REPLACE) } }

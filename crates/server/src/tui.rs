@@ -19,8 +19,8 @@ use ratatui::{
 use weft_core::settings::{
     CustomHeader, DIARIZATION_EMBEDDING_CAMPPLUS, DIARIZATION_EMBEDDING_TITANET,
     OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, OPENCODE_GO_SESSION_VALUE,
-    OnDeviceModelOptions, clamp_llm_context_size, clamp_qwen_chunk_seconds,
-    normalize_diarization_embedding, opencode_go_header, validate_custom_header,
+    OnDeviceModelOptions, clamp_llm_context_size, normalize_diarization_embedding,
+    opencode_go_header, validate_custom_header,
 };
 
 use crate::{
@@ -117,11 +117,7 @@ impl ModelFilter {
 enum ModelOptField {
     Language(&'static str),
     Threads(&'static str),
-    UsePunct,
     UseItn(&'static str),
-    ChunkSeconds,
-    Hotwords,
-    LatencyMs,
     DisableThinking,
     UseGpu,
     ContextSize,
@@ -218,8 +214,7 @@ impl App {
         let Some(s) = &self.snapshot else { return 0 };
         if self.tab == 1 && self.model_options_open {
             return selected_model(s, self.model_filter, self.selected)
-                .and_then(|m| m.option_key.as_deref())
-                .map_or(0, |k| model_option_fields(k).len());
+                .map_or(0, |m| model_option_fields_for(m).len());
         }
         [
             0,
@@ -852,8 +847,7 @@ impl App {
 
     fn model_option_enter(&self, s: &Snapshot) -> Option<Result<Popup, Command>> {
         let model = selected_model(s, self.model_filter, self.selected)?;
-        let key = model.option_key.as_deref()?;
-        let field = *model_option_fields(key).get(self.model_option_selected)?;
+        let field = *model_option_fields_for(model).get(self.model_option_selected)?;
         let cfg = &s.config;
         let opts = &cfg.model_options;
         let input = |title, hint: Cow<'static, str>, text, submit: SubmitFn| Popup::Input {
@@ -908,11 +902,6 @@ impl App {
                     }),
                 ))
             }
-            ModelOptField::UsePunct => {
-                let mut next = opts.clone();
-                next.cohere.use_punct = !next.cohere.use_punct;
-                Err(Command::SetModelOptions { options: next })
-            }
             ModelOptField::UseItn(section) => {
                 let mut next = opts.clone();
                 if section == "cohere" {
@@ -920,41 +909,6 @@ impl App {
                 } else {
                     next.sense_voice.use_itn = !next.sense_voice.use_itn;
                 }
-                Err(Command::SetModelOptions { options: next })
-            }
-            ModelOptField::ChunkSeconds => Ok(input(
-                "VAD 청크 길이(초)",
-                Cow::Borrowed("5~30초 (기본 25초)"),
-                opts.qwen_asr.chunk_seconds.to_string(),
-                Box::new(|text, snap| {
-                    let val = parse_u8_range(text, 5, 30, "5~30 사이 정수를 입력하세요")?;
-                    let mut next = snap.config.model_options.clone();
-                    next.qwen_asr.chunk_seconds = clamp_qwen_chunk_seconds(val);
-                    Ok(Some(Command::SetModelOptions {
-                        options: next.normalized(),
-                    }))
-                }),
-            )),
-            ModelOptField::Hotwords => Ok(input(
-                "용어 힌트 (hotwords)",
-                Cow::Borrowed("쉼표로 구분해 입력 (비우면 없음)"),
-                opts.qwen_asr.hotwords.clone(),
-                Box::new(|text, snap| {
-                    let mut next = snap.config.model_options.clone();
-                    next.qwen_asr.hotwords = text.to_owned();
-                    Ok(Some(Command::SetModelOptions {
-                        options: next.normalized(),
-                    }))
-                }),
-            )),
-            ModelOptField::LatencyMs => {
-                let mut next = opts.clone();
-                next.nemotron.latency_ms = match next.nemotron.latency_ms {
-                    160 => 320,
-                    320 => 560,
-                    560 => 1120,
-                    _ => 160,
-                };
                 Err(Command::SetModelOptions { options: next })
             }
             ModelOptField::DisableThinking => {
@@ -1413,7 +1367,7 @@ impl App {
         area: Rect,
         s: &Snapshot,
         model: &ModelRow,
-        opt_key: &str,
+        _opt_key: &str,
     ) {
         let [head, list] =
             Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(area);
@@ -1425,7 +1379,7 @@ impl App {
             Line::from(model.note.as_str()).dim(),
         ];
         frame.render_widget(Paragraph::new(head_lines), head);
-        let fields = model_option_fields(opt_key);
+        let fields = model_option_fields_for(model);
         let rows: Vec<Row> = fields
             .iter()
             .map(|&field| {
@@ -2160,6 +2114,31 @@ fn selected_model(s: &Snapshot, filter: ModelFilter, idx: usize) -> Option<&Mode
     filtered_models(s, filter).get(idx).copied()
 }
 
+fn model_option_fields_for(model: &ModelRow) -> &'static [ModelOptField] {
+    let Some(key) = model.option_key.as_deref() else {
+        return &[];
+    };
+    if key == "llm" {
+        let is_qwen = model.family.eq_ignore_ascii_case("qwen")
+            || model.id.to_ascii_lowercase().starts_with("qwen");
+        return if is_qwen {
+            &[
+                ModelOptField::DisableThinking,
+                ModelOptField::UseGpu,
+                ModelOptField::ContextSize,
+                ModelOptField::Threads("llm"),
+            ]
+        } else {
+            &[
+                ModelOptField::UseGpu,
+                ModelOptField::ContextSize,
+                ModelOptField::Threads("llm"),
+            ]
+        };
+    }
+    model_option_fields(key)
+}
+
 fn model_option_fields(key: &str) -> &'static [ModelOptField] {
     match key {
         "tinyasr" => &[
@@ -2173,21 +2152,17 @@ fn model_option_fields(key: &str) -> &'static [ModelOptField] {
         ],
         "cohere" => &[
             ModelOptField::Language("cohere"),
-            ModelOptField::UsePunct,
-            ModelOptField::UseItn("cohere"),
             ModelOptField::Threads("cohere"),
         ],
         "qwen_asr" => &[
             ModelOptField::Language("qwen_asr"),
-            ModelOptField::ChunkSeconds,
             ModelOptField::Threads("qwen_asr"),
-            ModelOptField::Hotwords,
         ],
         "whisper" => &[
             ModelOptField::Language("whisper"),
             ModelOptField::Threads("whisper"),
         ],
-        "nemotron" => &[ModelOptField::LatencyMs, ModelOptField::Threads("nemotron")],
+        "nemotron" => &[ModelOptField::Threads("nemotron")],
         "llm" => &[
             ModelOptField::DisableThinking,
             ModelOptField::UseGpu,
@@ -2272,7 +2247,6 @@ fn format_model_option(s: &Snapshot, field: ModelOptField) -> (&'static str, Str
             ("언어 코드", lang_or_auto(lang))
         }
         ModelOptField::Threads(sec) => ("스레드 수", auto_or(model_threads(opts, sec), "")),
-        ModelOptField::UsePunct => ("문장부호", on_off(opts.cohere.use_punct)),
         ModelOptField::UseItn(sec) => (
             "역텍스트 정규화(ITN)",
             on_off(if sec == "cohere" {
@@ -2281,18 +2255,6 @@ fn format_model_option(s: &Snapshot, field: ModelOptField) -> (&'static str, Str
                 opts.sense_voice.use_itn
             }),
         ),
-        ModelOptField::ChunkSeconds => {
-            ("VAD 청크(초)", format!("{}초", opts.qwen_asr.chunk_seconds))
-        }
-        ModelOptField::Hotwords => (
-            "용어 힌트",
-            if opts.qwen_asr.hotwords.is_empty() {
-                "없음".into()
-            } else {
-                opts.qwen_asr.hotwords.clone()
-            },
-        ),
-        ModelOptField::LatencyMs => ("스트리밍 지연", format!("{}ms", opts.nemotron.latency_ms)),
         ModelOptField::DisableThinking => ("사고 모드 끄기", on_off(opts.llm.disable_thinking)),
         ModelOptField::UseGpu => ("GPU/Metal 가속", on_off(opts.llm.use_gpu)),
         ModelOptField::ContextSize => ("컨텍스트 크기", format!("{} 토큰", opts.llm.context_size)),

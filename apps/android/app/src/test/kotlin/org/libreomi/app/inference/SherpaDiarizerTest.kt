@@ -332,31 +332,65 @@ class SherpaDiarizerTest {
     }
 
     @Test
-    fun `DiarizingSpeechEngine은 발화 종료 시 오디오를 전달하고 닫을 때 버퍼를 비운다`() {
-        var capturedSamples = 0
-        var capturedText = ""
+    fun `DiarizingSpeechEngine은 세션 컨텍스트를 누적해 다화자 A-B-A를 유지하고 상한·종료 시 정리한다`() {
+        val capturedLengths = mutableListOf<Int>()
+        val capturedTexts = mutableListOf<String>()
+        val capturedStarts = mutableListOf<Double>()
+        var nextText = "발화 A1"
         var delegateClosed = false
         val delegate = object : SpeechEngine {
             override fun isSpeech(window: FloatArray) = true
             override fun accept(samples: FloatArray) = "중간"
-            override fun endUtterance() = "확정 발화"
+            override fun endUtterance() = nextText
             override fun resetSpeech() = Unit
             override fun close() {
                 delegateClosed = true
             }
         }
-        val wrapped = DiarizingSpeechEngine(delegate) { audio, text ->
-            capturedSamples = audio.size
-            capturedText = text
-            3L
+        val wrapped = DiarizingSpeechEngine(
+            delegate = delegate,
+            maxBufferSamples = 4096,
+            maxContextSamples = 3072,
+            anchorSamples = 1024,
+        ) { contextAudio, seg ->
+            capturedLengths.add(contextAudio.size)
+            capturedTexts.add(seg.text)
+            capturedStarts.add(seg.start)
+            // 컨텍스트 앞쪽 화자(A)와 뒷쪽 화자(B)를 구분하는 간이 판정.
+            val segMid = ((seg.start + seg.end) / 2.0 * SpeechStream.RATE).toInt()
+                .coerceIn(0, contextAudio.lastIndex)
+            if (contextAudio[segMid] > 0.5f) 1L else 0L
         }
+        // 발화 1 (A: 0.2f, 512)
         wrapped.accept(FloatArray(512) { 0.2f })
-        wrapped.accept(FloatArray(512) { 0.3f })
-        val result = wrapped.endUtteranceWithSpeaker()
-        assertEquals("확정 발화", result.text)
-        assertEquals(3L, result.speakerId)
-        assertEquals(1024, capturedSamples)
-        assertEquals("확정 발화", capturedText)
+        val r1 = wrapped.endUtteranceWithSpeaker()
+        // 발화 2 (B: 0.8f, 512) -> 컨텍스트 1024 (A+B 포함)
+        nextText = "발화 B1"
+        wrapped.accept(FloatArray(512) { 0.8f })
+        val r2 = wrapped.endUtteranceWithSpeaker()
+        // 발화 3 (A: 0.2f, 512) -> 컨텍스트 1536 (A+B+A 포함)
+        nextText = "발화 A2"
+        wrapped.accept(FloatArray(512) { 0.2f })
+        val r3 = wrapped.endUtteranceWithSpeaker()
+        assertEquals(listOf(0L, 1L, 0L), listOf(r1.speakerId, r2.speakerId, r3.speakerId))
+        assertEquals(listOf(512, 1024, 1536), capturedLengths)
+        assertEquals(listOf("발화 A1", "발화 B1", "발화 A2"), capturedTexts)
+        assertTrue(capturedStarts[1] > capturedStarts[0])
+
+        // 상한(3072) 초과 시 anchor(1024) + 현재 발화(2048)로 유계 유지.
+        nextText = "긴 발화"
+        wrapped.accept(FloatArray(2048) { 0.8f })
+        val r4 = wrapped.endUtteranceWithSpeaker()
+        assertEquals(1L, r4.speakerId)
+        assertEquals(1024 + 2048, capturedLengths.last())
+
+        // resetSpeech()는 세션 누적을 초기화한다.
+        wrapped.resetSpeech()
+        nextText = "새 세션"
+        wrapped.accept(FloatArray(512) { 0.2f })
+        wrapped.endUtteranceWithSpeaker()
+        assertEquals(512, capturedLengths.last())
+
         wrapped.close()
         assertTrue(delegateClosed)
     }

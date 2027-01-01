@@ -246,7 +246,7 @@ internal class UtteranceBuffer(
         size += slice.size
     }
 
-    fun drain(): FloatArray {
+    fun snapshot(): FloatArray {
         if (size == 0) return FloatArray(0)
         val out = FloatArray(size)
         var offset = 0
@@ -254,6 +254,11 @@ internal class UtteranceBuffer(
             chunk.copyInto(out, offset)
             offset += chunk.size
         }
+        return out
+    }
+
+    fun drain(): FloatArray {
+        val out = snapshot()
         clear()
         return out
     }
