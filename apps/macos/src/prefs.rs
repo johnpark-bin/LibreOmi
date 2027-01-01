@@ -1,8 +1,18 @@
 //! macOS 앱 UI·장치 선택 영속화 키와 순수 복원/회귀 헬퍼(UX-02, UXD-11).
 
-use weft_core::audio::{MAX_GAIN_DB, MIN_GAIN_DB};
+use weft_core::{
+    audio::{MAX_GAIN_DB, MIN_GAIN_DB},
+    settings::{
+        CloudLlm, CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER,
+        OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER, ServerProfile, Settings,
+        normalize_server_url, opencode_go_header, validate_custom_header,
+    },
+};
 
 use crate::platform::{audio_input::AudioInputDevice, system_audio::CaptureMode};
+
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 
 pub const KEY_SELECTED_MIC_UID: &str = "selected_mic_uid";
 pub const KEY_SELECTED_MIC_NAME: &str = "selected_mic_name";
@@ -102,6 +112,185 @@ pub fn clamp_zoom_level(raw: Option<f32>) -> f32 {
     }
 }
 
+/// Custom OpenAI 호환 LLM 원클릭 프리셋.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomLlmPreset {
+    OpenCodeGo,
+    OpenRouter,
+    Ollama,
+}
+
+/// Custom 엔드포인트 URL·프리셋·추가 헤더 UI는 `CloudLlm::Custom` 선택 시에만 노출한다.
+pub fn should_show_custom_llm_fields(provider: CloudLlm) -> bool {
+    provider == CloudLlm::Custom
+}
+
+/// 프리셋 URL을 적용한다. `OpenCodeGo`는 코어의 `OPENCODE_GO_BASE_URL`과
+/// `opencode_go_header()`(`x-opencode-session: weft-{{session_id}}`)를 함께 설정한다.
+pub fn apply_custom_llm_preset(settings: &mut Settings, preset: CustomLlmPreset) {
+    match preset {
+        CustomLlmPreset::OpenCodeGo => {
+            settings.custom_llm_url = OPENCODE_GO_BASE_URL.into();
+            let preset_header = opencode_go_header();
+            if let Some(existing) = settings
+                .custom_llm_headers
+                .iter_mut()
+                .find(|h| h.name.eq_ignore_ascii_case(OPENCODE_GO_SESSION_HEADER))
+            {
+                existing.name = preset_header.name;
+                existing.value = preset_header.value;
+            } else {
+                settings.custom_llm_headers.push(preset_header);
+            }
+        }
+        CustomLlmPreset::OpenRouter => {
+            settings.custom_llm_url = OPENROUTER_BASE_URL.into();
+        }
+        CustomLlmPreset::Ollama => {
+            settings.custom_llm_url = OLLAMA_BASE_URL.into();
+        }
+    }
+}
+
+/// 커스텀 헤더 목록에 검증된 항목을 추가하거나(대소문자 무시 이름 일치 시) 교체한다.
+pub fn upsert_custom_header(
+    headers: &[CustomHeader],
+    name: &str,
+    value: &str,
+) -> Result<Vec<CustomHeader>, &'static str> {
+    let clean_name = name.trim();
+    let clean_value = value.trim();
+    validate_custom_header(clean_name, clean_value)?;
+    let mut out = headers.to_vec();
+    if let Some(existing) = out
+        .iter_mut()
+        .find(|h| h.name.eq_ignore_ascii_case(clean_name))
+    {
+        existing.name = clean_name.into();
+        existing.value = clean_value.into();
+    } else {
+        out.push(CustomHeader {
+            name: clean_name.into(),
+            value: clean_value.into(),
+        });
+    }
+    Ok(out)
+}
+
+/// 커스텀 헤더 목록에서 지정 인덱스를 제거한다.
+pub fn remove_custom_header(headers: &[CustomHeader], index: usize) -> Vec<CustomHeader> {
+    let mut out = headers.to_vec();
+    if index < out.len() {
+        out.remove(index);
+    }
+    out
+}
+
+/// 저장된 커스텀 헤더 값을 UI에 안전하게 표시한다. 임의 값 원문은 마스킹한다.
+pub fn display_custom_header_value(value: &str) -> &'static str {
+    if value.is_empty() {
+        ""
+    } else if value == OPENCODE_GO_SESSION_VALUE {
+        OPENCODE_GO_SESSION_VALUE
+    } else if value.contains(SESSION_ID_PLACEHOLDER) {
+        "•••• ({{session_id}})"
+    } else {
+        "••••"
+    }
+}
+
+/// 비밀 값이 비어 있지 않은지 판정한다(상태 배지용 불리언만 보관).
+pub fn secret_is_configured(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| !v.trim().is_empty())
+}
+
+/// 오류 메시지에서 비밀 키/헤더 값 원문을 가리고 UI 표시용으로 짧게 자른다.
+pub fn sanitize_secret_error(err: &str, secrets: &[&str]) -> String {
+    let mut sanitized = err.replace(['\r', '\n'], " ");
+    for secret in secrets {
+        let trimmed = secret.trim();
+        if !trimmed.is_empty() {
+            sanitized = sanitized.replace(trimmed, "[redacted]");
+        }
+    }
+    let trimmed = sanitized.trim();
+    const MAX_CHARS: usize = 160;
+    if trimmed.chars().count() > MAX_CHARS {
+        let mut out: String = trimmed.chars().take(MAX_CHARS).collect();
+        out.push('…');
+        out
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 자체 서버 프로파일 편집 결과 검증 오류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerEditError {
+    EmptyUrl,
+    InvalidScheme,
+    NotFound,
+}
+
+/// 자체 서버 URL을 정규화하고 기본 스킴(`http://` 또는 `https://`)을 검증한다.
+pub fn validate_server_url(raw: &str) -> Result<String, ServerEditError> {
+    let normalized = normalize_server_url(raw);
+    if normalized.is_empty() {
+        return Err(ServerEditError::EmptyUrl);
+    }
+    if !(normalized.starts_with("http://") || normalized.starts_with("https://")) {
+        return Err(ServerEditError::InvalidScheme);
+    }
+    Ok(normalized)
+}
+
+/// 자체 서버 프로파일 우선순위를 이동한다(`delta = -1` 위로, `+1` 아래로).
+pub fn move_server_profile(
+    servers: &[ServerProfile],
+    index: usize,
+    delta: isize,
+) -> Option<Vec<ServerProfile>> {
+    let target = index.checked_add_signed(delta)?;
+    if index >= servers.len() || target >= servers.len() || index == target {
+        return None;
+    }
+    let mut out = servers.to_vec();
+    out.swap(index, target);
+    Some(out)
+}
+
+/// 기존 자체 서버 프로파일의 이름·URL·활성 여부를 수정한다.
+pub fn update_server_profile(
+    servers: &[ServerProfile],
+    id: &str,
+    name: &str,
+    url: &str,
+    enabled: bool,
+) -> Result<Vec<ServerProfile>, ServerEditError> {
+    let normalized_url = validate_server_url(url)?;
+    let mut out = servers.to_vec();
+    let Some(profile) = out.iter_mut().find(|s| s.id == id) else {
+        return Err(ServerEditError::NotFound);
+    };
+    profile.name = name.trim().into();
+    profile.url = normalized_url;
+    profile.enabled = enabled;
+    Ok(out)
+}
+
+/// 자체 서버 활성/비활성 상태를 토글한다.
+pub fn toggle_server_enabled(servers: &[ServerProfile], id: &str) -> Option<Vec<ServerProfile>> {
+    let mut out = servers.to_vec();
+    let profile = out.iter_mut().find(|s| s.id == id)?;
+    profile.enabled = !profile.enabled;
+    Some(out)
+}
+
+/// 자체 서버 목록에서 ID가 일치하는 프로파일을 제거한다.
+pub fn remove_server_profile(servers: &[ServerProfile], id: &str) -> Vec<ServerProfile> {
+    servers.iter().filter(|s| s.id != id).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +366,134 @@ mod tests {
         assert!((clamp_zoom_level(Some(0.3)) - MIN_ZOOM_LEVEL).abs() < f32::EPSILON);
         assert!((clamp_zoom_level(Some(f32::INFINITY)) - 1.0).abs() < f32::EPSILON);
         assert!((clamp_zoom_level(None) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn custom_llm_visibility_presets_and_header_validation() {
+        assert!(!should_show_custom_llm_fields(CloudLlm::Gemini));
+        assert!(!should_show_custom_llm_fields(CloudLlm::OpenAi));
+        assert!(!should_show_custom_llm_fields(CloudLlm::Anthropic));
+        assert!(should_show_custom_llm_fields(CloudLlm::Custom));
+
+        let mut s = Settings::default();
+        apply_custom_llm_preset(&mut s, CustomLlmPreset::OpenCodeGo);
+        assert_eq!(s.custom_llm_url, OPENCODE_GO_BASE_URL);
+        assert_eq!(s.custom_llm_headers, vec![opencode_go_header()]);
+        // 재적용해도 중복 헤더를 만들지 않는다.
+        apply_custom_llm_preset(&mut s, CustomLlmPreset::OpenCodeGo);
+        assert_eq!(s.custom_llm_headers.len(), 1);
+
+        apply_custom_llm_preset(&mut s, CustomLlmPreset::OpenRouter);
+        assert_eq!(s.custom_llm_url, OPENROUTER_BASE_URL);
+        apply_custom_llm_preset(&mut s, CustomLlmPreset::Ollama);
+        assert_eq!(s.custom_llm_url, OLLAMA_BASE_URL);
+
+        // 헤더 추가·교체·삭제 및 예약/CR-LF/빈 이름 거부.
+        assert!(upsert_custom_header(&[], "", "v").is_err());
+        assert!(upsert_custom_header(&[], "Authorization", "Bearer x").is_err());
+        assert!(upsert_custom_header(&[], "Host", "example.com").is_err());
+        assert!(upsert_custom_header(&[], "X-Test", "bad\r\nvalue").is_err());
+
+        let h1 = upsert_custom_header(&[], "x-custom", "secret-val").unwrap();
+        assert_eq!(h1.len(), 1);
+        let h2 = upsert_custom_header(&h1, "X-Custom", "weft-{{session_id}}").unwrap();
+        assert_eq!(h2.len(), 1);
+        assert_eq!(h2[0].value, OPENCODE_GO_SESSION_VALUE);
+        assert_eq!(
+            display_custom_header_value(OPENCODE_GO_SESSION_VALUE),
+            OPENCODE_GO_SESSION_VALUE
+        );
+        assert_eq!(
+            display_custom_header_value("prefix-{{session_id}}"),
+            "•••• ({{session_id}})"
+        );
+        assert_eq!(display_custom_header_value("top-secret-token"), "••••");
+        assert!(remove_custom_header(&h2, 0).is_empty());
+    }
+
+    #[test]
+    fn preserves_selected_models_per_provider_on_switch() {
+        use weft_core::settings::CloudStt;
+
+        let mut s = Settings {
+            cloud_llm: CloudLlm::OpenAi,
+            ..Default::default()
+        };
+        s.set_cloud_llm_model(CloudLlm::OpenAi, "gpt-4.1-mini");
+        s.cloud_llm = CloudLlm::Anthropic;
+        s.set_cloud_llm_model(CloudLlm::Anthropic, "claude-sonnet-4-5");
+        s.cloud_llm = CloudLlm::Custom;
+        s.set_cloud_llm_model(CloudLlm::Custom, "opencode/qwen3");
+
+        assert_eq!(s.cloud_llm_model_for(CloudLlm::OpenAi), "gpt-4.1-mini");
+        assert_eq!(
+            s.cloud_llm_model_for(CloudLlm::Anthropic),
+            "claude-sonnet-4-5"
+        );
+        assert_eq!(s.cloud_llm_model_for(CloudLlm::Custom), "opencode/qwen3");
+
+        s.cloud_stt = CloudStt::Gemini;
+        s.set_cloud_stt_model(CloudStt::Gemini, "gemini-2.5-flash");
+        s.cloud_stt = CloudStt::Deepgram;
+        s.set_cloud_stt_model(CloudStt::Deepgram, "nova-3");
+        assert_eq!(s.cloud_stt_model_for(CloudStt::Gemini), "gemini-2.5-flash");
+        assert_eq!(s.cloud_stt_model_for(CloudStt::Deepgram), "nova-3");
+    }
+
+    #[test]
+    fn server_profile_edit_move_toggle_delete_and_secret_sanitization() {
+        let initial = vec![
+            ServerProfile {
+                id: "srv-a".into(),
+                name: "Home".into(),
+                url: "http://localhost:8080".into(),
+                enabled: true,
+            },
+            ServerProfile {
+                id: "srv-b".into(),
+                name: "Office".into(),
+                url: "https://office.local".into(),
+                enabled: true,
+            },
+        ];
+
+        assert_eq!(move_server_profile(&initial, 0, -1), None);
+        assert_eq!(move_server_profile(&initial, 1, 1), None);
+        let moved = move_server_profile(&initial, 1, -1).unwrap();
+        assert_eq!(moved[0].id, "srv-b");
+        assert_eq!(moved[1].id, "srv-a");
+
+        assert_eq!(
+            update_server_profile(&moved, "srv-a", "Lab", "   ", true),
+            Err(ServerEditError::EmptyUrl)
+        );
+        assert_eq!(
+            update_server_profile(&moved, "srv-a", "Lab", "ftp://bad", true),
+            Err(ServerEditError::InvalidScheme)
+        );
+        let edited =
+            update_server_profile(&moved, "srv-a", " Lab ", "https://lab.local/", false).unwrap();
+        assert_eq!(edited[1].name, "Lab");
+        assert_eq!(edited[1].url, "https://lab.local");
+        assert!(!edited[1].enabled);
+
+        let toggled = toggle_server_enabled(&edited, "srv-a").unwrap();
+        assert!(toggled[1].enabled);
+        let removed = remove_server_profile(&toggled, "srv-b");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].id, "srv-a");
+
+        assert!(!secret_is_configured(None));
+        assert!(!secret_is_configured(Some("   ")));
+        assert!(secret_is_configured(Some("sk-abc")));
+
+        let scrubbed = sanitize_secret_error(
+            "HTTP 401 failed with sk-secret-123\nand hdr-tok-999",
+            &["sk-secret-123", "hdr-tok-999"],
+        );
+        assert!(!scrubbed.contains("sk-secret-123"));
+        assert!(!scrubbed.contains("hdr-tok-999"));
+        assert!(scrubbed.contains("[redacted]"));
+        assert!(!scrubbed.contains('\n'));
     }
 }

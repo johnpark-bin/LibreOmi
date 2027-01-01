@@ -7,6 +7,14 @@ use gpui::{AssetSource, Result, Rgba, SharedString, Styled, px, svg};
 
 const ICONS: &[(&str, &[u8])] = &[
     (
+        "icons/arrow-down.svg",
+        include_bytes!("../assets/icons/arrow-down.svg"),
+    ),
+    (
+        "icons/arrow-up.svg",
+        include_bytes!("../assets/icons/arrow-up.svg"),
+    ),
+    (
         "icons/audio-lines.svg",
         include_bytes!("../assets/icons/audio-lines.svg"),
     ),
@@ -34,6 +42,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/circle-stop.svg",
         include_bytes!("../assets/icons/circle-stop.svg"),
+    ),
+    (
+        "icons/cloud.svg",
+        include_bytes!("../assets/icons/cloud.svg"),
     ),
     ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
     (
@@ -118,6 +130,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/search.svg",
         include_bytes!("../assets/icons/search.svg"),
+    ),
+    (
+        "icons/server.svg",
+        include_bytes!("../assets/icons/server.svg"),
     ),
     (
         "icons/settings.svg",
