@@ -2627,7 +2627,7 @@ impl WeftView {
                 false,
                 p,
                 cx.listener(|this, _, _, cx| {
-                    this.refresh_permissions(true, cx);
+                    this.refresh_permissions(false, cx);
                     this.status_toast = Some(
                         i18n::tr(
                             this.lang,
@@ -13365,7 +13365,7 @@ impl WeftView {
                     .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pb(px(24.))
+                    .pb(px(64.))
                     .child(
                         div()
                             .flex()
