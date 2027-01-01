@@ -445,6 +445,13 @@ pub(super) fn test_cloud_llm(
     Ok(())
 }
 
+/// 1순위 LLM 설정을 바꾸지 않고 현재 선택된 로컬 ACP 에이전트를 시험한다.
+pub(super) fn test_acp_llm(shared: &Shared, settings: &Settings) -> BackendResult<()> {
+    let request = test_llm_request();
+    let _reply = providers::llm_for_acp(shared, settings)?.complete(&request, &shared.shutdown)?;
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct CalendarContextEvent {
     title: String,
@@ -758,7 +765,17 @@ pub(super) fn answer(shared: &Shared, question: &str) {
         let session_id = chat_session_id(&chat_history, now, &tz);
         let candidates = providers::llm_candidates(&settings);
         if candidates.is_empty() {
-            return Err(BackendError::NotConfigured("address"));
+            return Err(
+                if settings.llm != Backend::Disabled
+                    && settings.egress_policy != crate::settings::EgressPolicy::Standard
+                {
+                    BackendError::BlockedByPolicy(
+                        "no allowed LLM backend under current policy".into(),
+                    )
+                } else {
+                    BackendError::NotConfigured("address")
+                },
+            );
         }
         let multi = candidates.len() > 1;
         let mut errors = Vec::new();

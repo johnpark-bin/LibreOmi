@@ -49,6 +49,7 @@ pub enum Backend {
     Cloud,
     Server,
     Disabled,
+    Acp,
 }
 
 #[uniffi::remote(Enum)]
@@ -394,6 +395,40 @@ pub struct CustomHeader {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchMatchRange {
+    pub start_byte: u32,
+    pub end_byte: u32,
+    pub start_utf16: u32,
+    pub end_utf16: u32,
+}
+
+impl From<weft_core::search::MatchRange> for SearchMatchRange {
+    fn from(r: weft_core::search::MatchRange) -> Self {
+        Self {
+            start_byte: u32::try_from(r.start_byte).unwrap_or(u32::MAX),
+            end_byte: u32::try_from(r.end_byte).unwrap_or(u32::MAX),
+            start_utf16: u32::try_from(r.start_utf16).unwrap_or(u32::MAX),
+            end_utf16: u32::try_from(r.end_utf16).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchSnippet {
+    pub text: String,
+    pub matches: Vec<SearchMatchRange>,
+}
+
+impl From<weft_core::search::Snippet> for SearchSnippet {
+    fn from(s: weft_core::search::Snippet) -> Self {
+        Self {
+            text: s.text,
+            matches: s.matches.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OpenCodeGoPreset {
     pub base_url: String,
     pub header_name: String,
@@ -435,6 +470,10 @@ pub struct Settings {
     pub custom_llm_model: String,
     pub custom_llm_headers: Vec<CustomHeader>,
     pub widget_input_source: String,
+    pub button_toggle_source: String,
+    pub acp_agent_id: String,
+    pub acp_custom_command: String,
+    pub acp_custom_args: Vec<String>,
     pub server_url: String,
     pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
@@ -488,6 +527,10 @@ impl From<weft_core::settings::Settings> for Settings {
             custom_llm_model: s.custom_llm_model,
             custom_llm_headers: s.custom_llm_headers,
             widget_input_source: s.widget_input_source,
+            button_toggle_source: s.button_toggle_source,
+            acp_agent_id: s.acp_agent_id,
+            acp_custom_command: s.acp_custom_command,
+            acp_custom_args: s.acp_custom_args,
             server_url: s.server_url,
             servers: s.servers,
             on_device_stt_model: s.on_device_stt_model,
@@ -543,6 +586,10 @@ impl From<Settings> for weft_core::settings::Settings {
             custom_llm_model: s.custom_llm_model,
             custom_llm_headers: s.custom_llm_headers,
             widget_input_source: s.widget_input_source,
+            button_toggle_source: s.button_toggle_source,
+            acp_agent_id: s.acp_agent_id,
+            acp_custom_command: s.acp_custom_command,
+            acp_custom_args: s.acp_custom_args,
             server_url: s.server_url,
             servers: s.servers,
             on_device_stt_model: s.on_device_stt_model,
@@ -902,14 +949,25 @@ mod tests {
     #[test]
     fn settings_roundtrips_new_fields_between_core_and_ffi() {
         let mut core = weft_core::settings::Settings {
+            llm: Backend::Acp,
+            llm_fallbacks: vec![Backend::Cloud],
             custom_llm_headers: vec![weft_core::settings::opencode_go_header()],
             widget_input_source: "phone_mic".into(),
+            button_toggle_source: "omi".into(),
+            acp_agent_id: "opencode".into(),
+            acp_custom_command: "/usr/local/bin/acp".into(),
+            acp_custom_args: vec!["--safe".into()],
             ..weft_core::settings::Settings::default()
         };
         core.set_cloud_stt_model(CloudStt::Deepgram, "nova-3");
         core.set_cloud_llm_model(CloudLlm::OpenAi, "gpt-6-mini");
 
         let ffi: Settings = core.clone().into();
+        assert_eq!(ffi.llm, Backend::Acp);
+        assert_eq!(ffi.button_toggle_source, "omi");
+        assert_eq!(ffi.acp_agent_id, "opencode");
+        assert_eq!(ffi.acp_custom_command, "/usr/local/bin/acp");
+        assert_eq!(ffi.acp_custom_args, vec!["--safe".to_owned()]);
         assert_eq!(
             ffi.cloud_stt_models.get("deepgram").map(String::as_str),
             Some("nova-3")
@@ -939,5 +997,25 @@ mod tests {
         );
         assert!(crate::validate_custom_header(&preset.header_name, &preset.header_value).is_ok());
         assert!(crate::validate_custom_header("Authorization", "secret").is_err());
+
+        let ranges = crate::search_match_ranges("😀 한글 Weft weft", "weft 한글");
+        assert_eq!(ranges.len(), 3);
+        assert_eq!(ranges[0].start_utf16, 3);
+        assert_eq!(ranges[0].end_utf16, 5);
+        assert_eq!(
+            crate::search_count(vec!["제목 Weft".into(), "본문 weft".into()], "weft"),
+            2
+        );
+        let snippet = crate::conversation_search_snippet(
+            "매우 긴 앞부분 문장입니다. 중간에 Weft 키워드가 있습니다. 매우 긴 뒷부분 문장입니다.",
+            "weft",
+            20,
+        );
+        assert_eq!(snippet.matches.len(), 1);
+        let m = &snippet.matches[0];
+        assert_eq!(
+            &snippet.text[m.start_byte as usize..m.end_byte as usize],
+            "Weft"
+        );
     }
 }

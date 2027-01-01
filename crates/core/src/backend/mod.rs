@@ -1,5 +1,6 @@
 //! 전사와 LLM 백엔드의 공통 계약. 스펙: docs/specs/processing-backends.md.
 
+pub mod acp;
 pub mod anthropic;
 pub mod deepgram;
 pub mod gemini;

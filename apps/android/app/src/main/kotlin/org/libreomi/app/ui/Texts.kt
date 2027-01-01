@@ -169,6 +169,7 @@ fun Backend.label(): Int = when (this) {
     Backend.CLOUD -> R.string.backend_cloud
     Backend.SERVER -> R.string.backend_server
     Backend.DISABLED -> R.string.backend_disabled
+    Backend.ACP -> R.string.backend_acp
 }
 
 @StringRes

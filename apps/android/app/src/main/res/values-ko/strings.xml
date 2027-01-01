@@ -43,6 +43,7 @@
     <string name="backend_cloud">클라우드</string>
     <string name="backend_server">자체 서버</string>
     <string name="backend_disabled">사용 안 함(전사 전용)</string>
+    <string name="backend_acp">로컬 ACP</string>
 
     <!-- 날짜와 길이 -->
     <string name="date_today">오늘</string>

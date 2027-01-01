@@ -15531,6 +15531,7 @@ fn backend_label(backend: Backend, lang: Lang) -> &'static str {
         Backend::Server => i18n::tr(lang, "자체 서버", "Self-Hosted"),
         Backend::Cloud => i18n::tr(lang, "클라우드", "Cloud"),
         Backend::Disabled => i18n::tr(lang, "사용 안 함", "Disabled"),
+        Backend::Acp => i18n::tr(lang, "로컬 ACP", "Local ACP"),
     }
 }
 

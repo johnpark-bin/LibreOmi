@@ -81,6 +81,7 @@ class ScreenLogicTest {
         cloudStt = CloudStt.GEMINI, cloudLlm = CloudLlm.GEMINI, cloudSttModel = "", cloudLlmModel = "",
         cloudSttModels = emptyMap(), cloudLlmModels = emptyMap(),
         customLlmUrl = "", customLlmModel = "", customLlmHeaders = emptyList(), widgetInputSource = "",
+        buttonToggleSource = "omi", acpAgentId = "", acpCustomCommand = "", acpCustomArgs = emptyList(),
         serverUrl = "", servers = emptyList(),
         onDeviceSttModel = "", tinyasrThreads = 0.toUByte(), onDeviceLlmModel = "",
         vaultFolder = "", notePathRule = "", dailyPathRule = "", dailyNotes = true, savedDeviceId = "", savedDeviceName = "", recordingPaused = false,

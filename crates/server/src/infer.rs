@@ -247,6 +247,7 @@ impl Llama {
         let reason = result.as_ref().err().map(|e| match e {
             AgentError::Login => "로그인이 필요합니다".to_owned(),
             AgentError::Refused => "모델이 거절함".to_owned(),
+            AgentError::Cancelled => "취소됨".to_owned(),
             AgentError::Failed(reason) => reason.clone(),
         });
         if let Some(reason) = &reason {
