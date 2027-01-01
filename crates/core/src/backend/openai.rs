@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     BackendError, BackendResult, Cancel, LlmBackend, LlmReply, LlmRequest,
-    http::{agent, bearer, cancellable, is_rejected_shape, read_json},
+    http::{agent, agent_no_proxy, bearer, cancellable, is_rejected_shape, read_json},
     server::{LOCAL_ONLY_HEADER, PROTOCOL_HEADER},
 };
 use crate::settings::{CustomHeader, SESSION_ID_PLACEHOLDER, validate_custom_header};
@@ -35,6 +35,8 @@ pub struct OpenAi {
     own_server: bool,
     /// `PrivateOnly` 모드에서 서버에 로컬 전용 강제 헤더를 붙인다.
     local_only: bool,
+    /// loopback 추론 요청에서 환경변수 프록시를 무시한다(`DeviceOnly` 유출 방지).
+    no_proxy: bool,
     custom_headers: Vec<CustomHeader>,
     header_error: Option<&'static str>,
     timeout: Duration,
@@ -94,6 +96,7 @@ impl OpenAi {
             reasoning: false,
             own_server: false,
             local_only: false,
+            no_proxy: false,
             custom_headers: Vec::new(),
             header_error: None,
             timeout: TIMEOUT,
@@ -120,6 +123,12 @@ impl OpenAi {
     /// `PrivateOnly` 모드에서 `X-Weft-Local-Only: 1` 헤더를 붙인다.
     pub fn with_local_only(mut self, local_only: bool) -> Self {
         self.local_only = local_only;
+        self
+    }
+
+    /// 환경변수 프록시(`HTTP_PROXY`/`ALL_PROXY`)를 무시한다. 로컬 `127.0.0.1` 추론 전용.
+    pub fn without_proxy(mut self) -> Self {
+        self.no_proxy = true;
         self
     }
 
@@ -183,7 +192,12 @@ impl OpenAi {
             return Err(BackendError::NotConfigured(missing));
         }
         let custom_headers = self.resolve_custom_headers(None)?;
-        let mut request = agent(LIST_TIMEOUT).get(format!("{}/models", self.url));
+        let http_agent = if self.no_proxy {
+            agent_no_proxy(LIST_TIMEOUT)
+        } else {
+            agent(LIST_TIMEOUT)
+        };
+        let mut request = http_agent.get(format!("{}/models", self.url));
         if !self.key.is_empty() {
             request = request.header("Authorization", bearer(&self.key));
         }
@@ -210,7 +224,12 @@ impl OpenAi {
         cancel: &Cancel,
     ) -> BackendResult<Value> {
         let custom_headers = self.resolve_custom_headers(session_id)?;
-        let mut request = agent(self.timeout).post(format!("{}/chat/completions", self.url));
+        let http_agent = if self.no_proxy {
+            agent_no_proxy(self.timeout)
+        } else {
+            agent(self.timeout)
+        };
+        let mut request = http_agent.post(format!("{}/chat/completions", self.url));
         if !self.key.is_empty() {
             request = request.header("Authorization", bearer(&self.key));
         }
