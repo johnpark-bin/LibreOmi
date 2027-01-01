@@ -77,7 +77,10 @@ use crate::{
             query_calendar_auth_state, query_events_safe, request_calendar_access,
         },
         keychain::KeychainSecrets,
-        menubar::{MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot, parse_weft_url},
+        menubar::{
+            MENU_CAPTURE_MODES, MenuCommand, QueueCounts, StatusBarItem, WidgetSnapshot,
+            parse_weft_url, source_menu_label,
+        },
         model_download::{
             TINYASR_HELPER_PACKS, TINYASR_LANGUAGE_PACKS, download_pack_verified, pack_installed,
         },
@@ -384,15 +387,6 @@ fn find_matching_recovered_conversation(
         .flatten()
 }
 
-fn source_id(mode: CaptureMode) -> &'static str {
-    match mode {
-        CaptureMode::MicOnly => "mic",
-        CaptureMode::SystemOnly => "system",
-        CaptureMode::MicAndSystem => "mic_and_system",
-        CaptureMode::OmiBle => "omi_ble",
-    }
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -511,6 +505,7 @@ struct WeftView {
     recording: bool,
     paused: bool,
     capture_mode: CaptureMode,
+    widget_input_source: String,
     egress_policy: EgressPolicy,
     stt_backend: Backend,
     llm_backend: Backend,
@@ -1175,10 +1170,11 @@ impl WeftView {
         let (cal_year, cal_month, cal_selected_day) =
             civil_from_unix_ms(now, local_tz_offset_minutes(now));
 
-        let allow_loopback_mcp = engine
+        let (allow_loopback_mcp, widget_input_source) = engine
             .as_ref()
             .and_then(|e| e.settings().ok())
-            .is_some_and(|s| s.allow_loopback_mcp_in_device_only);
+            .map(|s| (s.allow_loopback_mcp_in_device_only, s.widget_input_source))
+            .unwrap_or((false, String::new()));
         let global_shortcuts_enabled = engine
             .as_ref()
             .and_then(|e| {
@@ -1301,6 +1297,7 @@ impl WeftView {
             recording: false,
             paused: false,
             capture_mode,
+            widget_input_source,
             egress_policy,
             stt_backend,
             llm_backend,
@@ -1641,14 +1638,92 @@ impl WeftView {
         }
     }
 
+    fn effective_widget_input_source(&self) -> CaptureMode {
+        prefs::normalize_widget_input_source(&self.widget_input_source, self.capture_mode)
+    }
+
+    fn set_widget_input_source(&mut self, mode: CaptureMode, cx: &mut Context<Self>) {
+        let key = prefs::capture_mode_to_key(mode);
+        if let Some(engine) = &self.engine
+            && let Ok(mut s) = engine.settings()
+        {
+            s.widget_input_source = key.to_owned();
+            let _ = engine.save_settings(&s);
+        }
+        self.widget_input_source = key.to_owned();
+        if !self.recording {
+            self.capture_mode = mode;
+            if let Some(engine) = &self.engine {
+                let _ = engine.with_store(|s| s.put(prefs::KEY_CAPTURE_MODE, &key));
+            }
+        }
+        self.sync_widget_snapshot();
+        cx.notify();
+    }
+
+    fn start_recording_with_source(&mut self, mode: CaptureMode, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        if self.recording {
+            let current = source_menu_label(lang, self.capture_mode);
+            let requested = source_menu_label(lang, mode);
+            self.status_toast = Some(if self.capture_mode == mode {
+                match lang {
+                    Lang::Ko => format!("이미 {current}(으)로 녹음 중입니다"),
+                    Lang::En => format!("Already recording with {current}"),
+                }
+            } else {
+                match lang {
+                    Lang::Ko => format!(
+                        "현재 {current}(으)로 녹음 중입니다. 종료 후 {requested}(으)로 시작하세요"
+                    ),
+                    Lang::En => format!(
+                        "Currently recording with {current}. Stop before switching to {requested}"
+                    ),
+                }
+            });
+            cx.notify();
+            return;
+        }
+        self.set_widget_input_source(mode, cx);
+        self.toggle_recording(cx);
+    }
+
     fn handle_menu_command(&mut self, cmd: MenuCommand, cx: &mut Context<Self>) {
+        let lang = self.lang;
         match cmd {
             MenuCommand::ToggleRecording => {
                 cx.activate(true);
+                if !self.recording {
+                    self.capture_mode = self.effective_widget_input_source();
+                }
                 self.toggle_recording(cx);
             }
             MenuCommand::PauseResume => {
                 self.toggle_pause(cx);
+            }
+            MenuCommand::SetInputSource(mode) => {
+                self.set_widget_input_source(mode, cx);
+                let label = source_menu_label(lang, mode);
+                self.status_toast = Some(if self.recording {
+                    match lang {
+                        Lang::Ko => {
+                            format!("다음 녹음의 입력 소스를 {label}(으)로 변경했습니다")
+                        }
+                        Lang::En => {
+                            format!("Next recording input source set to {label}")
+                        }
+                    }
+                } else {
+                    match lang {
+                        Lang::Ko => format!("입력 소스를 {label}(으)로 변경했습니다"),
+                        Lang::En => format!("Input source set to {label}"),
+                    }
+                });
+                cx.notify();
+            }
+            MenuCommand::StartRecordingWithSource(mode) => {
+                cx.activate(true);
+                self.start_recording_with_source(mode, cx);
             }
             MenuCommand::OpenMainWindow => {
                 cx.activate(true);
@@ -3361,7 +3436,11 @@ impl WeftView {
             self.paused,
             self.metrics.recorded_ms / 1_000,
             self.egress_policy,
-            source_id(self.capture_mode),
+            prefs::resolve_widget_snapshot_source(
+                self.recording,
+                self.capture_mode,
+                &self.widget_input_source,
+            ),
             self.lang,
             QueueCounts {
                 active: 0,
@@ -3596,11 +3675,17 @@ impl WeftView {
         let path = widget_state_path(&state::app_data_dir());
         let _ = write_widget_snapshot(&path, &snap);
         if let Some(item) = &self.status_item {
+            let selected_source = if self.recording {
+                self.capture_mode
+            } else {
+                self.effective_widget_input_source()
+            };
             item.update(
                 self.lang,
                 self.recording,
                 self.paused,
                 self.metrics.recorded_ms / 1_000,
+                selected_source,
             );
         }
     }
@@ -7577,6 +7662,80 @@ impl WeftView {
                                 ),
                                 p,
                             ))
+                            .child(ui::components::hairline(p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(10.))
+                                    .px(px(18.))
+                                    .py(px(14.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(p.text)
+                                                    .child(i18n::tr(
+                                                        lang,
+                                                        "위젯 기본 입력 소스",
+                                                        "Widget Default Input Source",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.muted)
+                                                    .child(i18n::tr(
+                                                        lang,
+                                                        "메뉴 막대와 바탕화면 위젯에서 사용할 기본 입력 소스입니다. 메뉴 막대 '입력 소스' 서브메뉴나 위젯 칩에서도 바로 바꿀 수 있습니다.",
+                                                        "Default input source for the menu bar and desktop widget. You can also switch directly from the menu bar submenu or widget chips.",
+                                                    )),
+                                            ),
+                                    )
+                                    .child({
+                                        let active_widget_src = self.effective_widget_input_source();
+                                        let mut track = ui::components::segmented_track(p).self_start();
+                                        for mode in MENU_CAPTURE_MODES {
+                                            let active = active_widget_src == mode;
+                                            let label = source_menu_label(lang, mode);
+                                            track = track.child(ui::components::segmented_item(
+                                                label,
+                                                None,
+                                                active,
+                                                p,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.set_widget_input_source(mode, cx);
+                                                    let name = source_menu_label(this.lang, mode);
+                                                    this.status_toast = Some(if this.recording {
+                                                        match this.lang {
+                                                            Lang::Ko => format!(
+                                                                "위젯 기본 입력 소스 저장: {name} (다음 녹음부터 적용)"
+                                                            ),
+                                                            Lang::En => format!(
+                                                                "Widget default source saved: {name} (applies to next recording)"
+                                                            ),
+                                                        }
+                                                    } else {
+                                                        match this.lang {
+                                                            Lang::Ko => format!(
+                                                                "위젯 기본 입력 소스 변경: {name}"
+                                                            ),
+                                                            Lang::En => format!(
+                                                                "Widget default source: {name}"
+                                                            ),
+                                                        }
+                                                    });
+                                                    cx.notify();
+                                                }),
+                                            ));
+                                        }
+                                        track
+                                    }),
+                            )
                             .child(ui::components::hairline(p))
                             .child(ui::components::setting_row(
                                 i18n::tr(lang, "메뉴 막대 · 데스크톱 위젯", "Menu Bar · Desktop Widget"),

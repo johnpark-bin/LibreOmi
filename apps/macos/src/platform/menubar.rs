@@ -13,12 +13,50 @@ use objc2::{
     runtime::{AnyObject, NSObject, NSObjectProtocol},
     sel,
 };
-use objc2_app_kit::{NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
+};
 use objc2_foundation::NSString;
 use serde::Serialize;
 use weft_core::settings::EgressPolicy;
 
-use crate::i18n::{self, Lang};
+use crate::{
+    i18n::{self, Lang},
+    platform::system_audio::CaptureMode,
+    prefs,
+};
+
+pub const MENU_CAPTURE_MODES: [CaptureMode; 4] = [
+    CaptureMode::MicOnly,
+    CaptureMode::SystemOnly,
+    CaptureMode::MicAndSystem,
+    CaptureMode::OmiBle,
+];
+
+pub fn source_menu_label(lang: Lang, mode: CaptureMode) -> &'static str {
+    match mode {
+        CaptureMode::MicOnly => i18n::tr(lang, "마이크", "Microphone"),
+        CaptureMode::SystemOnly => i18n::tr(lang, "시스템 소리", "System Audio"),
+        CaptureMode::MicAndSystem => i18n::tr(lang, "마이크+시스템", "Mic + System"),
+        CaptureMode::OmiBle => i18n::tr(lang, "Omi BLE", "Omi BLE"),
+    }
+}
+
+pub fn start_with_source_label(lang: Lang, mode: CaptureMode) -> &'static str {
+    match mode {
+        CaptureMode::MicOnly => i18n::tr(lang, "마이크로 녹음 시작", "Start with Microphone"),
+        CaptureMode::SystemOnly => {
+            i18n::tr(lang, "시스템 소리로 녹음 시작", "Start with System Audio")
+        }
+        CaptureMode::MicAndSystem => i18n::tr(
+            lang,
+            "마이크+시스템으로 녹음 시작",
+            "Start with Mic + System",
+        ),
+        CaptureMode::OmiBle => i18n::tr(lang, "Omi BLE로 녹음 시작", "Start with Omi BLE"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct QueueCounts {
@@ -50,20 +88,68 @@ pub enum MenubarIconState {
 pub enum MenuCommand {
     ToggleRecording,
     PauseResume,
+    SetInputSource(CaptureMode),
+    StartRecordingWithSource(CaptureMode),
     OpenMainWindow,
     OpenQueue,
     Quit,
 }
 
 /// `WeftWidget`에서 오는 `weft://` URL을 명령으로 해석한다.
+/// 제어 문자, 프래그먼트, 알 수 없는 쿼리 키, 중복 파라미터, 허용되지 않은 소스 값은 거부한다.
 pub fn parse_weft_url(url: &str) -> Option<MenuCommand> {
-    let normalized = url.trim().trim_end_matches('/');
-    match normalized {
-        "weft://action/toggle-recording" => Some(MenuCommand::ToggleRecording),
-        "weft://action/pause-resume" => Some(MenuCommand::PauseResume),
-        "weft://open/queue" => Some(MenuCommand::OpenQueue),
-        "weft://open/main" | "weft://" => Some(MenuCommand::OpenMainWindow),
-        _ => None,
+    if url.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let scheme_len = "weft://".len();
+    if trimmed.len() < scheme_len || !trimmed[..scheme_len].eq_ignore_ascii_case("weft://") {
+        return None;
+    }
+    let rest = &trimmed[scheme_len..];
+    if rest.contains('#') {
+        return None;
+    }
+    let (path_raw, query_opt) = match rest.split_once('?') {
+        Some((p, q)) => {
+            if q.contains('?') {
+                return None;
+            }
+            (p, Some(q))
+        }
+        None => (rest, None),
+    };
+    let path = path_raw.trim_end_matches('/').to_ascii_lowercase();
+
+    if let Some(query) = query_opt {
+        if path != "action/start-recording" || query.is_empty() {
+            return None;
+        }
+        if query.contains('&') || query.contains(';') {
+            return None;
+        }
+        let (key, val) = query.split_once('=')?;
+        if key != "source" || val.is_empty() {
+            return None;
+        }
+        return prefs::parse_widget_input_source(val).map(MenuCommand::StartRecordingWithSource);
+    }
+
+    match path.as_str() {
+        "action/toggle-recording" => Some(MenuCommand::ToggleRecording),
+        "action/pause-resume" => Some(MenuCommand::PauseResume),
+        "open/queue" => Some(MenuCommand::OpenQueue),
+        "open/main" | "" => Some(MenuCommand::OpenMainWindow),
+        _ => {
+            let src = path.strip_prefix("action/set-source/")?;
+            if src.contains('/') || src.is_empty() {
+                return None;
+            }
+            prefs::parse_widget_input_source(src).map(MenuCommand::SetInputSource)
+        }
     }
 }
 
@@ -119,6 +205,66 @@ define_class!(
             }
         }
 
+        #[unsafe(method(selectSourceMic:))]
+        fn select_source_mic(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::SetInputSource(CaptureMode::MicOnly));
+            }
+        }
+
+        #[unsafe(method(selectSourceSystem:))]
+        fn select_source_system(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::SetInputSource(CaptureMode::SystemOnly));
+            }
+        }
+
+        #[unsafe(method(selectSourceMicAndSystem:))]
+        fn select_source_mic_and_system(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::SetInputSource(CaptureMode::MicAndSystem));
+            }
+        }
+
+        #[unsafe(method(selectSourceOmiBle:))]
+        fn select_source_omi_ble(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::SetInputSource(CaptureMode::OmiBle));
+            }
+        }
+
+        #[unsafe(method(startSourceMic:))]
+        fn start_source_mic(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::StartRecordingWithSource(CaptureMode::MicOnly));
+            }
+        }
+
+        #[unsafe(method(startSourceSystem:))]
+        fn start_source_system(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::StartRecordingWithSource(
+                    CaptureMode::SystemOnly,
+                ));
+            }
+        }
+
+        #[unsafe(method(startSourceMicAndSystem:))]
+        fn start_source_mic_and_system(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::StartRecordingWithSource(
+                    CaptureMode::MicAndSystem,
+                ));
+            }
+        }
+
+        #[unsafe(method(startSourceOmiBle:))]
+        fn start_source_omi_ble(&self, _sender: Option<&AnyObject>) {
+            if let Ok(mut q) = self.ivars().queue.lock() {
+                q.push_back(MenuCommand::StartRecordingWithSource(CaptureMode::OmiBle));
+            }
+        }
+
         #[unsafe(method(openMain:))]
         fn open_main(&self, _sender: Option<&AnyObject>) {
             if let Ok(mut q) = self.ivars().queue.lock() {
@@ -148,6 +294,9 @@ pub struct StatusBarItem {
     _target: Retained<WeftMenuTarget>,
     toggle_item: Retained<NSMenuItem>,
     pause_item: Retained<NSMenuItem>,
+    source_menu_item: Retained<NSMenuItem>,
+    source_select_items: Vec<(CaptureMode, Retained<NSMenuItem>)>,
+    source_start_items: Vec<(CaptureMode, Retained<NSMenuItem>)>,
     open_item: Retained<NSMenuItem>,
     queue_item: Retained<NSMenuItem>,
     quit_item: Retained<NSMenuItem>,
@@ -193,10 +342,60 @@ impl StatusBarItem {
         };
 
         let toggle_item = make_item(
-            i18n::tr(lang, "녹음 시작", "Start Recording"),
+            i18n::tr(
+                lang,
+                "선택한 소스로 녹음 시작",
+                "Start Recording with Selected Source",
+            ),
             sel!(toggleRecording:),
         );
         let pause_item = make_item(i18n::tr(lang, "일시정지", "Pause"), sel!(pauseResume:));
+
+        let source_menu_item = {
+            // SAFETY: 서브메뉴 컨테이너 항목으로 셀렉터가 없다.
+            #[allow(unsafe_code)]
+            unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(i18n::tr(lang, "입력 소스", "Input Source")),
+                    None,
+                    &NSString::from_str(""),
+                )
+            }
+        };
+        let source_submenu = NSMenu::new(mtm);
+        let source_select_specs = [
+            (CaptureMode::MicOnly, sel!(selectSourceMic:)),
+            (CaptureMode::SystemOnly, sel!(selectSourceSystem:)),
+            (CaptureMode::MicAndSystem, sel!(selectSourceMicAndSystem:)),
+            (CaptureMode::OmiBle, sel!(selectSourceOmiBle:)),
+        ];
+        let mut source_select_items = Vec::with_capacity(source_select_specs.len());
+        for (mode, action) in source_select_specs {
+            let mi = make_item(source_menu_label(lang, mode), action);
+            mi.setState(if mode == CaptureMode::MicOnly {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+            source_submenu.addItem(&mi);
+            source_select_items.push((mode, mi));
+        }
+        source_submenu.addItem(&NSMenuItem::separatorItem(mtm));
+        let source_start_specs = [
+            (CaptureMode::MicOnly, sel!(startSourceMic:)),
+            (CaptureMode::SystemOnly, sel!(startSourceSystem:)),
+            (CaptureMode::MicAndSystem, sel!(startSourceMicAndSystem:)),
+            (CaptureMode::OmiBle, sel!(startSourceOmiBle:)),
+        ];
+        let mut source_start_items = Vec::with_capacity(source_start_specs.len());
+        for (mode, action) in source_start_specs {
+            let mi = make_item(start_with_source_label(lang, mode), action);
+            source_submenu.addItem(&mi);
+            source_start_items.push((mode, mi));
+        }
+        source_menu_item.setSubmenu(Some(&source_submenu));
+
         let open_item = make_item(i18n::tr(lang, "Weft 열기", "Open Weft"), sel!(openMain:));
         let queue_item = make_item(
             i18n::tr(lang, "대기열 보기", "Show Queue"),
@@ -206,6 +405,7 @@ impl StatusBarItem {
 
         menu.addItem(&toggle_item);
         menu.addItem(&pause_item);
+        menu.addItem(&source_menu_item);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&open_item);
         menu.addItem(&queue_item);
@@ -218,6 +418,9 @@ impl StatusBarItem {
             _target: target,
             toggle_item,
             pause_item,
+            source_menu_item,
+            source_select_items,
+            source_start_items,
             open_item,
             queue_item,
             quit_item,
@@ -225,7 +428,14 @@ impl StatusBarItem {
         })
     }
 
-    pub fn update(&self, lang: Lang, recording: bool, paused: bool, elapsed_seconds: u64) {
+    pub fn update(
+        &self,
+        lang: Lang,
+        recording: bool,
+        paused: bool,
+        elapsed_seconds: u64,
+        selected_source: CaptureMode,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -233,16 +443,39 @@ impl StatusBarItem {
         if let Some(btn) = self.item.button(mtm) {
             btn.setTitle(&NSString::from_str(&label));
         }
-        self.toggle_item.setTitle(&NSString::from_str(if recording {
-            i18n::tr(lang, "녹음 중지", "Stop Recording")
+        let toggle_title = if recording {
+            i18n::tr(lang, "녹음 중지", "Stop Recording").to_owned()
         } else {
-            i18n::tr(lang, "녹음 시작", "Start Recording")
-        }));
+            let src = source_menu_label(lang, selected_source);
+            match lang {
+                Lang::Ko => format!("선택한 소스로 녹음 시작 ({src})"),
+                Lang::En => format!("Start with Selected ({src})"),
+            }
+        };
+        self.toggle_item
+            .setTitle(&NSString::from_str(&toggle_title));
         self.pause_item.setTitle(&NSString::from_str(if paused {
             i18n::tr(lang, "재개", "Resume")
         } else {
             i18n::tr(lang, "일시정지", "Pause")
         }));
+        self.source_menu_item.setTitle(&NSString::from_str(i18n::tr(
+            lang,
+            "입력 소스",
+            "Input Source",
+        )));
+        for (mode, mi) in &self.source_select_items {
+            mi.setTitle(&NSString::from_str(source_menu_label(lang, *mode)));
+            mi.setState(if *mode == selected_source {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+        }
+        for (mode, mi) in &self.source_start_items {
+            mi.setTitle(&NSString::from_str(start_with_source_label(lang, *mode)));
+            mi.setEnabled(!recording);
+        }
         self.open_item.setTitle(&NSString::from_str(i18n::tr(
             lang,
             "Weft 열기",
@@ -277,7 +510,7 @@ impl WidgetSnapshot {
         paused: bool,
         elapsed_seconds: u64,
         policy: EgressPolicy,
-        input_source: &'static str,
+        input_source: &str,
         app_language: Lang,
         queue: QueueCounts,
     ) -> Self {
@@ -290,6 +523,10 @@ impl WidgetSnapshot {
             Lang::Ko => "ko",
             Lang::En => "en",
         };
+        let input_source = prefs::capture_mode_to_key(prefs::normalize_widget_input_source(
+            input_source,
+            CaptureMode::MicOnly,
+        ));
         Self {
             recording,
             paused,
@@ -323,10 +560,53 @@ mod tests {
         );
         let json = serde_json::to_string(&snap).unwrap();
         assert!(json.contains("\"device_only\""));
+        assert!(json.contains("\"input_source\":\"mic\""));
         assert!(json.contains("\"app_language\":\"ko\""));
-        assert!(!json.contains("transcript"));
-        assert!(!json.contains("title"));
-        assert!(!json.contains("summary"));
+        for forbidden in [
+            "transcript",
+            "title",
+            "summary",
+            "calendar",
+            "event",
+            "serial",
+            "address",
+            "device_id",
+            "device_name",
+            "mac",
+            "token",
+            "secret",
+        ] {
+            assert!(
+                !json.contains(forbidden),
+                "unexpected sensitive field {forbidden} in {json}"
+            );
+        }
+
+        // 알 수 없는 소스는 항상 유효한 기본 소스("mic")로 정규화된다.
+        let invalid = WidgetSnapshot::from_state(
+            false,
+            false,
+            0,
+            EgressPolicy::Standard,
+            "phone_mic;evil",
+            Lang::En,
+            QueueCounts::default(),
+        );
+        assert_eq!(invalid.input_source, "mic");
+
+        for expected in prefs::VALID_WIDGET_INPUT_SOURCES {
+            let valid = WidgetSnapshot::from_state(
+                false,
+                false,
+                0,
+                EgressPolicy::Standard,
+                expected,
+                Lang::En,
+                QueueCounts::default(),
+            );
+            assert_eq!(valid.input_source, expected);
+        }
+
         assert_eq!(menubar_title(true, false, 65), "Weft ● 01:05");
         assert_eq!(menubar_title(true, true, 65), "Weft ⏸ 01:05");
         assert_eq!(menubar_title(false, false, 0), "Weft");
@@ -334,9 +614,18 @@ mod tests {
 
     #[test]
     fn parses_widget_deep_links() {
+        // 기존 URL 하위 호환
         assert_eq!(
             parse_weft_url("weft://action/toggle-recording"),
             Some(MenuCommand::ToggleRecording)
+        );
+        assert_eq!(
+            parse_weft_url("weft://action/toggle-recording/"),
+            Some(MenuCommand::ToggleRecording)
+        );
+        assert_eq!(
+            parse_weft_url("weft://action/pause-resume"),
+            Some(MenuCommand::PauseResume)
         );
         assert_eq!(
             parse_weft_url("weft://open/queue/"),
@@ -346,6 +635,82 @@ mod tests {
             parse_weft_url("weft://open/main"),
             Some(MenuCommand::OpenMainWindow)
         );
-        assert_eq!(parse_weft_url("weft://unknown"), None);
+        assert_eq!(parse_weft_url("weft://"), Some(MenuCommand::OpenMainWindow));
+
+        // PF-10 입력 소스 전환·즉시 시작 URL
+        for (key, mode) in [
+            ("mic", CaptureMode::MicOnly),
+            ("system", CaptureMode::SystemOnly),
+            ("mic_and_system", CaptureMode::MicAndSystem),
+            ("omi_ble", CaptureMode::OmiBle),
+        ] {
+            assert_eq!(
+                parse_weft_url(&format!("weft://action/set-source/{key}")),
+                Some(MenuCommand::SetInputSource(mode))
+            );
+            assert_eq!(
+                parse_weft_url(&format!(
+                    "WEFT://action/set-source/{}/",
+                    key.to_ascii_uppercase()
+                )),
+                Some(MenuCommand::SetInputSource(mode))
+            );
+            assert_eq!(
+                parse_weft_url(&format!("weft://action/start-recording?source={key}")),
+                Some(MenuCommand::StartRecordingWithSource(mode))
+            );
+            assert_eq!(
+                parse_weft_url(&format!(
+                    "weft://action/start-recording/?source={}",
+                    key.to_ascii_uppercase()
+                )),
+                Some(MenuCommand::StartRecordingWithSource(mode))
+            );
+        }
+
+        // 잘못된 소스·빈 쿼리·인젝션·중복/알 수 없는 파라미터 방어
+        for bad in [
+            "",
+            "https://action/toggle-recording",
+            "weft://unknown",
+            "weft://action/set-source/",
+            "weft://action/set-source/phone_mic",
+            "weft://action/set-source/mic/extra",
+            "weft://action/start-recording",
+            "weft://action/start-recording?",
+            "weft://action/start-recording?source=",
+            "weft://action/start-recording?source=invalid",
+            "weft://action/start-recording?source=phone_mic",
+            "weft://action/start-recording?other=mic",
+            "weft://action/start-recording?source=mic&source=system",
+            "weft://action/start-recording?source=mic&extra=1",
+            "weft://action/start-recording?source=mic;quit",
+            "weft://action/start-recording?source=mic#frag",
+            "weft://action/start-recording?source=mic?x=1",
+            "weft://action/toggle-recording?source=mic",
+            "weft://action/set-source/mic?foo=bar",
+            "weft://action/set-source/mic\r\n",
+            "weft://action/start-recording?source=mic\n",
+        ] {
+            assert_eq!(parse_weft_url(bad), None, "expected None for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn menu_source_labels_cover_all_capture_modes_in_both_languages() {
+        for mode in MENU_CAPTURE_MODES {
+            let ko = source_menu_label(Lang::Ko, mode);
+            let en = source_menu_label(Lang::En, mode);
+            let start_ko = start_with_source_label(Lang::Ko, mode);
+            let start_en = start_with_source_label(Lang::En, mode);
+            assert!(!ko.is_empty() && !en.is_empty());
+            assert!(!start_ko.is_empty() && !start_en.is_empty());
+            assert!(!en.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)));
+            assert!(
+                !start_en
+                    .chars()
+                    .any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c))
+            );
+        }
     }
 }

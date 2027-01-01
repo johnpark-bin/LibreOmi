@@ -18,6 +18,32 @@ private enum WeftWidgetConstants {
     static let recordingRefreshIntervalSeconds: TimeInterval = 60
 }
 
+private enum WeftWidgetInputSource: String, CaseIterable, Identifiable {
+    case mic
+    case system
+    case micAndSystem = "mic_and_system"
+    case omiBle = "omi_ble"
+
+    var id: String { rawValue }
+
+    var startURL: URL {
+        URL(string: "weft://action/start-recording?source=\(rawValue)")!
+    }
+
+    func chipLabel(appLanguage: String?) -> String {
+        switch self {
+        case .mic:
+            return WeftWidgetText.localized(ko: "마이크", en: "Mic", appLanguage: appLanguage)
+        case .system:
+            return WeftWidgetText.localized(ko: "시스템", en: "System", appLanguage: appLanguage)
+        case .micAndSystem:
+            return WeftWidgetText.localized(ko: "혼합", en: "Mix", appLanguage: appLanguage)
+        case .omiBle:
+            return WeftWidgetText.localized(ko: "Omi", en: "Omi", appLanguage: appLanguage)
+        }
+    }
+}
+
 // MARK: - Catppuccin Latte (Light) / Mocha (Dark) · Mauve 팔레트 (docs/18-desktop-ui-guide.md)
 
 private struct WidgetPalette {
@@ -270,6 +296,10 @@ private enum WeftWidgetText {
             appLanguage: appLanguage
         )
     }
+
+    static func startWithSourceHint(appLanguage: String? = nil) -> String {
+        localized(ko: "이 소스로 녹음 시작", en: "Start recording", appLanguage: appLanguage)
+    }
 }
 
 // MARK: - 시맨틱 스타일
@@ -374,7 +404,7 @@ private struct SmallWidgetView: View {
     let p: WidgetPalette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: state.statusSymbolName)
                     .font(.title3)
@@ -385,14 +415,15 @@ private struct SmallWidgetView: View {
                     .lineLimit(1)
             }
 
+            Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
+                .font(.caption)
+                .foregroundStyle(p.subtext)
+                .lineLimit(1)
+
             if state.recording {
                 Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
-                    .font(.system(.title3, design: .monospaced).weight(.semibold))
+                    .font(.system(.callout, design: .monospaced).weight(.semibold))
                     .foregroundStyle(p.text)
-            } else {
-                Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
-                    .font(.caption)
-                    .foregroundStyle(p.subtext)
                     .lineLimit(1)
             }
 
@@ -413,7 +444,7 @@ private struct SmallWidgetView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.toggleActionLabel(for: state))")
+            .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage)), \(WeftWidgetText.toggleActionLabel(for: state))")
         }
         .widgetURL(WeftWidgetConstants.toggleRecordingURL)
         .containerBackground(p.base, for: .widget)
@@ -425,78 +456,100 @@ private struct MediumWidgetView: View {
     let p: WidgetPalette
 
     var body: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: state.statusSymbolName)
-                        .font(.title2)
-                        .foregroundStyle(state.statusColor(in: p))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(WeftWidgetText.recordingLabel(for: state))
-                            .font(.headline)
-                            .foregroundStyle(p.text)
-                            .lineLimit(1)
-                        Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
-                            .font(.caption)
-                            .foregroundStyle(p.subtext)
-                            .lineLimit(1)
-                    }
-                }
-
-                Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
-                    .font(.system(.title2, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(state.recording ? p.text : p.subtext)
-
-                Spacer(minLength: 0)
-
-                Link(destination: WeftWidgetConstants.toggleRecordingURL) {
-                    Label(
-                        WeftWidgetText.toggleActionLabel(for: state),
-                        systemImage: state.recording ? "stop.fill" : "record.circle"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(state.recording ? p.recording : p.mauve)
-                    .foregroundStyle(state.recording ? Color.white : p.onMauve)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.toggleActionLabel(for: state))")
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
-
-                Link(destination: WeftWidgetConstants.openQueueURL) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
-                                .font(.caption.weight(.semibold))
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: state.statusSymbolName)
+                            .font(.title3)
+                            .foregroundStyle(state.statusColor(in: p))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(WeftWidgetText.recordingLabel(for: state))
+                                .font(.headline)
                                 .foregroundStyle(p.text)
-                            Spacer()
-                            Image(systemName: "chevron.right")
+                                .lineLimit(1)
+                            Text(WeftWidgetText.inputSourceLabel(for: state.inputSource, appLanguage: state.appLanguage))
                                 .font(.caption2)
                                 .foregroundStyle(p.subtext)
+                                .lineLimit(1)
                         }
-                        HStack(spacing: 8) {
-                            QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
-                            QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
-                            QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(p.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
 
-                Spacer(minLength: 0)
+                    Text(WeftWidgetText.formattedDuration(state.elapsedSeconds))
+                        .font(.system(.title3, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(state.recording ? p.text : p.subtext)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+
+                    Link(destination: WeftWidgetConstants.toggleRecordingURL) {
+                        Label(
+                            WeftWidgetText.toggleActionLabel(for: state),
+                            systemImage: state.recording ? "stop.fill" : "record.circle"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(state.recording ? p.recording : p.mauve)
+                        .foregroundStyle(state.recording ? Color.white : p.onMauve)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(WeftWidgetText.recordingLabel(for: state)), \(WeftWidgetText.toggleActionLabel(for: state))")
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    EgressBadge(policy: state.egressPolicy, symbolName: state.egressSymbolName, color: state.egressColor(in: p), appLanguage: state.appLanguage)
+
+                    Link(destination: WeftWidgetConstants.openQueueURL) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Label(WeftWidgetText.queueTitle(appLanguage: state.appLanguage), systemImage: "tray.full")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(p.text)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(p.subtext)
+                            }
+                            HStack(spacing: 6) {
+                                QueuePill(label: WeftWidgetText.localized(ko: "진행", en: "Act", appLanguage: state.appLanguage), count: state.queue.active, tint: p.mauve, sub: p.subtext)
+                                QueuePill(label: WeftWidgetText.localized(ko: "대기", en: "Q", appLanguage: state.appLanguage), count: state.queue.queued, tint: p.subtext, sub: p.subtext)
+                                QueuePill(label: WeftWidgetText.localized(ko: "보류", en: "Hold", appLanguage: state.appLanguage), count: state.queue.held, tint: state.queue.held > 0 ? p.warn : p.subtext, sub: p.subtext)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(WeftWidgetText.queueSummary(state.queue, appLanguage: state.appLanguage))
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(p.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 0)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ForEach(WeftWidgetInputSource.allCases) { option in
+                    let isSelected = option.rawValue == state.inputSource
+                    Link(destination: option.startURL) {
+                        Text(option.chipLabel(appLanguage: state.appLanguage))
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(isSelected ? p.mauve : p.surface)
+                            .foregroundStyle(isSelected ? p.onMauve : p.subtext)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(option.chipLabel(appLanguage: state.appLanguage)), \(WeftWidgetText.startWithSourceHint(appLanguage: state.appLanguage))")
+                }
             }
         }
         .containerBackground(p.base, for: .widget)

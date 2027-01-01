@@ -54,8 +54,39 @@ mod tests {
         write_widget_snapshot(&path, &snap).unwrap();
         let content = fs::read_to_string(&path).unwrap();
         assert!(content.contains("\"private_only\""));
-        assert!(!content.contains("transcript"));
-        assert!(!content.contains("title"));
+        assert!(content.contains("\"input_source\": \"mic_and_system\""));
+        for forbidden in [
+            "transcript",
+            "title",
+            "summary",
+            "calendar",
+            "event",
+            "serial",
+            "address",
+            "device_id",
+            "device_name",
+            "mac",
+            "token",
+            "secret",
+        ] {
+            assert!(
+                !content.contains(forbidden),
+                "unexpected sensitive field {forbidden} in {content}"
+            );
+        }
+        // 알 수 없는 입력 소스는 파일 기록 시에도 유효한 기본 소스("mic")로 정규화된다.
+        let invalid = WidgetSnapshot::from_state(
+            false,
+            false,
+            0,
+            EgressPolicy::Standard,
+            "unknown_source",
+            crate::i18n::Lang::Ko,
+            QueueCounts::default(),
+        );
+        write_widget_snapshot(&path, &invalid).unwrap();
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(rewritten.contains("\"input_source\": \"mic\""));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -83,6 +83,9 @@ pub fn resolve_input_device(
     }
 }
 
+#[cfg(test)]
+pub const VALID_WIDGET_INPUT_SOURCES: [&str; 4] = ["mic", "system", "mic_and_system", "omi_ble"];
+
 pub fn capture_mode_to_key(mode: CaptureMode) -> &'static str {
     match mode {
         CaptureMode::MicOnly => "mic",
@@ -99,6 +102,40 @@ pub fn capture_mode_from_key(raw: &str) -> CaptureMode {
         "omi_ble" => CaptureMode::OmiBle,
         _ => CaptureMode::MicOnly,
     }
+}
+
+/// 위젯/딥링크에서 허용하는 macOS 입력 소스 키(`mic`|`system`|`mic_and_system`|`omi_ble`)만 엄격히 파싱한다.
+pub fn parse_widget_input_source(raw: &str) -> Option<CaptureMode> {
+    if raw.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "mic" => Some(CaptureMode::MicOnly),
+        "system" => Some(CaptureMode::SystemOnly),
+        "mic_and_system" => Some(CaptureMode::MicAndSystem),
+        "omi_ble" => Some(CaptureMode::OmiBle),
+        _ => None,
+    }
+}
+
+/// `Settings.widget_input_source`가 비어 있거나 알 수 없는 값이면 `fallback`으로 안전 회귀한다.
+pub fn normalize_widget_input_source(raw: &str, fallback: CaptureMode) -> CaptureMode {
+    parse_widget_input_source(raw).unwrap_or(fallback)
+}
+
+/// 위젯 스냅샷(`widget_state.json`)과 메뉴 막대가 표시할 유효 입력 소스 키를 결정한다.
+/// 녹음 중에는 실제 활성 `capture_mode`를, 대기 중에는 `widget_input_source`(미설정 시 `capture_mode`)를 사용한다.
+pub fn resolve_widget_snapshot_source(
+    recording: bool,
+    capture_mode: CaptureMode,
+    widget_input_source: &str,
+) -> &'static str {
+    let mode = if recording {
+        capture_mode
+    } else {
+        normalize_widget_input_source(widget_input_source, capture_mode)
+    };
+    capture_mode_to_key(mode)
 }
 
 pub fn clamp_gain_db(raw: Option<f32>) -> f32 {
@@ -694,5 +731,77 @@ mod tests {
         assert_eq!(all.len(), 2);
         let cleared = toggle_select_all_history(&all, &visible);
         assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn widget_input_source_validates_resolves_and_round_trips_settings() {
+        for (raw, expected) in [
+            ("mic", CaptureMode::MicOnly),
+            ("MIC", CaptureMode::MicOnly),
+            ("system", CaptureMode::SystemOnly),
+            ("mic_and_system", CaptureMode::MicAndSystem),
+            ("Omi_Ble", CaptureMode::OmiBle),
+            (" system ", CaptureMode::SystemOnly),
+        ] {
+            assert_eq!(parse_widget_input_source(raw), Some(expected));
+        }
+
+        for invalid in [
+            "",
+            "phone_mic",
+            "omi",
+            "unknown",
+            "mic;drop",
+            "mic\n",
+            "../mic",
+        ] {
+            assert_eq!(parse_widget_input_source(invalid), None);
+        }
+
+        assert_eq!(
+            normalize_widget_input_source("", CaptureMode::SystemOnly),
+            CaptureMode::SystemOnly
+        );
+        assert_eq!(
+            normalize_widget_input_source("phone_mic", CaptureMode::MicAndSystem),
+            CaptureMode::MicAndSystem
+        );
+        assert_eq!(
+            normalize_widget_input_source("omi_ble", CaptureMode::MicOnly),
+            CaptureMode::OmiBle
+        );
+
+        // 녹음 중에는 실제 활성 캡처 모드를 우선 표시한다.
+        assert_eq!(
+            resolve_widget_snapshot_source(true, CaptureMode::SystemOnly, "omi_ble"),
+            "system"
+        );
+        // 대기 중에는 유효한 widget_input_source를 우선 표시하고, 빈/무효 값은 capture_mode로 회귀한다.
+        assert_eq!(
+            resolve_widget_snapshot_source(false, CaptureMode::MicOnly, "omi_ble"),
+            "omi_ble"
+        );
+        assert_eq!(
+            resolve_widget_snapshot_source(false, CaptureMode::MicAndSystem, ""),
+            "mic_and_system"
+        );
+        assert_eq!(
+            resolve_widget_snapshot_source(false, CaptureMode::SystemOnly, "invalid"),
+            "system"
+        );
+
+        let s = Settings {
+            widget_input_source: capture_mode_to_key(CaptureMode::MicAndSystem).into(),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.widget_input_source, "mic_and_system");
+        assert!(VALID_WIDGET_INPUT_SOURCES.contains(&restored.widget_input_source.as_str()));
+
+        assert_eq!(
+            parse_widget_input_source(" omi_ble "),
+            Some(CaptureMode::OmiBle)
+        );
     }
 }
