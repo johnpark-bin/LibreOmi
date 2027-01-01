@@ -12,7 +12,7 @@
 
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
-| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 `sherpa-onnx` (`Cohere Nano` 발화 단위 / `Nemotron` 스트리밍) | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 `sherpa-onnx` | 플랫폼 (LiteRT-LM) |
+| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 런타임 — Android `sherpa-onnx 2.0.4` (`Cohere Nano`·`SenseVoice` VAD 발화 단위 / `Nemotron` 스트리밍), macOS `llama-server` (`Cohere Transcribe 2 2B Q8` VAD 발화 단위)·`Whisper large-v3-turbo Q8` | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 런타임(Android `sherpa-onnx`, macOS `llama-server`/`Whisper`) | 플랫폼 — Android `LiteRT-LM`(`Gemma 4 E2B/E4B`), macOS `llama-server`(`Gemma 4 12B/26B-A4B QAT Q4`) |
 | 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
 | 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델, 에이전트(ACP), 설정된 클라우드로 처리한다 |
 
@@ -182,14 +182,13 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 2. **내려받기.** WorkManager가 맡아 화면이나 프로세스가 사라져도 이어지고, 네트워크가 돌아오면 받은 곳부터
    잇는다. 한 바이트도 못 받고 네 번 실패하면 `NETWORK`다. 취소하면 받던 것을 지운다. 끝나지 않은 채 하루가
    지난 것도 지운다. 설치 뒤 1 GB가 남지 않으면 시작하지 않는다.
-3. **전사 — 공통 및 플랫폼 (`sherpa-onnx`).** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를
-   돌리고 발화마다 조각 하나를 낸다. 쉬지 않는 말은 30초에서 끊는다. 시각은 청크의 `at`으로 맞추고, 1초 넘게
+3. **전사 — 공통 및 플랫폼 (Android `sherpa-onnx 2.0.4` · macOS `llama-server`/`Whisper`).** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를
+   돌리고 발화마다 조각 하나를 낸다. 쉬지 않는 말은 25–30초에서 끊는다. 시각은 청크의 `at`으로 맞추고, 1초 넘게
    빠진 곳에서는 발화를 끊는다. 20초 밀리면 `overloaded`, 2초 아래로 따라잡으면 `ready`를 보낸다.
-   - `Cohere Transcribe 2 Nano` (`OfflineRecognizer`): 발화 종료 시 오프라인 디코딩한다. 모델 카드상 4초 미만
-     짧은 발화에서 `language=auto` 오류가 +2.29%p 커지므로, `Settings.speech_language`가 지정되면 명시 언어를
-     넘기고 자동 감지 시 짧은 발화 병합·완화 규칙을 적용한다.
-   - `Nemotron 3.5`: `OP-50` 1차 합성 측정만으로 교체 근거가 부족하므로 `OQ-8` 기본값대로 `OP-53`까지는 기존
-     설치 하위 호환을 위한 비권장 대안으로 유지한다.
+   - `Cohere Transcribe 2 Nano` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineCohereTranscribeModelConfig`): 발화 종료 시 오프라인 디코딩한다. 명시 언어를 요구하므로 `Settings.speech_language`가 지정되면 그대로 넘기고 비어 있으면 기기 지원 언어로 안전 폴백한다.
+   - `SenseVoice Small` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineSenseVoiceModelConfig`): 한·영·일·중·광둥어 자동 감지(`"auto"`) 및 고속 오프라인 발화 디코딩 대안으로 제공한다.
+   - `Nemotron 3.5`: `OP-50` 1차 합성 측정만으로 교체 근거가 부족하므로 `OQ-8` 기본값대로 기존 설치 하위 호환을 위한 비권장 대안으로 유지한다.
+   - macOS `Cohere Transcribe 2 2B Q8`·`Gemma 4 12B/26B-A4B QAT Q4`는 `127.0.0.1` loopback + `--offline` + stdin 워치독 + 유휴 자동 해제 `llama-server` 감독기로, `Whisper large-v3-turbo Q8`은 로컬 `Whisper` 실행기로 동작한다(`OM-01`–`OM-03`).
 4. **전사 — 코어 내장 (`Telegram TinyASR`).**
    - **의존성·라이선스**: `crates.io` 0.1.0(GPL-3.0)은 쓰지 않는다. Apache-2.0 커밋 `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`의
      소스(`src/`, `Cargo.toml`, `LICENSE`, ~780 KB)만 사용한다(원본 저장소 전체 git clone은 `models/` 때문에 약 1.3 GB).
