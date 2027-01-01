@@ -422,7 +422,7 @@ flowchart TD
 
 | 사이클 | 검수 입력본 | 선정 Top 3 (+추가 항목) | 사소한 즉시 수정 (미산입) | 반영 브랜치 / 검증 결과 |
 |--------|-------------|-------------------------|---------------------------|-------------------------|
-| Cycle 1 (`WF-12`) | 대기 | — | — | — |
+| Cycle 1 (`WF-12`) | `8060948` (Android 에뮬레이터·macOS 합성 HOME 스크린샷 + 코드 교차 검수) | **치명 0건**. Top 3: (1) [높음] macOS 토스트가 `Permissions` 하단 우측 `"Open System Settings"` 가림, (2) [높음] Android `LiveScreen` 대기 `OmiCard`/`Device settings`가 뷰포트 밖으로 밀림(`ScreensTest` 실패), (3) [중간] Android `ChoiceLine` 현재 값·설명 뭉침. 추가 3건: `SourceChip` 낱말 중간 개행, `acp.rs` `tool_call_update`/응답 상한 & macOS 인자 과다 마스킹, `build.sh` TOCTOU `pkill`/`codesign` & `MediumStatusWidgetView` 중복 | `SearchHighlight.kt` 미사용 `decodeRouteQueryArg`, `PermissionsScreen` `NOTIFICATIONS` 아이콘 `ic_bell`, `build.sh` `codesign` 오류 처리 | 진행 중 (`fix/2027-01-01-wf12-c1-*`) |
 | Cycle 2 (`WF-13`) | 대기 | — | — | — |
 | Cycle 3 (`WF-14`) | 대기 | — | — | — |
 

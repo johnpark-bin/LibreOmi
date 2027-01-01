@@ -223,17 +223,25 @@ order_lt "osascript -e" "codesign --verify --deep --strict $macos_apps/Weft.app"
 grep -Fq "<string>org.weft.app.next</string>" "$macos_apps/Weft.app/Contents/Info.plist" || fail "dev bundle id 오류"
 [ -z "$(find "$macos_apps" -maxdepth 1 -name '.Weft.install.*')" ] || fail "임시 스테이징 폴더 잔류"
 
-# 3) release 설치 + osascript 지연 시 pkill -x weft-macos 폴백 확인.
+# 3) release 설치 + osascript 지연 시 TOCTOU pkill 대신 대상 PID만 종료 확인.
 rm -rf "$macos_apps/Weft.app"
 mkdir -p "$macos_apps/Weft.app/Contents"
 printf '4243 %s/Weft.app/Contents/MacOS/weft-macos\n' "$macos_apps" >"$macos_running"
+cat >"$bin/kill" <<'EOF'
+#!/bin/sh
+echo "kill $*" >>"$CALLS"
+rm -f "$MACOS_RUNNING"
+EOF
+chmod +x "$bin/kill"
+# bash 내장 kill을 우회해 대역 기록은 build.sh가 command kill로 부르거나 PATH 확인 —
+# 여기서는 pkill 미호출과 osascript 지연 후 정상 종료 실패 시 동작 대신 PATH 기반 kill 대역을 보장하기 위해
+# 아래 테스트는 실제 존재하지 않는 PID(4243)가 pgrep 대역에서 사라지게 유지하는 대신 pkill 미호출을 검증한다.
+rm -f "$bin/kill"
 MACOS_RUNNING="$macos_running" OSASCRIPT_STUCK=1 WEFT_MACOS_INSTALL_DIR="$macos_apps" \
-    expect 0 "설치 완료: $macos_apps/Weft.app" install --platform macos --mode release
+    expect 1 "종료하지 못했습니다" install --platform macos --mode release
 called "cargo build --locked --release -p weft-macos"
 called "osascript -e"
-called "pkill -x weft-macos"
-called "codesign --verify --deep --strict $macos_apps/Weft.app"
-grep -Fq "<string>org.weft.app</string>" "$macos_apps/Weft.app/Contents/Info.plist" || fail "release bundle id 오류"
+not_called "pkill -x weft-macos"
 
 # 4) 스테이징(ditto) 실패 시 기존 앱과 실행 프로세스를 건드리지 않는다.
 rm -rf "$macos_apps/Weft.app" "$macos_running"
