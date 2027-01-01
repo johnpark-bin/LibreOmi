@@ -176,13 +176,14 @@ tailscale serve --https=8443 off                                    # 끌 때
 과부하 상한, API 키 상태를 관리한다. 기본 상태는 로컬 전용이며, 클라우드 경로를 직접 고르기 전에는 데이터가 밖으로
 나가지 않는다.
 
-- **전사(STT) 경로**: 1순위와 Fallback 순서(쉼표 구분)를 `local`(로컬 전사 모델), `gemini`, `deepgram` 중에서
+- **전사(STT) 경로**: 1순위와 Fallback 순서(쉼표 구분)를 `local`(로컬 전사 모델: `TinyASR`·`SenseVoice`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`), `gemini`, `deepgram` 중에서
   고른다. 클라우드 모델명을 비우면 기본값(`gemini-transcribe-1`, `nova-3`)을 쓴다.
-- **요약(LLM) 경로**: 1순위와 Fallback 순서를 `local`(`llama-server`), `acp`, `openai`, `gemini`, `anthropic`,
+- **요약(LLM) 경로**: 1순위와 Fallback 순서를 `local`(`llama-server`: `Gemma 4`·`Qwen3/3.5`·`Hy-MT3`), `acp`, `openai`, `gemini`, `anthropic`,
   `custom`(OpenAI 호환 주소·모델) 중에서 고른다. 클라우드 모델명을 비우면 기본값(`gpt-6-luna`,
   `gemini-3.5-flash-lite`, `claude-haiku-5-5`)을 쓴다. **`custom`이 1순위 또는 Fallback에 포함된 경우에만**
   Custom URL·모델·추가 HTTP 헤더(`{{session_id}}` 대화별 안정 ID 치환 및 `OpenCode Go` 프리셋) 설정이 TUI·웹 양쪽에
   나타나며, 웹 API(`SetLlmRouting.custom_headers`)에서 필드를 생략하면 기존 헤더를 유지한다.
+- **`모델` 화면 3대 그룹 및 공용 화자 구분**: TUI·웹 `모델` 화면은 `전체 | 전사 | 추론 | 화자 구분` 필터와 3대 그룹(`전사 모델 (STT)` / `추론 · 번역 모델 (LLM)` / `공용 화자 구분 모델`: `pyannote-segmentation-3.0` + `CAM++` 기본 / `NeMo TitaNet Large`)으로 구성되며, 각 모델 카드 하위에 종속 옵션(`model_options`, `diarization_*`)을 둔다. `SenseVoice`·`Nemotron`·화자 구분에는 `sherpa-onnx v2.0.4` 런타임이 필요하다.
 - **과부하 상한**: **최대 대기 건수**(`max_queued_jobs`)와 **최대 대기 오디오(분)**(`max_pending_audio_minutes`)를
   정한다(`0`이나 빈 값은 무제한). 상한에 닿으면 `/v1/info`의 `queue.overloaded`가 `true`가 되고, 새
   `PUT /v1/recordings/{id}`는 본문을 받기 전에 `503 overloaded`로 거절해 앱이 다음 순위 서버로 바로 전환하게

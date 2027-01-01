@@ -26,19 +26,34 @@ def snapshot(state):
     now = int(time.time() * 1000)
     minute = 60_000
 
-    def model(id, name, note, size, role, installed):
-        return dict(id=id, name=name, note=note, size=size, role=role, installed=installed)
+    def model(id, name, note, size, role, installed, family="", group="Runtime", option_key=None, runtime_kind="llama_server"):
+        return dict(
+            id=id, name=name, family=family, note=note, size=size, role=role,
+            group=group, option_key=option_key, runtime_kind=runtime_kind, installed=installed,
+        )
 
     def job(n, status, progress=0.0, error=None):
         return dict(id=f"{n}a7c31e0-0000", status=status, progress=progress, created_at=now - n * 7 * minute, error=error)
 
     has = state != "empty"
     models = [
-        model("llama.cpp-b13678", "llama.cpp b13678", "이 컴퓨터에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다", 17_906_539, None, has),
-        model("cohere", "Cohere Transcribe 2", "기본", 2_266_061_120, "Stt", has),
-        model("gemma", "Gemma 4 26B-A4B", "글이 이 컴퓨터 밖으로 나가지 않습니다", 14_439_363_584, "Llm", False),
-        model("haiku", "Claude Haiku", "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다", 0, "Llm", True),
-        model("codex", "OpenAI GPT-6 Luna", "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다", 0, "Llm", False),
+        model("tinyasr", "Telegram TinyASR", "초경량·실시간 스트리밍 (코어 내장)", 145_000_000, "Stt", has, "TinyASR", "Stt", "tinyasr", "tiny_asr"),
+        model("cohere", "Cohere Transcribe 2 (2B Q8)", "기본 고정확도", 2_266_061_120, "Stt", has, "Cohere Transcribe", "Stt", "cohere", "llama_server"),
+        model("sensevoice-small", "SenseVoice Small (int8)", "다국어 고속·자동 감지", 239_549_735, "Stt", False, "SenseVoice", "Stt", "sense_voice", "sherpa_onnx"),
+        model("qwen3-asr-1.7b", "Qwen3-ASR 1.7B (Q8)", "오프라인 고정확도", 2_520_744_608, "Stt", False, "Qwen3-ASR", "Stt", "qwen_asr", "llama_server"),
+        model("whisper-small", "Whisper small (Q8)", "경량 다국어", 264_464_607, "Stt", False, "Whisper", "Stt", "whisper", "whisper_cli"),
+        model("whisper-turbo", "Whisper large-v3-turbo (Q8)", "대안 고속", 874_188_075, "Stt", False, "Whisper", "Stt", "whisper", "whisper_cli"),
+        model("nemotron-560ms", "Nemotron 3.5 Streaming (560ms)", "실시간 대안", 475_271_763, "Stt", False, "Nemotron", "Stt", "nemotron", "sherpa_onnx"),
+        model("gemma", "Gemma 4 26B-A4B", "글이 이 컴퓨터 밖으로 나가지 않습니다", 14_439_363_584, "Llm", False, "Gemma", "Llm", "llm", "llama_server"),
+        model("qwen3.5-9b", "Qwen3.5 9B (Q4_K_M)", "추론·요약 대안", 5_680_522_464, "Llm", False, "Qwen", "Llm", "llm", "llama_server"),
+        model("hy-mt3-1.8b", "Hy-MT3 1.8B (Q4_K_M)", "번역·다국어 요약 특화", 1_348_432_160, "Llm", False, "Hy-MT", "Llm", "llm", "llama_server"),
+        model("haiku", "Claude Haiku", "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다", 0, "Llm", True, "ACP", "Llm", None, "acp"),
+        model("codex", "OpenAI GPT-6 Luna", "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다", 0, "Llm", False, "ACP", "Llm", None, "acp"),
+        model("pyannote-seg-3.0", "pyannote-segmentation-3.0", "화자 구간 분할", 1_540_506, None, has, "pyannote", "Diarization", None, "sherpa_onnx"),
+        model("campplus", "3D-Speaker CAM++", "화자 임베딩 (기본)", 28_281_165, None, has, "CAM++", "Diarization", None, "sherpa_onnx"),
+        model("titanet-large", "NeMo TitaNet Large", "화자 임베딩 (고정밀 대안)", 101_405_493, None, False, "NeMo TitaNet", "Diarization", None, "sherpa_onnx"),
+        model("llama.cpp-b13678", "llama.cpp b13678", "GGUF 추론 프로그램", 17_906_539, None, has, "런타임", "Runtime", None, "llama_server"),
+        model("sherpa-onnx-v2.0.4", "sherpa-onnx v2.0.4", "ONNX 전사·화자 구분 프로그램", 30_081_908, None, has, "런타임", "Runtime", None, "sherpa_onnx"),
     ]
     off = dict(model=None, ready=False, detail="모델을 고르지 않음")
     stt = dict(model="cohere", ready=True, detail="준비됨") if has else off
@@ -115,10 +130,27 @@ def snapshot(state):
         openai_model=None, gemini_llm_model=None, anthropic_model=None,
         custom_llm_url=None, custom_llm_model=None, custom_llm_headers=custom_llm_headers, acp_model=None,
         max_queued_jobs=max_queued_jobs, max_pending_audio_minutes=max_pending_audio_minutes,
+        model_options=dict(
+            tinyasr=dict(language="", threads=0),
+            cohere=dict(language="", use_punct=True, use_itn=True, threads=0),
+            sense_voice=dict(language="", use_itn=True, threads=0),
+            whisper=dict(language="", threads=0),
+            qwen_asr=dict(language="", chunk_seconds=25, threads=0, hotwords=""),
+            nemotron=dict(latency_ms=560, threads=0),
+            llm=dict(threads=0, disable_thinking=True, use_gpu=True, context_size=8192),
+        ),
+        diarization_enabled=True,
+        diarization_embedding_model="campplus",
+        diarization_threshold=0.5,
+        diarization_max_speakers=0,
+        diarization_threads=0,
     )
     return dict(
         version="0.1.0", build="0123abcd, 2026-12-25", health=health, config=config, listen_error=error,
         runtime="llama-server" if has else None, active_runtime="llama.cpp-b13678" if has else None,
+        active_sherpa_runtime="sherpa-onnx-v2.0.4" if has else None,
+        diarization_ready=has,
+        diarization_detail="준비됨 (CAM++)" if has else "미설치",
         stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
         download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs,
         logs=logs if has else [], secrets=secrets, queue=queue, cloud_enabled=cloud_enabled, egress=egress,

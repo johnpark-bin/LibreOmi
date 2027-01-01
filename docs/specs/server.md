@@ -152,12 +152,13 @@ Apple Silicon Mac과 Linux(x86_64·aarch64, NVIDIA CUDA·Vulkan·CPU)다. TLS �
 
 - **역할별 백엔드 구성 (`config.json`, 모두 `#[serde(default)]`).**
   - 기존 `stt_model`, `llm_model`은 그대로 유지한다(Fallback이 비어 있으면 기존 단일 로컬/ACP 동작과 같다).
-  - **전사(STT)**: `local`(`llama-server`), `gemini`, `deepgram` 가운데 1순위(`stt_primary`, 기본 `local`)와
+  - **전사(STT)**: `local`(`TinyASR` 코어 공용 / `llama-server` / `whisper-cli` / `sherpa-onnx v2.0.4` CLI — 6대 군), `gemini`, `deepgram` 가운데 1순위(`stt_primary`, 기본 `local`)와
     선택적 Fallback 목록(`stt_fallbacks`, 기본 `[]`, 1순위·중복 제외)을 둔다. 클라우드 모델명이 비어 있으면
-    `libreomi_core::backend` 기본 모델(`gemini-transcribe-1`/`gemini-transcribe-live-1`, `nova-3`)을 쓴다.
-  - **요약(LLM)**: `local`(`llama-server`), `acp`(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`),
+    `weft_core::backend` 기본 모델(`gemini-transcribe-1`/`gemini-transcribe-live-1`, `nova-3`)을 쓴다.
+  - **요약(LLM)**: `local`(`llama-server`: `Gemma 4`·`Qwen3/3.5`·`Hy-MT3`), `acp`(`claude-haiku`, `claude-sonnet`, `codex`, `antigravity`),
     `openai`, `gemini`, `anthropic`, `custom`(직접 입력 OpenAI 호환 주소, OQ-6 기본값으로 포함) 가운데
     1순위(`llm_primary`, 기본 `local`)와 선택적 Fallback 목록(`llm_fallbacks`, 기본 `[]`, 1순위·중복 제외)을 둔다.
+  - **모델 하위 옵션·공용 화자 구분(`UM-08`)**: `config.json`에 `#[serde(default)]`로 `model_options: OnDeviceModelOptions`, `diarization_enabled`(기본 `true`), `diarization_embedding_model`(`"campplus"`/`"titanet"`), `diarization_threshold`(`0.5`), `diarization_max_speakers`(`0`), `diarization_threads`(`0`)를 저장한다. `admin.rs`의 `SetModelOptions`/`SetDiarizationConfig`로 TUI·웹 양쪽에서 변경 가능하며, `ModelGroup`(`Stt`/`Llm`/`Diarization`/`Runtime`) 3그룹+필터 및 모델 카드 하위 설정으로 노출한다(API 키 `SetSecret`의 웹 `403` 경계 유지).
     클라우드 모델명이 비어 있으면 기본 모델(`gpt-6-luna`, `gemini-3.5-flash-lite`, `claude-haiku-5-5`)을 쓴다.
     `custom`은 `custom_llm_url`과 `custom_llm_model`이 필수이고 키는 선택이다.
 - **클라우드 전송 고지.** 전사나 LLM의 1순위·Fallback에 클라우드 공급자가 들어 있으면 TUI와 웹 관리 화면에서

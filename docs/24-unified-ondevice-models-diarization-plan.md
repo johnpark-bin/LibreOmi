@@ -237,18 +237,18 @@ flowchart TD
 
 #### UM-09 — 전 표면 온디바이스 통합 검증
 - **선행**: `UM-05`, `UM-07`, `UM-08`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: Android·macOS·Server 전 표면의 모델 전환, 화자 구분 자동 배선, `DeviceOnly` 외부 연결 0회, 메모리 해제 및 회귀 통합 검증.
 - **완료 조건**: `UMAC-1`–`UMAC-9` 통합 확인, 사이클 1 증거 묶음 준비.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `main` 병합본(`b93e929`)에서 `sherpaVersion` 무변경, `cargo fmt --check`(5개 크레이트), `./scripts/build_test.sh`(57건), `weft-llama`(8건), `./build.sh test`(코어·서버·Android 191 passed/`lintDebug`), `./build.sh test --target app --platform macos`(114 passed), `node --check crates/server/web/admin.js`, Android dev APK(`libc++_shared.so`·`libsherpa-onnx-jni.so`·`libweft.so`·`libweft_llama.so`·`libweft_llama_jni.so` 패키징 확인), iOS 셸(`Debug-iphoneos/Weft.app`), macOS dev(`target/macos/Weft.app`) 전체 통과.
+- **남은 쟁점**: 실기기 추론/메모리 실측은 `UM-14` 이후 소유자 플레이 항목으로 유지.
 
 #### UM-10 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `UM-09`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `docs/11`, `13`, `14`, `18`, `specs/{processing-backends,diarization,server}.md`, `manual/{macos,server}.md`, `README.md`(≤150줄), `SUMMARY.ko.md` 최종 정합.
 - **완료 조건**: 불일치·깨진 링크 0건, `README.md` ≤ 150줄.
-- **검증 근거**: 미실행
+- **검증 근거**: `docs/14`, `docs/specs/{processing-backends,diarization,server}.md`, `docs/manual/{macos,server}.md`, `README.md`(145줄), `SUMMARY.ko.md`, `scripts/admin_preview.py`(`ModelGroup` PascalCase·`RuntimeKind` snake_case 일치) 갱신 및 전 문서 상대 링크 검증 깨진 링크 0건 확인.
 - **남은 쟁점**: 없음.
 
 ### Phase 1–3 — 재귀적 검수·개선 루프 (최소 3사이클)
@@ -294,3 +294,4 @@ flowchart TD
 | 2027-01-01 | `UM-03` 완료 | 심볼 격리 `crates/weft-llama` cdylib(`weft_llama_{complete,unload,free_string}` 3종만 노출, `ggml_`/`llama_` 유출 0건), C JNI 브리지(`weft_llama_jni.c`, `RTLD_NOW \| RTLD_LOCAL`, UTF-8 `byte[]`)·`libc++_shared.so` 배치 및 `build.sh` 자동 심볼 검증, `LlamaLlm.kt`(§13.3 4종, 60초 유휴 해제, 취소·`Retryable` 매핑) 구현·테스트 완료. `weft-llama` 8건, 호스트/Android 심볼 검증, `build_test.sh` 57건, `LlamaLlmTest`·`lintDebug` 통과 | `feat/2027-01-01-um03-weft-llama` |
 | 2027-01-01 | `UM-06`·`UM-07` 완료 | macOS `offline_models.rs` 22종 모델·`sherpa-onnx v2.0.4` CLI 런타임 정본 추가, `sherpa_runtime.rs`·`diarizer.rs` 신설(`unsafe_code = "deny"` 유지), `local_runtime.rs`·`whisper_stt.rs`·`state.rs` 전 모델·옵션·자동 화자 구분 배선, `SettingsTab::Models` 3대 유형 그룹핑·필터·`TinyASR` 하위 이동·전 모델 하위 패널 개편. `./build.sh test --target app --platform macos` 통과(114 passed, 0 failed) | `feat/2027-01-01-um06-07-macos` |
 | 2027-01-01 | `UM-05` 완료 | Android `LLAMA_CATALOG` 통합 연결 및 `LlamaLlm`/`LiteRT-LM` 공존 라우팅(상호 해제·옵션 반영), `SttSinkHandle::segment_with_speaker` FFI 확장 및 `DiarizingSpeechEngine`→`SpeechStream` 화자 ID 배선, `ModelsScreen` 4필터(`전체\|전사\|추론\|화자 구분`)·3대 유형 그룹·`TinyASR` 및 전 모델 하위 설정 아코디언·`ProcessingScreen` 화자 구분 바로가기 개편 완료. `./build.sh test --target core`(`weft-ffi` 6 passed)·`./build.sh test --target app --platform android`(191 passed, 2 skipped, `lintDebug` 통과)·`:app:compileDebugAndroidTestKotlin` 통과 | `feat/2027-01-01-um05-android-models-ui` |
+| 2027-01-01 | `UM-09`·`UM-10` 완료 | `main`(`b93e929`) 전 표면 회귀·빌드(`fmt`, `build_test`, `weft-llama`, `./build.sh test`, macOS 114, Android APK `jniLibs` 5종, iOS 셸, macOS dev) 통과. `docs/14`, 스펙·매뉴얼·`README.md`(145줄)·`SUMMARY.ko.md`·`scripts/admin_preview.py` 정합 및 깨진 링크 0건 확인 | `docs/2027-01-01-um09-um10-sync` |
