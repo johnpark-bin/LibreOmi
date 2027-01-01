@@ -806,4 +806,37 @@ impl Core {
             .engine
             .daily_conversation_stats(from_ms, until_ms, tz_offset_minutes)?)
     }
+
+    // --- 외부 오디오 가져오기, 대화 분할/병합, 전역 화자 이름 사전 (PF-09) ---
+
+    /// 16 kHz 모노 PCM16 WAV 파일을 전사 대기열에 등록하고 녹음 ID를 돌려준다.
+    pub fn import_audio_wav(&self, path: &str, started_at: i64) -> Result<String, CoreError> {
+        Ok(self.engine.import_audio_wav(Path::new(path), started_at)?)
+    }
+
+    /// `at_ms` 기준으로 한 대화를 둘로 나눈다. 새로 만든 대화 ID를 돌려준다.
+    pub fn split_conversation(&self, id: &str, at_ms: i64) -> Result<Option<String>, CoreError> {
+        Ok(self.engine.split_conversation(id, at_ms)?)
+    }
+
+    /// 두 대화를 첫 번째 대화 ID로 합친다.
+    pub fn merge_conversations(&self, first_id: &str, second_id: &str) -> Result<bool, CoreError> {
+        Ok(self.engine.merge_conversations(first_id, second_id)?)
+    }
+
+    pub fn speaker_profiles(&self) -> Result<Vec<SpeakerProfile>, CoreError> {
+        Ok(self.engine.speaker_profiles()?)
+    }
+
+    pub fn save_speaker_profile(&self, profile: SpeakerProfile) -> Result<(), CoreError> {
+        Ok(self.engine.save_speaker_profile(&profile)?)
+    }
+
+    pub fn delete_speaker_profile(&self, id: &str) -> Result<bool, CoreError> {
+        Ok(self.engine.delete_speaker_profile(id)?)
+    }
+
+    pub fn delete_all_speaker_profiles(&self) -> Result<u32, CoreError> {
+        Ok(self.engine.delete_all_speaker_profiles()? as u32)
+    }
 }

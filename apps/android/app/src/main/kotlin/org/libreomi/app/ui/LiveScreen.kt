@@ -71,6 +71,7 @@ import org.libreomi.app.device.SdState
 import org.libreomi.app.device.StorageWarning
 import org.libreomi.app.device.backlogSeconds
 import org.libreomi.app.device.storageWarning
+import org.libreomi.app.platform.rememberAudioImporter
 import org.libreomi.app.session.SessionProblem
 import uniffi.weft.EgressPolicy
 import uniffi.weft.FailureKind
@@ -101,12 +102,14 @@ fun LiveScreen() {
     val twoColumn = adaptive.useLiveTwoColumn
     val tall = adaptive.heightClass != HeightClass.COMPACT
     val connected = device.link == DeviceLink.CONNECTED
+    val importAudio = rememberAudioImporter()
 
     Screen(
         stringResource(R.string.app_name),
         canGoBack = false,
         actions = {
             device.battery?.let { BatteryBadge(it) }
+            IconAction(R.drawable.ic_upload, R.string.import_audio_action, onClick = importAudio)
             IconAction(R.drawable.ic_message_circle, R.string.chat_title) { ui.go(Routes.CHAT) }
             IconAction(R.drawable.ic_shield_check, R.string.privacy_title) { ui.go(Routes.PRIVACY) }
         },

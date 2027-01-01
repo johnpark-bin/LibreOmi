@@ -3211,3 +3211,68 @@ fn transcribed_others_split_retains_audio_for_each_conversation() {
         "deleting own conversation must not break split audio"
     );
 }
+
+#[test]
+fn import_audio_wav_queues_transcribe_job_and_rejects_bad_headers() {
+    let rig = Rig::new();
+    // 1. 정상 16 kHz 모노 PCM16 WAV(0.5초)는 세션이 비어 있지 않아도 대기열에 안전하게 등록된다.
+    let wav_path = rig.dir.path().join("external.wav");
+    let pcm = crate::audio::pcm_to_bytes(&vec![100_i16; 8_000]);
+    let mut wav = crate::audio::wav_header(pcm.len() as u32).to_vec();
+    wav.extend_from_slice(&pcm);
+    fs::write(&wav_path, &wav).unwrap();
+
+    let rec_id = rig
+        .engine
+        .import_audio_wav(&wav_path, 1_700_000_000_000)
+        .unwrap();
+    let recordings = rig.engine.with_store(|s| s.recordings()).unwrap();
+    let rec = recordings
+        .iter()
+        .find(|r| r.id == rec_id)
+        .expect("saved recording");
+    assert_eq!(rec.codec, "pcm16");
+    assert_eq!(rec.started_at, 1_700_000_000_000);
+    assert!(
+        rig.dir
+            .path()
+            .join("app")
+            .join("recordings")
+            .join(&rec.path)
+            .is_file()
+    );
+
+    // 백그라운드 워커가 전사해 대화를 생성해야 한다.
+    rig.wait("imported conversation transcribed", |r| {
+        !r.conversations().is_empty()
+    });
+    let convs = rig.conversations();
+    assert_eq!(convs.len(), 1);
+    assert_eq!(convs[0].created_at, 1_700_000_000_000);
+
+    // 2. 손상된 파일 · 빈 데이터 WAV · 비-16kHz WAV는 거부한다.
+    let bad_path = rig.dir.path().join("bad.wav");
+    fs::write(&bad_path, b"not a wav").unwrap();
+    assert!(matches!(
+        rig.engine.import_audio_wav(&bad_path, 0),
+        Err(EngineError::UnsupportedCodec)
+    ));
+
+    let empty_wav = rig.dir.path().join("empty.wav");
+    fs::write(&empty_wav, crate::audio::wav_header(0)).unwrap();
+    assert!(matches!(
+        rig.engine.import_audio_wav(&empty_wav, 0),
+        Err(EngineError::UnsupportedCodec)
+    ));
+
+    let mut wrong_rate = crate::audio::wav_header(pcm.len() as u32).to_vec();
+    wrong_rate[24..28].copy_from_slice(&44_100_u32.to_le_bytes());
+    wrong_rate[28..32].copy_from_slice(&88_200_u32.to_le_bytes());
+    wrong_rate.extend_from_slice(&pcm);
+    let wrong_path = rig.dir.path().join("44k.wav");
+    fs::write(&wrong_path, &wrong_rate).unwrap();
+    assert!(matches!(
+        rig.engine.import_audio_wav(&wrong_path, 0),
+        Err(EngineError::UnsupportedCodec)
+    ));
+}

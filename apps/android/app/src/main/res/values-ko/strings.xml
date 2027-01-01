@@ -1125,4 +1125,62 @@
     <string name="calendar_day_adjacent_tag">, 다른 달</string>
     <string name="calendar_legend">보라: 녹음 · 초록: 일정 · 앰버 테두리: 오늘 (표시 중인 캘린더 %1$d개)</string>
     <string name="calendar_untitled_event">제목 없는 일정</string>
+
+    <!-- 외부 오디오 가져오기 · 대화 분할 · 화자 사전 · 로컬 캘린더 설정 (PF-09) -->
+    <string name="import_audio_action">오디오 파일 가져오기</string>
+    <string name="import_audio_busy">오디오 파일을 가져오기 전에 현재 녹음을 중지하세요.</string>
+    <string name="import_audio_started">오디오 파일 디코딩 중…</string>
+    <string name="import_audio_done">오디오를 전사 대기열에 추가했습니다</string>
+    <string name="import_audio_error_unsupported">지원하지 않는 형식 또는 비디오 파일입니다. 오디오 파일(wav, m4a, mp3, aac, flac, ogg, opus)을 선택하세요.</string>
+    <string name="import_audio_error_no_track">파일에서 오디오 트랙을 찾을 수 없습니다.</string>
+    <string name="import_audio_error_empty">비어 있는 오디오 파일입니다.</string>
+    <string name="import_audio_error_decode">오디오 파일을 디코딩할 수 없습니다. 파일이 손상되었거나 지원하지 않는 코덱일 수 있습니다.</string>
+    <string name="conversation_split">대화 분할</string>
+    <string name="conversation_split_title">대화 분할</string>
+    <string name="conversation_split_body">두 번째 대화가 시작될 지점을 고르세요. 해당 시점 이후의 마커도 함께 이동합니다.</string>
+    <string name="conversation_split_confirm">분할</string>
+    <string name="conversation_split_done">대화를 두 개로 분할했습니다</string>
+    <string name="conversation_split_failed">해당 지점에서 분할할 수 없습니다. 다른 시각의 조각을 선택하세요.</string>
+    <string name="speakers_merge_confirm_title">화자를 병합할까요?</string>
+    <string name="speakers_merge_confirm_body">%1$s의 모든 조각을 %2$s(으)로 합칠까요? 되돌릴 수 없습니다.</string>
+    <string name="speakers_merge_confirm_action">병합</string>
+    <string name="speakers_directory_title">화자 이름 사전</string>
+    <string name="speakers_directory_summary_empty">등록된 프로필 없음</string>
+    <string name="speakers_directory_summary_count">등록된 프로필 %1$d개</string>
+    <string name="speakers_directory_notice_title">이 기기에만 저장됨</string>
+    <string name="speakers_directory_notice_body">화자 이름과 로컬 음성 임베딩은 이 기기의 로컬 SQLite에만 보관되며 백업·클라우드·MCP에 절대 포함되지 않습니다. 자동 음성 임베딩 추출은 추후 지원 예정이며 지금은 수동 등록·변경·삭제를 할 수 있습니다.</string>
+    <string name="speakers_directory_empty">등록된 화자 프로필이 없습니다</string>
+    <string name="speakers_directory_empty_hint">자주 대화하는 사람을 등록하거나 대화 상세에서 화자 이름을 직접 바꿀 수 있습니다.</string>
+    <string name="speakers_profile_add">화자 추가</string>
+    <string name="speakers_profile_edit">화자 이름 변경</string>
+    <string name="speakers_profile_name_label">화자 이름</string>
+    <string name="speakers_profile_name_only">음성 미등록 (이름만 저장됨)</string>
+    <string name="speakers_profile_samples">음성 임베딩 샘플 %1$d개</string>
+    <string name="speakers_profile_id">ID: %1$s</string>
+    <string name="speakers_profile_added">화자 프로필을 등록했습니다</string>
+    <string name="speakers_profile_updated">화자 프로필 이름을 변경했습니다</string>
+    <string name="speakers_profile_delete_title">화자 프로필을 삭제할까요?</string>
+    <string name="speakers_profile_delete_body">로컬 화자 사전에서 %1$s을(를) 삭제할까요? 기존 대화의 전사문은 유지됩니다.</string>
+    <string name="speakers_profile_delete_all">전체 삭제</string>
+    <string name="speakers_profile_delete_all_title">모든 화자 프로필을 삭제할까요?</string>
+    <string name="speakers_profile_delete_all_body">로컬 화자 프로필 %1$d개를 모두 삭제할까요? 기존 대화의 전사문은 유지됩니다.</string>
+    <string name="speakers_profile_deleted_all">모든 화자 프로필을 삭제했습니다</string>
+    <string name="calendar_settings_title">로컬 캘린더</string>
+    <string name="calendar_settings_summary_denied">권한 필요</string>
+    <string name="calendar_settings_summary_count">표시 중 %1$d개</string>
+    <string name="calendar_settings_summary_with_context">표시 중 %1$d개 · 요약 참고 켜짐</string>
+    <string name="calendar_permission_section">권한</string>
+    <string name="calendar_permission_granted">캘린더 권한 허용됨 (읽기 전용)</string>
+    <string name="calendar_permission_denied">캘린더 권한 미허용</string>
+    <string name="calendar_summary_section">요약 참고</string>
+    <string name="calendar_summary_context_title">요약 시 로컬 캘린더 일정 제목 참고</string>
+    <string name="calendar_summary_context_hint">대화 요약 시 선택한 캘린더의 겹치는 일정 제목을 맥락으로 참고합니다. 제목은 설정된 요약 백엔드로만 전달됩니다.</string>
+    <string name="calendar_visible_section">표시할 캘린더</string>
+
+    <!-- 위젯 입력 소스 선택·전환 (PF-10) -->
+    <string name="widget_source_toggle_cd">입력 소스: %1$s. 눌러서 전환</string>
+    <string name="widget_source_locked_cd">입력 소스: %1$s (녹음 중에는 변경할 수 없음)</string>
+    <string name="widget_source_phone_ready">휴대폰 마이크 준비됨</string>
+    <string name="widget_source_phone_permission">앱을 열어 마이크 권한을 허용하세요</string>
+    <string name="settings_widget_source">위젯 기본 입력 소스</string>
 </resources>

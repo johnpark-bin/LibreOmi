@@ -183,9 +183,11 @@ object DemoSession : SessionController {
         }
     }
 
-    override suspend fun switch(on: Boolean) {
+    override suspend fun switch(on: Boolean, source: Source?) {
         paused.value = !on
-        if (on && DemoDevice.state.value.link == DeviceLink.CONNECTED) start(Source.OMI)
+        if (!on) return
+        val target = source ?: Source.OMI
+        if (target == Source.PHONE_MIC || DemoDevice.state.value.link == DeviceLink.CONNECTED) start(target)
     }
 
     override fun leave() = stop()

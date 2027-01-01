@@ -20,8 +20,8 @@ interface SessionController {
     /** 사용자가 끈다. 저장한 Omi가 있으면 일시 중지가 된다. */
     fun stop()
 
-    /** 위젯과 알림의 스위치. 켜면 저장한 Omi를 기다렸다가 녹음한다. 다 처리한 뒤에 돌아온다. */
-    suspend fun switch(on: Boolean)
+    /** 위젯과 알림의 스위치. [source]가 없으면 기본 위젯 소스로 켜거나 저장한 Omi를 기다린다. */
+    suspend fun switch(on: Boolean, source: Source? = null)
 
     /** 앱이 최근 목록에서 사라졌다. 일시 중지하지 않고 멈춘다. */
     fun leave()
@@ -55,7 +55,7 @@ object NoSession : SessionController {
     override val paused = MutableStateFlow(false)
     override fun start(source: Source) = Unit
     override fun stop() = Unit
-    override suspend fun switch(on: Boolean) = Unit
+    override suspend fun switch(on: Boolean, source: Source?) = Unit
     override fun leave() = Unit
     override fun saveNow() = Unit
     override fun dismissProblem() = Unit

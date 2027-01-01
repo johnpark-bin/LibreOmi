@@ -639,6 +639,39 @@ private fun CalendarEventCard(
 }
 
 @Composable
+fun CalendarCheckboxList(
+    calendars: List<LocalCalendarInfo>,
+    selectedIds: Set<String>,
+    onToggle: (id: String, checked: Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        for (calendar in calendars) {
+            val checked = calendar.id in selectedIds
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
+                    .toggleable(checked, role = Role.Checkbox) { next ->
+                        onToggle(calendar.id, next)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                Checkbox(checked, onCheckedChange = null)
+                Box(
+                    Modifier.size(10.dp).background(
+                        if (calendar.colorArgb != 0) Color(calendar.colorArgb) else MaterialTheme.colorScheme.tertiary,
+                        CircleShape,
+                    ),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(calendar.title.ifBlank { calendar.id })
+                    if (calendar.sourceName.isNotBlank()) Hint(calendar.sourceName)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun CalendarFilterDialog(
     calendars: List<LocalCalendarInfo>,
     permissionGranted: Boolean,
@@ -661,29 +694,13 @@ fun CalendarFilterDialog(
                     if (calendars.isEmpty()) {
                         Hint(stringResource(R.string.calendar_filter_empty))
                     } else {
-                        for (calendar in calendars) {
-                            val checked = calendar.id in draft
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = Sizes.touch)
-                                    .toggleable(checked, role = Role.Checkbox) { next ->
-                                        draft = if (next) draft + calendar.id else draft - calendar.id
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Space.s),
-                            ) {
-                                Checkbox(checked, onCheckedChange = null)
-                                Box(
-                                    Modifier.size(10.dp).background(
-                                        if (calendar.colorArgb != 0) Color(calendar.colorArgb) else MaterialTheme.colorScheme.tertiary,
-                                        CircleShape,
-                                    ),
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(calendar.title.ifBlank { calendar.id })
-                                    if (calendar.sourceName.isNotBlank()) Hint(calendar.sourceName)
-                                }
-                            }
-                        }
+                        CalendarCheckboxList(
+                            calendars = calendars,
+                            selectedIds = draft,
+                            onToggle = { id, next ->
+                                draft = toggleCalendarId(draft, id, next)
+                            },
+                        )
                     }
                 }
             }

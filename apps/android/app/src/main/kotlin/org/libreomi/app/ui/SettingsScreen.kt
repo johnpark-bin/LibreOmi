@@ -11,8 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +32,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.libreomi.app.BuildConfig
 import org.libreomi.app.R
 import org.libreomi.app.device.DeviceLink
+import org.libreomi.app.platform.hasCalendarPermission
 import org.libreomi.app.platform.isBatteryUnrestricted
+import org.libreomi.app.widget.WIDGET_SOURCE_OMI
+import org.libreomi.app.widget.WIDGET_SOURCE_PHONE_MIC
+import org.libreomi.app.widget.parseWidgetInputSource
+import org.libreomi.app.widget.widgetInputSourceValue
+import uniffi.weft.CoreException
 import uniffi.weft.Settings
 
 /** 교차 플랫폼 설정 4그룹(`docs/11-ui-guide.md` §8). */
@@ -48,10 +56,13 @@ enum class SettingsEntryKey {
     CLOUD_MODELS,
     SERVERS,
     QUEUE,
+    SPEAKERS,
     OMI_DEVICE,
     OMI_BUTTON,
     AUDIO_TEST,
     BATTERY,
+    WIDGET_SOURCE,
+    CALENDAR_SETTINGS,
     NOTES,
     REPLACEMENTS,
     MCP,
@@ -72,12 +83,15 @@ val SETTINGS_GROUP_ENTRIES: Map<SettingsGroup, List<SettingsEntryKey>> = linkedM
         SettingsEntryKey.CLOUD_MODELS,
         SettingsEntryKey.SERVERS,
         SettingsEntryKey.QUEUE,
+        SettingsEntryKey.SPEAKERS,
     ),
     SettingsGroup.AUDIO_DEVICE to listOf(
         SettingsEntryKey.OMI_DEVICE,
         SettingsEntryKey.OMI_BUTTON,
         SettingsEntryKey.AUDIO_TEST,
         SettingsEntryKey.BATTERY,
+        SettingsEntryKey.WIDGET_SOURCE,
+        SettingsEntryKey.CALENDAR_SETTINGS,
     ),
     SettingsGroup.EDITING_AUTOMATION to listOf(
         SettingsEntryKey.NOTES,
@@ -106,11 +120,13 @@ internal val SETTINGS_DETAIL_ROUTES: Set<String> = setOf(
     Routes.CLOUD_MODELS,
     Routes.SERVERS,
     Routes.QUEUE,
+    Routes.SPEAKERS,
     Routes.DEVICE,
     Routes.BUTTON_SETTINGS,
     Routes.SD_CARD,
     Routes.AUDIO_TEST,
     Routes.BATTERY,
+    Routes.CALENDAR_SETTINGS,
     Routes.NOTES,
     Routes.REPLACEMENTS,
     Routes.MCP,
@@ -155,6 +171,7 @@ fun SettingsScreen(
         return
     }
     val selectedBase = settingsBaseRoute(activeDetailRoute)
+    var speakersRefreshTick by remember { mutableIntStateOf(0) }
     val detailUi = remember(rootUi, onSelectDetailRoute) {
         Ui(
             services = rootUi.services,
@@ -172,17 +189,23 @@ fun SettingsScreen(
     }
     AdaptiveTwoPane(
         info = adaptive,
-        listPane = { SettingsListPane(selectedBaseRoute = selectedBase, openDetail = openDetail) },
+        listPane = {
+            SettingsListPane(
+                selectedBaseRoute = selectedBase,
+                speakersRefreshTick = speakersRefreshTick,
+                openDetail = openDetail,
+            )
+        },
         detailPane = {
             CompositionLocalProvider(LocalUi provides detailUi) {
-                SettingsDetailPane(activeDetailRoute)
+                SettingsDetailPane(activeDetailRoute) { speakersRefreshTick++ }
             }
         },
     )
 }
 
 @Composable
-private fun SettingsDetailPane(route: String) = key(route) {
+private fun SettingsDetailPane(route: String, onSpeakersChanged: () -> Unit) = key(route) {
     when {
         route == Routes.PROCESSING -> ProcessingScreen()
         route == Routes.MODELS -> ModelsScreen()
@@ -192,11 +215,13 @@ private fun SettingsDetailPane(route: String) = key(route) {
         route == Routes.CLOUD_MODELS -> CloudModelsScreen()
         route == Routes.SERVERS -> ServersScreen()
         route == Routes.QUEUE -> QueueScreen()
+        route == Routes.SPEAKERS -> SpeakersScreen(onChanged = onSpeakersChanged)
         route == Routes.DEVICE -> DeviceScreen()
         route == Routes.BUTTON_SETTINGS -> ButtonSettingsScreen()
         route == Routes.SD_CARD -> SdCardScreen()
         route == Routes.AUDIO_TEST -> AudioTestScreen()
         route == Routes.BATTERY -> BatteryScreen()
+        route == Routes.CALENDAR_SETTINGS -> CalendarSettingsScreen()
         route == Routes.NOTES -> NotesScreen()
         route == Routes.REPLACEMENTS -> ReplacementsScreen()
         route == Routes.MCP -> McpScreen()
@@ -208,12 +233,26 @@ private fun SettingsDetailPane(route: String) = key(route) {
 }
 
 @Composable
-private fun SettingsListPane(selectedBaseRoute: String?, openDetail: (String) -> Unit) {
+private fun SettingsListPane(
+    selectedBaseRoute: String?,
+    speakersRefreshTick: Int = 0,
+    openDetail: (String) -> Unit,
+) {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     val queueProgress = rememberQueueProgress().valueOrNull()
     val resources = LocalResources.current
     var developerExpanded by rememberSaveable { mutableStateOf(false) }
+    var speakerCount by remember { mutableStateOf<Int?>(null) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
+    LaunchedEffect(selectedBaseRoute, speakersRefreshTick, resumeTick) {
+        speakerCount = try {
+            ui.data.io { speakerProfiles().size }
+        } catch (_: CoreException) {
+            null
+        }
+    }
     fun save(change: Settings.() -> Settings) {
         ui.act.run { ui.data.updateSettings(change) }
     }
@@ -260,10 +299,20 @@ private fun SettingsListPane(selectedBaseRoute: String?, openDetail: (String) ->
                 selected = selectedBaseRoute == Routes.QUEUE,
                 onClick = { openDetail(Routes.QUEUE) },
             )
+            Line(
+                stringResource(R.string.speakers_directory_title),
+                when (val count = speakerCount) {
+                    null, 0 -> stringResource(R.string.speakers_directory_summary_empty)
+                    else -> stringResource(R.string.speakers_directory_summary_count, count)
+                },
+                icon = R.drawable.ic_users,
+                selected = selectedBaseRoute == Routes.SPEAKERS,
+                onClick = { openDetail(Routes.SPEAKERS) },
+            )
         }
 
         // 2. 오디오 · 기기
-        DeviceAudioSection(settings, selectedBaseRoute, openDetail)
+        DeviceAudioSection(settings, selectedBaseRoute, openDetail, ::save)
 
         // 3. 편집 · 자동화
         EditingAutomationSection(settings, selectedBaseRoute, openDetail, ::save)
@@ -348,6 +397,7 @@ private fun DeviceAudioSection(
     settings: Settings,
     selectedBaseRoute: String?,
     openDetail: (String) -> Unit,
+    save: (Settings.() -> Settings) -> Unit,
 ) {
     val ui = LocalUi.current
     val controller = ui.services.device
@@ -391,6 +441,25 @@ private fun DeviceAudioSection(
             onClick = { openDetail(Routes.AUDIO_TEST) },
         )
         BatteryLine(selected = selectedBaseRoute == Routes.BATTERY, openDetail = openDetail)
+        val widgetSourceValue = widgetInputSourceValue(parseWidgetInputSource(settings.widgetInputSource))
+        ChoiceLine(
+            stringResource(R.string.settings_widget_source),
+            widgetSourceValue,
+            listOf(
+                WIDGET_SOURCE_OMI to stringResource(R.string.source_omi),
+                WIDGET_SOURCE_PHONE_MIC to stringResource(R.string.source_phone),
+            ),
+            R.drawable.ic_mic,
+        ) { next -> save { copy(widgetInputSource = next) } }
+        val context = LocalContext.current
+        val calendarGranted = rememberOnResume { hasCalendarPermission(context) }
+        Line(
+            stringResource(R.string.calendar_settings_title),
+            calendarSettingsSummaryText(settings, calendarGranted),
+            icon = R.drawable.ic_calendar,
+            selected = selectedBaseRoute == Routes.CALENDAR_SETTINGS,
+            onClick = { openDetail(Routes.CALENDAR_SETTINGS) },
+        )
     }
     if (forgetting) {
         ConfirmDialog(

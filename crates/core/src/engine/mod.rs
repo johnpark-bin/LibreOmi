@@ -748,6 +748,83 @@ impl Engine {
         self.shared.store().delete_all_speaker_profiles()
     }
 
+    /// 16 kHz 모노 PCM16 WAV 파일을 내부 녹음 파일(`.rec`)로 스트리밍 복사하고 전사 대기열에 넣는다.
+    /// 진행 중인 실시간 세션과 충돌하지 않고 기존 재시도·폴백·보관 정책 파이프라인을 그대로 탄다.
+    pub fn import_audio_wav(&self, path: &Path, started_at: i64) -> Result<String, EngineError> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let Some(info) = crate::audio::read_wav_info(path) else {
+            return Err(EngineError::UnsupportedCodec);
+        };
+        if info.sample_rate != crate::audio::SAMPLE_RATE
+            || info.channels != 1
+            || info.bits_per_sample != 16
+            || info.data_len < 2
+        {
+            return Err(EngineError::UnsupportedCodec);
+        }
+        let aligned_len = info.data_len & !1;
+        let mut reader = io::BufReader::new(fs::File::open(path)?);
+        reader.seek(SeekFrom::Start(info.data_offset))?;
+
+        let recording_id = new_id();
+        let conversation_id = new_id();
+        let rel_path = format!("{recording_id}.rec");
+        let dst = self.shared.recordings.join(&rel_path);
+        fs::create_dir_all(&self.shared.recordings)?;
+
+        let copy_result = (|| -> io::Result<u64> {
+            let mut writer = crate::recording::RecordingWriter::create(&dst)?;
+            let mut remaining = aligned_len;
+            let mut buf = [0u8; 6_400];
+            let mut written = 0u64;
+            while remaining >= 2 {
+                let want = (buf.len() as u64).min(remaining) as usize & !1;
+                let n = reader.read(&mut buf[..want])?;
+                if n < 2 {
+                    break;
+                }
+                let frame_len = n & !1;
+                writer.write(&buf[..frame_len])?;
+                remaining -= frame_len as u64;
+                written += frame_len as u64;
+            }
+            writer.finish()?;
+            Ok(written)
+        })();
+
+        match copy_result {
+            Ok(written) if written >= 2 => {}
+            Ok(_) => {
+                remove_file(&dst);
+                return Err(EngineError::UnsupportedCodec);
+            }
+            Err(e) => {
+                remove_file(&dst);
+                return Err(EngineError::Io(e));
+            }
+        }
+
+        let recording = Recording {
+            id: recording_id.clone(),
+            conversation_id,
+            path: rel_path,
+            codec: AudioFormat::Pcm16.as_str().into(),
+            source: Source::PhoneMic,
+            started_at,
+        };
+        if let Err(e) = self.shared.store().transaction(|s| {
+            s.save_recording(&recording)?;
+            s.put_job(TRANSCRIBE, &recording_id, "", now_ms())
+        }) {
+            remove_file(&dst);
+            return Err(EngineError::Store(e));
+        }
+        self.shared.changed(&[Topic::Jobs]);
+        self.shared.wake();
+        Ok(recording_id)
+    }
+
     /// 요약이 제안한 전사 교정 후보 목록.
     pub fn correction_suggestions(&self, id: &str) -> store::Result<Vec<CorrectionSuggestion>> {
         Ok(self

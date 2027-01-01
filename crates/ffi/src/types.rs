@@ -16,6 +16,7 @@ pub use weft_core::{
     backend::server::{EgressInfo, ModelStatus, QueueInfo, ServerInfo},
     backup::{BackupCounts, ImportMode, ImportReport},
     device::{DeviceStatus, DeviceStorage},
+    diarization::SpeakerProfile,
     engine::{
         ActiveJob, QueueProgress, RetainedAudioAnchor, Snapshot as SessionSnapshot, StageProgress,
         Topic,
@@ -256,6 +257,15 @@ pub struct ReplacementRule {
 pub struct CorrectionSuggestion {
     pub from: String,
     pub to: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SpeakerProfile {
+    pub id: String,
+    pub name: String,
+    pub embedding: Vec<f32>,
+    pub sample_count: u32,
+    pub updated_at: i64,
 }
 
 #[uniffi::remote(Record)]
