@@ -174,17 +174,17 @@ flowchart TD
 
 #### OM-01 — macOS `llama-server` 감독기 및 런타임 설치 (`Cohere Transcribe 2 2B` STT + `Gemma 4` LLM)
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
-  - `apps/macos/src/platform/offline_models.rs`: `llama.cpp b13678` macOS arm64 런타임(17.9 MB, `crates/server/src/models.rs` 동일 URL·SHA-256) 자동 감지(기존 `weft-server/runtime`, `Weft/runtime`, `PATH`) 및 1클릭 다운로드·압축 해제·SHA-256 검증 추가.
-  - `apps/macos/src/platform/local_runtime.rs`(신규):
-    - `llama-server` 자식 프로세스 감독기: `127.0.0.1:0` 임의 포트 바인딩, `--offline -np 1 --cache-ram 0 --no-ui` + 랜덤 로컬 API 키, stdin 파이프 워치독(부모 종료 시 고아 프로세스 0 보장), 유휴 타임아웃(예: 120초) 자동 해제, STT/LLM 동시 메모리 과다 시 순차 전환/보호.
-    - `Cohere Transcribe 2 2B Q8` (`SttBackend`): 실시간은 `Silero VAD`(`vad_chunker.rs`)로 발화 경계(침묵 0.5초, 최대 25–30초) 분할 후 WAV 인코딩해 로컬 `llama-server` 호출, 파일 전사는 30초 단위 VAD 분할 전사.
-    - `Gemma 4 12B QAT Q4` / `Gemma 4 26B-A4B QAT Q4` (`LlmBackend`): `OpenAi::custom("http://127.0.0.1:<port>/v1", &token, model)` 재사용(`--reasoning off -c 16384`), 취소 토큰 반영.
-  - 대역 로컬 HTTP 서버·가짜 프로세스 기반 단위/통합 테스트 추가(`DeviceOnly` 외부 연결 0회 포함).
+  - `apps/macos/src/platform/offline_models.rs`: `llama.cpp b13678` macOS arm64 런타임(17.9 MB, `crates/server/src/models.rs` 동일 URL·SHA-256) 자동 감지(`WEFT_LLAMA_SERVER` → `Weft/runtime/llama.cpp-b13678` → `weft-server/runtime/llama.cpp-b13678` → `PATH`/Homebrew), 모델 ID 상수·`offline_model_paths`, 1클릭 다운로드(`.part` 이어받기)·SHA-256 검증·안전 압축 해제(경로 순회/절대경로/하드링크/외부·비-`.dylib` 심볼릭 링크 차단, `@rpath`용 동일 디렉터리 `.dylib` 별칭만 허용) 추가.
+  - `apps/macos/src/platform/local_runtime.rs`(신규, `platform/mod.rs` 1줄 등록):
+    - `LlamaSupervisor` 단일 감독기: `127.0.0.1:0` 임의 포트 바인딩 + loopback 전용 검증 + `--offline -np 1 --cache-ram 0 --no-ui`, `LLAMA_API_KEY` 환경변수 전용 랜덤 토큰(로그·오류 미노출), stdin 파이프 워치독 + `Drop` 종료(고아 프로세스 0), 유휴 120초 자동 해제, STT↔LLM 순차 전환(한 번에 대형 모델 1개만 유지).
+    - `CohereLlamaStt` (`SttBackend`): `vad_chunker` 기반 스트리밍 VAD 분할(실시간 침묵 0.5초·상한 25초, 파일 침묵 0.65초·상한 30초) + 16 kHz 모노 PCM16 WAV 인코딩 + `crates/server/src/infer.rs` 동일 `POST /v1/audio/transcriptions` multipart 호출(`language` + `file`).
+    - `GemmaLlamaLlm` (`LlmBackend`): `OpenAi::custom("http://127.0.0.1:<port>/v1", &token, model)` 재사용(`-c 16384 --reasoning off`), 취소 토큰 반영.
+  - 대역 로컬 HTTP·가짜 `llama-server` 단위/통합 테스트 추가(기동·`/health` 대기·API 키 401 거부·STT/LLM 호출·순차 전환 시 이전 PID 종료·취소·유휴 해제·`Drop` 시 래퍼/자식 모두 종료·런타임 `.part` 이어받기/SHA-256/악성 심볼릭 링크 차단·loopback 전용/비-loopback 차단).
 - **완료 조건**: `OMAC-3`(llama-server 부분)·`OMAC-7` macOS 충족, `weft-macos` clippy 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-macos` 통과, `cargo clippy --locked --all-targets -p weft-macos -- -D warnings` 0경고 통과, `cargo test --locked -p weft-macos` 80 passed / 0 failed.
+- **남은 쟁점**: `state.rs` `MacOnDevice` 및 모델 선택 UI 연결은 `OM-03`에서 수행. `llama-b13678`의 Cohere 전사 엔드포인트는 `crates/server/src/infer.rs`와 실제 바이너리(`strings`) 확인 결과 `/v1/audio/transcriptions` multipart를 사용함. `llama-b13678` 번들의 `@rpath/lib*.1.dylib -> lib*.X.dylib` 로딩을 위해 동일 디렉터리 내 `.dylib` 상대 심볼릭 링크만 제한 허용하고 절대경로·`..`·하위 디렉터리·비-`.dylib` 심볼릭 링크·하드링크는 모두 차단함.
 
 #### OM-02 — macOS `Whisper large-v3-turbo Q8` 실행기 + VAD 발화 분할 어댑터
 - **선행**: 없음 (`OM-01`과 병렬 가능)
@@ -333,3 +333,4 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `c7fabd7` 코드 및 `sherpa-onnx-2.0.4.aar` `javap` 실측(`OfflineCohereTranscribeModelConfig`·`OfflineSenseVoiceModelConfig` 이미 내장 확인, macOS `MacOnDevice` 스텁·모델 선택 UI 부재 확인) 및 소유자 확정(`OMD-1`–`OMD-4`)을 반영해 `OM-01`–`OM-12` 계획 작성, 가이드(`docs/11`·`18`)·스펙(`processing-backends`)·`docs/16` `OQ-7` 충돌 해소 및 목차(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 연결 | `docs/2027-01-01-ondevice-model-switching-plan` |
 | 2027-01-01 | `OM-04` 완료 | `ModelCatalog.kt`에 `SttEngine`·`requiresExplicitLanguage`·`COHERE_NANO_MODEL_ID`(`MerriWit` 커밋 `8c220d85…`, 6파일 555,938,197 B)·`SENSE_VOICE_MODEL_ID`(`csukuangfj` 커밋 `2365baea…`, 3파일 240,193,589 B) 추가, `ModelStoreTest`·`ScreenLogicTest` 검증 및 `build.gradle.kts` 0줄 diff 확인 | `feat/2027-01-01-om04-android-catalog` |
+| 2027-01-01 | `OM-01` | macOS `llama.cpp b13678` 런타임 감지·`.part` 이어받기·SHA-256 검증·안전 압축 해제(`offline_models.rs`), `LlamaSupervisor` 단일 감독기(loopback `--offline`, `LLAMA_API_KEY` env, stdin 워치독·`Drop` 정리, 유휴 120초 해제, STT↔LLM 순차 전환)·`CohereLlamaStt`(`POST /v1/audio/transcriptions` multipart + 스트리밍 VAD)·`GemmaLlamaLlm`(`OpenAi::custom`) 구현 및 가짜 서버 테스트 완료(`cargo fmt --check`, `clippy -D warnings`, `cargo test --locked -p weft-macos` 80 passed) | `feat/2027-01-01-om01-macos-llama-runtime` |
