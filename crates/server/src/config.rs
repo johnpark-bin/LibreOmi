@@ -16,7 +16,12 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use weft_core::{
     model::new_id,
-    settings::{CustomHeader, validate_custom_headers},
+    settings::{
+        CustomHeader, DEFAULT_DIARIZATION_MAX_SPEAKERS, DEFAULT_DIARIZATION_THRESHOLD,
+        DIARIZATION_EMBEDDING_CAMPPLUS, OnDeviceModelOptions, Settings,
+        clamp_diarization_max_speakers, clamp_diarization_threshold,
+        normalize_diarization_embedding, validate_custom_headers,
+    },
 };
 
 use crate::{acp, now_ms, write_atomic};
@@ -197,7 +202,19 @@ pub struct SecretsStatus {
     pub custom_llm: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_diarization_embedding() -> String {
+    DIARIZATION_EMBEDDING_CAMPPLUS.into()
+}
+
+fn default_diarization_threshold() -> f32 {
+    DEFAULT_DIARIZATION_THRESHOLD
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub listen: SocketAddr,
@@ -231,6 +248,20 @@ pub struct Config {
     // --- 파일 전사 과부하 상한 (`None` 또는 `Some(0)`은 무제한) ---
     pub max_queued_jobs: Option<u32>,
     pub max_pending_audio_minutes: Option<u32>,
+
+    // --- 온디바이스 모델 카드 하위 종속 설정 및 공용 화자 구분 ---
+    #[serde(default)]
+    pub model_options: OnDeviceModelOptions,
+    #[serde(default = "default_true")]
+    pub diarization_enabled: bool,
+    #[serde(default = "default_diarization_embedding")]
+    pub diarization_embedding_model: String,
+    #[serde(default = "default_diarization_threshold")]
+    pub diarization_threshold: f32,
+    #[serde(default)]
+    pub diarization_max_speakers: u8,
+    #[serde(default)]
+    pub diarization_threads: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,11 +297,44 @@ impl Default for Config {
             acp_model: None,
             max_queued_jobs: None,
             max_pending_audio_minutes: None,
+            model_options: OnDeviceModelOptions::default(),
+            diarization_enabled: true,
+            diarization_embedding_model: default_diarization_embedding(),
+            diarization_threshold: DEFAULT_DIARIZATION_THRESHOLD,
+            diarization_max_speakers: DEFAULT_DIARIZATION_MAX_SPEAKERS,
+            diarization_threads: 0,
         }
     }
 }
 
 impl Config {
+    /// 온디바이스 모델 하위 설정과 공용 화자 구분 범위를 안전하게 정규화한다.
+    pub fn normalize_model_settings(&mut self) {
+        self.model_options = self.model_options.normalized();
+        self.diarization_embedding_model =
+            normalize_diarization_embedding(&self.diarization_embedding_model).to_owned();
+        self.diarization_threshold = clamp_diarization_threshold(self.diarization_threshold);
+        self.diarization_max_speakers =
+            clamp_diarization_max_speakers(self.diarization_max_speakers);
+        self.diarization_threads = self.diarization_threads.min(8);
+    }
+
+    /// 코어 정책 함수(`should_run_on_device_diarization`)에 넘길 최소 `Settings` 뷰.
+    pub fn as_core_diarization_settings(&self) -> Settings {
+        Settings {
+            model_options: self.model_options.normalized(),
+            diarization_enabled: self.diarization_enabled,
+            diarization_embedding_model: normalize_diarization_embedding(
+                &self.diarization_embedding_model,
+            )
+            .to_owned(),
+            diarization_threshold: clamp_diarization_threshold(self.diarization_threshold),
+            diarization_max_speakers: clamp_diarization_max_speakers(self.diarization_max_speakers),
+            diarization_threads: self.diarization_threads.min(8),
+            ..Settings::default()
+        }
+    }
+
     /// 로그인은 `tailscale serve`가 붙인 헤더로 안다. 다른 기기가 곧바로 닿으면 헤더를 지어낼 수 있으므로
     /// 이 컴퓨터에만 연 주소에서만 믿는다.
     pub fn admits(&self, login: Option<&str>) -> bool {
@@ -394,12 +458,13 @@ impl Store {
     /// 토큰이 사라지면 폰을 모두 다시 짝지어야 하고, 비밀 파일이 파손되면 사용자가 확인해야 한다.
     pub fn open(dir: PathBuf) -> io::Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        let config = match fs::read(dir.join("config.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+        let mut config = match fs::read(dir.join("config.json")) {
+            Ok(bytes) => serde_json::from_slice::<Config>(&bytes)
                 .map_err(|e| io::Error::new(ErrorKind::InvalidData, format!("config.json: {e}")))?,
             Err(e) if e.kind() == ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(e),
         };
+        config.normalize_model_settings();
         let secrets = match fs::read(dir.join(SECRETS_FILE)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
                 // 파손된 비밀 파일의 일부 원문이 오류 문장에 섞이지 않도록 serde 상세는 버린다.
@@ -423,6 +488,7 @@ impl Store {
         let mut config = self.config.lock().unwrap();
         let mut next = config.clone();
         change(&mut next);
+        next.normalize_model_settings();
         validate_custom_headers(&next.custom_llm_headers).map_err(|reason| {
             io::Error::new(ErrorKind::InvalidInput, custom_header_error_message(reason))
         })?;
@@ -716,5 +782,53 @@ mod tests {
         }
         // 거부된 갱신은 기존 설정을 덮어쓰지 않는다.
         assert_eq!(reopened.get().custom_llm_headers, vec![header]);
+    }
+
+    #[test]
+    fn model_options_and_diarization_default_from_legacy_json_and_normalize() {
+        let legacy = r#"{"listen":"127.0.0.1:7443","stt_model":"cohere-transcribe-2.0-q8"}"#;
+        let cfg: Config = serde_json::from_str(legacy).unwrap();
+        assert!(cfg.diarization_enabled);
+        assert_eq!(cfg.diarization_embedding_model, "campplus");
+        assert_eq!(cfg.diarization_threshold, 0.5);
+        assert_eq!(cfg.diarization_max_speakers, 0);
+        assert_eq!(cfg.diarization_threads, 0);
+        assert_eq!(cfg.model_options, OnDeviceModelOptions::default());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store
+            .update(|c| {
+                c.model_options.tinyasr.language = "  ko ".into();
+                c.model_options.tinyasr.threads = 99;
+                c.model_options.qwen_asr.chunk_seconds = 1;
+                c.model_options.nemotron.latency_ms = 999;
+                c.model_options.llm.context_size = 100;
+                c.diarization_enabled = false;
+                c.diarization_embedding_model = "TITANET".into();
+                c.diarization_threshold = 9.0;
+                c.diarization_max_speakers = 99;
+                c.diarization_threads = 12;
+            })
+            .unwrap();
+        let got = store.get();
+        assert_eq!(got.model_options.tinyasr.language, "ko");
+        assert_eq!(got.model_options.tinyasr.threads, 8);
+        assert_eq!(got.model_options.qwen_asr.chunk_seconds, 5);
+        assert_eq!(got.model_options.nemotron.latency_ms, 560);
+        assert_eq!(got.model_options.llm.context_size, 1_024);
+        assert!(!got.diarization_enabled);
+        assert_eq!(got.diarization_embedding_model, "titanet");
+        assert_eq!(got.diarization_threshold, 1.5);
+        assert_eq!(got.diarization_max_speakers, 20);
+        assert_eq!(got.diarization_threads, 8);
+
+        // 비유한 임계값 및 미지원 임베딩은 안전 기본값으로 되돌아간다.
+        let mut bad = got.clone();
+        bad.diarization_threshold = f32::NAN;
+        bad.diarization_embedding_model = "unknown".into();
+        bad.normalize_model_settings();
+        assert_eq!(bad.diarization_threshold, 0.5);
+        assert_eq!(bad.diarization_embedding_model, "campplus");
     }
 }

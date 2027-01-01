@@ -229,11 +229,11 @@ flowchart TD
 
 #### UM-08 — 자체 서버(`crates/server`) 6대 STT·3대 LLM·공용 화자 구분 및 TUI/Web 유형별 UI 개편
 - **선행**: `UM-02` (Android/macOS 트랙과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `crates/server/src/{models,infer,config,admin,tui}.rs` 및 `web/{admin.html,admin.js}`에 `TinyASR`(코어 공용)·`SenseVoice Small`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`, `Gemma`·`Qwen`·`Hy-MT`, 공용 화자 구분(`pyannote` + `CAM++`/`TitaNet`)을 배선하고, TUI·Web `모델` 화면을 3대 유형 그룹핑 + 모델 종속 하위 설정 구조로 정비한다.
 - **완료 조건**: `UMAC-6`, `UMAC-7`·`UMAC-8` 서버 충족, `cargo test -p weft-server` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `crates/server/src/{models,config,infer,queue,admin,tui}.rs`, `web/{admin.html,admin.js}`, `tests/ondevice_models_ui.rs` 반영. `unsafe_code = "forbid"` 유지(`TinyASR` 순수 Rust 직접 호출 + `sherpa-onnx v2.0.4`/`whisper-cli` 외부 서브프로세스). `docs/13` §7.1·§7.2·§13 URL·SHA-256 64자 정본 일치 테스트, 구 JSON 하위 호환·정규화, `parse_diarization_output`+`queue` 자동 매핑, `POST /admin/api` 모델/화자 설정 저장 및 `SetSecret` `403` 경계, TUI 60×16/80×24/120×40·`NO_COLOR`, Web `admin.js` `node --check` 및 3그룹/필터/설정 VM 검증 완료. `./build.sh test --target server` 통과(총 101 passed: lib 58, main 2, `custom_llm_ui` 4, `fallback` 8, `multi_server_e2e` 2, `ondevice_models_ui` 4, `protocol` 23).
+- **남은 쟁점**: 실제 `sherpa-onnx v2.0.4` CLI 바이너리·모델 내려받기 및 `darkshire` 실기기 재배포는 `UM-09`·`UM-14`에서 확인한다.
 
 #### UM-09 — 전 표면 온디바이스 통합 검증
 - **선행**: `UM-05`, `UM-07`, `UM-08`
@@ -289,3 +289,4 @@ flowchart TD
 | 2027-01-01 | 계획 수립 | `8cc6d22` 기준 코드·`sherpa-onnx-2.0.4.aar` 실측 및 소유자 확정(`UMD-1`–`UMD-5`)을 반영해 6대 STT·3대 LLM·공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`)·유형별 그룹핑/모델 하위 설정 UI 개편 계획(`UM-01`–`UM-14`) 작성 및 가이드·스펙·목차 연결 | `docs/2027-01-01-ondevice-model-suite-diarization` |
 | 2027-01-01 | `UM-01` 완료 | HF/GitHub API 실측 및 스트림 SHA-256으로 `Qwen3-ASR`, `Whisper ONNX/GGUF`, `Nemotron`, `Gemma 4 E2B GGUF`, `Qwen3/3.5`, `Hy-MT3-1.8B`, `pyannote-segmentation-3.0`, `CAM++`, `NeMo TitaNet`, `sherpa-onnx v2.0.4` macOS/Linux 런타임 해시·라이선스를 `docs/13-model-selection.md` §13에 정본 등록 (`SenseVoice-Large`·`Qwen3-ASR` 공식 스트리밍 미공개 확정) | `docs/2027-01-01-um01-model-catalog` |
 | 2027-01-01 | `UM-02` 완료 | `OnDeviceModelOptions`(7개 모델군)·`diarization_*` 필드(`diarization_enabled` 기본 true, `campplus`/`titanet`, 임계값 0.5, 최대 화자 0=자동) 및 `tinyasr_threads` 양방향 동기화, `SpeakerTurn`/`SpeakerSegment` serde·상대 겹침 매핑·자동 실행 정책, FFI 노출 완료. `docs/13` §13 `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` 해시 64자 보정. `./build.sh test --target core` 통과 | `feat/2027-01-01-um02-core-settings-diarization` |
+| 2027-01-01 | `UM-08` 완료 | 자체 서버 6대 STT(`TinyASR` 코어 직접·`SenseVoice`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`)·3대 LLM(`Gemma`·`Qwen`·`Hy-MT`)·공용 화자 구분(`pyannote`+`CAM++`/`TitaNet`)·`sherpa-onnx v2.0.4` 런타임 정본 해시 카탈로그, `config` 하위 호환·정규화, `infer`/`queue` 화자 구분 자동 배선, TUI/Web 3그룹+필터+종속 하위 설정 UI 완료. `node --check` 및 `./build.sh test --target server`(101 passed) 통과 | `feat/2027-01-01-um08-server` |

@@ -17,8 +17,10 @@ use ratatui::{
 };
 
 use weft_core::settings::{
-    CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, OPENCODE_GO_SESSION_VALUE,
-    opencode_go_header, validate_custom_header,
+    CustomHeader, DIARIZATION_EMBEDDING_CAMPPLUS, DIARIZATION_EMBEDDING_TITANET,
+    OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, OPENCODE_GO_SESSION_VALUE,
+    OnDeviceModelOptions, clamp_llm_context_size, clamp_qwen_chunk_seconds,
+    normalize_diarization_embedding, opencode_go_header, validate_custom_header,
 };
 
 use crate::{
@@ -28,7 +30,7 @@ use crate::{
         Config, LlmProvider, SecretKey, SecretsStatus, SttProvider, custom_header_error_message,
     },
     infer::RoleStatus,
-    models::{Role, gb},
+    models::{self, ModelGroup, RuntimeKind, gb},
     queue::Status,
 };
 
@@ -83,6 +85,53 @@ enum Popup {
     About { version: String, build: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelFilter {
+    All,
+    Stt,
+    Llm,
+    Diarization,
+}
+
+impl ModelFilter {
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::Stt,
+            Self::Stt => Self::Llm,
+            Self::Llm => Self::Diarization,
+            Self::Diarization => Self::All,
+        }
+    }
+
+    fn matches(self, group: ModelGroup) -> bool {
+        match self {
+            Self::All => true,
+            Self::Stt => group == ModelGroup::Stt,
+            Self::Llm => group == ModelGroup::Llm,
+            Self::Diarization => group == ModelGroup::Diarization,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelOptField {
+    Language(&'static str),
+    Threads(&'static str),
+    UsePunct,
+    UseItn(&'static str),
+    ChunkSeconds,
+    Hotwords,
+    LatencyMs,
+    DisableThinking,
+    UseGpu,
+    ContextSize,
+    DiarEnabled,
+    DiarEmbedding,
+    DiarThreshold,
+    DiarMaxSpeakers,
+    DiarThreads,
+}
+
 struct App {
     /// 이 프로세스가 서버도 돌린다.
     embedded: bool,
@@ -91,6 +140,9 @@ struct App {
     message: String,
     tab: usize,
     selected: usize,
+    model_filter: ModelFilter,
+    model_options_open: bool,
+    model_option_selected: usize,
     popup: Option<Popup>,
     /// `NO_COLOR` 환경 변수가 설정됐을 때 색을 끈다(속성과 기호는 유지).
     no_color: bool,
@@ -133,6 +185,9 @@ impl App {
             message: String::new(),
             tab: 0,
             selected: 0,
+            model_filter: ModelFilter::All,
+            model_options_open: false,
+            model_option_selected: 0,
             popup: None,
             no_color,
             quit: false,
@@ -161,9 +216,14 @@ impl App {
 
     fn rows(&self) -> usize {
         let Some(s) = &self.snapshot else { return 0 };
+        if self.tab == 1 && self.model_options_open {
+            return selected_model(s, self.model_filter, self.selected)
+                .and_then(|m| m.option_key.as_deref())
+                .map_or(0, |k| model_option_fields(k).len());
+        }
         [
             0,
-            s.models.len(),
+            filtered_models(s, self.model_filter).len(),
             s.config.tokens.len(),
             s.jobs.len(),
             s.logs.len(),
@@ -262,8 +322,20 @@ impl App {
                 self.open_tab((self.tab + TABS.len() - 1) % TABS.len());
             }
             KeyCode::Char(c @ '1'..='6') => self.open_tab(c as usize - '1' as usize),
-            KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(last),
+            KeyCode::Up | KeyCode::Char('k') => {
+                if self.tab == 1 && self.model_options_open {
+                    self.model_option_selected = self.model_option_selected.saturating_sub(1);
+                } else {
+                    self.selected = self.selected.saturating_sub(1);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.tab == 1 && self.model_options_open {
+                    self.model_option_selected = (self.model_option_selected + 1).min(last);
+                } else {
+                    self.selected = (self.selected + 1).min(last);
+                }
+            }
             KeyCode::PageUp => self.selected = self.selected.saturating_sub(PAGE),
             KeyCode::PageDown => self.selected = (self.selected + PAGE).min(last),
             code => return self.tab_key(code),
@@ -273,6 +345,8 @@ impl App {
 
     fn open_tab(&mut self, tab: usize) {
         self.tab = tab;
+        self.model_options_open = false;
+        self.model_option_selected = 0;
         // 로그는 가장 새 줄에서 시작한다.
         self.selected = if tab == LOGS {
             self.rows().saturating_sub(1)
@@ -319,8 +393,31 @@ impl App {
                 });
             }
             (0, KeyCode::Char('w')) => return Some(Command::Web(!s.config.web)),
+            (1, KeyCode::Esc) if self.model_options_open => {
+                self.model_options_open = false;
+                self.model_option_selected = 0;
+                self.message.clear();
+            }
+            (1, KeyCode::Char('f')) if !self.model_options_open => {
+                self.model_filter = self.model_filter.next();
+                self.selected = 0;
+                self.model_option_selected = 0;
+            }
+            (1, KeyCode::Char('o')) if !self.model_options_open => {
+                if selected_model(s, self.model_filter, self.selected)
+                    .is_some_and(|m| m.option_key.is_some())
+                {
+                    self.model_options_open = true;
+                    self.model_option_selected = 0;
+                }
+            }
+            (1, KeyCode::Enter) if self.model_options_open => match self.model_option_enter(s) {
+                Some(Ok(popup)) => self.popup = Some(popup),
+                Some(Err(command)) => return Some(command),
+                None => {}
+            },
             (1, KeyCode::Enter) => {
-                let model = s.models.get(self.selected)?;
+                let model = selected_model(s, self.model_filter, self.selected)?;
                 return Some(if !model.installed {
                     Command::Download(model.id.clone())
                 } else {
@@ -753,6 +850,220 @@ impl App {
         }))
     }
 
+    fn model_option_enter(&self, s: &Snapshot) -> Option<Result<Popup, Command>> {
+        let model = selected_model(s, self.model_filter, self.selected)?;
+        let key = model.option_key.as_deref()?;
+        let field = *model_option_fields(key).get(self.model_option_selected)?;
+        let cfg = &s.config;
+        let opts = &cfg.model_options;
+        let input = |title, hint: Cow<'static, str>, text, submit: SubmitFn| Popup::Input {
+            title,
+            hint,
+            text,
+            masked: false,
+            trim_input: true,
+            submit,
+        };
+        Some(match field {
+            ModelOptField::Language(section) => {
+                let current = match section {
+                    "tinyasr" => &opts.tinyasr.language,
+                    "sense_voice" => &opts.sense_voice.language,
+                    "cohere" => &opts.cohere.language,
+                    "qwen_asr" => &opts.qwen_asr.language,
+                    _ => &opts.whisper.language,
+                };
+                Ok(input(
+                    "언어 코드",
+                    Cow::Borrowed("예: ko, en, ja, zh, auto (비우면 자동)"),
+                    current.clone(),
+                    Box::new(move |text, snap| {
+                        let mut next = snap.config.model_options.clone();
+                        match section {
+                            "tinyasr" => next.tinyasr.language = text.to_owned(),
+                            "sense_voice" => next.sense_voice.language = text.to_owned(),
+                            "cohere" => next.cohere.language = text.to_owned(),
+                            "qwen_asr" => next.qwen_asr.language = text.to_owned(),
+                            _ => next.whisper.language = text.to_owned(),
+                        }
+                        Ok(Some(Command::SetModelOptions {
+                            options: next.normalized(),
+                        }))
+                    }),
+                ))
+            }
+            ModelOptField::Threads(section) => {
+                let current = model_threads(opts, section);
+                Ok(input(
+                    "스레드 수",
+                    Cow::Borrowed("0은 자동, 1~8 사이 정수"),
+                    current.to_string(),
+                    Box::new(move |text, snap| {
+                        let val = parse_u8_range(text, 0, 8, "0~8 사이 정수를 입력하세요")?;
+                        let mut next = snap.config.model_options.clone();
+                        set_model_threads(&mut next, section, val);
+                        Ok(Some(Command::SetModelOptions {
+                            options: next.normalized(),
+                        }))
+                    }),
+                ))
+            }
+            ModelOptField::UsePunct => {
+                let mut next = opts.clone();
+                next.cohere.use_punct = !next.cohere.use_punct;
+                Err(Command::SetModelOptions { options: next })
+            }
+            ModelOptField::UseItn(section) => {
+                let mut next = opts.clone();
+                if section == "cohere" {
+                    next.cohere.use_itn = !next.cohere.use_itn;
+                } else {
+                    next.sense_voice.use_itn = !next.sense_voice.use_itn;
+                }
+                Err(Command::SetModelOptions { options: next })
+            }
+            ModelOptField::ChunkSeconds => Ok(input(
+                "VAD 청크 길이(초)",
+                Cow::Borrowed("5~30초 (기본 25초)"),
+                opts.qwen_asr.chunk_seconds.to_string(),
+                Box::new(|text, snap| {
+                    let val = parse_u8_range(text, 5, 30, "5~30 사이 정수를 입력하세요")?;
+                    let mut next = snap.config.model_options.clone();
+                    next.qwen_asr.chunk_seconds = clamp_qwen_chunk_seconds(val);
+                    Ok(Some(Command::SetModelOptions {
+                        options: next.normalized(),
+                    }))
+                }),
+            )),
+            ModelOptField::Hotwords => Ok(input(
+                "용어 힌트 (hotwords)",
+                Cow::Borrowed("쉼표로 구분해 입력 (비우면 없음)"),
+                opts.qwen_asr.hotwords.clone(),
+                Box::new(|text, snap| {
+                    let mut next = snap.config.model_options.clone();
+                    next.qwen_asr.hotwords = text.to_owned();
+                    Ok(Some(Command::SetModelOptions {
+                        options: next.normalized(),
+                    }))
+                }),
+            )),
+            ModelOptField::LatencyMs => {
+                let mut next = opts.clone();
+                next.nemotron.latency_ms = match next.nemotron.latency_ms {
+                    160 => 320,
+                    320 => 560,
+                    560 => 1120,
+                    _ => 160,
+                };
+                Err(Command::SetModelOptions { options: next })
+            }
+            ModelOptField::DisableThinking => {
+                let mut next = opts.clone();
+                next.llm.disable_thinking = !next.llm.disable_thinking;
+                Err(Command::SetModelOptions { options: next })
+            }
+            ModelOptField::UseGpu => {
+                let mut next = opts.clone();
+                next.llm.use_gpu = !next.llm.use_gpu;
+                Err(Command::SetModelOptions { options: next })
+            }
+            ModelOptField::ContextSize => Ok(input(
+                "컨텍스트 크기",
+                Cow::Borrowed("1024~32768 토큰 (기본 8192)"),
+                opts.llm.context_size.to_string(),
+                Box::new(|text, snap| {
+                    let val: u32 = text
+                        .parse()
+                        .map_err(|_| "1024~32768 사이 정수를 입력하세요".to_owned())?;
+                    if !(1_024..=32_768).contains(&val) {
+                        return Err("1024~32768 사이 정수를 입력하세요".into());
+                    }
+                    let mut next = snap.config.model_options.clone();
+                    next.llm.context_size = clamp_llm_context_size(val);
+                    Ok(Some(Command::SetModelOptions {
+                        options: next.normalized(),
+                    }))
+                }),
+            )),
+            ModelOptField::DiarEnabled => Err(Command::SetDiarizationConfig {
+                enabled: !cfg.diarization_enabled,
+                embedding_model: cfg.diarization_embedding_model.clone(),
+                threshold: cfg.diarization_threshold,
+                max_speakers: cfg.diarization_max_speakers,
+                threads: cfg.diarization_threads,
+            }),
+            ModelOptField::DiarEmbedding => {
+                let next_emb = if normalize_diarization_embedding(&cfg.diarization_embedding_model)
+                    == DIARIZATION_EMBEDDING_CAMPPLUS
+                {
+                    DIARIZATION_EMBEDDING_TITANET
+                } else {
+                    DIARIZATION_EMBEDDING_CAMPPLUS
+                };
+                Err(Command::SetDiarizationConfig {
+                    enabled: cfg.diarization_enabled,
+                    embedding_model: next_emb.into(),
+                    threshold: cfg.diarization_threshold,
+                    max_speakers: cfg.diarization_max_speakers,
+                    threads: cfg.diarization_threads,
+                })
+            }
+            ModelOptField::DiarThreshold => Ok(input(
+                "화자 구분 임계값",
+                Cow::Borrowed("0.1~1.5 실수 (기본 0.5)"),
+                format!("{:.2}", cfg.diarization_threshold),
+                Box::new(|text, snap| {
+                    let val: f32 = text
+                        .parse()
+                        .map_err(|_| "0.1~1.5 사이 숫자를 입력하세요".to_owned())?;
+                    if !val.is_finite() || !(0.1..=1.5).contains(&val) {
+                        return Err("0.1~1.5 사이 숫자를 입력하세요".into());
+                    }
+                    let c = &snap.config;
+                    Ok(Some(Command::SetDiarizationConfig {
+                        enabled: c.diarization_enabled,
+                        embedding_model: c.diarization_embedding_model.clone(),
+                        threshold: val,
+                        max_speakers: c.diarization_max_speakers,
+                        threads: c.diarization_threads,
+                    }))
+                }),
+            )),
+            ModelOptField::DiarMaxSpeakers => Ok(input(
+                "최대 화자 수",
+                Cow::Borrowed("0은 자동 감지, 1~20명"),
+                cfg.diarization_max_speakers.to_string(),
+                Box::new(|text, snap| {
+                    let val = parse_u8_range(text, 0, 20, "0~20 사이 정수를 입력하세요")?;
+                    let c = &snap.config;
+                    Ok(Some(Command::SetDiarizationConfig {
+                        enabled: c.diarization_enabled,
+                        embedding_model: c.diarization_embedding_model.clone(),
+                        threshold: c.diarization_threshold,
+                        max_speakers: val,
+                        threads: c.diarization_threads,
+                    }))
+                }),
+            )),
+            ModelOptField::DiarThreads => Ok(input(
+                "화자 구분 스레드 수",
+                Cow::Borrowed("0은 자동, 1~8 사이 정수"),
+                cfg.diarization_threads.to_string(),
+                Box::new(|text, snap| {
+                    let val = parse_u8_range(text, 0, 8, "0~8 사이 정수를 입력하세요")?;
+                    let c = &snap.config;
+                    Ok(Some(Command::SetDiarizationConfig {
+                        enabled: c.diarization_enabled,
+                        embedding_model: c.diarization_embedding_model.clone(),
+                        threshold: c.diarization_threshold,
+                        max_speakers: c.diarization_max_speakers,
+                        threads: val,
+                    }))
+                }),
+            )),
+        })
+    }
+
     // --- 그리기 ---------------------------------------------------------------
 
     fn draw(&self, frame: &mut Frame) {
@@ -841,7 +1152,7 @@ impl App {
             frame.render_widget(line, note);
         }
         if self.popup.is_none() {
-            frame.render_widget(hints(&self.keys()), keys);
+            frame.render_widget(hints_fit(&self.keys(), area.width), keys);
         }
     }
 
@@ -875,13 +1186,22 @@ impl App {
                     keys.push(("i", "정보"));
                 }
                 1 => {
-                    if let Some(model) = s.models.get(self.selected)
-                        && let Some(label) = model_action(s, model)
-                    {
-                        keys.push(("Enter", label));
-                    }
-                    if s.download.as_ref().is_some_and(|d| d.active) {
-                        keys.push(("c", "받기 취소"));
+                    if self.model_options_open {
+                        keys.push(("Enter", "편집"));
+                        keys.push(("Esc", "목록"));
+                    } else {
+                        if let Some(model) = selected_model(s, self.model_filter, self.selected) {
+                            if let Some(label) = model_action(s, model) {
+                                keys.push(("Enter", label));
+                            }
+                            if model.option_key.is_some() {
+                                keys.push(("o", "설정"));
+                            }
+                        }
+                        keys.push(("f", "필터"));
+                        if s.download.as_ref().is_some_and(|d| d.active) {
+                            keys.push(("c", "받기 취소"));
+                        }
                     }
                 }
                 2 => {
@@ -937,46 +1257,135 @@ impl App {
     }
 
     fn draw_models(&self, frame: &mut Frame, area: Rect, s: &Snapshot) {
-        let [list, note] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(area);
-        let rows = s.models.iter().map(|m| {
-            let role = match m.role {
-                Some(Role::Stt) => "전사",
-                Some(Role::Llm) => "요약",
-                None => "실행",
-            };
-            let size = if m.size == 0 { "-".into() } else { gb(m.size) };
-            let (level, state) = model_state(s, m);
-            Row::new([
-                Cell::from(role),
-                Cell::from(m.name.as_str()),
-                Cell::from(Line::from(size).right_aligned()),
-                Cell::from(Line::from(vec![mark(level), state.into()])),
-            ])
-        });
-        let state_width = if s.download.as_ref().is_some_and(|d| d.active) {
-            24
-        } else if area.width < 68 {
-            14
-        } else {
-            20
-        };
-        let widths = [
-            Constraint::Length(4),
+        if self.model_options_open
+            && let Some(model) = selected_model(s, self.model_filter, self.selected)
+            && let Some(opt_key) = model.option_key.as_deref()
+        {
+            self.draw_model_options(frame, area, s, model, opt_key);
+            return;
+        }
+        let [filter_area, list, note] = Layout::vertical([
+            Constraint::Length(1),
             Constraint::Fill(1),
-            Constraint::Length(8),
-            Constraint::Length(state_width),
+            Constraint::Length(3),
+        ])
+        .areas(area);
+        let filter_item = |f: ModelFilter, label: &'static str| {
+            if self.model_filter == f {
+                format!(" [{label}] ").fg(ACCENT).bold()
+            } else {
+                format!("  {label}  ").dim()
+            }
+        };
+        let mut filter_spans = vec![
+            "필터: ".dim(),
+            filter_item(ModelFilter::All, "전체"),
+            filter_item(ModelFilter::Stt, "전사"),
+            filter_item(ModelFilter::Llm, "추론"),
+            filter_item(ModelFilter::Diarization, "화자"),
         ];
-        let header = ["용도", "모델", "크기", "상태"];
-        self.table(
-            frame,
-            list,
-            &header,
-            rows.collect(),
-            &widths,
-            "모델이 없습니다",
-        );
-        if let Some(model) = s.models.get(self.selected) {
+        if area.width >= 72 && !s.diarization_detail.is_empty() {
+            filter_spans.push(" · 화자 구분: ".dim());
+            filter_spans.push(Span::styled(
+                s.diarization_detail.as_str(),
+                if s.diarization_ready {
+                    color(Level::Ok)
+                } else {
+                    Style::new().dim()
+                },
+            ));
+        }
+        frame.render_widget(Line::from(filter_spans), filter_area);
+
+        let ordered = filtered_models(s, self.model_filter);
+        if ordered.is_empty() {
+            draw_empty(frame, list, "모델이 없습니다");
+        } else {
+            enum VisualRow<'a> {
+                Group(&'static str),
+                Item(usize, &'a ModelRow),
+            }
+            let mut visual = Vec::new();
+            let mut visual_selected = 0usize;
+            let mut last_group = None;
+            let show_groups = ordered.len() > 1;
+            for (idx, m) in ordered.iter().enumerate() {
+                if show_groups && last_group != Some(m.group) {
+                    last_group = Some(m.group);
+                    visual.push(VisualRow::Group(model_group_title(m.group)));
+                }
+                if idx == self.selected {
+                    visual_selected = visual.len();
+                }
+                visual.push(VisualRow::Item(idx, m));
+            }
+            let state_width = if s.download.as_ref().is_some_and(|d| d.active) {
+                24u16
+            } else if area.width < 68 {
+                14u16
+            } else {
+                20u16
+            };
+            let role_w = 4u16;
+            let size_w = 8u16;
+            let gap = 2u16;
+            let fixed = role_w + size_w + state_width + gap * 3;
+            let name_w = list.width.saturating_sub(fixed).max(6);
+            let [hdr_area, body_area] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(list);
+            let col_line = |role: &str, name: &str, size: &str, right: Line<'static>| {
+                let mut spans = vec![
+                    Span::raw(pad_end(role, usize::from(role_w))),
+                    Span::raw("  "),
+                    Span::raw(pad_end(name, usize::from(name_w))),
+                    Span::raw("  "),
+                    Span::raw(pad_start(size, usize::from(size_w))),
+                    Span::raw("  "),
+                ];
+                spans.extend(right.spans);
+                Line::from(spans)
+            };
+            frame.render_widget(
+                col_line("용도", "모델", "크기", Line::from("상태")).dim(),
+                hdr_area,
+            );
+            let visible_h = usize::from(body_area.height);
+            let scroll = if visual_selected >= visible_h {
+                visual_selected + 1 - visible_h
+            } else {
+                0
+            };
+            for (row_offset, entry) in visual.iter().skip(scroll).take(visible_h).enumerate() {
+                let y = body_area.y + row_offset as u16;
+                let row_rect = Rect::new(body_area.x, y, body_area.width, 1);
+                match entry {
+                    VisualRow::Group(title) => {
+                        frame.render_widget(Line::from((*title).fg(ACCENT).bold()), row_rect);
+                    }
+                    VisualRow::Item(idx, m) => {
+                        let role = match m.group {
+                            ModelGroup::Stt => "전사",
+                            ModelGroup::Llm => "요약",
+                            ModelGroup::Diarization => "화자",
+                            ModelGroup::Runtime => "실행",
+                        };
+                        let size = if m.size == 0 { "-".into() } else { gb(m.size) };
+                        let (level, state) = model_state(s, m);
+                        let mut line = col_line(
+                            role,
+                            m.name.as_str(),
+                            &size,
+                            Line::from(vec![mark(level), state.into()]),
+                        );
+                        if *idx == self.selected {
+                            line = line.style(Style::new().reversed());
+                        }
+                        frame.render_widget(line, row_rect);
+                    }
+                }
+            }
+        }
+        if let Some(model) = ordered.get(self.selected).copied() {
             let block = Block::new()
                 .borders(ratatui::widgets::Borders::TOP)
                 .border_style(Style::new().dim());
@@ -984,12 +1393,53 @@ impl App {
                 .download
                 .as_ref()
                 .filter(|p| p.id == model.id && !p.active && !model.installed);
-            let text = stopped.map_or(&model.note, |p| &p.detail);
-            let text = Paragraph::new(text.as_str())
-                .wrap(Wrap { trim: true })
-                .block(block);
+            let main_note = stopped.map_or(model.note.as_str(), |p| p.detail.as_str());
+            let summary = model
+                .option_key
+                .as_deref()
+                .map(|k| format!("설정: {} (o로 편집)", model_options_summary(s, k)));
+            let mut lines = vec![Line::from(main_note)];
+            if let Some(sum) = summary {
+                lines.push(Line::from(sum).dim());
+            }
+            let text = Paragraph::new(lines).wrap(Wrap { trim: true }).block(block);
             frame.render_widget(text, note);
         }
+    }
+
+    fn draw_model_options(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        s: &Snapshot,
+        model: &ModelRow,
+        opt_key: &str,
+    ) {
+        let [head, list] =
+            Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(area);
+        let head_lines = vec![
+            Line::from(vec![
+                "하위 설정 · ".fg(ACCENT).bold(),
+                model.name.as_str().bold(),
+            ]),
+            Line::from(model.note.as_str()).dim(),
+        ];
+        frame.render_widget(Paragraph::new(head_lines), head);
+        let fields = model_option_fields(opt_key);
+        let rows: Vec<Row> = fields
+            .iter()
+            .map(|&field| {
+                let (label, value) = format_model_option(s, field);
+                Row::new([Cell::from(label), Cell::from(value)])
+            })
+            .collect();
+        let widths = [Constraint::Length(22), Constraint::Fill(1)];
+        let table = Table::new(rows, widths)
+            .header(Row::new(["항목", "값"]).dim())
+            .column_spacing(2)
+            .row_highlight_style(Style::new().reversed());
+        let mut state = TableState::new().with_selected(self.model_option_selected);
+        frame.render_stateful_widget(table, list, &mut state);
     }
 
     fn draw_tokens(&self, frame: &mut Frame, area: Rect, s: &Snapshot) {
@@ -1303,6 +1753,62 @@ fn hints(keys: &[(&'static str, &'static str)]) -> Line<'static> {
         ]
     });
     spans.collect::<Vec<_>>().into()
+}
+
+fn hints_fit(keys: &[(&'static str, &'static str)], width: u16) -> Line<'static> {
+    let full = hints(keys);
+    if full.width() <= usize::from(width) {
+        return full;
+    }
+    let compact: Vec<(&'static str, &'static str)> = keys
+        .iter()
+        .map(|&(k, l)| match (k, l) {
+            ("c", "받기 취소") => (k, "취소"),
+            ("Tab", "다음 화면") => (k, "다음"),
+            ("↑↓", "고르기") => (k, "이동"),
+            _ => (k, l),
+        })
+        .collect();
+    let line = hints(&compact);
+    if line.width() <= usize::from(width) {
+        return line;
+    }
+    let tight: Vec<Span<'static>> = compact
+        .iter()
+        .flat_map(|(key, label)| {
+            [
+                format!("{key} ").fg(ACCENT).bold(),
+                format!("{label} ").dim(),
+            ]
+        })
+        .collect();
+    Line::from(tight)
+}
+
+fn pad_end(text: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let w = Span::raw(&*ch.encode_utf8(&mut buf)).width();
+        if used + w > width {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    if used < width {
+        out.push_str(&" ".repeat(width - used));
+    }
+    out
+}
+
+fn pad_start(text: &str, width: usize) -> String {
+    let w = Span::raw(text).width();
+    if w >= width {
+        return text.to_owned();
+    }
+    format!("{}{text}", " ".repeat(width - w))
 }
 
 /// 전각·공백 기준 낱말 줄바꿈이 차지하는 줄 수를 보수적으로 센다.
@@ -1625,11 +2131,276 @@ fn pair(name: &'static str, value: Vec<Span<'static>>) -> Line<'static> {
     line
 }
 
+fn model_group_title(group: ModelGroup) -> &'static str {
+    match group {
+        ModelGroup::Stt => "전사 모델 (STT)",
+        ModelGroup::Llm => "추론 · 번역 모델 (LLM)",
+        ModelGroup::Diarization => "공용 화자 구분 모델 (Diarization)",
+        ModelGroup::Runtime => "실행 프로그램 (런타임)",
+    }
+}
+
+fn filtered_models(s: &Snapshot, filter: ModelFilter) -> Vec<&ModelRow> {
+    let mut out = Vec::new();
+    for group in [
+        ModelGroup::Stt,
+        ModelGroup::Llm,
+        ModelGroup::Diarization,
+        ModelGroup::Runtime,
+    ] {
+        if !filter.matches(group) {
+            continue;
+        }
+        out.extend(s.models.iter().filter(|m| m.group == group));
+    }
+    out
+}
+
+fn selected_model(s: &Snapshot, filter: ModelFilter, idx: usize) -> Option<&ModelRow> {
+    filtered_models(s, filter).get(idx).copied()
+}
+
+fn model_option_fields(key: &str) -> &'static [ModelOptField] {
+    match key {
+        "tinyasr" => &[
+            ModelOptField::Language("tinyasr"),
+            ModelOptField::Threads("tinyasr"),
+        ],
+        "sense_voice" => &[
+            ModelOptField::Language("sense_voice"),
+            ModelOptField::UseItn("sense_voice"),
+            ModelOptField::Threads("sense_voice"),
+        ],
+        "cohere" => &[
+            ModelOptField::Language("cohere"),
+            ModelOptField::UsePunct,
+            ModelOptField::UseItn("cohere"),
+            ModelOptField::Threads("cohere"),
+        ],
+        "qwen_asr" => &[
+            ModelOptField::Language("qwen_asr"),
+            ModelOptField::ChunkSeconds,
+            ModelOptField::Threads("qwen_asr"),
+            ModelOptField::Hotwords,
+        ],
+        "whisper" => &[
+            ModelOptField::Language("whisper"),
+            ModelOptField::Threads("whisper"),
+        ],
+        "nemotron" => &[ModelOptField::LatencyMs, ModelOptField::Threads("nemotron")],
+        "llm" => &[
+            ModelOptField::DisableThinking,
+            ModelOptField::UseGpu,
+            ModelOptField::ContextSize,
+            ModelOptField::Threads("llm"),
+        ],
+        "diarization" => &[
+            ModelOptField::DiarEnabled,
+            ModelOptField::DiarEmbedding,
+            ModelOptField::DiarThreshold,
+            ModelOptField::DiarMaxSpeakers,
+            ModelOptField::DiarThreads,
+        ],
+        _ => &[],
+    }
+}
+
+fn model_threads(opts: &OnDeviceModelOptions, section: &str) -> u8 {
+    match section {
+        "tinyasr" => opts.tinyasr.threads,
+        "sense_voice" => opts.sense_voice.threads,
+        "cohere" => opts.cohere.threads,
+        "qwen_asr" => opts.qwen_asr.threads,
+        "whisper" => opts.whisper.threads,
+        "nemotron" => opts.nemotron.threads,
+        _ => opts.llm.threads,
+    }
+}
+
+fn set_model_threads(opts: &mut OnDeviceModelOptions, section: &str, value: u8) {
+    match section {
+        "tinyasr" => opts.tinyasr.threads = value,
+        "sense_voice" => opts.sense_voice.threads = value,
+        "cohere" => opts.cohere.threads = value,
+        "qwen_asr" => opts.qwen_asr.threads = value,
+        "whisper" => opts.whisper.threads = value,
+        "nemotron" => opts.nemotron.threads = value,
+        _ => opts.llm.threads = value,
+    }
+}
+
+fn parse_u8_range(text: &str, min: u8, max: u8, err: &str) -> Result<u8, String> {
+    let val: u8 = text.parse().map_err(|_| err.to_owned())?;
+    if val < min || val > max {
+        return Err(err.to_owned());
+    }
+    Ok(val)
+}
+
+fn on_off(v: bool) -> String {
+    if v { "켜짐" } else { "꺼짐" }.into()
+}
+
+fn auto_or(v: u8, unit: &str) -> String {
+    if v == 0 {
+        "자동".into()
+    } else {
+        format!("{v}{unit}")
+    }
+}
+
+fn lang_or_auto(s: &str) -> String {
+    if s.trim().is_empty() {
+        "자동".into()
+    } else {
+        s.trim().to_owned()
+    }
+}
+
+fn format_model_option(s: &Snapshot, field: ModelOptField) -> (&'static str, String) {
+    let cfg = &s.config;
+    let opts = &cfg.model_options;
+    match field {
+        ModelOptField::Language(sec) => {
+            let lang = match sec {
+                "tinyasr" => &opts.tinyasr.language,
+                "sense_voice" => &opts.sense_voice.language,
+                "cohere" => &opts.cohere.language,
+                "qwen_asr" => &opts.qwen_asr.language,
+                _ => &opts.whisper.language,
+            };
+            ("언어 코드", lang_or_auto(lang))
+        }
+        ModelOptField::Threads(sec) => ("스레드 수", auto_or(model_threads(opts, sec), "")),
+        ModelOptField::UsePunct => ("문장부호", on_off(opts.cohere.use_punct)),
+        ModelOptField::UseItn(sec) => (
+            "역텍스트 정규화(ITN)",
+            on_off(if sec == "cohere" {
+                opts.cohere.use_itn
+            } else {
+                opts.sense_voice.use_itn
+            }),
+        ),
+        ModelOptField::ChunkSeconds => {
+            ("VAD 청크(초)", format!("{}초", opts.qwen_asr.chunk_seconds))
+        }
+        ModelOptField::Hotwords => (
+            "용어 힌트",
+            if opts.qwen_asr.hotwords.is_empty() {
+                "없음".into()
+            } else {
+                opts.qwen_asr.hotwords.clone()
+            },
+        ),
+        ModelOptField::LatencyMs => ("스트리밍 지연", format!("{}ms", opts.nemotron.latency_ms)),
+        ModelOptField::DisableThinking => ("사고 모드 끄기", on_off(opts.llm.disable_thinking)),
+        ModelOptField::UseGpu => ("GPU/Metal 가속", on_off(opts.llm.use_gpu)),
+        ModelOptField::ContextSize => ("컨텍스트 크기", format!("{} 토큰", opts.llm.context_size)),
+        ModelOptField::DiarEnabled => ("공용 화자 구분", on_off(cfg.diarization_enabled)),
+        ModelOptField::DiarEmbedding => (
+            "임베딩 모델",
+            if normalize_diarization_embedding(&cfg.diarization_embedding_model)
+                == DIARIZATION_EMBEDDING_TITANET
+            {
+                "titanet (NeMo TitaNet)".into()
+            } else {
+                "campplus (3D-Speaker)".into()
+            },
+        ),
+        ModelOptField::DiarThreshold => (
+            "임계값(0.1~1.5)",
+            format!("{:.2}", cfg.diarization_threshold),
+        ),
+        ModelOptField::DiarMaxSpeakers => {
+            ("최대 화자 수", auto_or(cfg.diarization_max_speakers, "명"))
+        }
+        ModelOptField::DiarThreads => ("스레드 수", auto_or(cfg.diarization_threads, "")),
+    }
+}
+
+fn model_options_summary(s: &Snapshot, opt_key: &str) -> String {
+    let opts = &s.config.model_options;
+    let c = &s.config;
+    match opt_key {
+        "tinyasr" => format!(
+            "언어 {} · 스레드 {}",
+            lang_or_auto(&opts.tinyasr.language),
+            auto_or(opts.tinyasr.threads, "")
+        ),
+        "sense_voice" => format!(
+            "언어 {} · ITN {} · 스레드 {}",
+            lang_or_auto(&opts.sense_voice.language),
+            on_off(opts.sense_voice.use_itn),
+            auto_or(opts.sense_voice.threads, "")
+        ),
+        "cohere" => format!(
+            "언어 {} · 문장부호 {} · ITN {} · 스레드 {}",
+            lang_or_auto(&opts.cohere.language),
+            on_off(opts.cohere.use_punct),
+            on_off(opts.cohere.use_itn),
+            auto_or(opts.cohere.threads, "")
+        ),
+        "qwen_asr" => format!(
+            "언어 {} · 청크 {}초 · 스레드 {}",
+            lang_or_auto(&opts.qwen_asr.language),
+            opts.qwen_asr.chunk_seconds,
+            auto_or(opts.qwen_asr.threads, "")
+        ),
+        "whisper" => format!(
+            "언어 {} · 스레드 {}",
+            lang_or_auto(&opts.whisper.language),
+            auto_or(opts.whisper.threads, "")
+        ),
+        "nemotron" => format!(
+            "지연 {}ms · 스레드 {}",
+            opts.nemotron.latency_ms,
+            auto_or(opts.nemotron.threads, "")
+        ),
+        "llm" => format!(
+            "사고 끄기 {} · GPU {} · 문맥 {} · 스레드 {}",
+            on_off(opts.llm.disable_thinking),
+            on_off(opts.llm.use_gpu),
+            opts.llm.context_size,
+            auto_or(opts.llm.threads, "")
+        ),
+        "diarization" => format!(
+            "{} · {} · 임계 {:.2} · 최대 {}",
+            on_off(c.diarization_enabled),
+            c.diarization_embedding_model,
+            c.diarization_threshold,
+            auto_or(c.diarization_max_speakers, "명")
+        ),
+        _ => String::new(),
+    }
+}
+
 fn chosen(s: &Snapshot, model: &ModelRow) -> bool {
     let id = Some(&model.id);
-    match model.role {
-        None => s.active_runtime.as_ref() == id,
-        Some(_) => s.config.stt_model.as_ref() == id || s.config.llm_model.as_ref() == id,
+    match model.group {
+        ModelGroup::Diarization => match model.id.as_str() {
+            models::PYANNOTE_ID => model.installed && s.config.diarization_enabled,
+            models::CAMPPLUS_ID => {
+                model.installed
+                    && normalize_diarization_embedding(&s.config.diarization_embedding_model)
+                        == DIARIZATION_EMBEDDING_CAMPPLUS
+            }
+            models::TITANET_LARGE_ID => {
+                model.installed
+                    && normalize_diarization_embedding(&s.config.diarization_embedding_model)
+                        == DIARIZATION_EMBEDDING_TITANET
+            }
+            _ => false,
+        },
+        ModelGroup::Runtime => {
+            if model.runtime_kind == RuntimeKind::SherpaOnnx {
+                s.active_sherpa_runtime.as_ref() == id
+            } else {
+                s.active_runtime.as_ref() == id
+            }
+        }
+        ModelGroup::Stt | ModelGroup::Llm => {
+            s.config.stt_model.as_ref() == id || s.config.llm_model.as_ref() == id
+        }
     }
 }
 
@@ -1638,7 +2409,10 @@ fn model_action(s: &Snapshot, model: &ModelRow) -> Option<&'static str> {
     match model {
         m if !m.installed && m.size == 0 => Some("설치 방법"),
         m if !m.installed => (!busy).then_some("받기"),
-        m if m.role.is_none() => (!chosen(s, m)).then_some("쓰기"),
+        m if m.group == ModelGroup::Runtime => (!chosen(s, m)).then_some("쓰기"),
+        m if m.id == models::CAMPPLUS_ID || m.id == models::TITANET_LARGE_ID => {
+            (!chosen(s, m)).then_some("쓰기")
+        }
         m if chosen(s, m) => Some("끄기"),
         _ => Some("쓰기"),
     }
@@ -1997,16 +2771,24 @@ mod tests {
     use crate::{
         admin::{JobRow, ModelRow},
         config::{Config, Token},
-        models::Progress,
+        models::{Progress, Role},
     };
 
     fn snapshot() -> Snapshot {
         let model = |id: &str, role, installed| ModelRow {
             id: id.into(),
             name: format!("모델 {id}"),
+            family: String::new(),
             note: "설명".into(),
             size: 2_000_000_000,
             role,
+            group: match role {
+                Some(Role::Stt) => ModelGroup::Stt,
+                Some(Role::Llm) => ModelGroup::Llm,
+                None => ModelGroup::Runtime,
+            },
+            option_key: None,
+            runtime_kind: RuntimeKind::LlamaServer,
             installed,
         };
         Snapshot {
@@ -2030,6 +2812,9 @@ mod tests {
             listen_error: None,
             runtime: None,
             active_runtime: None,
+            active_sherpa_runtime: None,
+            diarization_ready: false,
+            diarization_detail: String::new(),
             stt: RoleStatus {
                 model: Some("stt".into()),
                 ready: true,
@@ -2265,25 +3050,37 @@ mod tests {
             ModelRow {
                 id: "llama.cpp-b13678-cuda-13.5".into(),
                 name: "llama.cpp b13678 (CUDA 13.5)".into(),
+                family: "런타임".into(),
                 note: "NVIDIA GPU용".into(),
                 size: 683_160_908,
                 role: None,
+                group: ModelGroup::Runtime,
+                option_key: None,
+                runtime_kind: RuntimeKind::LlamaServer,
                 installed: true,
             },
             ModelRow {
                 id: "llama.cpp-b13678-vulkan".into(),
                 name: "llama.cpp b13678 (Vulkan)".into(),
+                family: "런타임".into(),
                 note: "Vulkan GPU용".into(),
                 size: 29_505_234,
                 role: None,
+                group: ModelGroup::Runtime,
+                option_key: None,
+                runtime_kind: RuntimeKind::LlamaServer,
                 installed: true,
             },
             ModelRow {
                 id: "llama.cpp-b13678-cpu".into(),
                 name: "llama.cpp b13678 (CPU)".into(),
+                family: "런타임".into(),
                 note: "CPU 전용".into(),
                 size: 24_821_060,
                 role: None,
+                group: ModelGroup::Runtime,
+                option_key: None,
+                runtime_kind: RuntimeKind::LlamaServer,
                 installed: false,
             },
         ];
@@ -2724,5 +3521,101 @@ mod tests {
         cfg.llm_primary = LlmProvider::Custom;
         cfg.llm_fallbacks.clear();
         assert!(llm_uses_custom(cfg));
+    }
+
+    #[test]
+    fn models_tab_groups_filters_and_edits_dependent_options() {
+        let mut app = app(false);
+        {
+            let s = app.snapshot.as_mut().unwrap();
+            s.download = None;
+            s.diarization_ready = true;
+            s.diarization_detail = "준비됨 (임베딩 campplus)".into();
+            s.models = vec![
+                ModelRow {
+                    id: models::TINYASR_MODEL_ID.into(),
+                    name: "Telegram TinyASR (ko/en/ja/zh)".into(),
+                    family: "TinyASR".into(),
+                    note: "초경량 실시간".into(),
+                    size: 152_999_999,
+                    role: Some(Role::Stt),
+                    group: ModelGroup::Stt,
+                    option_key: Some("tinyasr".into()),
+                    runtime_kind: RuntimeKind::TinyAsr,
+                    installed: true,
+                },
+                ModelRow {
+                    id: "qwen3-4b-q4_k_m".into(),
+                    name: "Qwen3 4B (Q4_K_M)".into(),
+                    family: "Qwen".into(),
+                    note: "로컬 추론".into(),
+                    size: 2_497_280_256,
+                    role: Some(Role::Llm),
+                    group: ModelGroup::Llm,
+                    option_key: Some("llm".into()),
+                    runtime_kind: RuntimeKind::LlamaServer,
+                    installed: true,
+                },
+                ModelRow {
+                    id: models::PYANNOTE_ID.into(),
+                    name: "pyannote-segmentation-3.0".into(),
+                    family: "화자 분할".into(),
+                    note: "공용 화자 분할".into(),
+                    size: 1_540_506,
+                    role: None,
+                    group: ModelGroup::Diarization,
+                    option_key: Some("diarization".into()),
+                    runtime_kind: RuntimeKind::SherpaOnnx,
+                    installed: true,
+                },
+            ];
+        }
+        press(&mut app, &typed("2"));
+        for (width, height) in [(60, 16), (80, 24), (120, 40)] {
+            let shown = sized(&app, width, height);
+            for want in [
+                "전사모델(STT)",
+                "추론·번역모델(LLM)",
+                "공용화자구분모델",
+                "o설정",
+                "f필터",
+            ] {
+                assert!(
+                    shown.contains(want),
+                    "{width}×{height} missing {want}: {shown}"
+                );
+            }
+        }
+        // f 필터 순환: 전체 → 전사 → 추론 → 화자
+        press(&mut app, &typed("f"));
+        assert_eq!(app.model_filter, ModelFilter::Stt);
+        let stt_only = sized(&app, 80, 24);
+        assert!(stt_only.contains("TinyASR") && !stt_only.contains("Qwen34B"));
+
+        press(&mut app, &typed("f"));
+        assert_eq!(app.model_filter, ModelFilter::Llm);
+        // Qwen3 하위 설정 패널 열기 & 사고 모드 토글
+        press(&mut app, &typed("o"));
+        assert!(app.model_options_open);
+        let opts_view = sized(&app, 80, 24);
+        assert!(opts_view.contains("사고모드끄기") && opts_view.contains("Esc목록"));
+        let cmd = press(&mut app, &[KeyCode::Enter]);
+        assert!(matches!(
+            cmd,
+            Some(Command::SetModelOptions { options }) if !options.llm.disable_thinking
+        ));
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(!app.model_options_open);
+
+        // 화자 구분 필터 → 임베딩 토글
+        press(&mut app, &typed("f"));
+        assert_eq!(app.model_filter, ModelFilter::Diarization);
+        press(&mut app, &typed("o"));
+        press(&mut app, &[KeyCode::Down]);
+        let diar_cmd = press(&mut app, &[KeyCode::Enter]);
+        assert!(matches!(
+            diar_cmd,
+            Some(Command::SetDiarizationConfig { embedding_model, .. }) if embedding_model == "titanet"
+        ));
     }
 }

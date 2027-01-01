@@ -1,4 +1,4 @@
-//! 내려받는 파일 목록과 내려받기. 주소와 해시의 출처는 docs/13-model-selection.md §7.2다.
+//! 내려받는 파일 목록과 내려받기. 주소와 해시의 출처는 docs/13-model-selection.md §7.1·§7.2·§13이다.
 
 use std::{
     env,
@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use weft_core::backend::Cancel;
+use weft_core::{backend::Cancel, settings::DIARIZATION_EMBEDDING_TITANET};
 
 use crate::{acp, config::hex};
 
@@ -21,6 +21,42 @@ use crate::{acp, config::hex};
 pub enum Role {
     Stt,
     Llm,
+}
+
+/// 모델 화면의 3대 유형 그룹(+ 런타임 보조 그룹).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelGroup {
+    Stt,
+    Llm,
+    Diarization,
+    #[default]
+    Runtime,
+}
+
+/// 모델이 사용하는 로컬 실행 런타임 종류.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeKind {
+    #[default]
+    LlamaServer,
+    WhisperCli,
+    SherpaOnnx,
+    TinyAsr,
+    Acp,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Extract {
+    #[default]
+    None,
+    /// `.gz` 단일 파일을 같은 폴더에 압축 해제하고 원본 `.gz`를 지운다.
+    Gzip,
+    /// `.tar.bz2` 모델 아카이브를 `models/<subdir>/`에 푼다.
+    TarBz2Model,
+    /// `.tar.gz` llama.cpp 런타임을 `runtime/<id>/`에 푼다.
+    TarGzRuntime,
+    /// `.tar.bz2` sherpa-onnx 런타임을 `runtime/<id>/`에 푼다.
+    TarBz2Runtime,
 }
 
 pub struct RemoteFile<'a> {
@@ -33,10 +69,22 @@ pub struct RemoteFile<'a> {
 pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
+    /// 모델 군 이름(`TinyASR`, `SenseVoice`, `Gemma`, `Qwen`, `Hy-MT`, `화자 분할` 등).
+    pub family: &'static str,
     /// 고를 때 볼 짧은 설명.
     pub note: &'static str,
-    /// 없으면 추론 런타임이다.
+    /// 전사/요약 슬롯 역할. 런타임과 공용 화자 구분은 `None`.
     pub role: Option<Role>,
+    /// UI 그룹핑(`Stt` / `Llm` / `Diarization` / `Runtime`).
+    pub group: ModelGroup,
+    pub runtime_kind: RuntimeKind,
+    /// 종속 설정 편집 패널 키(`tinyasr`, `sense_voice`, `cohere`, `qwen_asr`, `whisper`, `nemotron`, `llm`, `diarization`).
+    pub option_key: Option<&'static str>,
+    /// `models/` 하위 디렉터리. 빈 문자열이면 기존 평면 경로(`models/<name>`)를 유지한다.
+    pub subdir: &'static str,
+    pub extract: Extract,
+    /// `TarBz2Model` 압축 해제 후 설치 완료를 확인할 파일명 목록.
+    pub installed_markers: &'static [&'static str],
     /// 비어 있으면 내려받지 않고 에이전트([`acp`])에 맡긴다.
     pub files: &'static [RemoteFile<'static>],
 }
@@ -46,13 +94,534 @@ pub const RUNTIME: &str = "llama.cpp-b13678";
 #[cfg(not(target_os = "macos"))]
 pub const RUNTIME: &str = "llama.cpp-b13678-cuda-13.5";
 
+#[cfg(target_os = "macos")]
+pub const SHERPA_RUNTIME: &str = "sherpa-onnx-v2.0.4-macos-arm64";
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+pub const SHERPA_RUNTIME: &str = "sherpa-onnx-v2.0.4-linux-arm64";
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64"))))]
+pub const SHERPA_RUNTIME: &str = "sherpa-onnx-v2.0.4-linux-x64";
+
+pub const TINYASR_MODEL_ID: &str = weft_core::backend::tinyasr::MODEL_ID;
+pub const SENSEVOICE_SMALL_ID: &str = "sensevoice-small-int8";
+pub const COHERE_2B_ID: &str = "cohere-transcribe-2.0-q8";
+pub const QWEN3_ASR_1_7B_ID: &str = "qwen3-asr-1.7b-q8";
+pub const QWEN3_ASR_0_6B_ID: &str = "qwen3-asr-0.6b-q8";
+pub const WHISPER_TURBO_ID: &str = "whisper-large-v3-turbo-q8";
+pub const WHISPER_SMALL_ID: &str = "whisper-small-q8";
+pub const NEMOTRON_560MS_ID: &str = "nemotron-3.5-streaming-560ms";
+
+pub const PYANNOTE_ID: &str = "pyannote-segmentation-3.0";
+pub const CAMPPLUS_ID: &str = "speaker-embedding-campplus";
+pub const TITANET_LARGE_ID: &str = "speaker-embedding-titanet-large";
+
+pub const WHISPER_CLI_ENV: &str = "WEFT_WHISPER_CLI";
+
+const NEMOTRON_MARKERS: &[&str] = &[
+    "encoder.int8.onnx",
+    "decoder.int8.onnx",
+    "joiner.int8.onnx",
+    "tokens.txt",
+];
+
 pub static CATALOG: &[Model] = &[
+    // --- 전사 모델 (STT: 6대 군) ------------------------------------------------
+    Model {
+        id: TINYASR_MODEL_ID,
+        name: "Telegram TinyASR (ko/en/ja/zh)",
+        family: "TinyASR",
+        note: "코어 내장 순수 Rust 초경량·실시간 전사 (한·영·일·중 4팩 + TinyLID + Silero VAD, Apache-2.0)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::TinyAsr,
+        option_key: Some("tinyasr"),
+        subdir: "tinyasr",
+        extract: Extract::Gzip,
+        installed_markers: &[],
+        files: &[
+            RemoteFile {
+                name: "ko.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ko.tzf.gz",
+                size: 37_771_646,
+                sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+            },
+            RemoteFile {
+                name: "en-ru-uk.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz",
+                size: 33_400_935,
+                sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+            },
+            RemoteFile {
+                name: "ja.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ja.tzf.gz",
+                size: 38_764_152,
+                sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+            },
+            RemoteFile {
+                name: "zh.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/zh.tzf.gz",
+                size: 37_248_428,
+                sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+            },
+            RemoteFile {
+                name: "tinylid.bin.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+                size: 3_877_996,
+                sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+            },
+            RemoteFile {
+                name: "silero_vad.onnx.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+                size: 1_936_861,
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            },
+        ],
+    },
+    Model {
+        id: SENSEVOICE_SMALL_ID,
+        name: "SenseVoice Small (int8)",
+        family: "SenseVoice",
+        note: "다국어 고속 발화 전사 (sherpa-onnx v2.0.4, FunASR 모델 라이선스)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: Some("sense_voice"),
+        subdir: "sensevoice-small",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[
+            RemoteFile {
+                name: "model.int8.onnx",
+                url: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx",
+                size: 239_233_841,
+                sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+            },
+            RemoteFile {
+                name: "tokens.txt",
+                url: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt",
+                size: 315_894,
+                sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+            },
+        ],
+    },
+    Model {
+        id: COHERE_2B_ID,
+        name: "Cohere Transcribe 2",
+        family: "Cohere Transcribe",
+        note: "기본 (2B Q8 GGUF, llama-server, Apache-2.0)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("cohere"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[
+            RemoteFile {
+                name: "cohere-transcribe-2.0-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/b26fe47af11efd31155c56ae45299a56840fcfb8/cohere-transcribe-2.0-Q8_0.gguf",
+                size: 160_930_880,
+                sha256: "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b",
+            },
+            RemoteFile {
+                name: "mmproj-cohere-transcribe-2.0-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/b26fe47af11efd31155c56ae45299a56840fcfb8/mmproj-cohere-transcribe-2.0-Q8_0.gguf",
+                size: 2_105_130_240,
+                sha256: "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a",
+            },
+        ],
+    },
+    Model {
+        id: QWEN3_ASR_1_7B_ID,
+        name: "Qwen3-ASR 1.7B (Q8)",
+        family: "Qwen3-ASR",
+        note: "다국어 오프라인 전사 (llama-server, 추정 RAM ~3.2 GB, Apache-2.0)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("qwen_asr"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[
+            RemoteFile {
+                name: "Qwen3-ASR-1.7B-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/Qwen3-ASR-1.7B-Q8_0.gguf",
+                size: 2_165_035_232,
+                sha256: "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d",
+            },
+            RemoteFile {
+                name: "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
+                size: 355_709_376,
+                sha256: "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883",
+            },
+        ],
+    },
+    Model {
+        id: QWEN3_ASR_0_6B_ID,
+        name: "Qwen3-ASR 0.6B (Q8)",
+        family: "Qwen3-ASR",
+        note: "경량 Qwen3-ASR 오프라인 전사 (llama-server, 추정 RAM ~1.4 GB, Apache-2.0)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("qwen_asr"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[
+            RemoteFile {
+                name: "Qwen3-ASR-0.6B-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf",
+                size: 804_749_536,
+                sha256: "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+            },
+            RemoteFile {
+                name: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+                url: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+                size: 214_392_544,
+                sha256: "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+            },
+        ],
+    },
+    Model {
+        id: WHISPER_TURBO_ID,
+        name: "Whisper large-v3-turbo (Q8)",
+        family: "Whisper",
+        note: "whisper-cli 외부 실행 대안 (MIT)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::WhisperCli,
+        option_key: Some("whisper"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "ggml-large-v3-turbo-q8_0.bin",
+            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin",
+            size: 874_188_075,
+            sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+        }],
+    },
+    Model {
+        id: WHISPER_SMALL_ID,
+        name: "Whisper small (Q8)",
+        family: "Whisper",
+        note: "경량 whisper-cli 대안 (추정 RAM ~550 MB, MIT)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::WhisperCli,
+        option_key: Some("whisper"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "ggml-small-q8_0.bin",
+            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin",
+            size: 264_464_607,
+            sha256: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+        }],
+    },
+    Model {
+        id: NEMOTRON_560MS_ID,
+        name: "Nemotron 3.5 Streaming (560ms)",
+        family: "Nemotron",
+        note: "캐시 인식 스트리밍 전사 (sherpa-onnx v2.0.4, OpenMDW-1.1)",
+        role: Some(Role::Stt),
+        group: ModelGroup::Stt,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: Some("nemotron"),
+        subdir: "nemotron-3.5-560ms",
+        extract: Extract::TarBz2Model,
+        installed_markers: NEMOTRON_MARKERS,
+        files: &[RemoteFile {
+            name: "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2",
+            size: 475_271_763,
+            sha256: "c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a",
+        }],
+    },
+    // --- 추론 · 번역 모델 (LLM: 3대 군 + ACP) -----------------------------------
+    Model {
+        id: "gemma-4-26b-a4b-qat-q4",
+        name: "Gemma 4 26B-A4B",
+        family: "Gemma",
+        note: "글이 이 컴퓨터 밖으로 나가지 않습니다 (MoE QAT Q4, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "gemma-4-26B_q4_0-it.gguf",
+            url: "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf",
+            size: 14_439_363_584,
+            sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+        }],
+    },
+    Model {
+        id: "gemma-4-12b-qat-q4",
+        name: "Gemma 4 12B",
+        family: "Gemma",
+        note: "글이 이 컴퓨터 밖으로 나가지 않습니다. 메모리가 모자랄 때 씁니다 (Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "gemma-4-12b-it-qat-q4_0.gguf",
+            url: "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
+            size: 6_975_879_296,
+            sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+        }],
+    },
+    Model {
+        id: "qwen3-4b-q4_k_m",
+        name: "Qwen3 4B (Q4_K_M)",
+        family: "Qwen",
+        note: "로컬 요약·추론 (추정 RAM ~3.4 GB, 사고 모드 끄기 지원, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Qwen3-4B-Q4_K_M.gguf",
+            url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+            size: 2_497_280_256,
+            sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+        }],
+    },
+    Model {
+        id: "qwen3-8b-q4_k_m",
+        name: "Qwen3 8B (Q4_K_M)",
+        family: "Qwen",
+        note: "로컬 요약·추론 (추정 RAM ~6.2 GB, 사고 모드 끄기 지원, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Qwen3-8B-Q4_K_M.gguf",
+            url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
+            size: 5_027_783_488,
+            sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+        }],
+    },
+    Model {
+        id: "qwen3-14b-q4_k_m",
+        name: "Qwen3 14B (Q4_K_M)",
+        family: "Qwen",
+        note: "고정밀 로컬 요약·추론 (추정 RAM ~10.8 GB, 사고 모드 끄기 지원, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Qwen3-14B-Q4_K_M.gguf",
+            url: "https://huggingface.co/unsloth/Qwen3-14B-GGUF/resolve/a04a82c4739b3ef5fa6da7d10261db2c67dd1985/Qwen3-14B-Q4_K_M.gguf",
+            size: 9_001_753_984,
+            sha256: "5eaa0870bd81ed3b58a630a271234cfa604e43ffb3a19cd68e54a80dd9d52a66",
+        }],
+    },
+    Model {
+        id: "qwen3.5-4b-q4_k_m",
+        name: "Qwen3.5 4B (Q4_K_M)",
+        family: "Qwen",
+        note: "최신 경량 로컬 요약·추론 (추정 RAM ~3.6 GB, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Qwen3.5-4B-Q4_K_M.gguf",
+            url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
+            size: 2_740_937_888,
+            sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        }],
+    },
+    Model {
+        id: "qwen3.5-9b-q4_k_m",
+        name: "Qwen3.5 9B (Q4_K_M)",
+        family: "Qwen",
+        note: "최신 중형 로컬 요약·추론 (추정 RAM ~7.0 GB, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Qwen3.5-9B-Q4_K_M.gguf",
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+            size: 5_680_522_464,
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        }],
+    },
+    Model {
+        id: "hy-mt3-1.8b-q4_k_m",
+        name: "Hy-MT3 1.8B (Q4_K_M)",
+        family: "Hy-MT",
+        note: "초경량 번역·다국어 보조 (추정 RAM ~1.9 GB, Apache-2.0)",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: Some("llm"),
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "Hy-MT3-1.8B-Q4_K_M.gguf",
+            url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+            size: 1_348_432_160,
+            sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        }],
+    },
+    Model {
+        id: "claude-haiku",
+        name: "Claude Haiku",
+        family: "ACP",
+        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::Acp,
+        option_key: None,
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[],
+    },
+    Model {
+        id: "claude-sonnet",
+        name: "Claude Sonnet",
+        family: "ACP",
+        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::Acp,
+        option_key: None,
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[],
+    },
+    Model {
+        id: "codex",
+        name: "OpenAI GPT-6 Luna",
+        family: "ACP",
+        note: "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::Acp,
+        option_key: None,
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[],
+    },
+    Model {
+        id: "antigravity",
+        name: "Gemini Helium",
+        family: "ACP",
+        note: "이 컴퓨터의 Antigravity에 맡깁니다. 글을 Google로 보냅니다",
+        role: Some(Role::Llm),
+        group: ModelGroup::Llm,
+        runtime_kind: RuntimeKind::Acp,
+        option_key: None,
+        subdir: "",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[],
+    },
+    // --- 공용 화자 구분 모델 (Diarization) --------------------------------------
+    Model {
+        id: PYANNOTE_ID,
+        name: "pyannote-segmentation-3.0",
+        family: "화자 분할",
+        note: "모든 온디바이스 STT 공용 화자 분할 모델 (sherpa-onnx v2.0.4 필요, MIT)",
+        role: None,
+        group: ModelGroup::Diarization,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: Some("diarization"),
+        subdir: "pyannote-segmentation-3.0",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "model.int8.onnx",
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.int8.onnx",
+            size: 1_540_506,
+            sha256: "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+        }],
+    },
+    Model {
+        id: CAMPPLUS_ID,
+        name: "3D-Speaker CAM++ (기본)",
+        family: "화자 임베딩",
+        note: "경량 기본 화자 임베딩 (추정 RAM ~180 MB, Apache-2.0)",
+        role: None,
+        group: ModelGroup::Diarization,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: Some("diarization"),
+        subdir: "diarization",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+            size: 28_281_165,
+            sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+        }],
+    },
+    Model {
+        id: TITANET_LARGE_ID,
+        name: "NeMo TitaNet Large (고정밀)",
+        family: "화자 임베딩",
+        note: "고정밀 화자 임베딩 대안 (추정 RAM ~350 MB, CC-BY-4.0)",
+        role: None,
+        group: ModelGroup::Diarization,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: Some("diarization"),
+        subdir: "diarization",
+        extract: Extract::None,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "nemo_en_titanet_large.onnx",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_large.onnx",
+            size: 101_405_493,
+            sha256: "d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77",
+        }],
+    },
+    // --- 실행 프로그램 (런타임) -------------------------------------------------
     #[cfg(target_os = "macos")]
     Model {
         id: RUNTIME,
         name: "llama.cpp b13678",
-        note: "이 컴퓨터에서 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다",
+        family: "런타임",
+        note: "이 컴퓨터에서 GGUF 모델을 돌리는 프로그램. 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[RemoteFile {
             name: "llama-b13678-bin-macos-arm64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-macos-arm64.tar.gz",
@@ -64,8 +633,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-cuda-13.5",
         name: "llama.cpp b13678 (CUDA 13.5)",
+        family: "런타임",
         note: "NVIDIA GPU용 (드라이버 CUDA 13.5 이상). 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[
             RemoteFile {
                 name: "llama-b13678-bin-ubuntu-cuda-13.5-x64.tar.gz",
@@ -85,8 +661,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-cuda-12.8",
         name: "llama.cpp b13678 (CUDA 12.8)",
+        family: "런타임",
         note: "NVIDIA GPU용 (드라이버 CUDA 12.8 이상). 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[
             RemoteFile {
                 name: "llama-b13678-bin-ubuntu-cuda-12.8-x64.tar.gz",
@@ -106,8 +689,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-vulkan",
         name: "llama.cpp b13678 (Vulkan)",
+        family: "런타임",
         note: "AMD·Intel·NVIDIA GPU용. 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[RemoteFile {
             name: "llama-b13678-bin-ubuntu-vulkan-x64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-x64.tar.gz",
@@ -119,8 +709,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-cpu",
         name: "llama.cpp b13678 (CPU)",
+        family: "런타임",
         note: "GPU 없이 CPU로 돌립니다. 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[RemoteFile {
             name: "llama-b13678-bin-ubuntu-x64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-x64.tar.gz",
@@ -132,8 +729,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-cuda-13.5",
         name: "llama.cpp b13678 (CUDA 13.5)",
+        family: "런타임",
         note: "NVIDIA GPU용 (드라이버 CUDA 13.5 이상). 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[
             RemoteFile {
                 name: "llama-b13678-bin-ubuntu-cuda-13.5-arm64.tar.gz",
@@ -153,8 +757,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-vulkan",
         name: "llama.cpp b13678 (Vulkan)",
+        family: "런타임",
         note: "GPU용 (Vulkan). 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[RemoteFile {
             name: "llama-b13678-bin-ubuntu-vulkan-arm64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-vulkan-arm64.tar.gz",
@@ -166,8 +777,15 @@ pub static CATALOG: &[Model] = &[
     Model {
         id: "llama.cpp-b13678-cpu",
         name: "llama.cpp b13678 (CPU)",
+        family: "런타임",
         note: "GPU 없이 CPU로 돌립니다. 내려받는 모델에 필요합니다",
         role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::LlamaServer,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarGzRuntime,
+        installed_markers: &[],
         files: &[RemoteFile {
             name: "llama-b13678-bin-ubuntu-arm64.tar.gz",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b13678/llama-b13678-bin-ubuntu-arm64.tar.gz",
@@ -175,77 +793,65 @@ pub static CATALOG: &[Model] = &[
             sha256: "f04a32b42b7b561d39693649dc4280f7bf71db24e29fae363d5093ad43d1fedd",
         }],
     },
+    #[cfg(target_os = "macos")]
     Model {
-        id: "cohere-transcribe-2.0-q8",
-        name: "Cohere Transcribe 2",
-        note: "기본",
-        role: Some(Role::Stt),
-        files: &[
-            RemoteFile {
-                name: "cohere-transcribe-2.0-Q8_0.gguf",
-                url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/b26fe47af11efd31155c56ae45299a56840fcfb8/cohere-transcribe-2.0-Q8_0.gguf",
-                size: 160_930_880,
-                sha256: "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b",
-            },
-            RemoteFile {
-                name: "mmproj-cohere-transcribe-2.0-Q8_0.gguf",
-                url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/b26fe47af11efd31155c56ae45299a56840fcfb8/mmproj-cohere-transcribe-2.0-Q8_0.gguf",
-                size: 2_105_130_240,
-                sha256: "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a",
-            },
-        ],
-    },
-    Model {
-        id: "gemma-4-26b-a4b-qat-q4",
-        name: "Gemma 4 26B-A4B",
-        note: "글이 이 컴퓨터 밖으로 나가지 않습니다",
-        role: Some(Role::Llm),
+        id: "sherpa-onnx-v2.0.4-macos-arm64",
+        name: "sherpa-onnx v2.0.4 (macOS arm64)",
+        family: "런타임",
+        note: "SenseVoice·Nemotron·공용 화자 구분(pyannote)용 CLI 런타임 (Apache-2.0)",
+        role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarBz2Runtime,
+        installed_markers: &[],
         files: &[RemoteFile {
-            name: "gemma-4-26B_q4_0-it.gguf",
-            url: "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf",
-            size: 14_439_363_584,
-            sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+            name: "sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
+            size: 30_081_908,
+            sha256: "3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824",
         }],
     },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     Model {
-        id: "gemma-4-12b-qat-q4",
-        name: "Gemma 4 12B",
-        note: "글이 이 컴퓨터 밖으로 나가지 않습니다. 메모리가 모자랄 때 씁니다",
-        role: Some(Role::Llm),
+        id: "sherpa-onnx-v2.0.4-linux-x64",
+        name: "sherpa-onnx v2.0.4 (Linux x64)",
+        family: "런타임",
+        note: "SenseVoice·Nemotron·공용 화자 구분(pyannote)용 CLI 런타임 (Apache-2.0)",
+        role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarBz2Runtime,
+        installed_markers: &[],
         files: &[RemoteFile {
-            name: "gemma-4-12b-it-qat-q4_0.gguf",
-            url: "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
-            size: 6_975_879_296,
-            sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+            name: "sherpa-onnx-v2.0.4-linux-x64-shared-no-tts.tar.bz2",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-shared-no-tts.tar.bz2",
+            size: 41_877_951,
+            sha256: "cfcec5d93bf52bd3d4653fe766a6cf6018ca2986563a4245617b9353c1eb1327",
         }],
     },
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     Model {
-        id: "claude-haiku",
-        name: "Claude Haiku",
-        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
-        role: Some(Role::Llm),
-        files: &[],
-    },
-    Model {
-        id: "claude-sonnet",
-        name: "Claude Sonnet",
-        note: "이 컴퓨터의 Claude Code에 맡깁니다. 글을 Anthropic으로 보냅니다",
-        role: Some(Role::Llm),
-        files: &[],
-    },
-    Model {
-        id: "codex",
-        name: "OpenAI GPT-6 Luna",
-        note: "이 컴퓨터의 Codex에 맡깁니다. 글을 OpenAI로 보냅니다",
-        role: Some(Role::Llm),
-        files: &[],
-    },
-    Model {
-        id: "antigravity",
-        name: "Gemini Helium",
-        note: "이 컴퓨터의 Antigravity에 맡깁니다. 글을 Google로 보냅니다",
-        role: Some(Role::Llm),
-        files: &[],
+        id: "sherpa-onnx-v2.0.4-linux-arm64",
+        name: "sherpa-onnx v2.0.4 (Linux arm64)",
+        family: "런타임",
+        note: "SenseVoice·Nemotron·공용 화자 구분(pyannote)용 CLI 런타임 (Apache-2.0)",
+        role: None,
+        group: ModelGroup::Runtime,
+        runtime_kind: RuntimeKind::SherpaOnnx,
+        option_key: None,
+        subdir: "",
+        extract: Extract::TarBz2Runtime,
+        installed_markers: &[],
+        files: &[RemoteFile {
+            name: "sherpa-onnx-v2.0.4-linux-aarch64-shared-cpu.tar.bz2",
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-aarch64-shared-cpu.tar.bz2",
+            size: 43_867_763,
+            sha256: "e17a7c8a8871863f7d6ea5521d33b1ac9700dbf5ee131772834fbe17a1eced4e",
+        }],
     },
 ];
 
@@ -253,29 +859,57 @@ pub fn find(id: &str) -> Option<&'static Model> {
     CATALOG.iter().find(|m| m.id == id)
 }
 
-/// 특정 런타임 ID의 실행 파일 자리.
+/// 특정 런타임 ID의 `llama-server` 실행 파일 자리.
 pub fn runtime_program_for(dir: &Path, id: &str) -> PathBuf {
     dir.join("runtime").join(id).join("llama-server")
 }
 
-/// 기본 런타임의 실행 파일 자리.
+/// 기본 `llama-server` 실행 파일 자리.
 pub fn runtime_program(dir: &Path) -> PathBuf {
     runtime_program_for(dir, RUNTIME)
 }
 
-/// 고른 런타임이 설치돼 있으면 먼저 쓰고, 없으면 카탈로그 순서로 설치된 런타임을 고른다.
+/// 고른 `llama.cpp` 런타임이 설치돼 있으면 먼저 쓰고, 없으면 카탈로그 순서로 설치된 런타임을 고른다.
 pub fn active_runtime_id(dir: &Path, preferred: Option<&str>) -> Option<&'static str> {
+    let is_llama =
+        |m: &&Model| m.group == ModelGroup::Runtime && m.runtime_kind == RuntimeKind::LlamaServer;
     if let Some(id) = preferred
-        && let Some(model) = CATALOG.iter().find(|m| m.role.is_none() && m.id == id)
+        && let Some(model) = CATALOG.iter().find(|m| is_llama(m) && m.id == id)
         && runtime_program_for(dir, model.id).is_file()
     {
         return Some(model.id);
     }
     CATALOG
         .iter()
-        .filter(|m| m.role.is_none())
+        .filter(is_llama)
         .find(|m| runtime_program_for(dir, m.id).is_file())
         .map(|m| m.id)
+}
+
+/// 받아 둔 `sherpa-onnx` 런타임 ID를 돌려준다.
+pub fn active_sherpa_runtime_id(dir: &Path) -> Option<&'static str> {
+    CATALOG
+        .iter()
+        .filter(|m| m.group == ModelGroup::Runtime && m.runtime_kind == RuntimeKind::SherpaOnnx)
+        .find(|m| sherpa_runtime_bin(dir, m.id, "sherpa-onnx-offline").is_some())
+        .map(|m| m.id)
+}
+
+pub fn sherpa_runtime_bin(dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    let root = dir.join("runtime").join(id);
+    [root.join("bin").join(name), root.join(name)]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// 받아 둔 `sherpa-onnx` CLI(`sherpa-onnx-offline`, `sherpa-onnx`, `sherpa-onnx-offline-speaker-diarization`) 또는 `PATH`를 찾는다.
+pub fn sherpa_bin(dir: &Path, name: &str) -> Option<PathBuf> {
+    if let Some(id) = active_sherpa_runtime_id(dir)
+        && let Some(bin) = sherpa_runtime_bin(dir, id, name)
+    {
+        return Some(bin);
+    }
+    find_in_system_paths(name)
 }
 
 /// 받아 둔 런타임이 먼저다. launchd/systemd의 `PATH`는 짧으므로 흔한 설치 자리를 함께 본다.
@@ -283,6 +917,25 @@ pub fn llama_server(dir: &Path, preferred: Option<&str>) -> Option<PathBuf> {
     if let Some(id) = active_runtime_id(dir, preferred) {
         return Some(runtime_program_for(dir, id));
     }
+    find_in_system_paths("llama-server")
+}
+
+/// `WEFT_WHISPER_CLI` → `<dir>/runtime/whisper-cli` → `PATH`·Homebrew 순으로 `whisper-cli`를 찾는다.
+pub fn whisper_cli(dir: &Path) -> Option<PathBuf> {
+    if let Some(override_bin) = env::var_os(WHISPER_CLI_ENV).filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(override_bin);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let local = dir.join("runtime").join("whisper-cli");
+    if local.is_file() {
+        return Some(local);
+    }
+    find_in_system_paths("whisper-cli")
+}
+
+fn find_in_system_paths(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = env::var_os("PATH")
         .map(|p| env::split_paths(&p).collect())
         .unwrap_or_default();
@@ -294,9 +947,7 @@ pub fn llama_server(dir: &Path, preferred: Option<&str>) -> Option<PathBuf> {
         "/usr/local/bin".into(),
         "/usr/bin".into(),
     ]);
-    dirs.into_iter()
-        .map(|d| d.join("llama-server"))
-        .find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 /// 머신 전체 공용 모델 저장 디렉터리: `WEFT_MODELS_DIR` → `$XDG_DATA_HOME/weft/models` → `~/.local/share/weft/models`.
@@ -330,6 +981,14 @@ impl RemoteFile<'_> {
         dir.join("models").join(self.name)
     }
 
+    pub fn target_name(&self, extract: Extract) -> &str {
+        if extract == Extract::Gzip {
+            self.name.strip_suffix(".gz").unwrap_or(self.name)
+        } else {
+            self.name
+        }
+    }
+
     /// 서버 전용 `models/`를 먼저 확인하고, 없으면 머신 공용 모델 디렉터리를 참조한다.
     pub fn resolve_path(&self, dir: &Path) -> PathBuf {
         self.resolve_path_with_shared(dir, shared_models_dir().as_deref())
@@ -350,6 +1009,120 @@ impl RemoteFile<'_> {
     }
 }
 
+pub fn model_dir_for(dir: &Path, model: &Model) -> PathBuf {
+    let base = dir.join("models");
+    if model.subdir.is_empty() {
+        base
+    } else {
+        base.join(model.subdir)
+    }
+}
+
+/// 모델별 하위 디렉터리 충돌을 피하면서 서버 전용 `models/` → 공용 모델 디렉터리 순으로 탐색한다.
+pub fn resolve_model_file(dir: &Path, model: &Model, file: &RemoteFile) -> PathBuf {
+    resolve_model_file_with_shared(dir, model, file, shared_models_dir().as_deref())
+}
+
+pub(crate) fn resolve_model_file_with_shared(
+    dir: &Path,
+    model: &Model,
+    file: &RemoteFile,
+    shared: Option<&Path>,
+) -> PathBuf {
+    let target = file.target_name(model.extract);
+    let local = model_dir_for(dir, model).join(target);
+    if local.is_file() {
+        return local;
+    }
+    if let Some(shared_dir) = shared {
+        if !model.subdir.is_empty() {
+            let by_subdir = shared_dir.join(model.subdir).join(target);
+            if by_subdir.is_file() {
+                return by_subdir;
+            }
+        }
+        let by_id = shared_dir.join(model.id).join(target);
+        if by_id.is_file() {
+            return by_id;
+        }
+        if model.subdir.is_empty() {
+            let flat = shared_dir.join(target);
+            if flat.is_file() {
+                return flat;
+            }
+        }
+    }
+    local
+}
+
+/// 설치된 TinyASR 루트(`silero_vad.onnx` + 최소 1개 `.tzf`)를 찾는다.
+pub fn tinyasr_root(dir: &Path) -> Option<PathBuf> {
+    tinyasr_root_with_shared(dir, shared_models_dir().as_deref())
+}
+
+pub(crate) fn tinyasr_root_with_shared(dir: &Path, shared: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = vec![dir.join("models").join("tinyasr"), dir.join("models")];
+    if let Some(shared_dir) = shared {
+        candidates.push(shared_dir.join("tinyasr"));
+        candidates.push(shared_dir.to_path_buf());
+    }
+    candidates.into_iter().find(|root| has_tinyasr_files(root))
+}
+
+fn has_tinyasr_files(root: &Path) -> bool {
+    let has_vad = root.join("silero_vad.onnx").is_file()
+        || root.join("tinyasr-vad").join("silero_vad.onnx").is_file();
+    let has_pack = ["ko.tzf", "en-ru-uk.tzf", "ja.tzf", "zh.tzf"]
+        .into_iter()
+        .any(|f| root.join(f).is_file())
+        || ["tinyasr-ko/ko.tzf", "tinyasr-en/en-ru-uk.tzf"]
+            .into_iter()
+            .any(|p| root.join(p).is_file());
+    has_vad && has_pack
+}
+
+/// Nemotron 3.5 Streaming 560ms 압축 해제본의 `(encoder, decoder, joiner, tokens)` 경로를 찾는다.
+pub fn resolve_nemotron_files(dir: &Path) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf)> {
+    resolve_nemotron_files_with_shared(dir, shared_models_dir().as_deref())
+}
+
+pub(crate) fn resolve_nemotron_files_with_shared(
+    dir: &Path,
+    shared: Option<&Path>,
+) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf)> {
+    let model = find(NEMOTRON_560MS_ID)?;
+    let mut roots = vec![model_dir_for(dir, model)];
+    if let Some(shared_dir) = shared {
+        roots.push(shared_dir.join(model.subdir));
+        roots.push(shared_dir.join(model.id));
+    }
+    roots.into_iter().find_map(|root| {
+        let enc = root.join("encoder.int8.onnx");
+        let dec = root.join("decoder.int8.onnx");
+        let joi = root.join("joiner.int8.onnx");
+        let tok = root.join("tokens.txt");
+        (enc.is_file() && dec.is_file() && joi.is_file() && tok.is_file())
+            .then_some((enc, dec, joi, tok))
+    })
+}
+
+/// 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` 또는 `NeMo TitaNet Large`) 파일 쌍 경로를 찾는다.
+pub fn diarization_paths(dir: &Path, embedding_id: &str) -> Option<(PathBuf, PathBuf)> {
+    let pyannote = find(PYANNOTE_ID)?;
+    let emb_id = if embedding_id
+        .trim()
+        .eq_ignore_ascii_case(DIARIZATION_EMBEDDING_TITANET)
+    {
+        TITANET_LARGE_ID
+    } else {
+        CAMPPLUS_ID
+    };
+    let emb = find(emb_id)?;
+    let seg_path = resolve_model_file(dir, pyannote, pyannote.files.first()?);
+    let emb_path = resolve_model_file(dir, emb, emb.files.first()?);
+    (seg_path.is_file() && emb_path.is_file()).then_some((seg_path, emb_path))
+}
+
 impl Model {
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
@@ -360,11 +1133,39 @@ impl Model {
         if let Some(agent) = acp::find(self.id) {
             return agent.is_installed();
         }
-        match self.role {
-            None => runtime_program_for(dir, self.id).is_file(),
-            Some(_) => self.files.iter().all(|f| f.resolve_path(dir).is_file()),
+        match (self.group, self.runtime_kind) {
+            (ModelGroup::Runtime, RuntimeKind::LlamaServer) => {
+                runtime_program_for(dir, self.id).is_file()
+            }
+            (ModelGroup::Runtime, RuntimeKind::SherpaOnnx) => {
+                sherpa_runtime_bin(dir, self.id, "sherpa-onnx-offline").is_some()
+            }
+            _ if self.extract == Extract::TarBz2Model => {
+                let roots = model_search_roots(dir, self);
+                roots.into_iter().any(|root| {
+                    self.installed_markers
+                        .iter()
+                        .all(|marker| root.join(marker).is_file())
+                })
+            }
+            _ if self.id == TINYASR_MODEL_ID => tinyasr_root(dir).is_some(),
+            _ => self
+                .files
+                .iter()
+                .all(|f| resolve_model_file(dir, self, f).is_file()),
         }
     }
+}
+
+fn model_search_roots(dir: &Path, model: &Model) -> Vec<PathBuf> {
+    let mut roots = vec![model_dir_for(dir, model)];
+    if let Some(shared_dir) = shared_models_dir() {
+        if !model.subdir.is_empty() {
+            roots.push(shared_dir.join(model.subdir));
+        }
+        roots.push(shared_dir.join(model.id));
+    }
+    roots
 }
 
 // --- 내려받기 -----------------------------------------------------------------
@@ -449,11 +1250,21 @@ impl Downloads {
     }
 
     fn install(&self, model: &Model, dir: &Path, cancel: &Cancel) -> io::Result<()> {
-        fs::create_dir_all(dir.join("models"))?;
+        let dest_dir = model_dir_for(dir, model);
+        fs::create_dir_all(&dest_dir)?;
         let mut before = 0;
+        let mut downloaded_archives = Vec::new();
         for file in model.files {
-            if !file.resolve_path(dir).is_file() {
-                fetch(file, dir, RESERVE, cancel, |done| {
+            let final_path = resolve_model_file(dir, model, file);
+            let archive_path = dest_dir.join(file.name);
+            let already = match model.extract {
+                Extract::TarGzRuntime | Extract::TarBz2Runtime | Extract::TarBz2Model => {
+                    archive_path.is_file()
+                }
+                Extract::None | Extract::Gzip => final_path.is_file(),
+            };
+            if !already {
+                fetch_to(file, &dest_dir, &archive_path, RESERVE, cancel, |done| {
                     self.set(|p| {
                         p.done = before + done;
                         p.detail = if done < file.size {
@@ -464,27 +1275,51 @@ impl Downloads {
                         .into();
                     });
                 })?;
+                if model.extract == Extract::Gzip {
+                    let target = dest_dir.join(file.target_name(Extract::Gzip));
+                    decompress_gzip(&archive_path, &target)?;
+                }
             }
+            downloaded_archives.push(archive_path);
             before += file.size;
             self.set(|p| p.done = before);
         }
-        if model.role.is_none() {
-            let archives: Vec<PathBuf> = model.files.iter().map(|f| f.path(dir)).collect();
-            unpack_runtime(model.id, &archives, dir)?;
+        match model.extract {
+            Extract::TarGzRuntime => unpack_runtime(model.id, &downloaded_archives, dir)?,
+            Extract::TarBz2Runtime => unpack_sherpa_runtime(model.id, &downloaded_archives, dir)?,
+            Extract::TarBz2Model => {
+                unpack_tar_bz2_model(&downloaded_archives, &dest_dir, model.installed_markers)?
+            }
+            Extract::None | Extract::Gzip => {}
         }
         Ok(())
     }
 }
 
-/// `.part`에 이어 받고, 크기와 해시가 맞을 때만 제 이름으로 바꾼다.
+/// `.part`에 이어 받고, 크기와 해시가 맞을 때만 `dest` 이름으로 바꾼다.
+#[cfg(test)]
 fn fetch(
     file: &RemoteFile,
     dir: &Path,
     reserve: u64,
     cancel: &Cancel,
+    progress: impl FnMut(u64),
+) -> io::Result<()> {
+    let models_dir = dir.join("models");
+    let dest = file.path(dir);
+    fetch_to(file, &models_dir, &dest, reserve, cancel, progress)
+}
+
+fn fetch_to(
+    file: &RemoteFile,
+    models_dir: &Path,
+    dest: &Path,
+    reserve: u64,
+    cancel: &Cancel,
     mut progress: impl FnMut(u64),
 ) -> io::Result<()> {
-    let part = dir.join("models").join(format!("{}.part", file.name));
+    fs::create_dir_all(models_dir)?;
+    let part = models_dir.join(format!("{}.part", file.name));
     let mut out = OpenOptions::new()
         .create(true)
         .append(true)
@@ -495,7 +1330,7 @@ fn fetch(
         out.set_len(0)?;
         have = 0;
     }
-    let space = rustix::fs::statvfs(dir)?;
+    let space = rustix::fs::statvfs(models_dir)?;
     let free = space.f_bavail * space.f_frsize;
     let need = file.size - have + reserve;
     if free < need {
@@ -533,7 +1368,7 @@ fn fetch(
             "받은 파일이 원본과 달라 지웠습니다. 다시 받으세요",
         ));
     }
-    fs::rename(&part, file.path(dir))
+    fs::rename(&part, dest)
 }
 
 /// 요청 한 번. 받은 것이 있으면 참. 디스크 오류와 다시 해도 소용없는 응답만 오류다.
@@ -607,6 +1442,31 @@ fn tar_program() -> &'static str {
     }
 }
 
+fn gzip_program() -> &'static str {
+    if Path::new("/usr/bin/gzip").is_file() {
+        "/usr/bin/gzip"
+    } else {
+        "gzip"
+    }
+}
+
+fn decompress_gzip(archive: &Path, target: &Path) -> io::Result<()> {
+    let parent = target.parent().unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let output = Command::new(gzip_program())
+        .args(["-dc"])
+        .arg(archive)
+        .stdout(std::process::Stdio::from(temp.as_file().try_clone()?))
+        .status()?;
+    if !output.success() {
+        return Err(io::Error::other("압축(.gz)을 풀지 못했습니다"));
+    }
+    temp.as_file_mut().sync_all()?;
+    temp.persist(target).map_err(|e| e.error)?;
+    let _ = fs::remove_file(archive);
+    Ok(())
+}
+
 fn unpack_runtime(id: &str, archives: &[PathBuf], dir: &Path) -> io::Result<()> {
     let target = dir.join("runtime").join(id);
     fs::create_dir_all(dir.join("runtime"))?;
@@ -631,6 +1491,68 @@ fn unpack_runtime(id: &str, archives: &[PathBuf], dir: &Path) -> io::Result<()> 
     fs::rename(temp.keep(), &target)?;
     for archive in archives {
         fs::remove_file(archive)?;
+    }
+    Ok(())
+}
+
+fn unpack_sherpa_runtime(id: &str, archives: &[PathBuf], dir: &Path) -> io::Result<()> {
+    let target = dir.join("runtime").join(id);
+    fs::create_dir_all(dir.join("runtime"))?;
+    let temp = tempfile::tempdir_in(dir.join("runtime"))?;
+    for archive in archives {
+        let status = Command::new(tar_program())
+            .arg("-xjf")
+            .arg(archive)
+            .args(["--strip-components", "1", "-C"])
+            .arg(temp.path())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other("sherpa-onnx 압축을 풀지 못했습니다"));
+        }
+    }
+    let has_bin = temp
+        .path()
+        .join("bin")
+        .join("sherpa-onnx-offline")
+        .is_file()
+        || temp.path().join("sherpa-onnx-offline").is_file();
+    if !has_bin {
+        return Err(io::Error::other("sherpa-onnx 실행 파일을 찾지 못했습니다"));
+    }
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    fs::rename(temp.keep(), &target)?;
+    for archive in archives {
+        fs::remove_file(archive)?;
+    }
+    Ok(())
+}
+
+fn unpack_tar_bz2_model(archives: &[PathBuf], dest_dir: &Path, markers: &[&str]) -> io::Result<()> {
+    let parent = dest_dir.parent().unwrap_or(dest_dir);
+    fs::create_dir_all(parent)?;
+    let temp = tempfile::tempdir_in(parent)?;
+    for archive in archives {
+        let status = Command::new(tar_program())
+            .arg("-xjf")
+            .arg(archive)
+            .args(["--strip-components", "1", "-C"])
+            .arg(temp.path())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other("모델 압축을 풀지 못했습니다"));
+        }
+    }
+    if !markers.iter().all(|m| temp.path().join(m).is_file()) {
+        return Err(io::Error::other("압축 해제된 모델 파일이 불완전합니다"));
+    }
+    if dest_dir.exists() {
+        fs::remove_dir_all(dest_dir)?;
+    }
+    fs::rename(temp.keep(), dest_dir)?;
+    for archive in archives {
+        let _ = fs::remove_file(archive);
     }
     Ok(())
 }
@@ -772,14 +1694,66 @@ mod tests {
     }
 
     #[test]
-    fn catalog_is_well_formed() {
+    fn catalog_is_well_formed_and_covers_all_families() {
         for model in CATALOG {
             assert!(std::ptr::eq(find(model.id).unwrap(), model));
             for file in model.files {
-                assert!(file.url.starts_with("https://") && file.url.ends_with(file.name));
-                assert_eq!(file.sha256.len(), 64);
+                assert!(
+                    file.url.starts_with("https://") && file.url.ends_with(file.name),
+                    "bad url for {}: {}",
+                    model.id,
+                    file.url
+                );
+                assert!(file.size > 0, "zero size for {}", file.name);
+                assert_eq!(file.sha256.len(), 64, "bad sha len for {}", file.name);
+                assert!(
+                    file.sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                    "non-lowercase hex sha for {}",
+                    file.name
+                );
             }
         }
+        // 6대 STT 군
+        for family in [
+            "TinyASR",
+            "SenseVoice",
+            "Cohere Transcribe",
+            "Qwen3-ASR",
+            "Whisper",
+            "Nemotron",
+        ] {
+            assert!(
+                CATALOG
+                    .iter()
+                    .any(|m| m.group == ModelGroup::Stt && m.family == family),
+                "missing STT family {family}"
+            );
+        }
+        // 3대 LLM 군
+        for family in ["Gemma", "Qwen", "Hy-MT"] {
+            assert!(
+                CATALOG
+                    .iter()
+                    .any(|m| m.group == ModelGroup::Llm && m.family == family),
+                "missing LLM family {family}"
+            );
+        }
+        // 공용 화자 구분 3종 및 sherpa-onnx 런타임
+        for id in [PYANNOTE_ID, CAMPPLUS_ID, TITANET_LARGE_ID, SHERPA_RUNTIME] {
+            assert!(find(id).is_some(), "missing {id}");
+        }
+    }
+
+    #[test]
+    fn sensevoice_and_pyannote_do_not_collide_in_models_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let sv = find(SENSEVOICE_SMALL_ID).unwrap();
+        let py = find(PYANNOTE_ID).unwrap();
+        let sv_model = resolve_model_file_with_shared(dir.path(), sv, &sv.files[0], None);
+        let py_model = resolve_model_file_with_shared(dir.path(), py, &py.files[0], None);
+        assert_ne!(sv_model, py_model);
     }
 
     #[test]
@@ -821,7 +1795,12 @@ mod tests {
                 .success()
         );
 
-        let runtimes: Vec<_> = CATALOG.iter().filter(|m| m.role.is_none()).collect();
+        let runtimes: Vec<_> = CATALOG
+            .iter()
+            .filter(|m| {
+                m.group == ModelGroup::Runtime && m.runtime_kind == RuntimeKind::LlamaServer
+            })
+            .collect();
         let first = runtimes[0];
         unpack_runtime(first.id, &[a1.clone(), a2.clone()], dir.path()).unwrap();
         assert!(!a1.exists() && !a2.exists());
@@ -938,5 +1917,38 @@ mod tests {
             link
         );
         assert_eq!(fs::read(&link).unwrap(), b"legacy");
+    }
+
+    #[test]
+    fn gzip_and_tar_bz2_model_unpack_and_shared_tinyasr_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let gz_src = dir.path().join("ko.tzf.gz");
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                "printf 'tiny' | gzip -c > \"$1\"",
+                "_",
+                gz_src.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let target = dir.path().join("models/tinyasr/ko.tzf");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        decompress_gzip(&gz_src, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"tiny");
+        assert!(!gz_src.exists());
+
+        // shared 디렉터리에 TinyASR 파일이 있으면 감지된다.
+        let shared_tiny = shared.path().join("tinyasr");
+        fs::create_dir_all(&shared_tiny).unwrap();
+        fs::write(shared_tiny.join("silero_vad.onnx"), b"v").unwrap();
+        fs::write(shared_tiny.join("ko.tzf"), b"k").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(
+            tinyasr_root_with_shared(other.path(), Some(shared.path())),
+            Some(shared_tiny)
+        );
     }
 }

@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Write},
+    io::{self, Seek, SeekFrom, Write},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex},
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use weft_core::{
-    audio::pcm_to_bytes,
+    audio::{pcm_to_bytes, wav_header},
     backend::{AudioFormat, BackendError, Cancel, SttOptions},
     model::Segment,
     recording::RecordingFile,
@@ -23,7 +23,7 @@ use weft_core::{
 use crate::{
     cloud::CloudFactory,
     config::{Config, Store, SttProvider},
-    infer::{InferError, Inference},
+    infer::{InferError, Inference, apply_diarization_to_pieces},
     models::Role,
     now_ms,
     vad::{Splitter, Utterance},
@@ -514,11 +514,32 @@ impl Queue {
                 false,
             )));
         }
+        let stt_model_id = store.get().stt_model.unwrap_or_default();
+        let mut diar_wav = if infer.diarization_enabled(&stt_model_id) {
+            let mut wav = NamedTempFile::new().ok();
+            if let Some(file) = &mut wav
+                && file.write_all(&wav_header(0)).is_err()
+            {
+                wav = None;
+            }
+            wav
+        } else {
+            None
+        };
+        let mut diar_bytes: u32 = 0;
         let mut splitter = Splitter::new();
         let mut segments = Vec::new();
         let mut samples = 0;
         for (index, pcm) in recording.pcm().map_err(storage)?.enumerate() {
             let pcm = pcm.map_err(storage)?;
+            if let Some(file) = &mut diar_wav {
+                let bytes = pcm_to_bytes(&pcm);
+                if file.write_all(&bytes).is_ok() {
+                    diar_bytes = diar_bytes.saturating_add(bytes.len() as u32);
+                } else {
+                    diar_wav = None;
+                }
+            }
             let at = job.started_at + samples as i64 / 16;
             samples += pcm.len();
             for utterance in splitter.push(at, &pcm) {
@@ -535,6 +556,16 @@ impl Queue {
         }
         if let Some(utterance) = splitter.flush() {
             segments.extend(self.piece(job, utterance, infer, store, cloud, fallbacks)?);
+        }
+        if let Some(mut wav) = diar_wav
+            && !segments.is_empty()
+            && diar_bytes > 0
+            && wav.as_file_mut().seek(SeekFrom::Start(0)).is_ok()
+            && wav.write_all(&wav_header(diar_bytes)).is_ok()
+            && wav.flush().is_ok()
+        {
+            let turns = infer.diarize_wav(wav.path(), &stt_model_id);
+            apply_diarization_to_pieces(&mut segments, job.started_at, &turns);
         }
         Ok(segments)
     }
