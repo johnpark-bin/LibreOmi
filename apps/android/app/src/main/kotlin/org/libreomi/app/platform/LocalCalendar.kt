@@ -5,6 +5,10 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
+import java.util.Locale
+
+/** Android `CalendarContract.ACCOUNT_TYPE_LOCAL`와 동일한 상수. JVM 단위 테스트에서도 참조한다. */
+const val LOCAL_CALENDAR_ACCOUNT_TYPE = "LOCAL"
 
 /** 기기에 등록된 로컬 캘린더 메타데이터. 화면 표시용 메모리에서만 다룬다. */
 data class LocalCalendarInfo(
@@ -12,7 +16,75 @@ data class LocalCalendarInfo(
     val title: String,
     val sourceName: String,
     val colorArgb: Int,
+    val accountType: String = "",
 )
+
+/** 계정(`accountName` / `accountType` / 로컬 기기) 단위로 묶인 캘린더 그룹. */
+data class CalendarAccountGroup(
+    val accountKey: String,
+    val accountName: String,
+    val accountType: String,
+    val isLocalDevice: Boolean,
+    val calendars: List<LocalCalendarInfo>,
+)
+
+/** 캘린더가 기기 로컬 전용(계정명 없음 또는 `LOCAL` 계정 타입)인지 판정한다. */
+fun LocalCalendarInfo.isLocalAccount(): Boolean =
+    sourceName.isBlank() || accountType.trim().equals(LOCAL_CALENDAR_ACCOUNT_TYPE, ignoreCase = true)
+
+/**
+ * 캘린더 목록을 계정별로 정렬·그룹화한다.
+ * 일반 계정을 이름(대소문자 무시)·타입 순으로 먼저 배치하고, 로컬 기기 계정은 마지막에 둔다.
+ * 각 계정 내부 캘린더도 표시 이름(비어 있으면 ID) 순으로 정렬한다.
+ */
+fun groupCalendarsByAccount(calendars: List<LocalCalendarInfo>): List<CalendarAccountGroup> {
+    if (calendars.isEmpty()) return emptyList()
+    data class GroupKey(val accountKey: String, val accountName: String, val accountType: String, val isLocal: Boolean)
+    val grouped = linkedMapOf<GroupKey, MutableList<LocalCalendarInfo>>()
+    for (cal in calendars) {
+        val name = cal.sourceName.trim()
+        val type = cal.accountType.trim()
+        val isLocal = name.isBlank() || type.equals(LOCAL_CALENDAR_ACCOUNT_TYPE, ignoreCase = true)
+        val key = if (name.isBlank()) {
+            GroupKey("local:", "", if (isLocal) LOCAL_CALENDAR_ACCOUNT_TYPE else type, true)
+        } else {
+            GroupKey("${name.lowercase(Locale.ROOT)}|${type.lowercase(Locale.ROOT)}", name, type, isLocal)
+        }
+        grouped.getOrPut(key) { mutableListOf() }.add(cal)
+    }
+    return grouped.entries
+        .map { (key, items) ->
+            val sortedItems = items.sortedWith(
+                compareBy<LocalCalendarInfo> { it.title.ifBlank { it.id }.lowercase(Locale.ROOT) }
+                    .thenBy { it.id },
+            )
+            CalendarAccountGroup(
+                accountKey = key.accountKey,
+                accountName = key.accountName,
+                accountType = key.accountType,
+                isLocalDevice = key.isLocal,
+                calendars = sortedItems,
+            )
+        }
+        .sortedWith(
+            compareBy<CalendarAccountGroup> { it.isLocalDevice }
+                .thenBy { it.accountName.isBlank() }
+                .thenBy { it.accountName.lowercase(Locale.ROOT) }
+                .thenBy { it.accountType.lowercase(Locale.ROOT) }
+                .thenBy { it.accountKey },
+        )
+}
+
+/** 계정 그룹 안에서 현재 선택된 캘린더 개수와 전체 개수를 돌려준다(`N/M`). */
+fun calendarGroupSelectionCount(group: CalendarAccountGroup, selectedIds: Set<String>): Pair<Int, Int> =
+    group.calendars.count { it.id in selectedIds } to group.calendars.size
+
+/** 계정 그룹 전체 선택/해제 토글. 모두 선택돼 있으면 해제, 하나라도 빠져 있으면 전체 선택한다. */
+fun toggleCalendarAccount(current: Set<String>, group: CalendarAccountGroup): Set<String> {
+    val ids = group.calendars.mapTo(mutableSetOf()) { it.id }
+    if (ids.isEmpty()) return current
+    return if (ids.all { it in current }) current - ids else current + ids
+}
 
 /** 기기 로컬 캘린더에서 읽은 일정. SQLite·백업·로그·외부 전송에 절대 넣지 않는다. */
 data class LocalCalendarEvent(
@@ -34,6 +106,7 @@ fun queryLocalCalendars(context: Context): List<LocalCalendarInfo> {
         CalendarContract.Calendars._ID,
         CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
         CalendarContract.Calendars.ACCOUNT_NAME,
+        CalendarContract.Calendars.ACCOUNT_TYPE,
         CalendarContract.Calendars.CALENDAR_COLOR,
     )
     return try {
@@ -43,18 +116,20 @@ fun queryLocalCalendars(context: Context): List<LocalCalendarInfo> {
             projection,
             null,
             null,
-            "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
+            "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.ACCOUNT_TYPE} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars._ID)
             val nameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
             val accountIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_NAME)
+            val accountTypeIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_TYPE)
             val colorIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_COLOR)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idIdx).toString()
                 val title = cursor.getString(nameIdx).orEmpty().trim()
                 val source = cursor.getString(accountIdx).orEmpty().trim()
+                val accountType = cursor.getString(accountTypeIdx).orEmpty().trim()
                 val color = if (cursor.isNull(colorIdx)) 0 else cursor.getInt(colorIdx)
-                result.add(LocalCalendarInfo(id, title, source, color))
+                result.add(LocalCalendarInfo(id, title, source, color, accountType))
             }
         }
         result

@@ -117,6 +117,9 @@ fun CalendarSettingsScreen() {
                             val next = toggleCalendarId(visibleSet, id, checked).toList().sorted()
                             save { copy(visibleCalendarIds = next) }
                         },
+                        onToggleGroup = { nextSet ->
+                            save { copy(visibleCalendarIds = nextSet.toList().sorted()) }
+                        },
                     )
                 }
                 if (visibleSet.isNotEmpty()) {

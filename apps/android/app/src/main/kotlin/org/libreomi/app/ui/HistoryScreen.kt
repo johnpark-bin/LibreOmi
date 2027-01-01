@@ -47,6 +47,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
@@ -71,7 +73,10 @@ import org.libreomi.app.platform.hasCalendarPermission
 import org.libreomi.app.platform.queryLocalCalendars
 import org.libreomi.app.platform.rememberAudioImporter
 import uniffi.weft.ConversationSummary
+import uniffi.weft.SearchMatchRange
+import uniffi.weft.SearchSnippet
 import uniffi.weft.Topic
+import uniffi.weft.searchMatchRanges
 
 internal const val HISTORY_FULL_ACTIONS_MIN_WIDTH_DP = 420f
 
@@ -94,7 +99,13 @@ internal fun conversationListSecondaryText(conversation: ConversationSummary): S
     conversation.summary.ifBlank { conversation.preview }.takeIf { it.isNotBlank() }
 
 /** 검색어에 맞는 목록. `more`면 뒤에 더 있다. */
-data class HistoryPage(val query: String, val items: List<ConversationSummary>, val more: Boolean)
+data class HistoryPage(
+    val query: String,
+    val items: List<ConversationSummary>,
+    val more: Boolean,
+    val titleMatches: Map<String, List<SearchMatchRange>> = emptyMap(),
+    val snippets: Map<String, SearchSnippet> = emptyMap(),
+)
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HistoryModel(private val data: AppData) : ViewModel() {
@@ -104,6 +115,10 @@ class HistoryModel(private val data: AppData) : ViewModel() {
     /** null이면 고르는 중이 아니다. */
     val selected = MutableStateFlow<Set<String>?>(null)
 
+    /** 캘린더 보기 → 대화 열기 → 복귀 첫 프레임에서 스크롤 위치가 클램핑되지 않게 범위를 기억한다. */
+    var calendarConversationsCache: CalendarConversationsCache? = null
+    var calendarEventsCache: CalendarEventsCache? = null
+
     val page: Flow<HistoryPage> = combine(
         query.map { it.trim() }.debounce { if (it.isEmpty()) 0L else SEARCH_DELAY_MS }.distinctUntilChanged(),
         pages,
@@ -111,8 +126,28 @@ class HistoryModel(private val data: AppData) : ViewModel() {
     ).flatMapLatest { (query, pages) ->
         // 쪽을 이어 붙이지 않고 늘려 읽는다. 그사이 목록이 바뀌어도 빠지거나 겹치지 않는다.
         val limit = pages * PAGE
-        data.watch(Topic.CONVERSATIONS) { conversations(query, limit.toUInt(), 0u) }
-            .map { HistoryPage(query, it, it.size == limit) }
+        data.watch(Topic.CONVERSATIONS) {
+            val items = conversations(query, limit.toUInt(), 0u)
+            if (query.isEmpty()) {
+                HistoryPage(query, items, items.size == limit)
+            } else {
+                val titleMatches = buildMap {
+                    for (item in items) {
+                        if (item.title.isNotBlank()) {
+                            val ranges = searchMatchRanges(item.title, query)
+                            if (ranges.isNotEmpty()) put(item.id, ranges)
+                        }
+                    }
+                }
+                val snippets = buildMap {
+                    for (item in items) {
+                        val snippet = buildConversationListSearchSnippet(item, query) { conversation(item.id) }
+                        if (snippet != null && snippet.text.isNotBlank()) put(item.id, snippet)
+                    }
+                }
+                HistoryPage(query, items, items.size == limit, titleMatches, snippets)
+            }
+        }
     }
 
     fun search(text: String) {
@@ -151,19 +186,22 @@ class HistoryModel(private val data: AppData) : ViewModel() {
 @Composable
 fun HistoryScreen(
     selectedConversationId: String? = null,
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
     onSelectConversation: (String?) -> Unit = {},
 ) {
     val ui = LocalUi.current
     val adaptive = LocalWindowAdaptiveInfo.current
     val twoPane = adaptive.useTwoPane
-    val openConversation: (String) -> Unit = { id ->
+    val openConversation: (String, String) -> Unit = { id, activeQuery ->
         onSelectConversation(id)
-        if (!twoPane) ui.go(Routes.conversation(id))
+        if (!twoPane) ui.go(Routes.conversation(id, activeQuery))
     }
     if (!twoPane) {
         HistoryListPane(
             highlightedConversationId = null,
             inTwoPane = false,
+            onSearchQueryChange = onSearchQueryChange,
             onOpenConversation = openConversation,
             onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
         )
@@ -175,6 +213,7 @@ fun HistoryScreen(
             HistoryListPane(
                 highlightedConversationId = selectedConversationId,
                 inTwoPane = true,
+                onSearchQueryChange = onSearchQueryChange,
                 onOpenConversation = openConversation,
                 onDeletedIds = { ids -> if (selectedConversationId in ids) onSelectConversation(null) },
             )
@@ -183,6 +222,7 @@ fun HistoryScreen(
             if (selectedConversationId != null) {
                 ConversationScreen(
                     id = selectedConversationId,
+                    initialSearchQuery = searchQuery,
                     onDeleted = { onSelectConversation(null) },
                     onSplitCreated = { newId -> onSelectConversation(newId) },
                 )
@@ -210,7 +250,8 @@ fun HistoryScreen(
 private fun HistoryListPane(
     highlightedConversationId: String?,
     inTwoPane: Boolean,
-    onOpenConversation: (String) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenConversation: (id: String, query: String) -> Unit,
     onDeletedIds: (Set<String>) -> Unit,
 ) {
     val ui = LocalUi.current
@@ -219,6 +260,7 @@ private fun HistoryListPane(
     val model = viewModel { HistoryModel(ui.data) }
     val list = rememberLoad("history") { model.page }
     val query by model.query.collectAsStateWithLifecycle()
+    val debouncedQuery = list.valueOrNull()?.query.orEmpty()
     val selected by model.selected.collectAsStateWithLifecycle()
     val settings by ui.data.settings.collectAsStateWithLifecycle()
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -227,8 +269,12 @@ private fun HistoryListPane(
     var viewMode by rememberSaveable { mutableStateOf(HistoryViewMode.LIST) }
     var selectedDateIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var showCalendarFilter by rememberSaveable { mutableStateOf(false) }
+    val calendarListState = rememberLazyListState()
     val selectedDate = remember(selectedDateIso) { LocalDate.parse(selectedDateIso) }
     val selecting = selected != null
+    LaunchedEffect(searching, viewMode, debouncedQuery) {
+        onSearchQueryChange(if (searching && viewMode == HistoryViewMode.LIST) debouncedQuery else "")
+    }
 
     val calendarGranted = rememberOnResume { hasCalendarPermission(context) }
     var localCalendars by remember { mutableStateOf<List<LocalCalendarInfo>>(emptyList()) }
@@ -362,7 +408,12 @@ private fun HistoryListPane(
                     onSelectDate = { selectedDateIso = it.toString() },
                     calendarColors = calendarColors,
                     selectedConversationId = highlightedConversationId,
-                    onOpenConversation = onOpenConversation,
+                    listState = calendarListState,
+                    cachedConversations = model.calendarConversationsCache,
+                    onCacheConversations = { model.calendarConversationsCache = it },
+                    cachedEvents = model.calendarEventsCache,
+                    onCacheEvents = { model.calendarEventsCache = it },
+                    onOpenConversation = { id -> onOpenConversation(id, "") },
                 )
             } else {
                 LoadContent(list) { page ->
@@ -370,6 +421,7 @@ private fun HistoryListPane(
                         page.items.isNotEmpty() -> ConversationList(
                             page = page,
                             model = model,
+                            liveQuery = if (searching) query.trim() else "",
                             selected = selected,
                             highlightedConversationId = highlightedConversationId,
                             onOpenConversation = onOpenConversation,
@@ -449,9 +501,10 @@ private fun HeldJobsCard() {
 private fun ConversationList(
     page: HistoryPage,
     model: HistoryModel,
+    liveQuery: String,
     selected: Set<String>?,
     highlightedConversationId: String?,
-    onOpenConversation: (String) -> Unit,
+    onOpenConversation: (id: String, query: String) -> Unit,
     onDeletedId: (String) -> Unit,
 ) {
     val ui = LocalUi.current
@@ -471,15 +524,32 @@ private fun ConversationList(
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         items(page.items, key = { it.id }) { conversation ->
-            val open = { onOpenConversation(conversation.id) }
+            val open = { onOpenConversation(conversation.id, liveQuery) }
             val highlighted = selected == null && conversation.id == highlightedConversationId
+            val titleMatches = page.titleMatches[conversation.id].orEmpty()
+            val snippet = page.snippets[conversation.id]
             if (selected == null) {
                 SwipeToDelete({ deleting = conversation.id }) {
-                    ConversationCard(conversation, null, highlighted, open) { model.toggle(conversation.id) }
+                    ConversationCard(
+                        conversation = conversation,
+                        checked = null,
+                        highlighted = highlighted,
+                        titleMatches = titleMatches,
+                        snippet = snippet,
+                        onClick = open,
+                    ) { model.toggle(conversation.id) }
                 }
             } else {
                 val toggle = { model.toggle(conversation.id) }
-                ConversationCard(conversation, conversation.id in selected, false, toggle, toggle)
+                ConversationCard(
+                    conversation = conversation,
+                    checked = conversation.id in selected,
+                    highlighted = false,
+                    titleMatches = titleMatches,
+                    snippet = snippet,
+                    onClick = toggle,
+                    onLongClick = toggle,
+                )
             }
         }
     }
@@ -503,11 +573,20 @@ private fun ConversationCard(
     conversation: ConversationSummary,
     checked: Boolean?,
     highlighted: Boolean,
+    titleMatches: List<SearchMatchRange> = emptyList(),
+    snippet: SearchSnippet? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val secondaryColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val highlightStyle = remember(scheme.searchHighlight, scheme.onSearchHighlight) {
+        SpanStyle(
+            background = scheme.searchHighlight,
+            color = scheme.onSearchHighlight,
+            fontWeight = FontWeight.W600,
+        )
+    }
     AppCard(color = if (highlighted) scheme.primaryContainer else scheme.surfaceContainer) {
         Row(
             Modifier.combinedClickable(
@@ -522,18 +601,40 @@ private fun ConversationCard(
         ) {
             if (checked != null) Checkbox(checked, null)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(
-                    conversation.title.ifBlank { stringResource(R.string.untitled) },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                conversationListSecondaryText(conversation)?.let { secondary ->
+                val titleText = conversation.title.ifBlank { stringResource(R.string.untitled) }
+                if (titleMatches.isNotEmpty() && conversation.title.isNotBlank()) {
                     Text(
-                        secondary,
+                        text = remember(titleText, titleMatches, highlightStyle) {
+                            buildHighlightedTextFromFfi(titleText, titleMatches, highlightStyle)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                } else {
+                    Text(
+                        titleText,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (snippet != null && snippet.text.isNotBlank()) {
+                    Text(
+                        text = remember(snippet, highlightStyle) {
+                            buildHighlightedTextFromFfi(snippet.text, snippet.matches, highlightStyle)
+                        },
                         color = secondaryColor,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                } else {
+                    conversationListSecondaryText(conversation)?.let { secondary ->
+                        Text(
+                            secondary,
+                            color = secondaryColor,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 val metaStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
                 Text(

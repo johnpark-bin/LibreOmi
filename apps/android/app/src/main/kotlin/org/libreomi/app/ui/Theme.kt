@@ -105,6 +105,12 @@ val ColorScheme.warn get() = if (isLight) Color(0xFF805000) else Color(0xFFF9E2A
 val ColorScheme.warnContainer get() = if (isLight) Color(0xFFF7E4C2) else Color(0xFF4D3E24)
 val ColorScheme.onWarnContainer get() = if (isLight) Color(0xFF523300) else Color(0xFFF9E2AF)
 
+/** 기록 검색 매칭 강조 토큰(Catppuccin Latte AA / Mocha). */
+val ColorScheme.searchHighlight get() = warnContainer
+val ColorScheme.onSearchHighlight get() = onWarnContainer
+val ColorScheme.searchActiveHighlight get() = primary
+val ColorScheme.onSearchActiveHighlight get() = onPrimary
+
 /** 월간 캘린더 고정 6주 격자의 전경(현재 달)·후경(인접 월)·저채도 배지 불투명 토큰(`docs/11-ui-guide.md`). */
 val ColorScheme.calendarGridContainer get() = if (isLight) Color(0xFFDCE0E8) else Color(0xFF181825)
 val ColorScheme.calendarInMonth get() = if (isLight) Color.White else Color(0xFF252636)

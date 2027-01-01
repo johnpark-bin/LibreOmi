@@ -1214,6 +1214,9 @@
     <string name="calendar_summary_context_title">요약 시 로컬 캘린더 일정 제목 참고</string>
     <string name="calendar_summary_context_hint">대화 요약 시 선택한 캘린더의 겹치는 일정 제목을 맥락으로 참고합니다. 제목은 설정된 요약 백엔드로만 전달됩니다.</string>
     <string name="calendar_visible_section">표시할 캘린더</string>
+    <string name="calendar_account_local">이 기기</string>
+    <string name="calendar_account_count">%1$d/%2$d</string>
+    <string name="calendar_account_toggle_cd">%1$s 계정의 캘린더 전체 선택/해제 (%2$d/%3$d 선택됨)</string>
 
     <!-- 위젯 입력 소스 선택·전환 (PF-10) -->
     <string name="widget_source_toggle_cd">입력 소스: %1$s. 눌러서 전환</string>
@@ -1231,4 +1234,13 @@
     <string name="widget_queue_held_hint">눌러서 멈춘 작업 확인</string>
     <string name="widget_quick_name">빠른 녹음</string>
     <string name="widget_quick_description">한 번 눌러 녹음을 시작하거나 중지합니다</string>
+
+    <!-- 대화 내 검색 및 하이라이트 점프 (WF-10) -->
+    <string name="conversation_search">대화 내 검색</string>
+    <string name="conversation_search_hint">제목·요약·전사·마커에서 찾기</string>
+    <string name="conversation_search_close">검색 닫기</string>
+    <string name="conversation_search_prev">이전 일치 항목</string>
+    <string name="conversation_search_next">다음 일치 항목</string>
+    <string name="conversation_search_count">%1$d / %2$d</string>
+    <string name="conversation_search_empty">이 대화에 일치하는 항목이 없습니다</string>
 </resources>

@@ -7,8 +7,10 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -64,9 +68,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.libreomi.app.R
 import org.libreomi.app.platform.AndroidLog
 import uniffi.weft.Backend
@@ -112,6 +122,7 @@ internal fun computeConversationSplitAtMs(
 @Composable
 fun ConversationScreen(
     id: String,
+    initialSearchQuery: String = "",
     onDeleted: (() -> Unit)? = null,
     onSplitCreated: ((String) -> Unit)? = null,
 ) {
@@ -130,15 +141,42 @@ fun ConversationScreen(
     }
     val detail = model.valueOrNull()
     val conversation = detail?.conversation
+    val normalizedInitialQuery = remember(initialSearchQuery) { initialSearchQuery.trim() }
     var dialog by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var focusTitleOnEdit by rememberSaveable(id) { mutableStateOf(false) }
     var menu by rememberSaveable(id) { mutableStateOf(false) }
+    var searchOpen by rememberSaveable(id, normalizedInitialQuery) {
+        mutableStateOf(normalizedInitialQuery.isNotEmpty())
+    }
+    var searchQuery by rememberSaveable(id, normalizedInitialQuery) {
+        mutableStateOf(normalizedInitialQuery)
+    }
+    var focusSearchOnOpen by rememberSaveable(id, normalizedInitialQuery) { mutableStateOf(false) }
+    var activeHitIndex by rememberSaveable(id, normalizedInitialQuery) { mutableIntStateOf(0) }
+    var autoScrolledQuery by rememberSaveable(id, normalizedInitialQuery) { mutableStateOf("") }
+
+    fun closeSearch() {
+        searchOpen = false
+        searchQuery = ""
+        focusSearchOnOpen = false
+        activeHitIndex = 0
+        autoScrolledQuery = ""
+    }
+    BackHandler(searchOpen) { closeSearch() }
 
     Screen(
         stringResource(R.string.conversation_title),
         showTitle = !embedded,
         actions = {
             if (conversation != null) {
+                IconAction(R.drawable.ic_search, R.string.conversation_search) {
+                    if (searchOpen) {
+                        closeSearch()
+                    } else {
+                        searchOpen = true
+                        focusSearchOnOpen = true
+                    }
+                }
                 IconAction(R.drawable.ic_copy, R.string.conversation_copy_transcript) { dialog = "copy" }
                 IconAction(R.drawable.ic_pencil, R.string.conversation_edit) {
                     focusTitleOnEdit = false
@@ -215,6 +253,21 @@ fun ConversationScreen(
                             loaded.suggestions,
                             loaded.markers,
                             loaded.audioInfo,
+                            searchOpen = searchOpen,
+                            searchQuery = searchQuery,
+                            normalizedInitialQuery = normalizedInitialQuery,
+                            focusSearchOnOpen = focusSearchOnOpen,
+                            activeHitIndex = activeHitIndex,
+                            autoScrolledQuery = autoScrolledQuery,
+                            onSearchQueryChange = { next ->
+                                searchQuery = next
+                                activeHitIndex = 0
+                                autoScrolledQuery = ""
+                            },
+                            onSearchFocused = { focusSearchOnOpen = false },
+                            onCloseSearch = ::closeSearch,
+                            onActiveHitIndexChange = { activeHitIndex = it },
+                            onAutoScrolledQueryChange = { autoScrolledQuery = it },
                             onOpenSpeakers = { dialog = "speakers" },
                             onOpenAddMarker = { dialog = "marker_add" },
                             onOpenTitleEdit = {
@@ -291,6 +344,17 @@ private fun Details(
     suggestions: List<CorrectionSuggestion>,
     markers: List<Marker>,
     audioInfo: RetainedAudioInfo?,
+    searchOpen: Boolean,
+    searchQuery: String,
+    normalizedInitialQuery: String,
+    focusSearchOnOpen: Boolean,
+    activeHitIndex: Int,
+    autoScrolledQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchFocused: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onActiveHitIndexChange: (Int) -> Unit,
+    onAutoScrolledQueryChange: (String) -> Unit,
     onOpenSpeakers: () -> Unit,
     onOpenAddMarker: () -> Unit,
     onOpenTitleEdit: () -> Unit,
@@ -424,19 +488,120 @@ private fun Details(
     val hasSpeakers = remember(conversation.segments, conversation.speakerNames) {
         conversationSpeakerIds(conversation).isNotEmpty()
     }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val passiveHighlightStyle = remember(scheme.searchHighlight, scheme.onSearchHighlight) {
+        SpanStyle(
+            background = scheme.searchHighlight,
+            color = scheme.onSearchHighlight,
+            fontWeight = FontWeight.W600,
+        )
+    }
+    val activeHighlightStyle = remember(scheme.searchActiveHighlight, scheme.onSearchActiveHighlight) {
+        SpanStyle(
+            background = scheme.searchActiveHighlight,
+            color = scheme.onSearchActiveHighlight,
+            fontWeight = FontWeight.W700,
+        )
+    }
+    val showRawSet = remember(showRawIndices) { showRawIndices.toSet() }
+    val searchItems = remember(conversation, jobs.size, suggestions.isNotEmpty(), timeline, showRawSet, resources) {
+        buildConversationSearchItems(
+            conversation = conversation,
+            jobsCount = jobs.size,
+            hasSuggestions = suggestions.isNotEmpty(),
+            timeline = timeline,
+            showRawIndices = showRawSet,
+            markerText = { marker ->
+                markerDisplayText(resources.getString(marker.kind.label()), marker.note)
+            },
+        )
+    }
+    val trimmedQuery = searchQuery.trim()
+    val searchIndex by produceState(ConversationSearchIndex.EMPTY, trimmedQuery, searchItems, normalizedInitialQuery) {
+        if (trimmedQuery.isEmpty()) {
+            value = ConversationSearchIndex.EMPTY
+            return@produceState
+        }
+        if (trimmedQuery != normalizedInitialQuery) delay(120L)
+        value = withContext(Dispatchers.Default) {
+            indexConversationMatches(trimmedQuery, searchItems)
+        }
+    }
+    val indexReady = searchIndex.query == trimmedQuery
+    val safeActiveHit = if (indexReady && searchIndex.hits.isNotEmpty()) {
+        activeHitIndex.coerceIn(0, searchIndex.hits.lastIndex)
+    } else {
+        -1
+    }
+    val activeHit = if (indexReady) searchIndex.hits.getOrNull(safeActiveHit) else null
+    LaunchedEffect(searchIndex, trimmedQuery, autoScrolledQuery) {
+        if (trimmedQuery.isNotEmpty() && searchIndex.query == trimmedQuery && searchIndex.hits.isNotEmpty() && autoScrolledQuery != trimmedQuery) {
+            onActiveHitIndexChange(0)
+            onAutoScrolledQueryChange(trimmedQuery)
+            listState.animateScrollToItem(searchIndex.hits.first().listItemIndex)
+        }
+    }
+    fun jumpMatch(step: Int) {
+        if (!indexReady || searchIndex.hits.isEmpty()) return
+        val next = nextSearchHitIndex(safeActiveHit, searchIndex.hits.size, step)
+        if (next >= 0) {
+            onActiveHitIndexChange(next)
+            val targetItem = searchIndex.hits[next].listItemIndex
+            scope.launch { listState.animateScrollToItem(targetItem) }
+        }
+    }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(Space.l),
-        verticalArrangement = Arrangement.spacedBy(Space.s),
-    ) {
-        item {
+    Column(Modifier.fillMaxSize()) {
+        if (searchOpen) {
+            ConversationSearchBar(
+                query = searchQuery,
+                activeIndex = safeActiveHit,
+                totalCount = if (indexReady) searchIndex.totalCount else 0,
+                showZeroState = indexReady && trimmedQuery.isNotEmpty() && searchIndex.totalCount == 0,
+                focusOnOpen = focusSearchOnOpen,
+                onFocused = onSearchFocused,
+                onQueryChange = onSearchQueryChange,
+                onPrev = { jumpMatch(-1) },
+                onNext = { jumpMatch(1) },
+                onClose = onCloseSearch,
+            )
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(Space.l),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+        item("header") {
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(
-                    conversation.title.ifBlank { stringResource(R.string.untitled) },
-                    Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+                val titleText = conversation.title.ifBlank { stringResource(R.string.untitled) }
+                val titleRanges = if (indexReady && conversation.title.isNotEmpty()) {
+                    searchIndex.fieldsByKey["header"].orEmpty()
+                } else {
+                    emptyList()
+                }
+                if (titleRanges.isNotEmpty()) {
+                    val activeTitleMatch = activeHit?.takeIf { it.itemKey == "header" }?.matchIndexInField
+                    Text(
+                        buildHighlightedText(
+                            text = titleText,
+                            ranges = titleRanges,
+                            highlightStyle = passiveHighlightStyle,
+                            activeMatchIndex = activeTitleMatch,
+                            activeHighlightStyle = activeHighlightStyle,
+                        ),
+                        Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                } else {
+                    Text(
+                        titleText,
+                        Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                }
                 if (shouldShowTitlePromptCta(conversation, settings.llm)) {
                     FilledTonalButton(
                         onClick = onOpenTitleEdit,
@@ -547,9 +712,9 @@ private fun Details(
             }
         }
         items(jobs.size) { JobNotice(jobs[it]) }
-        if (conversation.fragment) item { FragmentNotice(conversation.id) }
-        item { Heading(R.string.conversation_summary) }
-        item {
+        if (conversation.fragment) item("fragment") { FragmentNotice(conversation.id) }
+        item("summary_heading") { Heading(R.string.conversation_summary) }
+        item("summary") {
             if (conversation.summary.isBlank()) {
                 val hintRes = if (settings.llm == Backend.DISABLED) {
                     R.string.conversation_no_summary_disabled
@@ -558,13 +723,29 @@ private fun Details(
                 }
                 Hint(stringResource(hintRes))
             } else {
-                SelectionContainer { Text(conversation.summary) }
+                val summaryRanges = if (indexReady) searchIndex.fieldsByKey["summary"].orEmpty() else emptyList()
+                val activeSummaryMatch = activeHit?.takeIf { it.itemKey == "summary" }?.matchIndexInField
+                SelectionContainer {
+                    if (summaryRanges.isNotEmpty()) {
+                        Text(
+                            buildHighlightedText(
+                                text = conversation.summary,
+                                ranges = summaryRanges,
+                                highlightStyle = passiveHighlightStyle,
+                                activeMatchIndex = activeSummaryMatch,
+                                activeHighlightStyle = activeHighlightStyle,
+                            ),
+                        )
+                    } else {
+                        Text(conversation.summary)
+                    }
+                }
             }
         }
         if (suggestions.isNotEmpty()) {
             item("corrections") { CorrectionSuggestionsCard(conversation.id, suggestions) }
         }
-        item {
+        item("transcript_heading") {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -591,9 +772,26 @@ private fun Details(
         ) { item ->
             when (item) {
                 is ConversationTimelineItem.MarkerItem -> {
+                    val itemKey = "mrk_${item.marker.id}"
+                    val kindLabel = stringResource(item.marker.kind.label())
+                    val markerText = markerDisplayText(kindLabel, item.marker.note)
+                    val markerRanges = if (indexReady) searchIndex.fieldsByKey[itemKey].orEmpty() else emptyList()
+                    val activeMarkerMatch = activeHit?.takeIf { it.itemKey == itemKey }?.matchIndexInField
+                    val highlighted = if (markerRanges.isNotEmpty()) {
+                        buildHighlightedText(
+                            text = markerText,
+                            ranges = markerRanges,
+                            highlightStyle = passiveHighlightStyle,
+                            activeMatchIndex = activeMarkerMatch,
+                            activeHighlightStyle = activeHighlightStyle,
+                        )
+                    } else {
+                        null
+                    }
                     MarkerRow(
                         marker = item.marker,
                         timestamp = TimeFormats.formatSegmentTimestamp(item.marker.atMs, conversation.createdAt),
+                        highlightedText = highlighted,
                         onEdit = { editingMarkerId = item.marker.id },
                         onDelete = { deletingMarkerId = item.marker.id },
                     )
@@ -601,17 +799,33 @@ private fun Details(
                 is ConversationTimelineItem.SegmentItem -> {
                     val index = item.index
                     val segment = item.segment
+                    val itemKey = "seg_$index"
                     val timestamp = item.atMs?.let { TimeFormats.formatSegmentTimestamp(it, conversation.createdAt) }
                     val speakerLabel = resolveSpeakerName(segment.speakerId, conversation.speakerNames) {
                         resources.getString(R.string.speaker, it)
                     }
                     val rawText = segment.rawText
                     val showRaw = rawText != null && index in showRawIndices
+                    val displayText = if (showRaw) rawText else segment.text
+                    val segRanges = if (indexReady) searchIndex.fieldsByKey[itemKey].orEmpty() else emptyList()
+                    val activeSegMatch = activeHit?.takeIf { it.itemKey == itemKey }?.matchIndexInField
+                    val highlighted = if (segRanges.isNotEmpty()) {
+                        buildHighlightedText(
+                            text = displayText,
+                            ranges = segRanges,
+                            highlightStyle = passiveHighlightStyle,
+                            activeMatchIndex = activeSegMatch,
+                            activeHighlightStyle = activeHighlightStyle,
+                        )
+                    } else {
+                        null
+                    }
                     SelectionContainer {
                         SegmentRow(
                             segment,
                             timestamp = timestamp,
-                            displayText = if (showRaw) rawText else segment.text,
+                            displayText = displayText,
+                            highlightedText = highlighted,
                             speakerName = speakerLabel,
                             below = {
                                 if (showRaw) {
@@ -676,6 +890,7 @@ private fun Details(
                     }
                 }
             }
+        }
         }
     }
 
@@ -764,9 +979,90 @@ private fun Details(
 }
 
 @Composable
+private fun ConversationSearchBar(
+    query: String,
+    activeIndex: Int,
+    totalCount: Int,
+    showZeroState: Boolean,
+    focusOnOpen: Boolean,
+    onFocused: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusOnOpen) {
+        if (focusOnOpen) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // 입력란 연결 직전 타이밍에는 포커스 요청을 건너뛴다.
+            }
+            onFocused()
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            label = { Text(stringResource(R.string.conversation_search_hint)) },
+            leadingIcon = { AppIcon(R.drawable.ic_search, null) },
+            trailingIcon = { IconAction(R.drawable.ic_x, R.string.conversation_search_close, onClick = onClose) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onNext() }),
+        )
+        if (query.isNotBlank()) {
+            val shownIndex = if (totalCount > 0 && activeIndex >= 0) activeIndex + 1 else 0
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.conversation_search_count, shownIndex, totalCount),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = if (totalCount > 0) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    if (showZeroState) {
+                        Hint(stringResource(R.string.conversation_search_empty))
+                    }
+                }
+                IconAction(
+                    R.drawable.ic_chevron_up,
+                    R.string.conversation_search_prev,
+                    enabled = totalCount > 0,
+                    onClick = onPrev,
+                )
+                IconAction(
+                    R.drawable.ic_chevron_down,
+                    R.string.conversation_search_next,
+                    enabled = totalCount > 0,
+                    onClick = onNext,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MarkerRow(
     marker: Marker,
     timestamp: String,
+    highlightedText: AnnotatedString? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -784,10 +1080,12 @@ private fun MarkerRow(
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
-                Text(
-                    markerDisplayText(kindLabel, marker.note),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+                val markerText = markerDisplayText(kindLabel, marker.note)
+                if (highlightedText != null) {
+                    Text(highlightedText, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                } else {
+                    Text(markerText, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
             }
             IconAction(R.drawable.ic_pencil, R.string.marker_edit, onClick = onEdit)
             IconAction(R.drawable.ic_trash, R.string.common_delete, onClick = onDelete)

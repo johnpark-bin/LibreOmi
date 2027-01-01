@@ -22,6 +22,8 @@ class ThemeTest {
             onError to error,
             onErrorContainer to errorContainer,
             onWarnContainer to warnContainer,
+            onSearchHighlight to searchHighlight,
+            onSearchActiveHighlight to searchActiveHighlight,
             onRecording to recording,
             inverseOnSurface to inverseSurface,
             inversePrimary to inverseSurface,
