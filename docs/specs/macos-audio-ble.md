@@ -19,7 +19,7 @@ macOS 장비 자체 녹음(`MicOnly`, `SystemOnly`, `MicAndSystem`)과 코어 DS
    - `MicOnly`: 선택 마이크 단독(기본: 시스템 기본 입력 장치).
    - `SystemOnly`: macOS 14.4+ Core Audio Process Tap(`AudioHardwareCreateProcessTap` + `CATapDescription`)으로 시스템 출력 오디오 캡처. `NSAudioCaptureUsageDescription`만 요구해 화면 녹화 권한을 피한다(DA-4).
    - `MicAndSystem`: 마이크(`is_user = true`, `speaker_id = 0`)와 시스템 오디오(`is_user = false`, `speaker_id = 1..`) 이중 스트림 동시 캡처·타임스탬프 병합.
-   - `OmiBle`: `objc2-core-bluetooth`로 Omi 기기 직접 연결(`maximumWriteValueLengthForType:` 기반 MTU 확인, `NSBluetoothAlwaysUsageDescription`).
+   - `OmiBle`: `objc2-core-bluetooth`로 Omi 기기 직접 연결(`maximumWriteValueLengthForType:` 기반 MTU 확인, `NSBluetoothAlwaysUsageDescription`). `weft_core::protocol::*` 상수만 사용해 `TIME_SYNC`, `AUDIO_CODEC`, `LED_DIM`(0–100%), `MIC_GAIN`(0–8), `BUTTON_TRIGGER`(1회/2회 매핑 및 기본값 복원), `STORAGE_CONTROL`/`STORAGE_DATA`(SD 카드 밀린 녹음 동기화, `state.rs` `SdBridgeEvent` 연동)를 읽고 쓰며, 미연결 시 제어 UI를 비활성 안내로 표시한다(`PF-08`).
 3. **마이크 DSP (`crates/core/src/audio.rs`)**:
    - 디지털 Gain: `-12.0 dB` ~ `+24.0 dB` (클램핑 보장).
    - 소프트 리미터: 진폭 `0.85` 초과 시 `tanh` 완만 압착 + `[-1.0, 1.0]` 클램프.

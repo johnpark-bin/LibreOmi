@@ -12,7 +12,7 @@
 
 1. **상태.** 듣는 중, 준비하는 중, 마무리하는 중, Omi를 기다리는 중, 녹음 꺼짐(일시 중지), 듣고 있지 않음,
    녹음할 수 없음. 세션이 돌고 있을 때만 "듣는 중"이다. 전사 연결이 끊겨도 녹음은 이어지므로 "듣는 중"이다.
-2. **버튼 및 입력 소스.** 듣는 중이거나 기다리는 중이면 끄기, 아니면 켜기다. `Settings.widget_input_source` (`"omi"` | `"phone_mic"`, 기본 `"omi"`)에 따라 Omi 또는 휴대폰 마이크로 녹음을 시작하며, 넓은 위젯(4×1 이상)에서는 입력 소스 배지를 눌러 `Omi` ↔ `휴대폰 마이크`를 바로 전환할 수 있다. 선택한 소스에 필요한 저장된 Omi·블루투스 또는 마이크 권한이 없으면 앱을 연다. 켜기와 끄기는 색과 그림이 함께 다르고, 접근성 이름에 할 일이 있다.
+2. **버튼 및 입력 소스.** 듣는 중이거나 기다리는 중이면 끄기, 아니면 켜기다. `Settings.widget_input_source` (`"omi"` | `"phone_mic"`, 기본 `"omi"`, 앱 `설정` → `오디오 · 기기`의 `위젯 기본 입력 소스`와 연동)에 따라 Omi 또는 휴대폰 마이크로 녹음을 시작하며, 폭 180dp 이상(`WIDE_DP = 180`, 예: 4×1 이상) 위젯에서는 입력 소스 배지(`SOURCE_TOGGLE`)를 눌러 `Omi` ↔ `휴대폰 마이크`를 바로 전환할 수 있다(`canToggleWidgetSource`: 녹음·시작·종료·대기 중에는 전환을 잠근다). `canStartWidgetSource` 기준(Omi: 저장된 기기 + 블루투스 권한, 휴대폰 마이크: 마이크 권한)을 충족하지 못하면 앱을 연다. 켜기와 끄기는 색과 그림이 함께 다르고, 접근성 이름에 할 일이 있다.
 3. **켜기.** 앱이 죽어 있어도 켤 수 있다. 연결돼 있지 않으면 서비스를 띄워 기다린다. 서비스가 막히면 "녹음할
    수 없음"으로 보이고 알림이 뜨며, 앱을 열면 이유가 있다. 녹음 중으로 보이지 않는다.
 4. **줄.** 밀린 녹음의 길이, 멈춘 처리 작업의 수, Omi의 배터리나 마지막으로 확인한 시각이다. 높이와 글자
@@ -68,7 +68,7 @@
   `app_language`(`"ko"`/`"en"`, 생략 시 OS 로케일 폴백)는 앱 내 언어 전환을 위젯 문구에도 반영한다.
 
 - **개인정보 불변식.** 전사 원문, 대화 제목, 요약, 캘린더 일정은 스냅샷 모델·UI 어디에도 포함하지 않는다. 알 수 없는 `egress_policy` 값은 `standard`로 폴백하지 않고 `"정책 확인 필요"`로 표시한다.
-- **URL 액션 및 입력 소스 전환 (`PF-10`).** `Link(destination:)`(및 Small `.widgetURL`)로 `weft://action/toggle-recording`(현재 선택 소스로 녹음 시작/종료 토글), `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`(입력 소스 변경), `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`(지정 소스로 녹음 시작), `weft://open/queue`(대기열 화면 열기)를 메인 앱으로 전달한다. 메뉴 막대(`NSMenu`)의 `입력 소스` 서브메뉴와 WidgetKit `.systemMedium` 소스 선택 칩, 앱 설정(`위젯 기본 입력 소스`)이 동일한 입력 소스 상태를 공유한다.
+- **URL 액션 및 입력 소스 전환 (`PF-10`).** `Link(destination:)`(및 Small `.widgetURL`)로 `weft://action/toggle-recording`(현재 선택 소스로 녹음 시작/종료 토글), `weft://action/set-source/<mic|system|mic_and_system|omi_ble>`(입력 소스 변경), `weft://action/start-recording?source=<mic|system|mic_and_system|omi_ble>`(지정 소스로 녹음 시작), `weft://open/queue`(대기열 화면 열기)를 메인 앱으로 전달한다. `parse_weft_url`은 대소문자·끝 슬래시를 정규화하고 알 수 없는 소스·빈 쿼리·중복/추가 파라미터·제어 문자·프래그먼트를 거부한다. 메뉴 막대(`NSMenu`)의 `입력 소스` 서브메뉴(체크 표시·`선택한 소스로 녹음 시작`·소스별 즉시 시작), WidgetKit `.systemSmall`(현재 소스 상시 표시)/`.systemMedium`(4개 소스 선택 칩), 앱 설정(`일반` → `위젯 기본 입력 소스`)이 동일한 입력 소스 상태를 공유한다.
 - **서명 및 현재 상태(실측 2027-01-01).** `./build.sh build --platform macos --mode release`가 `WeftWidget.appex`를 자동 번들링·서명하고 `widget_bridge.rs`가 `widget_state.json`을 원자적으로 갱신하며, `pluginkit -m -v -i org.weft.app.widget` 등록까지 확인됐다. 다만 macOS 27 `chronod`는 `TeamIdentifier`·Apple 루트 서명이 없는 로컬 Ad-hoc 확장을 `purging instead because we shouldn't cache it ... isApple? false`로 캐시에서 제외한다(`DQ-6`·`PA-4`). 로컬 Ad-hoc 환경에서는 메뉴 막대 위젯을 기본 경로로 사용하고, 알림 센터·바탕화면 위젯 갤러리 노출에는 `Apple Development` / `Developer ID` 서명 팀 빌드가 필요하다. `WidgetCenter.shared.reloadAllTimelines()` 직접 호출은 서명 팀 확보 후 연결한다.
 
 ## 미결 사항
