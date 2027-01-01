@@ -7,12 +7,12 @@
 
 전사(실시간, 파일)와 LLM을 온디바이스, 클라우드, 자체 서버 중에서 단계마다 고른다. 온디바이스 추론은
 **이원화 선택 운영**이다: 초경량·실시간 `Telegram TinyASR`은 순수 Rust로 코어(`crates/core`)에 내장하고,
-고정확도 `Cohere Transcribe 2 Nano`(및 현행 대안 `Nemotron 3.5`)와 온디바이스 LLM(`LiteRT-LM`)은 플랫폼이
-구현한다([`../13-model-selection.md`](../13-model-selection.md) §1·§9, [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OD-10–OD-12).
+고정확도 `Cohere Transcribe 2 Nano`(및 다국어 고속 대안 `SenseVoice Small`, 기존 호환 `Nemotron 3.5`)와 온디바이스 LLM(`LiteRT-LM`)·macOS 로컬 런타임(`llama-server b13678`, `whisper-cli`)은 플랫폼이
+구현한다([`../13-model-selection.md`](../13-model-selection.md) §1·§9, [`../16-operations-ux-plan.md`](../16-operations-ux-plan.md) OD-10–OD-12, [`../23-ondevice-model-switching-plan.md`](../23-ondevice-model-switching-plan.md)).
 
 | 구성 | 실시간 전사 | 파일 전사 | LLM |
 |------|-------------|-----------|-----|
-| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 런타임 — Android `sherpa-onnx 2.0.4` (`Cohere Nano`·`SenseVoice` VAD 발화 단위 / `Nemotron` 스트리밍), macOS `llama-server` (`Cohere Transcribe 2 2B Q8` VAD 발화 단위)·`Whisper large-v3-turbo Q8` | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 런타임(Android `sherpa-onnx`, macOS `llama-server`/`Whisper`) | 플랫폼 — Android `LiteRT-LM`(`Gemma 4 E2B/E4B`), macOS `llama-server`(`Gemma 4 12B/26B-A4B QAT Q4`) |
+| 온디바이스 | 코어 내장 `Telegram TinyASR` (스트리밍+2-pass) 또는 플랫폼 런타임 — Android `sherpa-onnx 2.0.4` (`Cohere Nano`·`SenseVoice` VAD 발화 단위 / `Nemotron` 스트리밍), macOS `llama-server b13678` (`Cohere Transcribe 2 2B Q8` `POST /v1/audio/transcriptions` multipart + VAD)·`whisper-cli` 외부 서브프로세스 (`Whisper large-v3-turbo Q8` + VAD) | 코어 내장 `TinyASR` (`Transcription` 2-pass) 또는 플랫폼 런타임(Android `sherpa-onnx 2.0.4`, macOS `llama-server b13678`/`whisper-cli`) | 플랫폼 — Android `LiteRT-LM`(`Gemma 4 E2B/E4B`), macOS `llama-server b13678`(`Gemma 4 12B/26B-A4B QAT Q4`) |
 | 클라우드 | Gemini Transcribe Live, Deepgram | Gemini Transcribe, Deepgram | Gemini(OpenAI 호환), OpenAI, Claude, 직접 입력한 OpenAI 호환 주소 |
 | 자체 서버 | `/v1/stream` | `/v1/recordings` | `/v1/chat/completions` (OpenAI 호환). 서버가 로컬 모델, 에이전트(ACP), 설정된 클라우드로 처리한다 |
 
@@ -182,13 +182,15 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 2. **내려받기.** WorkManager가 맡아 화면이나 프로세스가 사라져도 이어지고, 네트워크가 돌아오면 받은 곳부터
    잇는다. 한 바이트도 못 받고 네 번 실패하면 `NETWORK`다. 취소하면 받던 것을 지운다. 끝나지 않은 채 하루가
    지난 것도 지운다. 설치 뒤 1 GB가 남지 않으면 시작하지 않는다.
-3. **전사 — 공통 및 플랫폼 (Android `sherpa-onnx 2.0.4` · macOS `llama-server`/`Whisper`).** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를
+3. **전사 — 공통 및 플랫폼 (Android `sherpa-onnx 2.0.4` · macOS `llama-server b13678`/`whisper-cli`).** VAD(침묵 0.5초, 최소 발화 0.25초)가 말을 찾은 동안만 인식기를
    돌리고 발화마다 조각 하나를 낸다. 쉬지 않는 말은 25–30초에서 끊는다. 시각은 청크의 `at`으로 맞추고, 1초 넘게
    빠진 곳에서는 발화를 끊는다. 20초 밀리면 `overloaded`, 2초 아래로 따라잡으면 `ready`를 보낸다.
-   - `Cohere Transcribe 2 Nano` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineCohereTranscribeModelConfig`): 발화 종료 시 오프라인 디코딩한다. 명시 언어를 요구하므로 `Settings.speech_language`가 지정되면 그대로 넘기고 비어 있으면 기기 지원 언어로 안전 폴백한다.
-   - `SenseVoice Small` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineSenseVoiceModelConfig`): 한·영·일·중·광둥어 자동 감지(`"auto"`) 및 고속 오프라인 발화 디코딩 대안으로 제공한다.
+   - Android `KeyedIdlePool<SttPoolKey, PooledRecognizer>`(`IdlePool.kt`, `LocalInference.kt`): 온라인(`OnlineRecognizer`)과 오프라인(`OfflineRecognizer`) 인식기를 단일 키별 풀(유휴 60초 해제)로 관리해 전환 시 두 모델이 동시에 메모리에 상주하지 않게 한다. `fragileFilesFor(model)`로 모델별 손상 가능 파일을 일반화 검증한다.
+   - `Cohere Transcribe 2.0 Nano (int8)` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineCohereTranscribeModelConfig`, `numThreads = 2`, `usePunct`/`useItn`): 발화 종료 시 오프라인 디코딩(최대 발화 25초). 명시 언어를 요구하므로 `Settings.speech_language`가 14개 지원 언어면 그대로, 비어 있거나 미지원이면 기기 언어(미지원 시 `"en"`)로 폴백한다.
+   - `SenseVoice Small (int8)` (`OfflineRecognizer`, `sherpa-onnx 2.0.4` 내장 `OfflineSenseVoiceModelConfig`, `numThreads = 2`, `useInverseTextNormalization = true`): 한·영·일·중·광둥어 자동 감지(`"auto"`) 및 고속 오프라인 발화 디코딩 대안으로 제공한다.
    - `Nemotron 3.5`: `OP-50` 1차 합성 측정만으로 교체 근거가 부족하므로 `OQ-8` 기본값대로 기존 설치 하위 호환을 위한 비권장 대안으로 유지한다.
-   - macOS `Cohere Transcribe 2 2B Q8`·`Gemma 4 12B/26B-A4B QAT Q4`는 `127.0.0.1` loopback + `--offline` + stdin 워치독 + 유휴 자동 해제 `llama-server` 감독기로, `Whisper large-v3-turbo Q8`은 로컬 `Whisper` 실행기로 동작한다(`OM-01`–`OM-03`).
+   - macOS `llama-server` 감독기(`LlamaSupervisor`, `apps/macos/src/platform/local_runtime.rs`): `llama.cpp b13678` (17.9 MB, SHA-256 검증, `@rpath`용 동일 디렉터리 `.dylib` 상대 심볼릭 링크만 제한 허용)을 `127.0.0.1:0` loopback 전용(`validate_loopback_base_url`) + `--offline -np 1 --cache-ram 0 --no-ui`로 띄운다. 랜덤 토큰은 `LLAMA_API_KEY` 환경변수로만 넘기고 stdin 파이프 워치독 + `Drop` 종료로 고아 프로세스를 차단하며, 대형 모델은 한 번에 1개만 유지하고 유휴 **120초** 뒤 자동 해제한다. `Cohere Transcribe 2 2B Q8`은 VAD 분할(실시간 침묵 0.5초·상한 25초, 파일 침묵 0.65초·상한 30초) + 16 kHz 모노 PCM16 WAV + `POST /v1/audio/transcriptions` multipart로, `Gemma 4 12B/26B-A4B QAT Q4`는 `OpenAi::custom` loopback(`-c 16384 --reasoning off`)으로 실행한다.
+   - macOS `whisper-cli` 외부 서브프로세스(`WhisperCliStt`, `apps/macos/src/platform/whisper_stt.rs`): `ggml-large-v3-turbo-q8_0.bin`을 셸 미경유 `Command::new`로 호출해 `unsafe_code = "deny"`·번들 0 증가·`codesign` 무충돌·Homebrew `ggml-metal.so` 가속을 유지한다. VAD 분할(실시간 침묵 0.5초·상한 25초, 파일 침묵 0.65초·상한 30초) → JSON 파싱·환각 필터(`[BLANK_AUDIO]`, `(silence)` 등) → 취소/`Drop` 시 `ChildGuard` 즉시 종료 및 임시 WAV/JSON 즉시 삭제.
 4. **전사 — 코어 내장 (`Telegram TinyASR`).**
    - **의존성·라이선스**: `crates.io` 0.1.0(GPL-3.0)은 쓰지 않는다. Apache-2.0 커밋 `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`의
      소스(`src/`, `Cargo.toml`, `LICENSE`, ~780 KB)만 사용한다(원본 저장소 전체 git clone은 `models/` 때문에 약 1.3 GB).
@@ -205,7 +207,7 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
      같은 코드를 공유한다.
 5. **LLM.** GPU로 열고 실패하면 CPU로 연다. 드라이버가 프로세스를 죽였을 때도 다음에는 CPU를 쓴다. 컨텍스트는
    입력과 출력을 합쳐 8,192토큰, 입력은 6,000자까지다. 한 번에 하나만 처리한다.
-6. **수명.** 모델(`TinyASR` 포함)은 처음 쓸 때 올리고 1분 쉬면 내린다. 쓰는 중에는 내리지 않는다. 비어 있는
+6. **수명.** Android 모델(`TinyASR`, `KeyedIdlePool`의 `sherpa-onnx` 인식기, `LiteRT-LM`)은 처음 쓸 때 올리고 **60초** 쉬면 내린다. macOS `llama-server` 감독기(`Cohere 2B`·`Gemma 4`)는 유휴 **120초** 뒤 자식 프로세스를 종료한다. 쓰는 중에는 내리지 않는다. 비어 있는
    메모리가 모델마다 정한 값보다 적으면 열지 않고 `Retryable`, 파일이 깨졌으면 `Permanent`다. 추론 도중
    네이티브 코드가 메모리를 못 얻으면 프로세스가 끝날 수 있다.
 7. **모델 선택.** 설정이 비었거나 모르는 이름이면 기본 모델, 기본 모델이 없으면 받아 둔 모델을 쓴다. 설치가
