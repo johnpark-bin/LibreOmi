@@ -259,7 +259,7 @@ flowchart TD
     - `Microphone.kt` 실기기 진단에서 `AudioSource` 문제가 확인되면 함께 교정한다.
 - **완료 조건**: `PFAC-1` 충족, 재현 테스트 통과, `./build.sh test` 통과.
 - **검증 근거**: 연결 기기 2대(`TB322FC`, `2412DPC0AG`) 비파괴 점검 결과 `org.weft.app.next`만 설치돼 있고 `files/core/recordings/`가 비어 있으며(0건), `SM-F966N`(Galaxy Fold)는 미연결이라 실기기 `.wav` 추출 진단은 수행 불가. 재현 테스트 3건 선행 실패 확인 후 수정: (a) `live_leading_silence_records_anchors_before_first_segment_created_at`(앵커 미저장 실패 → 통과), (b) `failed_rec_conversion_must_not_be_returned_as_retained_audio`(레거시 `.rec` 경로 반환 실패 → 통과), (c) `transcribed_others_split_retains_audio_for_each_conversation`(`others` 원음 누락 실패 → 통과). 추가 단위 테스트(`audio_timeline_sync_matches_macos_json_schema_and_maps_offsets`, `wav_info_and_slice_handle_extra_chunks_and_exclude_rec`, `live_capture_counts_corrupt_opus_decode_failures_and_keeps_sync`, `AudioPlaybackTest`) 및 `cargo fmt --check`, `cargo clippy --locked --all-targets -p weft-core -p weft-ffi -- -D warnings`, `cargo test --locked -p weft-core -p weft-ffi`, `cargo build --locked -p weft-ffi --lib`, `apps/android/gradlew :app:testDebugUnitTest :app:lintDebug` 통과.
-- **남은 쟁점**: 실기기 `SM-F966N` 미연결 및 연결 기기 2대 녹음 파일 0건으로 원인 D(`AudioSource.DEFAULT` 저음량/무음 또는 실기기 `OpusFs320` 디코드 실패) 실측 미완료. 소유자 확인 절차: (1) `SM-F966N` 연결 후 앱으로 폰 마이크·Omi BLE 녹음을 1건씩(앞에 3–5초 무음 포함) 저장, (2) `adb logcat -s Weft`에서 `task=mic.start`·`task=mic.signal result=all_zero`·`task=recording.live_opus_decode`·`task=audio.play` 로그 확인, (3) 상세 화면 오디오 바가 실제 WAV 길이를 표시하고 선행 무음 건너뛰기/구간 `▶ MM:SS` 점프가 발화 위치와 맞는지 확인, (4) 무음 재현 시 `files/core/recordings/*.wav`의 RMS/Peak dBFS 및 헤더만 로컬 진단(커밋·출력 금지) 후 `AudioSource.VOICE_RECOGNITION` 전환 여부를 결정한다. 또한 `build.sh`가 아닌 직접 `cargo`/`gradlew`로 검증했으며(worktree 미신뢰 `mise`), 병합 전 메인 체크아웃에서 `./build.sh test` 전체 재확인이 필요하다.
+- **남은 쟁점**: 실기기 `SM-F966N` 미연결 및 연결 기기 2대 녹음 파일 0건으로 원인 D(`AudioSource.DEFAULT` 저음량/무음 또는 실기기 `OpusFs320` 디코드 실패) 실측 미완료. 소유자 확인 절차: (1) `SM-F966N` 연결 후 앱으로 폰 마이크·Omi BLE 녹음을 1건씩(앞에 3–5초 무음 포함) 저장, (2) `adb logcat -s LibreOmi`(`AndroidLog.TAG = "LibreOmi"`)에서 `task=mic.start`·`task=mic.signal result=all_zero`·`task=recording.live_opus_decode`·`task=audio.play` 로그 확인, (3) 상세 화면 오디오 바가 실제 WAV 길이를 표시하고 선행 무음 건너뛰기/구간 `▶ MM:SS` 점프가 발화 위치와 맞는지 확인, (4) 무음 재현 시 `files/core/recordings/*.wav`의 RMS/Peak dBFS 및 헤더만 로컬 진단(커밋·출력 금지) 후 `AudioSource.VOICE_RECOGNITION` 전환 여부를 결정한다. 또한 `build.sh`가 아닌 직접 `cargo`/`gradlew`로 검증했으며(worktree 미신뢰 `mise`), 병합 전 메인 체크아웃에서 `./build.sh test` 전체 재확인이 필요하다.
 
 #### PF-02 — 코어·FFI·서버 설정 확장: 제공자별 모델, 범용 커스텀 헤더(`{{session_id}}`·OpenCode Go), 전 제공자 `/models` 조회
 - **선행**: 없음 (`PF-01`과 병렬 가능하나 `crates/core` 머지 순서 주의)
@@ -280,13 +280,12 @@ flowchart TD
   - `crates/ffi/src/{lib.rs,types.rs}`: 신규 필드·`list_cloud_llm_models`·`test_llm` 바인딩 노출(구 `custom_llm_models` 하위 호환 유지).
   - `crates/server/src/{config.rs,cloud.rs}`: `Config.custom_llm_headers` 추가 및 `RealCloud::llm`에서 헤더·`session_id` 전달.
 - **완료 조건**: `PFAC-5` 코어 부분, `PFAC-6`, `PFAC-7` 코어 부분 충족, 대역 HTTP 서버 단위 테스트 통과.
-- **검증 근거**: `cargo fmt --check -p weft-core -p weft-ffi -p weft-server` 통과, `cargo test -p weft-core`(349+11+3 passed, 0 failed), `cargo test -p weft-ffi`(5 passed, 0 failed), `cargo test -p weft-server`(85 passed, 0 failed), `cargo check -p weft-macos` 통과, `cargo clippy -p weft-core -p weft-ffi -p weft-server --all-targets -- -D warnings` 0경고 통과.
+- **검증 근거**: `OPENCODE_GO_BASE_URL`/`OPENCODE_GO_SESSION_HEADER`/`OPENCODE_GO_SESSION_VALUE`/`SESSION_ID_PLACEHOLDER`/`RESERVED_CUSTOM_HEADERS` 상수·`CustomHeader`·`list_cloud_llm_models`·`test_llm` 구현. `cargo fmt --check -p weft-core -p weft-ffi -p weft-server` 통과, `cargo test -p weft-core`(349+11+3 passed, 0 failed), `cargo test -p weft-ffi`(5 passed, 0 failed), `cargo test -p weft-server`(85 passed, 0 failed), `cargo check -p weft-macos` 통과, `cargo clippy -p weft-core -p weft-ffi -p weft-server --all-targets -- -D warnings` 0경고 통과.
 - **남은 쟁점**: 앱→자체 서버(`OpenAi::server`) 간 `session_id` HTTP 전달은 `server-protocol.md` 범위 밖이라 보류(`weft-server` 직접 `session_id` JSON 필드 파싱은 구현됨). Android `ScreenLogicTest.kt`의 `Settings(...)` 생성자는 신규 필드 초기화만 추가했고 Kotlin Gradle 테스트는 `PF-05`에서 FFI 바인딩 재생성과 함께 검증한다.
 
 #### PF-03 — 전 플랫폼 자동 요약 꺼짐 시 수동 제목·요약 입력 UX
 - **선행**: 없음
-- **상태**: `진행` (macOS 완료, Android 병합 전)
-- **상태**: `진행`
+- **상태**: `완료`
 - **범위**:
   - **macOS (`apps/macos/src/main.rs`)**:
     - 기록 상세 헤더·툴바에 **`제목·요약 편집`** 버튼(`Cmd+E`)과 인라인/편집 패널을 추가해 `engine.edit_conversation(&id, &title, &summary)` 호출.
@@ -297,10 +296,8 @@ flowchart TD
     - `HistoryScreen`: `summary.isBlank()`일 때 첫 전사 발췌(코어 `ConversationSummary`에 선택 필드 `preview: String` 추가 또는 안전한 조회)를 2줄까지 표시한다.
   - **코어 검증**: `edit_conversation` 후 FTS 검색(`conversations(query, ...)`)이 새 제목·요약으로 즉시 매칭되는지 단위 테스트 추가 및 필요 시 보완.
 - **완료 조건**: `PFAC-2` 충족, 한/영 문자열·i18n 테스트 통과.
-- **검증 근거**: 코어 `ConversationSummary.preview` 선행 병합(`80ddc1d`). macOS(`611a3b9`): `render_history` 인라인 제목·요약 편집(`engine.edit_conversation`, `Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 중 제출 방지), 빈 제목 `(제목 없음)` 옆 `제목 입력` 빠른 CTA(원클릭 포커스) + `자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 표시 및 단위 테스트 추가. `cargo fmt --check -p weft-macos`·`cargo test -p weft-macos`(41 passed)·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과. Android 병합 후 `완료`로 전환한다.
-- **남은 쟁점**: Android `PF-03` 병합 대기.
-- **검증 근거**: Android 완료(`eea57d4`) — `ConversationScreen`의 `title.isBlank()` 또는 `llm == Backend.DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 미사용 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 동시 갱신. `cargo build --locked -p weft-ffi --lib` 및 `:app:testDebugUnitTest`(133건 통과, 0 실패, 2 건너뜀) 통과.
-- **남은 쟁점**: macOS 측 `PF-03` 구현·병합 완료 후 `완료`로 전환.
+- **검증 근거**: 코어 `ConversationSummary.preview` 선행 병합(`80ddc1d`). macOS(`611a3b9`): `render_history` 인라인 제목·요약 편집(`engine.edit_conversation`, `Cmd+E`·`편집` 메뉴·Enter 저장/Esc 취소·IME 조합 중 제출 방지), 빈 제목 `(제목 없음)` 옆 `제목 입력` 빠른 CTA(원클릭 포커스) + `자동 요약 꺼짐` 배지, 빈 요약 시 `conv.preview`(최대 2줄) 발췌 표시 및 단위 테스트(`cargo fmt --check -p weft-macos`·`cargo test -p weft-macos` 41 passed·`cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고). Android(`e0d5cba`): `ConversationScreen`의 `title.isBlank()` 또는 `llm == Backend.DISABLED` 빠른 `제목 입력` CTA(`FocusRequester` 자동 포커스)·요약 미사용 안내, `HistoryScreen`·`HistoryCalendar` 요약 공란 시 `ConversationSummary.preview`(최대 2줄) 표시, 한/영 `strings.xml` 동시 갱신(`cargo build --locked -p weft-ffi --lib`·`:app:testDebugUnitTest` 133건 통과, 0 실패, 2 건너뜀).
+- **남은 쟁점**: 실앱/실기기 스크린샷 시각 점검은 `PF-12`–`PF-14` 재귀 검수에서 수행한다.
 
 #### PF-04 — macOS 설정 계층 분리 (`처리 구성` / `클라우드 모델` / `자체 서버`) 및 서버 편집·클라우드 UX
 - **선행**: `PF-02`
@@ -390,8 +387,7 @@ flowchart TD
 
 #### PF-10 — 데스크탑·Android 위젯 입력 소스 선택·녹음 시작 및 동등화
 - **선행**: `PF-08`, `PF-09`
-- **상태**: `진행` (macOS 완료, Android 병합 전)
-- **상태**: `진행` (Android 완료, macOS 병합 후 `완료` 전환)
+- **상태**: `완료`
 - **범위**:
   - **macOS 메뉴 막대 (`apps/macos/src/platform/menubar.rs`·`main.rs`)**:
     - 팝업 `NSMenu`에 **`입력 소스` 서브메뉴**(`마이크` / `시스템 소리` / `마이크+시스템` / `Omi BLE`, 현재 선택 체크 표시) 및 **`선택한 소스로 녹음 시작`** 흐름 추가.
@@ -401,20 +397,18 @@ flowchart TD
     - `MediumWidgetView`에 입력 소스 빠른 전환/시작 링크 칩(`마이크`, `시스템`, `혼합`, `Omi`)을 배치해 위젯에서 직접 소스를 바꿔 녹음을 시작할 수 있게 한다(`SmallWidgetView`는 현재 선택 소스 표시 + 설정/앱에서 기본 소스 변경).
   - **Android 홈 화면 위젯 (`widget/StatusWidget.kt`, `WidgetState.kt`, `session/RecordingSwitch.kt`, `session/Recorder.kt`, `res/layout/widget_*.xml`)**:
     - `Settings.widget_input_source` (`"omi"` / `"phone_mic"`, 기본 `"omi"`, 저장된 Omi 없으면 `"phone_mic"` 선택 가능) 지원.
-    - `RecordingSwitch`가 지정된 소스(`Omi` 또는 `휴대폰 마이크`)로 녹음을 시작/종료하고, `SOURCE_TOGGLE` 액션으로 넓은 위젯(4×1 이상)에서 **입력 소스 배지 탭으로 `Omi` ↔ `휴대폰 마이크` 즉시 전환**할 수 있게 한다(마이크 권한 미허용 시 앱 열어 권한 요청).
+    - `RecordingSwitch`가 지정된 소스(`Omi` 또는 `휴대폰 마이크`)로 녹음을 시작/종료하고, `SOURCE_TOGGLE` 액션으로 넓은 위젯(`WIDE_DP = 180`, 예: 4×1 이상)에서 **입력 소스 배지 탭으로 `Omi` ↔ `휴대폰 마이크` 즉시 전환**할 수 있게 한다(마이크 권한 미허용 시 앱 열어 권한 요청).
     - macOS·Android 설정(`일반` / `오디오 · 기기`)에도 **`위젯 기본 입력 소스`** 항목을 동일하게 제공.
 - **완료 조건**: `PFAC-10` 충족, 전사·제목·요약 비노출 불변식 테스트 및 `WidgetStateTest`/`menubar` 단위 테스트 통과.
-- **검증 근거**: macOS(`feat/2027-01-01-pf10-macos-widget-source`): `menubar.rs` `NSMenu` `입력 소스` 서브메뉴(체크 표시 + 소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url`(대소문자·끝 슬래시·빈 쿼리·잘못된 소스·중복/추가 파라미터·제어 문자·프래그먼트 방어), `prefs.rs` `parse_widget_input_source`/`normalize_widget_input_source`/`resolve_widget_snapshot_source`, `widget_bridge.rs` 유효 소스 정규화·금지 필드 비노출 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시 + `MediumWidgetView` 4개 소스 칩 링크, 한/영 라벨), `main.rs` `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·메뉴 막대/스냅샷 동기화·녹음 중 안전 안내 구현. `cargo fmt --check -p weft-macos`, `cargo test -p weft-macos`(45 passed, 0 failed — `no_untranslated_korean_literals_in_macos_ui_sources`·`latte_and_mocha_semantic_pairs_meet_wcag_aa` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고, `xcrun swiftc` 컴파일·`codesign --force --sign -`·`codesign --verify --deep --strict`(`WeftWidget.appex`) 통과. Android 병합 후 `완료`로 전환한다.
-- **남은 쟁점**: Android `PF-10` 병합 대기. worktree `mise.toml` 미신뢰로 `./build.sh build --platform macos --mode release` 전체 번들 검증은 메인 병합 시 수행한다(개별 `swiftc` + Ad-hoc `codesign --verify --deep --strict`는 통과). `DQ-6` 제약으로 로컬 Ad-hoc 빌드의 알림 센터·바탕화면 위젯 갤러리 노출에는 `Apple Development`/`Developer ID` 서명 팀이 필요하므로 메뉴 막대 위젯을 기본 경로로 병행한다.
-- **검증 근거**: Android 완료 — `WidgetState.kt`(`parseWidgetInputSource`/`nextWidgetInputSource`/`canToggleWidgetSource`/`canStartWidgetSource`), `SessionController.switch(on, source)`·`Recorder.turnOn(source)`(마이크 권한 가드·기존 FGS 안전 가드 유지), `RecordingSwitch` `SOURCE_TOGGLE` 및 소스별 고유 `requestCode` `PendingIntent`, `widget_status.xml` 입력 소스 배지(`widget_source_chip.xml`, 4×1 이상 탭 전환·녹음/대기 중 잠금), `SettingsScreen` `오디오 · 기기` `위젯 기본 입력 소스`, `WidgetStateTest`(전환·권한 가드·개인정보 불변식) 추가. Gradle 검증 결과는 아래 §9.3 참조.
-- **남은 쟁점**: macOS 측 `PF-10` 병합 후 `완료` 전환. Android 실기기 홈 화면 위젯(4×1·좁은 폭·글자 200%·라이트/다크·한/영) 및 백그라운드 마이크 FGS 거절 시 안내 동작 실확인 필요. macOS WidgetKit `.appex` 알림 센터 실확인(`DQ-6` Ad-hoc 제약)은 메뉴 막대 위젯 실확인 + `WeftWidget.swift` 빌드·서명 검증으로 보완.
+- **검증 근거**: macOS(`561d79e`): `menubar.rs` `NSMenu` `입력 소스` 서브메뉴(체크 표시 + 소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url`(대소문자·끝 슬래시·빈 쿼리·잘못된 소스·중복/추가 파라미터·제어 문자·프래그먼트 방어), `prefs.rs` 소스 정규화, `widget_bridge.rs` 금지 필드 비노출 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시 + `MediumWidgetView` 4개 소스 칩 링크, 한/영 라벨), `main.rs` `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·메뉴 막대/스냅샷 동기화(`cargo fmt --check -p weft-macos`, `cargo test -p weft-macos` 45 passed, `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고, `xcrun swiftc`·`codesign --verify --deep --strict` 통과). Android(`ff52573`): `WidgetState.kt`(`parseWidgetInputSource`/`nextWidgetInputSource`/`canToggleWidgetSource`/`canStartWidgetSource`), `SessionController.switch(on, source)`·`Recorder.turnOn(source)`, `RecordingSwitch` `SOURCE_TOGGLE`·소스별 `requestCode`, `widget_status.xml` 입력 소스 배지(`widget_source_chip.xml`, `WIDE_DP = 180`·녹음/대기 중 잠금), `SettingsScreen` `오디오 · 기기` `위젯 기본 입력 소스`, `WidgetStateTest`(`:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleDebug` 148건 통과, 0 실패, 2 건너뜀).
+- **남은 쟁점**: worktree `mise.toml` 미신뢰로 `./build.sh build --platform macos --mode release` 전체 번들 검증은 `PF-15`에서 수행한다. `DQ-6` 제약으로 로컬 Ad-hoc 빌드의 알림 센터·바탕화면 위젯 갤러리 노출에는 `Apple Development`/`Developer ID` 서명 팀이 필요하므로 메뉴 막대 위젯을 기본 경로로 병행한다. Android 실기기 홈 화면 위젯(4×1·좁은 폭·글자 200%·라이트/다크·한/영) 및 백그라운드 마이크 FGS 거절 시 안내 동작 실확인은 `PF-12`–`PF-15`에서 수행한다.
 
 #### PF-11 — 문서·가이드·스펙·매뉴얼 최종 정합성 대조
 - **선행**: `PF-01`–`PF-10`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: `docs/11-ui-guide.md`, `docs/14-server-ui-guide.md`, `docs/18-desktop-ui-guide.md`, `docs/specs/{processing-backends,widget,storage,meeting-session,macos-audio-ble}.md`, `docs/manual/{build,macos,server}.md`, `README.md`(≤150줄 유지), `SUMMARY.ko.md`가 실제 구현 결과와 일치하는지 최종 점검·보정한다.
 - **완료 조건**: 문서·코드 불일치 0건, 내부 링크 깨짐 0건, `README.md` 150줄 이하 유지.
-- **검증 근거**: 미실행
+- **검증 근거**: `PF-01`–`PF-10` 병합본(`590f7a0`) 코드와 전 대상 문서 대조·보정 완료(`docs/21` `PF-03`/`PF-10` 중복 정리·`PF-01` 로그 태그 `LibreOmi` 교정·`PF-02` 상수 기록, `docs/11`/`14`/`18`, 스펙 5종, 매뉴얼 3종, `SUMMARY.ko.md`). 상대 마크다운 링크 검사 스크립트, `wc -l README.md`, `trail check` 결과는 본 브랜치 §9.3 및 커밋 검증 로그 기준.
 - **남은 쟁점**: 없음.
 
 ---
@@ -494,3 +488,4 @@ flowchart TD
 | 2027-01-01 | `PF-10` (macOS) | macOS 메뉴 막대 `입력 소스` 서브메뉴(체크 표시·소스별 즉시 녹음 시작)·`MenuCommand::SetInputSource`/`StartRecordingWithSource`·`parse_weft_url` 검증 강화(`set-source`/`start-recording?source=`, 기존 URL 호환), `widget_bridge` 정규화·개인정보 금지 필드 테스트, `WeftWidget.swift`(`SmallWidgetView` 소스 상시 표시, `MediumWidgetView` 4개 소스 칩 링크), `일반` 탭 `위젯 기본 입력 소스` 영속화(`Settings.widget_input_source`)·스냅샷/메뉴 막대 동기화. `fmt --check`·`cargo test -p weft-macos`(45 passed)·`clippy -D warnings`·`swiftc`·`WeftWidget.appex` `codesign --verify --deep --strict` 통과(Android 병합 전 `진행` 유지) | `feat/2027-01-01-pf10-macos-widget-source` |
 | 2027-01-01 | `PF-09` | Android 기능 동등화: 코어 `import_audio_wav`·UniFFI 래퍼(분할·병합·화자 프로필·WAV 가져오기), `AudioImport.kt`(SAF `MediaExtractor`+`MediaCodec`→16 kHz 모노 PCM16 WAV)·`Live`/`History` 진입점, `ConversationScreen` 경계 선택 분할·화자 병합 확인 다이얼로그, `SpeakersScreen`·`CalendarSettingsScreen`(권한·표시 체크박스 공유·`useCalendarContextForSummary` 토글)·2패인 임베드, `AudioImportTest`·`ScreenLogicTest`·한/영 문자열 추가. `weft-core`/`weft-ffi` fmt·clippy·test, `weft-macos` check, `:app:generateBindings :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`(145건 통과, 0 실패, 2 건너뜀) 통과 | `feat/2027-01-01-pf09-10-android` |
 | 2027-01-01 | `PF-10` (Android) | Android 홈 화면 위젯 입력 소스 선택·전환: `WidgetState` 소스 헬퍼·`inputSource`/`micAllowed`/`canToggleSource`, `SessionController.switch(on, source)`·`Recorder.turnOn(source)`(마이크 권한 가드·기존 FGS 안전 가드 유지), `RecordingSwitch` `SOURCE_TOGGLE`·소스별 `requestCode`, `widget_status.xml` 입력 소스 배지(`widget_source_chip.xml`, 4×1 이상 탭 전환·녹음 중 잠금), `SettingsScreen` `오디오 · 기기` `위젯 기본 입력 소스`, `WidgetStateTest`(전환·권한 가드·개인정보 불변식)·한/영 문자열 추가. `:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleDebug`(148건 통과, 0 실패, 2 건너뜀) 통과(macOS 병합 후 `완료` 전환) | `feat/2027-01-01-pf09-10-android` |
+| 2027-01-01 | `PF-11` | `PF-01`–`PF-10` 구현(`590f7a0`)과 문서·가이드(`docs/11`·`14`·`18`)·스펙(`processing-backends`·`widget`·`storage`·`meeting-session`·`macos-audio-ble`)·매뉴얼(`build`·`macos`·`server`)·`SUMMARY.ko.md`·`docs/21` 정합 대조 및 교정(`PF-03`/`PF-10` `완료`·중복 정리·`e0d5cba` 반영, `PF-01` 로그 태그 `LibreOmi` 교정, `PF-02` `OPENCODE_GO_*` 상수·`PF-06` `custom_headers` 보존·`PF-08` `tinyasr_threads`/Omi GATT·`PF-09` `AudioImport`/`CalendarSettingsScreen`·`PF-10` `WIDE_DP=180`/`SOURCE_TOGGLE`/`parse_weft_url` 반영). 상대 링크 검사 0건 깨짐, `README.md` 142줄(≤150), `trail check` 확인 | `docs/2027-01-01-pf11-doc-alignment` |

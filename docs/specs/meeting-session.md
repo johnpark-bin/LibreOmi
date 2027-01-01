@@ -62,10 +62,11 @@
 - `restore_segment_raw_text(conversation_id, segment_index)`는 `raw_text`가 있으면 `text`를 최초 원문으로 복원하고 `user_edited = false`로 돌린다.
 - 편집·마스킹·복원 후에는 Markdown 노트가 있으면 다시 쓰기를 큐잉한다.
 
-### 5. 외부 오디오/영상 파일 가져오기 (`DT-32`)
+### 5. 외부 오디오/영상 파일 가져오기 (`DT-32`, `PF-09`)
 
-- 지원 확장자(macOS): `wav`, `m4a`, `mp3`, `mp4`, `mov`, `aac`, `flac`, `caf`.
-- 입력은 로컬 16 kHz mono PCM으로 디코딩해 코어의 기존 파일 전사 파이프라인(`transcribe`)과 동일한 작업 대기열·`EgressPolicy`·화자 분리·마커·전체 복사 흐름으로 처리한다.
+- **macOS 지원 확장자**: `wav`, `m4a`, `mp3`, `mp4`, `mov`, `aac`, `flac`, `caf`.
+- **Android SAF(`OpenDocument`) 지원 확장자**: `wav`, `m4a`, `mp3`, `aac`, `flac`, `ogg`, `opus`. `AudioImport.kt`가 `MediaExtractor`+`MediaCodec`으로 스트리밍 디코딩(비디오 트랙·손상·크기 초과 거부, 임시 파일 정리)해 16 kHz 모노 PCM16 WAV를 만든 뒤 `Engine::import_audio_wav(path, started_at)`로 넘긴다.
+- 입력은 로컬 16 kHz mono PCM16 WAV로 변환해 코어의 기존 파일 전사 파이프라인(`transcribe`)과 동일한 작업 대기열·`EgressPolicy`·화자 분리·마커·전체 복사 흐름으로 처리한다.
 
 ### 6. 2차 확장 계약 (`DT-34`)
 
@@ -73,8 +74,8 @@
   - 기본값(`Keep7Days`)으로 7일간 원음을 보관해 재전사와 기록 내 전체·구간(`▶ MM:SS`) 동기화 재생을 지원한다. `DeleteAfterTranscribe`를 고르면 전사 완료 즉시 삭제한다.
   - 보관 중인 오디오는 대화 상세에서 "원음 삭제" 버튼으로 즉시 파기할 수 있고, 고정(`Pin`)한 대화는 자동 만료 삭제에서 제외된다.
   - 기록 상세 재생 바는 원음이 없을 때도 빈 공간으로 숨기지 않고 사유와 보관 설정 바로가기를 보여 준다.
-  - 녹음 구간 타임스탬프와 원음 프레임 사이를 정확히 맞추기 위해 앵커(`stream_ms ↔ wall_ms`)를 저장하고, 앞 무음·일시중지 구간이 있어도 해당 발화 시작 시점으로 시크한다.
-- **대화 분할/병합**: `split_conversation(id, at_ms)`와 `merge_conversations(first_id, second_id)`는 한 트랜잭션으로 전사 조각·마커·화자 이름을 재정렬하고, 각 대화의 Markdown 노트를 재큐잉한다.
+  - 녹음 구간 타임스탬프와 원음 프레임 사이를 정확히 맞추기 위해 코어 공통 `AudioTimelineSync`(`retained_audio_anchors:<id>`, `stream_ms ↔ wall_ms`)를 저장하고 FFI `retained_audio_info(id)`로 경로·실제 WAV 길이·앵커를 제공한다. 비재생 `.rec`는 원음으로 등록·반환하지 않으며, 지연 전사 분할(`others`) 시 `slice_pcm16_wav`로 각 대화에 원음 슬라이스를 연결한다.
+- **대화 분할/병합**: `split_conversation(id, at_ms)`와 `merge_conversations(first_id, second_id)`(FFI 노출 완료, macOS·Android 모두 분할 경계 선택 및 화자 병합 확인 다이얼로그 지원)는 한 트랜잭션으로 전사 조각·마커·화자 이름을 재정렬하고, 각 대화의 Markdown 노트를 재큐잉한다.
 - **화상회의 앱 감지 배너**: 기본 꺼짐(`DQ-8`). 켰을 때도 알림 배너만 띄우고 절대 자동 녹음하지 않는다.
 
 ## 수용 기준과 검증

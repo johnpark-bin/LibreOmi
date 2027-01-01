@@ -66,8 +66,12 @@ SQLite 파일은 이어받지 않는다(A-7). 비밀은 플랫폼의 비밀 저�
 
 - 검색은 전체를 훑는다. 데이터가 많아져 느려지면 전문 검색 색인을 넣는다. 1만 건에서 잰 값은
   [`mcp.md`](mcp.md)에 있다.
-- 예고([`../17-macos-desktop-plan.md`](../17-macos-desktop-plan.md) `DT-30`–`DT-50`):
-  - DB 파일명은 [`rebranding.md`](rebranding.md)에 따라 `weft.db`로 전환하며 구 `libreomi.db`는 자동 이행한다.
-  - 화자 이름(`speaker_names`), 회의 마커/메모(`markers`), 전사 편집·`raw_text` 복원은 [`meeting-session.md`](meeting-session.md) 및 [`diarization.md`](diarization.md)를 따른다.
-  - 캘린더 날짜 범위·일별 집계 쿼리(`list_queries_use_indexes`)는 [`calendar-view.md`](calendar-view.md)를 따른다.
-  - (2차) 선택적 원본 오디오 보관(`AudioRetention`)과 로컬 화자 음성 프로필(`speaker_profiles`, 백업 제외)은 각 2차 구현 시 스키마 마이그레이션으로 덧붙인다.
+- DB 파일명은 `weft.db`(`FILE_NAME`)이며 구 `libreomi.db`(`LEGACY_FILE_NAME`)는 자동 이행한다([`rebranding.md`](rebranding.md)).
+- 화자 이름(`speaker_names`), 회의 마커/메모(`markers`), 전사 편집·`raw_text` 복원은 [`meeting-session.md`](meeting-session.md) 및 [`diarization.md`](diarization.md)를 따른다.
+- 캘린더 날짜 범위·일별 집계 쿼리(`list_queries_use_indexes`)는 [`calendar-view.md`](calendar-view.md)를 따른다.
+- **원본 오디오 메타·앵커·가져오기 (`PF-01`, `PF-09`)**:
+  - `AudioTimelineSync`는 `retained_audio_anchors:<id>` JSON 키(`anchors: [[stream_ms, wall_ms], ...]`, `total_samples`)로 저장해 macOS·Android가 같은 스키마로 시크한다.
+  - FFI `retained_audio_info(id)`는 재생 가능한 원음 경로·실제 WAV 길이·앵커를 반환하며, `is_playable_audio_path`로 비재생 커스텀 `.rec` 파일의 오등록·반환을 차단한다.
+  - `transcribed()`가 긴 침묵으로 `others` 대화를 분할할 때 `slice_pcm16_wav`로 각 대화 구간의 WAV 슬라이스와 앵커를 연결한다.
+  - `Engine::import_audio_wav(path, started_at)`(FFI 동일)는 16 kHz 모노 PCM16 WAV 헤더를 검증한 뒤 `.rec`로 스트리밍 복사하고 `transcribe` 작업 대기열에 넣는다.
+- **로컬 화자 이름 사전 (`SpeakerProfile`, `PF-09`)**: `speaker_profiles` / `save_speaker_profile` / `delete_speaker_profile` / `delete_all_speaker_profiles` FFI가 구현됐으며 JSON 백업에서는 제외한다(자동 음성 임베딩 매칭은 `DQ-2` 대기).

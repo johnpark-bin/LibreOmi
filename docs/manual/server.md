@@ -159,7 +159,7 @@ tailscale serve --https=8443 off                                    # 끌 때
 
 폰 앱에 자체 서버 여러 대(예: Mac mini 1순위, Linux 서버 2순위)를 등록하고 우선순위를 정할 수 있다.
 
-1. 각 서버에서 토큰을 따로 만든 뒤 앱의 `설정` → `처리 구성` → 자체 서버 목록에 주소와 토큰을 추가한다.
+1. 각 서버에서 토큰을 따로 만든 뒤 앱의 `설정` → `자체 서버`에서 이름·주소·토큰·활성 여부·우선순위를 관리한다.
    위쪽(인덱스 0)이 1순위다.
 2. 각 서버 줄에서 연결 시험을 실행하면 모델 준비 상태와 함께 대기열 상태(`queue`: 대기·실행·오디오 길이·과부하
    여부)를 확인한다.
@@ -176,11 +176,13 @@ tailscale serve --https=8443 off                                    # 끌 때
 과부하 상한, API 키 상태를 관리한다. 기본 상태는 로컬 전용이며, 클라우드 경로를 직접 고르기 전에는 데이터가 밖으로
 나가지 않는다.
 
-- **전사(STT) 경로**: 1순위와 Fallback 순서(쉼표 구분)를 `local`(`llama-server`), `gemini`, `deepgram` 중에서
+- **전사(STT) 경로**: 1순위와 Fallback 순서(쉼표 구분)를 `local`(로컬 전사 모델), `gemini`, `deepgram` 중에서
   고른다. 클라우드 모델명을 비우면 기본값(`gemini-transcribe-1`, `nova-3`)을 쓴다.
-- **요약(LLM) 경로**: 1순위와 Fallback 순서를 `local`, `acp`, `openai`, `gemini`, `anthropic`,
+- **요약(LLM) 경로**: 1순위와 Fallback 순서를 `local`(`llama-server`), `acp`, `openai`, `gemini`, `anthropic`,
   `custom`(OpenAI 호환 주소·모델) 중에서 고른다. 클라우드 모델명을 비우면 기본값(`gpt-6-luna`,
-  `gemini-3.5-flash-lite`, `claude-haiku-5-5`)을 쓴다.
+  `gemini-3.5-flash-lite`, `claude-haiku-5-5`)을 쓴다. **`custom`이 1순위 또는 Fallback에 포함된 경우에만**
+  Custom URL·모델·추가 HTTP 헤더(`{{session_id}}` 대화별 안정 ID 치환 및 `OpenCode Go` 프리셋) 설정이 TUI·웹 양쪽에
+  나타나며, 웹 API(`SetLlmRouting.custom_headers`)에서 필드를 생략하면 기존 헤더를 유지한다.
 - **과부하 상한**: **최대 대기 건수**(`max_queued_jobs`)와 **최대 대기 오디오(분)**(`max_pending_audio_minutes`)를
   정한다(`0`이나 빈 값은 무제한). 상한에 닿으면 `/v1/info`의 `queue.overloaded`가 `true`가 되고, 새
   `PUT /v1/recordings/{id}`는 본문을 받기 전에 `503 overloaded`로 거절해 앱이 다음 순위 서버로 바로 전환하게
