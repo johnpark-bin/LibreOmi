@@ -49,7 +49,7 @@ macOS·Android 공통으로 지원한다. 2차 선택 작업으로 특정 인물
 - 각 전사 조각에 대해 시간 겹침 길이(`min(seg.end, turn.end) - max(seg.start, turn.start)`)가 가장 큰 `speaker_id`를 배정한다.
 - 여러 화자 구간이 같은 조각에 누적될 수 있으므로 동일 `speaker_id`의 겹침 길이를 **합산**해 최댓값을 선택한다.
 - 동률이면 먼저 시작하는 `speaker_id`를 고르고, 겹침이 전혀 없으면 기존 `speaker_id`(단일 화자 기본 `0`)를 유지한다.
-- `MicAndSystem` 채널 분리 규칙(DA-13):
+- `MicAndSystem` 채널 분리 규칙(DA-13, **향후 실제 듀얼 채널 분리 캡처 활성화 시 적용** — 현재 macOS 구현은 모노 믹스 캡처 + 사후 재화자구분):
   - 마이크 채널 발화는 `speaker_id = 0`, `is_user = true`("나")로 고정한다.
   - 시스템 오디오 채널 발화는 신경망 분리 결과에 `+1` 오프셋(`speaker_id = 1, 2, ...`, `is_user = false`)을 적용해 본인 채널과 절대 충돌하지 않게 한다.
 

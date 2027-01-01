@@ -317,7 +317,7 @@ impl<B: SttBackend> SttBackend for DiarizingStt<B> {
             pcm.extend_from_slice(&frame);
         }
         let settings = cfg.to_settings();
-        let _ = maybe_diarize_segments(
+        match maybe_diarize_segments(
             &self.models_root,
             self.sherpa_runtime_override.clone(),
             &settings,
@@ -326,7 +326,17 @@ impl<B: SttBackend> SttBackend for DiarizingStt<B> {
             recording.started_at,
             &mut segments,
             cancel,
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(BackendError::Cancelled) => return Err(BackendError::Cancelled),
+            Err(err) => {
+                // 화자 구분 실패가 이미 성공한 파일 전사 결과(`segments`)를 폐기하지 않도록 보호한다.
+                log::warn!(
+                    "event=macos_diarizer_skipped_after_stt model={} err={err}",
+                    self.model_id
+                );
+            }
+        }
         Ok(segments)
     }
 }

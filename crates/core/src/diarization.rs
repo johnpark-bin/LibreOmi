@@ -142,7 +142,9 @@ pub fn apply_turns_preserving_user(
 
 /// 화자 ID 재할당/압축 시 기존 수동 `speaker_names`를 세그먼트 다수결 겹침으로 안전하게 재매핑한다.
 /// 충돌(서로 다른 기존 이름이 같은 새 화자 ID를 최다 점유)하거나 대응 세그먼트가 사라진 이름은
-/// 잘못된 화자에게 붙지 않도록 버린다.
+/// 화자 ID 재할당/압축 시 기존 수동 `speaker_names`를 세그먼트 **발화 길이(ms) 가중 겹침**으로 재매핑한다.
+/// 양방향 모두 동률 충돌(`old_id -> 복수 new_id` 또는 `복수 old_id -> 같은 new_id`)이 생기거나
+/// 대응 세그먼트가 사라진 이름은 잘못된 화자에게 붙지 않도록 폐기한다.
 pub fn remap_speaker_names_by_segments(
     old_ids: &[i64],
     new_segments: &[Segment],
@@ -151,30 +153,38 @@ pub fn remap_speaker_names_by_segments(
     if old_names.is_empty() || old_ids.len() != new_segments.len() {
         return HashMap::new();
     }
-    // (old_id, new_id) -> count
-    let mut counts: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    let seg_weight = |seg: &Segment| -> u64 {
+        if let (Some(s), Some(e)) = (seg.start_at, seg.end_at)
+            && e > s
+        {
+            return (e - s) as u64;
+        }
+        let rel_ms = ((seg.end - seg.start) * 1_000.0).round();
+        if rel_ms.is_finite() && rel_ms >= 1.0 {
+            rel_ms as u64
+        } else {
+            1
+        }
+    };
+    let mut weights: BTreeMap<(i64, i64), u64> = BTreeMap::new();
     for (&old_id, seg) in old_ids.iter().zip(new_segments.iter()) {
         if old_names.contains_key(&old_id) {
-            *counts.entry((old_id, seg.speaker_id)).or_default() += 1;
+            *weights.entry((old_id, seg.speaker_id)).or_default() += seg_weight(seg);
         }
     }
-    // old_id별 최다 득표 new_id 산출.
-    let mut old_to_new: BTreeMap<i64, (i64, usize)> = BTreeMap::new();
-    for ((old_id, new_id), cnt) in counts {
-        match old_to_new.get(&old_id) {
-            Some(&(_, best_cnt)) if cnt <= best_cnt => {}
-            _ => {
-                old_to_new.insert(old_id, (new_id, cnt));
-            }
-        }
+    let mut by_old: BTreeMap<i64, Vec<(i64, u64)>> = BTreeMap::new();
+    for ((old_id, new_id), w) in weights {
+        by_old.entry(old_id).or_default().push((new_id, w));
     }
-    // 같은 new_id로 여러 named old_id가 몰리면 가장 많은 조각을 가진 쪽만 채택한다(동률이면 폐기).
-    let mut new_candidates: BTreeMap<i64, Vec<(i64, usize)>> = BTreeMap::new();
-    for (old_id, (new_id, cnt)) in old_to_new {
-        new_candidates
-            .entry(new_id)
-            .or_default()
-            .push((old_id, cnt));
+    let mut new_candidates: BTreeMap<i64, Vec<(i64, u64)>> = BTreeMap::new();
+    for (old_id, mut cands) in by_old {
+        cands.sort_by_key(|a| std::cmp::Reverse(a.1));
+        if cands.len() > 1 && cands[0].1 == cands[1].1 {
+            continue;
+        }
+        if let Some((new_id, w)) = cands.first().copied() {
+            new_candidates.entry(new_id).or_default().push((old_id, w));
+        }
     }
     let mut out = HashMap::new();
     for (new_id, mut cands) in new_candidates {
@@ -487,6 +497,14 @@ mod tests {
         let tie_segs = vec![seg(0, 1_000, 0), seg(1_000, 2_000, 0)];
         let tie_remapped = remap_speaker_names_by_segments(&[0, 2], &tie_segs, &names);
         assert!(tie_remapped.is_empty());
+        // 반대로 1개의 named old_id가 두 new_id로 동률 분할돼도 임의 귀속하지 않고 폐기한다.
+        let split_segs = vec![seg(0, 1_000, 0), seg(1_000, 2_000, 1)];
+        let split_remapped = remap_speaker_names_by_segments(&[0, 0], &split_segs, &names);
+        assert!(split_remapped.is_empty());
+        // 짧은 추임새(100ms) 다수보다 긴 본 발언(5000ms) 가중치가 우선한다.
+        let weighted_segs = vec![seg(0, 100, 1), seg(100, 200, 1), seg(200, 5_200, 0)];
+        let weighted_remapped = remap_speaker_names_by_segments(&[0, 0, 0], &weighted_segs, &names);
+        assert_eq!(weighted_remapped.get(&0).map(String::as_str), Some("김PM"));
     }
 }
 

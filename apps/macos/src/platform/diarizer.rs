@@ -185,6 +185,7 @@ pub fn stream_ms_to_wall_ms(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveDiarizeOutcome {
     Turns(Vec<SpeakerTurn>),
+    Disabled,
     NotInstalled,
     UnsupportedAudio(&'static str),
     EmptyAudio,
@@ -260,7 +261,7 @@ pub fn diarize_live_session_checked(
     cancel: &Cancel,
 ) -> LiveDiarizeOutcome {
     if !should_run_on_device_diarization(settings, model_id) {
-        return LiveDiarizeOutcome::EmptyAudio;
+        return LiveDiarizeOutcome::Disabled;
     }
     if !audio_path.is_file() {
         return LiveDiarizeOutcome::UnsupportedAudio("missing audio file");
@@ -363,7 +364,8 @@ pub fn diarize_live_session_file(
     ) {
         LiveDiarizeOutcome::Turns(turns) => Ok(turns),
         LiveDiarizeOutcome::ProcessFailed(msg) => Err(BackendError::Retryable(msg)),
-        LiveDiarizeOutcome::NotInstalled
+        LiveDiarizeOutcome::Disabled
+        | LiveDiarizeOutcome::NotInstalled
         | LiveDiarizeOutcome::UnsupportedAudio(_)
         | LiveDiarizeOutcome::EmptyAudio => Ok(Vec::new()),
     }
@@ -775,7 +777,7 @@ bad line
         };
         let turns = maybe_diarize_segments(
             &models,
-            Some(rt),
+            Some(rt.clone()),
             &titanet_settings,
             "cohere-transcribe-2.0-q8",
             &vec![1000i16; 32_000],
@@ -789,6 +791,59 @@ bad line
         assert_eq!(turns[0].speaker_id, 0);
         assert_eq!(turns[1].speaker_id, 1);
         assert_eq!(segs[0].speaker_id, 0);
+
+        // `diarize_live_session_checked` 비-WAV / 미설치 / 비활성 / 비정상 종료 검증.
+        let txt_path = dir.join("not_wav.opus");
+        fs::write(&txt_path, b"dummy").unwrap();
+        assert!(matches!(
+            diarize_live_session_checked(
+                &models,
+                Some(rt.clone()),
+                &titanet_settings,
+                "tinyasr",
+                &txt_path,
+                true,
+                None,
+                0,
+                &Cancel::default()
+            ),
+            LiveDiarizeOutcome::UnsupportedAudio(_)
+        ));
+        let disabled = Settings {
+            diarization_enabled: false,
+            ..titanet_settings.clone()
+        };
+        assert_eq!(
+            diarize_live_session_checked(
+                &models,
+                Some(rt.clone()),
+                &disabled,
+                "tinyasr",
+                &txt_path,
+                true,
+                None,
+                0,
+                &Cancel::default()
+            ),
+            LiveDiarizeOutcome::Disabled
+        );
+        let fail_cli = rt.join("bin/sherpa-onnx-offline-speaker-diarization");
+        fs::write(&fail_cli, b"#!/bin/sh\nexit 2\n").unwrap();
+        let mut perms = fs::metadata(&fail_cli).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fail_cli, perms).unwrap();
+        assert!(
+            SherpaDiarizer::new(models.clone(), Some(rt))
+                .diarize_pcm(
+                    &vec![1000i16; 16_000],
+                    "titanet",
+                    0.5,
+                    0,
+                    1,
+                    &Cancel::default()
+                )
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

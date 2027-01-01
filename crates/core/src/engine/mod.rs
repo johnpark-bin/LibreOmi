@@ -687,24 +687,34 @@ impl Engine {
         if turns.is_empty() {
             return Ok(0);
         }
-        let (changed, queued) = self.shared.store().transaction(|s| {
+        let (changed, saved, queued) = self.shared.store().transaction(|s| {
             let Some(mut conv) = s.conversation(conversation_id)? else {
-                return Ok((0, false));
+                return Ok((0, false, false));
             };
             if conv.segments.is_empty() {
-                return Ok((0, false));
+                return Ok((0, false, false));
             }
             let original_ids: Vec<i64> = conv.segments.iter().map(|seg| seg.speaker_id).collect();
-            let all_absolute = conv
+            // `turns`는 항상 `wall_ms` 기준이므로 절대 시각(`start_at`/`end_at`)을 가진 비-사용자 조각에만 매핑한다.
+            let abs_indices: Vec<usize> = conv
                 .segments
                 .iter()
-                .filter(|seg| !seg.is_user)
-                .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
-            crate::diarization::apply_turns_preserving_user(
-                &mut conv.segments,
-                turns,
-                all_absolute,
-            );
+                .enumerate()
+                .filter_map(|(i, seg)| {
+                    (!seg.is_user && seg.start_at.is_some() && seg.end_at.is_some()).then_some(i)
+                })
+                .collect();
+            if !abs_indices.is_empty() {
+                let mut abs_target: Vec<crate::model::Segment> = abs_indices
+                    .iter()
+                    .map(|&i| conv.segments[i].clone())
+                    .collect();
+                crate::diarization::apply_turns_preserving_user(&mut abs_target, turns, true);
+                for (&i, seg) in abs_indices.iter().zip(abs_target) {
+                    conv.segments[i].speaker_id = seg.speaker_id;
+                }
+            }
+            crate::diarization::compact_segment_speakers(&mut conv.segments);
             let remapped_names = crate::diarization::remap_speaker_names_by_segments(
                 &original_ids,
                 &conv.segments,
@@ -719,7 +729,7 @@ impl Engine {
                 .filter(|(seg, orig)| seg.speaker_id != **orig)
                 .count();
             if changed == 0 && !names_changed {
-                return Ok((0, false));
+                return Ok((0, false, false));
             }
             s.save_conversation(&conv)?;
             let mut queued = false;
@@ -727,9 +737,9 @@ impl Engine {
                 s.put_job(NOTE, conversation_id, "", now_ms())?;
                 queued = true;
             }
-            Ok((changed, queued))
+            Ok((changed, true, queued))
         })?;
-        if changed > 0 {
+        if saved {
             self.shared.changed(&[Topic::Conversations]);
             if queued {
                 self.jobs_changed();
