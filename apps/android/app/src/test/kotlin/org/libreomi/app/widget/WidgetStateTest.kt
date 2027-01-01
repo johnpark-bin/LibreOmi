@@ -6,6 +6,7 @@ import org.junit.Test
 import org.libreomi.app.device.DeviceLink
 import org.libreomi.app.device.DeviceOverview
 import org.libreomi.app.session.SessionProblem
+import org.libreomi.app.session.shouldNotifyPhoneMicBlocked
 import org.libreomi.app.widget.WidgetState.Button
 import org.libreomi.app.widget.WidgetState.Phase
 import uniffi.weft.DeviceStorage
@@ -136,5 +137,16 @@ class WidgetStateTest {
         for (name in forbidden) {
             assertEquals("forbidden field $name found", false, fieldNames.any { it.contains(name) })
         }
+    }
+
+    @Test
+    fun phoneMicTurnOnOpensAppWhileOmiKeepsBackgroundStart() {
+        assertEquals(WidgetTurnOnAction.OPEN_APP_AND_START, widgetTurnOnAction(Source.PHONE_MIC))
+        assertEquals(WidgetTurnOnAction.START_IN_BACKGROUND, widgetTurnOnAction(Source.OMI))
+
+        assertEquals(true, shouldNotifyPhoneMicBlocked(Source.PHONE_MIC, SessionProblem.ServiceBlocked, inForeground = false))
+        assertEquals(false, shouldNotifyPhoneMicBlocked(Source.PHONE_MIC, SessionProblem.ServiceBlocked, inForeground = true))
+        assertEquals(false, shouldNotifyPhoneMicBlocked(Source.PHONE_MIC, SessionProblem.MicrophonePermission, inForeground = false))
+        assertEquals(false, shouldNotifyPhoneMicBlocked(Source.OMI, SessionProblem.ServiceBlocked, inForeground = false))
     }
 }

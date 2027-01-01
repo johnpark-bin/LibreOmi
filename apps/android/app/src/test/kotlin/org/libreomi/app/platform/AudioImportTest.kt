@@ -1,7 +1,10 @@
 package org.libreomi.app.platform
 
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,5 +126,71 @@ class AudioImportTest {
         val resampler = PcmResampler(16_000, 2, PcmEncoding.PCM_16)
         assertEquals(0, resampler.process(byteArrayOf(1, 2, 3)).size)
         assertEquals(0, resampler.process(ByteArray(0)).size)
+    }
+
+    @Test
+    fun runAudioImportDeletesTempWavOnSuccessFailureAndCancellation() = runBlocking {
+        // 1. 정상 완료
+        val okFile = File.createTempFile("weft-import-test-ok-", ".wav")
+        var enqueued = false
+        runAudioImport(
+            decode = { onCreated ->
+                onCreated(okFile)
+                ImportedAudio(okFile, 1_000L, 16_000L)
+            },
+            enqueue = { enqueued = true },
+        )
+        assertTrue(enqueued)
+        assertFalse(okFile.exists())
+
+        // 2. 디코딩 완료 직후 CancellationException 발생 시에도 생성 콜백으로 기록한 임시 파일 삭제
+        val cancelDecodeFile = File.createTempFile("weft-import-test-cancel-dec-", ".wav")
+        var decodeCancelled = false
+        try {
+            runAudioImport(
+                decode = { onCreated ->
+                    onCreated(cancelDecodeFile)
+                    throw CancellationException("left screen right after decode")
+                },
+                enqueue = { throw AssertionError("enqueue must not run") },
+            )
+        } catch (_: CancellationException) {
+            decodeCancelled = true
+        }
+        assertTrue(decodeCancelled)
+        assertFalse(cancelDecodeFile.exists())
+
+        // 3. 대기열 등록 중 취소·실패 시에도 삭제
+        val cancelEnqueueFile = File.createTempFile("weft-import-test-cancel-enq-", ".wav")
+        var enqueueCancelled = false
+        try {
+            runAudioImport(
+                decode = { onCreated ->
+                    onCreated(cancelEnqueueFile)
+                    ImportedAudio(cancelEnqueueFile, 1_000L, 16_000L)
+                },
+                enqueue = { throw CancellationException("cancelled during enqueue") },
+            )
+        } catch (_: CancellationException) {
+            enqueueCancelled = true
+        }
+        assertTrue(enqueueCancelled)
+        assertFalse(cancelEnqueueFile.exists())
+
+        val failEnqueueFile = File.createTempFile("weft-import-test-fail-", ".wav")
+        var failed = false
+        try {
+            runAudioImport(
+                decode = { onCreated ->
+                    onCreated(failEnqueueFile)
+                    ImportedAudio(failEnqueueFile, 1_000L, 16_000L)
+                },
+                enqueue = { throw IllegalStateException("enqueue failed") },
+            )
+        } catch (_: IllegalStateException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertFalse(failEnqueueFile.exists())
     }
 }

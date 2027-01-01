@@ -10,15 +10,17 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewModelScope
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.libreomi.app.R
@@ -242,13 +244,19 @@ data class ImportedAudio(
  * Android `MediaExtractor` + `MediaCodec`으로 외부 오디오 URI를 임시 16 kHz 모노 PCM16 WAV 파일로 디코딩한다.
  * 실패하거나 비디오 전용/지원 불가 코덱이면 임시 파일을 즉시 삭제하고 [AudioImportFailure]를 던진다.
  */
-fun decodeAudioUriToWav(context: Context, uri: Uri, cacheDir: File): ImportedAudio {
+fun decodeAudioUriToWav(
+    context: Context,
+    uri: Uri,
+    cacheDir: File,
+    onTempFileCreated: (File) -> Unit = {},
+): ImportedAudio {
     val mimeHint = context.contentResolver.getType(uri)
     if (!isSupportedAudioMime(mimeHint)) {
         throw AudioImportFailure.UnsupportedFormat
     }
     cacheDir.mkdirs()
     val tmpFile = File.createTempFile("weft-import-", ".wav", cacheDir)
+    onTempFileCreated(tmpFile)
     var extractor: MediaExtractor? = null
     var codec: MediaCodec? = null
     var completed = false
@@ -413,31 +421,63 @@ private fun MediaFormat.safeInt(key: String, fallback: Int): Int =
     if (containsKey(key)) getInteger(key) else fallback
 
 /**
+ * 오디오 디코딩과 대기열 등록을 실행하고, 성공·실패·코루틴 취소 어느 경로에서든 임시 WAV 파일을 정리한다.
+ * 디코딩 직후 `CancellationException`으로 반환값이 유실되지 않도록 생성 시점에 파일 참조를 기록하고
+ * `NonCancellable` 문맥에서 삭제한다.
+ */
+internal suspend fun runAudioImport(
+    decode: suspend (onTempFileCreated: (File) -> Unit) -> ImportedAudio,
+    enqueue: suspend (ImportedAudio) -> Unit,
+    onDelete: (File) -> Boolean = { it.delete() },
+): ImportedAudio {
+    val created = AtomicReference<File?>(null)
+    try {
+        val imported = decode { file -> created.set(file) }
+        created.set(imported.wavFile)
+        enqueue(imported)
+        return imported
+    } finally {
+        val file = created.getAndSet(null)
+        if (file != null) {
+            withContext(NonCancellable) {
+                onDelete(file)
+            }
+        }
+    }
+}
+
+/**
  * SAF 문서 선택기로 외부 오디오 파일을 골라 백그라운드에서 16 kHz 모노 PCM16 WAV로 디코딩한 뒤
- * 코어 전사 대기열(`importAudioWav`)에 투입한다. 임시 파일은 성공·실패 모두 즉시 정리한다.
+ * 코어 전사 대기열(`importAudioWav`)에 투입한다. 임시 파일은 성공·실패·취소 모두 즉시 정리한다.
  */
 @Composable
 fun rememberAudioImporter(): () -> Unit {
     val ui = LocalUi.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        // 화면 전환으로 취소되지 않도록 Act의 ViewModel 스코프에서 실행하고,
+        // 프로세스 종료·파괴로 취소돼도 runAudioImport의 NonCancellable 정리로 임시 파일을 지운다.
+        ui.act.viewModelScope.launch {
             val activeState = ui.services.session.snapshot.value?.state
             if (activeState != null && activeState != State.IDLE) {
                 ui.act.show(R.string.import_audio_busy)
                 return@launch
             }
             ui.act.show(R.string.import_audio_started)
-            var imported: ImportedAudio? = null
             try {
-                imported = withContext(Dispatchers.IO) {
-                    decodeAudioUriToWav(context.applicationContext, uri, context.cacheDir)
-                }
-                val wavPath = imported.wavFile.absolutePath
-                val startedAt = System.currentTimeMillis()
-                ui.data.io { importAudioWav(wavPath, startedAt) }
+                runAudioImport(
+                    decode = { onCreated ->
+                        withContext(Dispatchers.IO) {
+                            decodeAudioUriToWav(appContext, uri, appContext.cacheDir, onCreated)
+                        }
+                    },
+                    enqueue = { imported ->
+                        val wavPath = imported.wavFile.absolutePath
+                        val startedAt = System.currentTimeMillis()
+                        ui.data.io { importAudioWav(wavPath, startedAt) }
+                    },
+                )
                 ui.act.show(text(R.string.import_audio_done), R.string.common_view) {
                     ui.go(Routes.QUEUE)
                 }
@@ -445,8 +485,6 @@ fun rememberAudioImporter(): () -> Unit {
                 ui.act.show(e.messageRes)
             } catch (e: CoreException) {
                 ui.act.show(e.problem().toText())
-            } finally {
-                imported?.wavFile?.delete()
             }
         }
     }

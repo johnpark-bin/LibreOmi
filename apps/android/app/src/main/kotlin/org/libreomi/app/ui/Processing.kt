@@ -376,6 +376,20 @@ fun validateCustomHeaderError(name: String, value: String): Int? = try {
 /** 헤더 목록에서 원문 대신 안전한 요약만 보여 준다(공개된 OpenCode Go 템플릿만 예외). */
 fun headerUsesSessionTemplate(value: String): Boolean = value.contains("{{session_id}}")
 
+/** 공개된 OpenCode Go 세션 템플릿(`weft-{{session_id}}`) 여부. 이 값만 UI에서 평문으로 노출한다. */
+fun isPublicCustomHeaderValue(value: String, openCodeTemplateValue: String): Boolean =
+    value == openCodeTemplateValue
+
+/**
+ * 헤더 저장 시 실제 저장 값을 정한다.
+ * 기존 헤더 편집 중 입력란이 비어 있으면 기존 값을 유지하고, 새 값이 있으면 교체한다.
+ */
+fun resolveCustomHeaderSaveValue(initial: CustomHeader?, typedValue: String): String {
+    val trimmed = typedValue.trim()
+    if (trimmed.isNotEmpty()) return trimmed
+    return initial?.value.orEmpty()
+}
+
 // --- 다중 자체 서버 프로파일 ---------------------------------------------------
 
 /** 코어 이행 전 스냅샷에서도 구 `serverUrl`을 `default` 프로파일로 일관되게 다룬다. */
@@ -534,6 +548,10 @@ fun cloudLlmComplete(settings: Settings, secrets: Set<SecretKey>): Boolean = whe
     CloudLlm.CUSTOM -> settings.customLlmUrl.isNotBlank() && settings.cloudLlmModelFor(CloudLlm.CUSTOM).isNotBlank()
     else -> settings.cloudLlm.secret() in secrets
 }
+
+/** 선택된 클라우드 LLM 제공자를 1순위 백엔드와 무관하게 직접 시험할 수 있는지(전송 정책은 준수). */
+fun canTestCloudLlm(settings: Settings, secrets: Set<SecretKey>): Boolean =
+    settings.egressPolicy.allowsBackend(Backend.CLOUD) && cloudLlmComplete(settings, secrets)
 
 // --- 설정 누락 경고 -----------------------------------------------------------
 

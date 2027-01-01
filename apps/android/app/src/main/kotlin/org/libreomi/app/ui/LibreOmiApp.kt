@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import org.libreomi.app.R
 import uniffi.weft.Event
 import uniffi.weft.Notice
+import uniffi.weft.Source
 import uniffi.weft.State
 
 object Routes {
@@ -114,7 +115,13 @@ private enum class Tab(val route: String, @param:StringRes val label: Int, @para
 }
 
 @Composable
-fun LibreOmiApp(services: Services, requested: String? = null, onOpened: () -> Unit = {}) = LibreOmiTheme {
+fun LibreOmiApp(
+    services: Services,
+    requested: String? = null,
+    onOpened: () -> Unit = {},
+    requestedStartSource: Source? = null,
+    onStartSourceHandled: () -> Unit = {},
+) = LibreOmiTheme {
     val nav = rememberNavController()
     val act = viewModel { Act() }
     val snackbar = remember { SnackbarHostState() }
@@ -127,12 +134,23 @@ fun LibreOmiApp(services: Services, requested: String? = null, onOpened: () -> U
         // 저장에 실패해도 이번 실행에서는 넘어간다.
         var passed by rememberSaveable { mutableStateOf(false) }
         if (settings.rationaleShown || passed) {
+            val startPhoneMic by rememberUpdatedState(rememberStartListening(Source.PHONE_MIC))
             AskForNotifications()
             Main(ui, nav)
             LaunchedEffect(requested) {
                 if (requested != null) {
                     nav.open(requested)
                     onOpened()
+                }
+            }
+            LaunchedEffect(requestedStartSource) {
+                if (requestedStartSource == Source.PHONE_MIC) {
+                    nav.open(Routes.LIVE)
+                    val active = services.session.snapshot.value?.state
+                    if (active == null || active == State.IDLE) {
+                        startPhoneMic()
+                    }
+                    onStartSourceHandled()
                 }
             }
         } else {

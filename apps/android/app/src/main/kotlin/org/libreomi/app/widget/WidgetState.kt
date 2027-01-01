@@ -22,6 +22,21 @@ fun widgetInputSourceValue(source: Source): String =
 fun nextWidgetInputSource(current: Source): Source =
     if (current == Source.PHONE_MIC) Source.OMI else Source.PHONE_MIC
 
+/** 위젯에서 녹음 시작 버튼을 눌렀을 때 OS 백그라운드 제한에 따른 실행 경로. */
+enum class WidgetTurnOnAction {
+    /** Omi는 기존 백그라운드 브로드캐스트로 FGS를 시작한다. */
+    START_IN_BACKGROUND,
+    /** 휴대폰 마이크는 Android 12+ 백그라운드 FGS 제한을 피해 앱을 포그라운드로 열어 시작한다. */
+    OPEN_APP_AND_START,
+}
+
+fun widgetTurnOnAction(inputSource: Source): WidgetTurnOnAction =
+    if (inputSource == Source.PHONE_MIC) {
+        WidgetTurnOnAction.OPEN_APP_AND_START
+    } else {
+        WidgetTurnOnAction.START_IN_BACKGROUND
+    }
+
 /** 녹음 중·시작 중·종료 중·기기 대기 중에는 위젯 소스 전환을 막는다. */
 fun canToggleWidgetSource(phase: WidgetState.Phase): Boolean = when (phase) {
     WidgetState.Phase.LISTENING,

@@ -192,4 +192,13 @@ class AdaptiveLayoutTest {
         assertEquals("Preview excerpt", conversationListSecondaryText(summary))
         assertEquals("Summary wins", conversationListSecondaryText(summary.copy(summary = "Summary wins")))
     }
+
+    @Test
+    fun narrowTwoPaneHistoryCollapsesToolbarActions() {
+        assertFalse(shouldCollapseHistoryActions(inTwoPane = false, widthClass = WidthClass.COMPACT, paneWidthDp = 360f))
+        assertTrue(shouldCollapseHistoryActions(inTwoPane = true, widthClass = WidthClass.MEDIUM))
+        assertFalse(shouldCollapseHistoryActions(inTwoPane = true, widthClass = WidthClass.EXPANDED))
+        assertTrue(shouldCollapseHistoryActions(inTwoPane = true, widthClass = WidthClass.EXPANDED, paneWidthDp = 380f))
+        assertFalse(shouldCollapseHistoryActions(inTwoPane = true, widthClass = WidthClass.MEDIUM, paneWidthDp = 420f))
+    }
 }

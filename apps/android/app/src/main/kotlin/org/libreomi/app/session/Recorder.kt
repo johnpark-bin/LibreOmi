@@ -152,7 +152,7 @@ class Recorder(
         if (running != null) return
         val target = source ?: parseWidgetInputSource(data.settings.value.widgetInputSource)
         if (target == Source.PHONE_MIC) {
-            if (!microphoneAllowed()) return fail(SessionProblem.MicrophonePermission)
+            if (!microphoneAllowed()) return fail(SessionProblem.MicrophonePermission, Source.PHONE_MIC)
             return begin(Source.PHONE_MIC)
         }
         if (device.state.value.link == DeviceLink.CONNECTED || data.settings.value.savedDeviceId.isEmpty()) return begin(Source.OMI)
@@ -189,7 +189,7 @@ class Recorder(
         // 줄을 서는 동안 바뀌었을 수 있으니 지금 상태를 본다.
         val wearable = device.state.value
         if (source == Source.OMI && wearable.link != DeviceLink.CONNECTED) return fail(SessionProblem.NotConnected)
-        if (source == Source.PHONE_MIC && !microphoneAllowed()) return fail(SessionProblem.MicrophonePermission)
+        if (source == Source.PHONE_MIC && !microphoneAllowed()) return fail(SessionProblem.MicrophonePermission, Source.PHONE_MIC)
 
         if (!hold(source)) return
         try {
@@ -212,7 +212,7 @@ class Recorder(
         }
         if (!receiving) {
             end()
-            fail(if (source == Source.PHONE_MIC) SessionProblem.MicrophoneFailed else SessionProblem.NotConnected)
+            fail(if (source == Source.PHONE_MIC) SessionProblem.MicrophoneFailed else SessionProblem.NotConnected, source)
         }
         Log.i(AndroidLog.TAG, "task=session.start result=${if (receiving) "ok" else "failed"} source=$source")
     }
@@ -238,7 +238,7 @@ class Recorder(
         currentProblem.value = SessionProblem.ServiceBlocked
         // 서비스 없이 시작하면 Android가 곧 프로세스를 얼려 녹음하는 것처럼만 보인다.
         startWhenVisible = source == Source.OMI
-        if (startWhenVisible && !foreground.value) notifications.tapToRecord()
+        if (!foreground.value) notifications.tapToRecord(source)
         return false
     }
 
@@ -279,15 +279,15 @@ class Recorder(
     }
 
     /** 보이지 않을 때의 실패는 알림으로도 말한다. 버튼을 누른 사람은 화면을 보고 있지 않다. */
-    private fun fail(problem: SessionProblem) {
+    private fun fail(problem: SessionProblem, source: Source? = null) {
         currentProblem.value = problem
-        if (!foreground.value) notifications.recordingFailed()
+        if (!foreground.value) notifications.recordingFailed(source)
     }
 
     private suspend fun microphoneFailed() {
         if (running != Source.PHONE_MIC) return
         end()
-        fail(SessionProblem.MicrophoneFailed)
+        fail(SessionProblem.MicrophoneFailed, Source.PHONE_MIC)
     }
 
     // --- 연결 ---

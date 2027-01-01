@@ -589,6 +589,8 @@ fun Screen(
     title: String,
     /** 하단 탭의 화면이면 false. */
     canGoBack: Boolean = true,
+    /** 2패인 상세처럼 본문에 같은 제목이 이미 있으면 상단 바 제목 텍스트를 숨긴다. */
+    showTitle: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     navigation: (@Composable () -> Unit)? = null,
     floating: @Composable () -> Unit = {},
@@ -601,6 +603,7 @@ fun Screen(
     val ui = LocalUi.current
     val embedded = LocalEmbeddedPane.current
     val paneSide = LocalPaneSide.current
+    val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
     val showBack = canGoBack && !embedded
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -624,14 +627,16 @@ fun Screen(
         topBar = {
             TopAppBar(
                 title = {
-                    CappedText {
-                        Text(
-                            title,
-                            Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.run { if (canGoBack || embedded) titleLarge else headlineSmall },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (showTitle && title.isNotEmpty()) {
+                        CappedText {
+                            Text(
+                                title,
+                                Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.run { if (canGoBack || embedded) titleLarge else headlineSmall },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -641,6 +646,7 @@ fun Screen(
                     }
                 },
                 actions = actions,
+                expandedHeight = if (compactHeight) Sizes.touch else TopAppBarDefaults.TopAppBarExpandedHeight,
                 windowInsets = topBarInsets,
                 scrollBehavior = scroll,
             )
@@ -685,13 +691,16 @@ fun CardScreen(
     canGoBack: Boolean = true,
     maxContentWidth: Dp? = Sizes.content,
     content: @Composable ColumnScope.() -> Unit,
-) = Screen(title, canGoBack, maxContentWidth = maxContentWidth) { padding ->
-    Column(
-        Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = Space.l, vertical = Space.s),
-        verticalArrangement = Arrangement.spacedBy(Space.m),
-        content = content,
-    )
+) {
+    val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
+    Screen(title, canGoBack, maxContentWidth = maxContentWidth) { padding ->
+        Column(
+            Modifier.padding(padding).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.l, vertical = if (compactHeight) Space.xs else Space.s),
+            verticalArrangement = Arrangement.spacedBy(if (compactHeight) Space.s else Space.m),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -709,10 +718,11 @@ fun AppCard(
 /** 제목이 있는 묶음. 안에 든 것마다 바탕을 나누므로 줄 사이에 선을 긋지 않는다. */
 @Composable
 fun Section(@StringRes title: Int, @StringRes description: Int? = null, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
+    Column(verticalArrangement = Arrangement.spacedBy(if (compactHeight) Space.xs else Space.s)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (compactHeight) Space.hair else Space.xs)) {
             Heading(title)
-            if (description != null) {
+            if (description != null && !compactHeight) {
                 Hint(stringResource(description), Modifier.padding(horizontal = Space.xs))
             }
         }
@@ -750,12 +760,15 @@ private fun Segments(content: @Composable () -> Unit) {
 fun Heading(@StringRes title: Int, modifier: Modifier = Modifier) = Heading(stringResource(title), modifier)
 
 @Composable
-fun Heading(title: String, modifier: Modifier = Modifier) = Text(
-    title,
-    modifier.padding(start = Space.xs, top = Space.s).semantics { heading() },
-    color = MaterialTheme.colorScheme.primary,
-    style = MaterialTheme.typography.titleSmall,
-)
+fun Heading(title: String, modifier: Modifier = Modifier) {
+    val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
+    Text(
+        title,
+        modifier.padding(start = Space.xs, top = if (compactHeight) Space.xs else Space.s).semantics { heading() },
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall,
+    )
+}
 
 /** 이유와 다음 행동이 있는 카드. */
 @Composable
@@ -850,24 +863,29 @@ private fun LineBody(
     leading: (@Composable () -> Unit)?,
     selected: Boolean = false,
     trailing: @Composable () -> Unit,
-) = Row(
-    modifier.fillMaxWidth().heightIn(min = Sizes.line).padding(horizontal = Space.l, vertical = Space.m),
-    horizontalArrangement = Arrangement.spacedBy(Space.l),
-    verticalAlignment = Alignment.CenterVertically,
 ) {
-    leading?.invoke()
-    Column(Modifier.weight(1f)) {
-        val scheme = MaterialTheme.colorScheme
-        val titleColor = when {
-            !enabled -> scheme.onSurface.copy(alpha = 0.5f)
-            selected -> scheme.onPrimaryContainer
-            else -> scheme.onSurface
+    val compactHeight = LocalWindowAdaptiveInfo.current.heightClass == HeightClass.COMPACT
+    Row(
+        modifier.fillMaxWidth()
+            .heightIn(min = if (compactHeight) Sizes.touch else Sizes.line)
+            .padding(horizontal = Space.l, vertical = if (compactHeight) Space.s else Space.m),
+        horizontalArrangement = Arrangement.spacedBy(Space.l),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f)) {
+            val scheme = MaterialTheme.colorScheme
+            val titleColor = when {
+                !enabled -> scheme.onSurface.copy(alpha = 0.5f)
+                selected -> scheme.onPrimaryContainer
+                else -> scheme.onSurface
+            }
+            val subtitleColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+            Text(title, color = titleColor)
+            if (!subtitle.isNullOrBlank()) Hint(subtitle, color = subtitleColor)
         }
-        val subtitleColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-        Text(title, color = titleColor)
-        if (!subtitle.isNullOrBlank()) Hint(subtitle, color = subtitleColor)
+        trailing()
     }
-    trailing()
 }
 
 /** 지금 값을 보이고, 누르면 고르는 대화상자를 연다. */
