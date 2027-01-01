@@ -5972,6 +5972,10 @@ impl WeftView {
     }
 
     fn set_capture_mode(&mut self, mode: CaptureMode, cx: &mut Context<Self>) {
+        if !self.recording {
+            self.set_widget_input_source(mode, cx);
+            return;
+        }
         self.capture_mode = mode;
         if let Some(engine) = &self.engine {
             let key = prefs::capture_mode_to_key(mode);
