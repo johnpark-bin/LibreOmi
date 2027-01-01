@@ -6,9 +6,10 @@ use weft_core::{
     audio::{MAX_GAIN_DB, MIN_GAIN_DB},
     model::Backend,
     settings::{
-        ButtonAction, CloudLlm, CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER,
-        OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER, ServerProfile, Settings,
-        clean_fallbacks, normalize_server_url, opencode_go_header, validate_custom_header,
+        ButtonAction, CloudLlm, CustomHeader, EgressPolicy, OPENCODE_GO_BASE_URL,
+        OPENCODE_GO_SESSION_HEADER, OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER,
+        ServerProfile, Settings, clean_fallbacks, normalize_server_url, opencode_go_header,
+        validate_custom_header,
     },
 };
 
@@ -324,6 +325,21 @@ pub fn normalize_conversation_edit(title: &str, summary: &str) -> (String, Strin
 }
 
 pub const FALLBACK_POOL: [Backend; 3] = [Backend::OnDevice, Backend::Server, Backend::Cloud];
+pub const LLM_FALLBACK_POOL: [Backend; 4] = [
+    Backend::OnDevice,
+    Backend::Server,
+    Backend::Cloud,
+    Backend::Acp,
+];
+/// macOS 로컬 ACP 에이전트 프리셋 ID 목록(`weft_core::backend::acp`와 1:1 매칭).
+pub const ACP_PRESET_IDS: [&str; 6] = [
+    "claude-haiku",
+    "claude-sonnet",
+    "codex",
+    "antigravity",
+    "opencode",
+    weft_core::backend::acp::CUSTOM_AGENT_ID,
+];
 pub const TINYASR_THREAD_OPTIONS: [u8; 6] = [0, 1, 2, 4, 6, 8];
 pub const ALL_BUTTON_ACTIONS: [ButtonAction; 4] = [
     ButtonAction::None,
@@ -344,6 +360,136 @@ pub fn fallback_candidates(primary: Backend, current: &[Backend]) -> Vec<Backend
         .into_iter()
         .filter(|b| *b != primary && !normalized.contains(b))
         .collect()
+}
+
+/// LLM 전용 Fallback 후보(macOS 로컬 ACP 포함).
+pub fn llm_fallback_candidates(primary: Backend, current: &[Backend]) -> Vec<Backend> {
+    if primary == Backend::Disabled {
+        return Vec::new();
+    }
+    let normalized = clean_fallbacks(primary, current);
+    LLM_FALLBACK_POOL
+        .into_iter()
+        .filter(|b| *b != primary && !normalized.contains(b))
+        .collect()
+}
+
+/// LLM Fallback 목록에 로컬 ACP가 포함됐는지 판정한다.
+pub fn fallbacks_include_acp(llm_fallbacks: &[Backend]) -> bool {
+    llm_fallbacks.contains(&Backend::Acp)
+}
+
+/// 로컬 ACP는 외부 AI 제공자로 텍스트를 전송하므로 `Standard` 정책에서만 허용한다.
+pub fn can_select_acp_llm(policy: EgressPolicy) -> bool {
+    policy == EgressPolicy::Standard
+}
+
+/// 로컬 ACP 연결 테스트 실행 가능 여부 가드.
+pub fn can_test_acp_llm(policy: EgressPolicy, running: bool, ready: bool) -> bool {
+    policy == EgressPolicy::Standard && !running && ready
+}
+
+/// 사용자 지정 ACP 인자 문자열 파싱 오류. 오류에 원문 인자 값을 포함하지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpArgsError {
+    UnclosedQuote,
+    TrailingEscape,
+    ControlCharacter,
+}
+
+/// 셸을 사용하지 않고 공백/따옴표 기준으로 인자 배열을 파싱한다.
+/// 셸 메타문자(`;`, `|`, `$()`, 백틱 등)는 해석하지 않고 리터럴 문자로 유지한다.
+pub fn parse_acp_args(raw: &str) -> Result<Vec<String>, AcpArgsError> {
+    if raw.chars().any(char::is_control) {
+        return Err(AcpArgsError::ControlCharacter);
+    }
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' {
+                    match chars.peek().copied() {
+                        Some(next @ ('"' | '\\')) => {
+                            cur.push(next);
+                            chars.next();
+                        }
+                        Some(_) => cur.push('\\'),
+                        None => return Err(AcpArgsError::TrailingEscape),
+                    }
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+            None => {
+                if ch.is_whitespace() {
+                    if in_token {
+                        args.push(std::mem::take(&mut cur));
+                        in_token = false;
+                    }
+                } else if ch == '\'' || ch == '"' {
+                    in_token = true;
+                    quote = Some(ch);
+                } else if ch == '\\' {
+                    in_token = true;
+                    match chars.next() {
+                        Some(next) => cur.push(next),
+                        None => return Err(AcpArgsError::TrailingEscape),
+                    }
+                } else {
+                    in_token = true;
+                    cur.push(ch);
+                }
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err(AcpArgsError::UnclosedQuote);
+    }
+    if in_token {
+        args.push(cur);
+    }
+    Ok(args)
+}
+
+/// 인자 배열을 입력란 표시용 문자열로 안전하게 직렬화한다.
+pub fn format_acp_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            let needs_quote = arg.is_empty()
+                || arg
+                    .chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'));
+            if !needs_quote {
+                arg.clone()
+            } else {
+                let mut out = String::with_capacity(arg.len() + 2);
+                out.push('"');
+                for ch in arg.chars() {
+                    if matches!(ch, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(ch);
+                }
+                out.push('"');
+                out
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Fallback 목록에 백엔드를 추가한다(중복·1순위·Disabled 자동 제거).
@@ -802,6 +948,82 @@ mod tests {
         assert_eq!(
             parse_widget_input_source(" omi_ble "),
             Some(CaptureMode::OmiBle)
+        );
+    }
+
+    #[test]
+    fn acp_presets_policy_guards_and_arg_parsing() {
+        assert_eq!(
+            ACP_PRESET_IDS,
+            [
+                "claude-haiku",
+                "claude-sonnet",
+                "codex",
+                "antigravity",
+                "opencode",
+                weft_core::backend::acp::CUSTOM_AGENT_ID,
+            ]
+        );
+        for id in &ACP_PRESET_IDS[..5] {
+            assert!(
+                weft_core::backend::acp::find(id).is_some(),
+                "missing core ACP preset {id}"
+            );
+        }
+
+        assert!(can_select_acp_llm(EgressPolicy::Standard));
+        assert!(!can_select_acp_llm(EgressPolicy::PrivateOnly));
+        assert!(!can_select_acp_llm(EgressPolicy::DeviceOnly));
+
+        assert!(can_test_acp_llm(EgressPolicy::Standard, false, true));
+        assert!(!can_test_acp_llm(EgressPolicy::Standard, true, true));
+        assert!(!can_test_acp_llm(EgressPolicy::Standard, false, false));
+        assert!(!can_test_acp_llm(EgressPolicy::PrivateOnly, false, true));
+        assert!(!can_test_acp_llm(EgressPolicy::DeviceOnly, false, true));
+
+        let stt_cands = fallback_candidates(Backend::OnDevice, &[]);
+        assert!(!stt_cands.contains(&Backend::Acp));
+        let llm_cands = llm_fallback_candidates(Backend::OnDevice, &[Backend::Cloud]);
+        assert_eq!(llm_cands, vec![Backend::Server, Backend::Acp]);
+        assert!(fallbacks_include_acp(&[Backend::Acp]));
+        assert!(!fallbacks_include_acp(&[Backend::Cloud]));
+
+        assert_eq!(parse_acp_args("").unwrap(), Vec::<String>::new());
+        assert_eq!(parse_acp_args("   ").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            parse_acp_args("--mode acp \"hello world\" 'a; touch /tmp/x' $(echo nope)").unwrap(),
+            vec![
+                "--mode",
+                "acp",
+                "hello world",
+                "a; touch /tmp/x",
+                "$(echo",
+                "nope)"
+            ]
+        );
+        assert_eq!(
+            parse_acp_args(r#"--label "a \"quoted\" \\path""#).unwrap(),
+            vec!["--label", r#"a "quoted" \path"#]
+        );
+        assert_eq!(
+            parse_acp_args("--unclosed \"abc"),
+            Err(AcpArgsError::UnclosedQuote)
+        );
+        assert_eq!(parse_acp_args("abc\\"), Err(AcpArgsError::TrailingEscape));
+        assert_eq!(
+            parse_acp_args("--bad\narg"),
+            Err(AcpArgsError::ControlCharacter)
+        );
+
+        let roundtrip = vec![
+            "--flag".into(),
+            "value with space".into(),
+            r#"quote "x""#.into(),
+            "".into(),
+        ];
+        assert_eq!(
+            parse_acp_args(&format_acp_args(&roundtrip)).unwrap(),
+            roundtrip
         );
     }
 }

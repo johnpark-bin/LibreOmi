@@ -1017,6 +1017,10 @@ mod tests {
                 "src/platform/menubar.rs",
                 include_str!("platform/menubar.rs"),
             ),
+            (
+                "src/platform/permissions.rs",
+                include_str!("platform/permissions.rs"),
+            ),
             ("src/platform/window.rs", include_str!("platform/window.rs")),
             ("src/ui/about.rs", include_str!("ui/about.rs")),
             ("src/ui/components.rs", include_str!("ui/components.rs")),

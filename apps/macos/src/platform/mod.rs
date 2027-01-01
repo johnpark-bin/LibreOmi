@@ -10,6 +10,7 @@ pub mod keychain;
 pub mod menubar;
 pub mod model_download;
 pub mod offline_models;
+pub mod permissions;
 pub mod retention;
 pub mod system_audio;
 pub mod tinyasr_catalog;
