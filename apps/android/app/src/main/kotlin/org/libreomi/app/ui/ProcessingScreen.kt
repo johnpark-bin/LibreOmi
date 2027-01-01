@@ -1,14 +1,11 @@
 package org.libreomi.app.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -21,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -33,9 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -49,23 +43,16 @@ import org.libreomi.app.inference.isTinyAsrModelId
 import org.libreomi.app.inference.tinyAsrStatus
 import uniffi.weft.AudioRetention
 import uniffi.weft.Backend
-import uniffi.weft.CloudLlm
-import uniffi.weft.CloudStt
 import uniffi.weft.Core
 import uniffi.weft.CoreException
 import uniffi.weft.EgressPolicy
-import uniffi.weft.ModelStatus
 import uniffi.weft.SecretKey
-import uniffi.weft.ServerProfile
 import uniffi.weft.Settings
 
 @Composable
 fun ProcessingScreen() {
     val ui = LocalUi.current
     val settings by ui.data.settings.collectAsStateWithLifecycle()
-    val secrets = rememberSecrets().valueOrNull().orEmpty()
-    val servers = remember(settings) { effectiveServers(settings) }
-    val serverTokens = rememberServerTokens(servers).orEmpty()
     val gaps = rememberGaps()
     fun save(change: Settings.() -> Settings) = ui.act.run { ui.data.updateSettings(change) }
     val stages = listOf(settings.stt, settings.llm)
@@ -101,7 +88,18 @@ fun ProcessingScreen() {
                 }
             }
         }
-        for (gap in gaps) NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(gap.text))
+        for (gap in gaps) {
+            val target = gap.targetRoute()
+            NoticeCard(
+                R.drawable.ic_triangle_exclamation_point,
+                stringResource(gap.text),
+                actions = if (target == Routes.PROCESSING) {
+                    null
+                } else {
+                    { TextAction(gap.actionLabel()) { ui.go(target) } }
+                },
+            )
+        }
         Section(R.string.processing_stages) {
             BackendChoiceLine(
                 title = stringResource(R.string.processing_stt),
@@ -137,13 +135,7 @@ fun ProcessingScreen() {
         }
         FallbackSection(settings, ::save)
         if (settings.usesBackend(Backend.ON_DEVICE)) OnDeviceSection(settings, ::save)
-        if (settings.usesCloudStt()) {
-            CloudSttSection(settings, secrets, isFallback = settings.stt != Backend.CLOUD, ::save)
-        }
-        if (settings.usesCloudLlm()) {
-            CloudLlmSection(settings, secrets, isFallback = settings.llm != Backend.CLOUD, ::save)
-        }
-        if (settings.usesBackend(Backend.SERVER)) ServerSection(settings, servers, serverTokens, ::save)
+        BackendSetupShortcuts(settings)
         AudioRetentionSection(settings, ::save)
         Section(R.string.terms_title) {
             TermsField(settings.terms) { save { copy(terms = it) } }
@@ -249,21 +241,6 @@ private fun BackendChoiceLine(
             },
             confirmButton = { TextAction(R.string.common_cancel, onClick = { open = false }) },
         )
-    }
-}
-
-@Composable
-private fun PolicyLockBanner(reason: Int) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
-        horizontalArrangement = Arrangement.spacedBy(Space.s),
-        verticalAlignment = Alignment.Top,
-    ) {
-        AppIcon(R.drawable.ic_shield_check, null, tint = MaterialTheme.colorScheme.warn)
-        Column(verticalArrangement = Arrangement.spacedBy(Space.hair)) {
-            Hint(stringResource(reason), color = MaterialTheme.colorScheme.onSurface)
-            Hint(stringResource(R.string.egress_section_locked))
-        }
     }
 }
 
@@ -547,295 +524,35 @@ private fun TinyAsrAdvancedSection(
 }
 
 @Composable
-private fun CloudSttSection(
-    settings: Settings,
-    secrets: Set<SecretKey>,
-    isFallback: Boolean,
-    save: (Settings.() -> Settings) -> Unit,
-) = Section(R.string.processing_cloud_stt) {
-    settings.egressPolicy.backendLockReason(Backend.CLOUD)?.let { PolicyLockBanner(it) }
-    if (isFallback) Hint(stringResource(R.string.fallback_section_note), Modifier.padding(horizontal = Space.l, vertical = Space.s))
-    ChoiceLine(
-        stringResource(R.string.processing_provider),
-        settings.cloudStt,
-        listOf(CloudStt.GEMINI to "Google Gemini", CloudStt.DEEPGRAM to "Deepgram"),
-    ) {
-        // 모델 이름은 업체마다 다르다. 바꾸면 그 업체의 기본 모델로 돌린다.
-        save { copy(cloudStt = it, cloudSttModel = "") }
-    }
-    val key = settings.cloudStt.secret()
-    SecretField(key, key in secrets)
-    SettingField(R.string.field_model, settings.cloudSttModel, hint = R.string.processing_model_default) {
-        save { copy(cloudSttModel = it) }
-    }
-}
-
-@Composable
-private fun CloudLlmSection(
-    settings: Settings,
-    secrets: Set<SecretKey>,
-    isFallback: Boolean,
-    save: (Settings.() -> Settings) -> Unit,
-) = Section(R.string.processing_cloud_llm) {
-    settings.egressPolicy.backendLockReason(Backend.CLOUD)?.let { PolicyLockBanner(it) }
-    if (isFallback) Hint(stringResource(R.string.fallback_section_note), Modifier.padding(horizontal = Space.l, vertical = Space.s))
-    ChoiceLine(
-        stringResource(R.string.processing_provider),
-        settings.cloudLlm,
-        listOf(
-            CloudLlm.OPEN_AI to "OpenAI",
-            CloudLlm.GEMINI to "Google Gemini",
-            CloudLlm.ANTHROPIC to "Anthropic Claude",
-            CloudLlm.CUSTOM to stringResource(R.string.processing_custom),
-        ),
-    ) { save { copy(cloudLlm = it, cloudLlmModel = "") } }
-    if (settings.cloudLlm == CloudLlm.CUSTOM) {
-        FlowRow(Modifier.padding(horizontal = Space.s)) {
-            for ((name, url) in PRESETS) {
-                TextButton({ save { copy(customLlmUrl = url) } }) { Text(name) }
-            }
+private fun BackendSetupShortcuts(settings: Settings) {
+    val ui = LocalUi.current
+    Section(R.string.processing_backend_setup) {
+        if (!settings.usesBackend(Backend.ON_DEVICE)) {
+            Line(
+                stringResource(R.string.models_title),
+                stringResource(R.string.models_hint),
+                R.drawable.ic_box,
+                onClick = { ui.go(Routes.MODELS) },
+            )
         }
-        SettingField(R.string.field_address, settings.customLlmUrl, url = true, hint = R.string.processing_custom_hint) {
-            save { copy(customLlmUrl = it) }
-        }
-        SettingField(R.string.field_model, settings.customLlmModel) { save { copy(customLlmModel = it) } }
-        ModelPicker(settings, secrets) { save { copy(customLlmModel = it) } }
-    } else {
-        SettingField(R.string.field_model, settings.cloudLlmModel, hint = R.string.processing_model_default) {
-            save { copy(cloudLlmModel = it) }
-        }
-    }
-    val key = settings.cloudLlm.secret()
-    if (settings.usesCloudStt() && settings.cloudStt.secret() == key) {
-        Hint(stringResource(R.string.secret_shared), Modifier.padding(Space.l))
-    } else {
-        SecretField(key, key in secrets, optional = settings.cloudLlm == CloudLlm.CUSTOM)
-    }
-    val inputs = listOf(settings.cloudLlm, settings.cloudLlmModel, settings.customLlmUrl, settings.customLlmModel, secrets)
-    ConnectionTest(cloudLlmComplete(settings, secrets), inputs, { testLlm() }, R.string.llm_test_hint) {
-        NoticeCard(R.drawable.ic_circle_check, stringResource(R.string.llm_test_ok), MaterialTheme.colorScheme.ok)
-    }
-}
-
-/** OpenAI 호환 서비스의 공개된 주소. */
-private val PRESETS = listOf(
-    "OpenRouter" to "https://openrouter.ai/api/v1",
-    "Ollama" to "http://localhost:11434/v1",
-)
-
-@Composable
-private fun ServerSection(
-    settings: Settings,
-    servers: List<ServerProfile>,
-    serverTokens: Set<String>,
-    save: (Settings.() -> Settings) -> Unit,
-) {
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val primaryActiveId = servers.firstOrNull { it.isActive() }?.id
-
-    Section(R.string.backend_server) {
-        settings.egressPolicy.backendLockReason(Backend.SERVER)?.let { PolicyLockBanner(it) }
-        Column(Modifier.padding(Space.l), Arrangement.spacedBy(Space.s)) {
-            Hint(stringResource(R.string.server_section_hint))
-            SideButton(R.string.server_add, Modifier.fillMaxWidth()) { adding = true }
-            if (servers.isEmpty()) Hint(stringResource(R.string.server_empty))
-        }
-        servers.forEachIndexed { index, profile ->
-            key(profile.id) {
-                val expanded = servers.size == 1 || profile.id in expandedIds
-                ServerProfileEditor(
-                    index = index,
-                    total = servers.size,
-                    profile = profile,
-                    isPrimaryActive = profile.id == primaryActiveId,
-                    hasToken = profile.id in serverTokens,
-                    expanded = expanded,
-                    canToggleExpand = servers.size > 1,
-                    onToggleExpand = {
-                        expandedIds = if (profile.id in expandedIds) expandedIds - profile.id else expandedIds + profile.id
-                    },
-                    onMove = { delta -> save { withServers(servers.moveServer(profile.id, delta)) } },
-                    onUpdate = { change -> save { withServers(servers.updateServer(profile.id, change)) } },
-                    onDelete = {
-                        expandedIds = expandedIds - profile.id
-                        save { withServers(servers.removeServer(profile.id)) }
-                    },
-                )
-            }
-        }
-    }
-    if (adding) {
-        AddServerDialog(
-            onDismiss = { adding = false },
-            onAdd = { name, url ->
-                val newProfile = ServerProfile(
-                    id = newServerProfileId(servers),
-                    name = name.trim(),
-                    url = normalizeServerUrl(url),
-                    enabled = true,
-                )
-                adding = false
-                expandedIds = expandedIds + newProfile.id
-                save { withServers(servers + newProfile) }
-            },
+        Line(
+            stringResource(R.string.cloud_models_title),
+            cloudModelsSummaryText(settings),
+            R.drawable.ic_cloud,
+            onClick = { ui.go(Routes.CLOUD_MODELS) },
+        )
+        Line(
+            stringResource(R.string.servers_title),
+            serversSummaryText(settings),
+            R.drawable.ic_server,
+            onClick = { ui.go(Routes.SERVERS) },
         )
     }
-}
-
-@Composable
-private fun ServerProfileEditor(
-    index: Int,
-    total: Int,
-    profile: ServerProfile,
-    isPrimaryActive: Boolean,
-    hasToken: Boolean,
-    expanded: Boolean,
-    canToggleExpand: Boolean,
-    onToggleExpand: () -> Unit,
-    onMove: (Int) -> Unit,
-    onUpdate: ((ServerProfile) -> ServerProfile) -> Unit,
-    onDelete: () -> Unit,
-) {
-    val resources = LocalResources.current
-    var removing by remember(profile.id) { mutableStateOf(false) }
-    val display = profile.displayLabel()
-    val stateText = when {
-        !profile.enabled -> stringResource(R.string.server_status_disabled)
-        isPrimaryActive -> stringResource(R.string.server_status_primary_live)
-        else -> stringResource(R.string.server_status_enabled)
-    }
-    val tokenText = stringResource(if (hasToken) R.string.server_status_token_saved else R.string.server_status_no_token)
-    val subtitle = buildList {
-        add(stateText)
-        add(tokenText)
-        if (!expanded && profile.url.isNotBlank() && profile.name.isNotBlank()) add(profile.url)
-    }.joinToString(" · ")
-
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .then(if (canToggleExpand) Modifier.clickable(role = Role.Button, onClick = onToggleExpand) else Modifier)
-                .padding(horizontal = Space.l, vertical = Space.m),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.server_item_title, index + 1, display), style = MaterialTheme.typography.titleMedium)
-                Hint(subtitle)
-            }
-        }
-        FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = Space.s),
-            horizontalArrangement = Arrangement.End,
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (total > 1) {
-                IconAction(
-                    R.drawable.ic_chevron_right,
-                    R.string.fallback_move_up,
-                    enabled = index > 0,
-                    iconModifier = Modifier.rotate(-90f),
-                ) { onMove(-1) }
-                IconAction(
-                    R.drawable.ic_chevron_right,
-                    R.string.fallback_move_down,
-                    enabled = index < total - 1,
-                    iconModifier = Modifier.rotate(90f),
-                ) { onMove(1) }
-            }
-            if (canToggleExpand) {
-                TextAction(if (expanded) R.string.server_hide_details else R.string.server_edit, onClick = onToggleExpand)
-            }
-            IconAction(R.drawable.ic_trash, R.string.common_delete) { removing = true }
-        }
-        if (expanded) {
-            SwitchLine(stringResource(R.string.server_enabled), null, profile.enabled) { checked ->
-                onUpdate { it.copy(enabled = checked) }
-            }
-            SettingField(R.string.server_name, profile.name, hint = R.string.server_name_hint) { name ->
-                onUpdate { it.copy(name = name) }
-            }
-            SettingField(R.string.server_address, profile.url, url = true, hint = R.string.server_address_hint) { url ->
-                onUpdate { it.copy(url = normalizeServerUrl(url)) }
-            }
-            ServerTokenField(profile.id, display, hasToken)
-            ConnectionTest(
-                hasToken && profile.url.isNotBlank(),
-                listOf(profile.id, profile.url, hasToken),
-                { testServerProfile(profile.id) },
-            ) { info ->
-                val overloaded = info.queue?.overloaded == true
-                val lines = buildList {
-                    add(stringResource(R.string.server_stt, info.stt.describe()))
-                    add(stringResource(R.string.server_llm, info.llm.describe()))
-                    info.queue?.let { add(queueInfoSummary(resources, it)) }
-                }.joinToString("\n")
-                NoticeCard(
-                    if (overloaded) R.drawable.ic_triangle_exclamation_point else R.drawable.ic_circle_check,
-                    stringResource(R.string.server_ok, info.name, info.version),
-                    if (overloaded) MaterialTheme.colorScheme.warn else MaterialTheme.colorScheme.ok,
-                    lines,
-                )
-            }
-        }
-    }
-    if (removing) {
-        ConfirmDialog(
-            stringResource(R.string.server_delete_title, display),
-            stringResource(R.string.server_delete_body),
-            R.string.common_delete,
-            onDismiss = { removing = false },
-            onConfirm = onDelete,
-        )
-    }
-}
-
-@Composable
-private fun AddServerDialog(onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var url by rememberSaveable { mutableStateOf("") }
-    val check = checkUrl(url)
-    val note = when (check) {
-        UrlCheck.INVALID -> R.string.url_invalid
-        UrlCheck.INSECURE -> R.string.url_insecure
-        else -> R.string.server_address_hint
-    }
-    val canAdd = url.isNotBlank() && check != UrlCheck.INVALID
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.server_add_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(
-                    name,
-                    { name = it },
-                    Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.server_name)) },
-                    supportingText = { Text(stringResource(R.string.server_name_hint)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    url,
-                    { url = it },
-                    Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.server_address)) },
-                    supportingText = { Text(stringResource(note)) },
-                    isError = check == UrlCheck.INVALID,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-                )
-            }
-        },
-        dismissButton = { TextAction(R.string.common_cancel, onClick = onDismiss) },
-        confirmButton = {
-            TextAction(R.string.server_add, enabled = canAdd) { onAdd(name, url) }
-        },
-    )
 }
 
 /** 저장한 값으로 시험하고 결과를 그 자리에 남긴다. [inputs]가 바뀌면 앞의 결과는 의미가 없으므로 지운다. */
 @Composable
-private fun <T> ConnectionTest(
+internal fun <T> ConnectionTest(
     enabled: Boolean,
     inputs: List<Any>,
     test: Core.() -> T,
@@ -867,56 +584,6 @@ private fun <T> ConnectionTest(
             NoticeCard(R.drawable.ic_triangle_exclamation_point, stringResource(problem.text), MaterialTheme.colorScheme.error, problem.detail)
         }
     }
-}
-
-/** 직접 입력한 주소가 내놓는 모델에서 고른다. */
-@Composable
-private fun ModelPicker(settings: Settings, secrets: Set<SecretKey>, onPick: (String) -> Unit) {
-    val ui = LocalUi.current
-    val scope = rememberCoroutineScope()
-    var loading by remember { mutableStateOf(false) }
-    var models by remember(settings.customLlmUrl, secrets) { mutableStateOf<List<String>?>(null) }
-    Column(Modifier.padding(horizontal = Space.s)) {
-        TextAction(R.string.processing_models_load, enabled = !loading && settings.customLlmUrl.isNotBlank()) {
-            scope.launch {
-                loading = true
-                try {
-                    val found = ui.data.io { customLlmModels() }
-                    if (found.isEmpty()) ui.act.show(R.string.processing_models_empty) else models = found
-                } catch (e: CoreException) {
-                    ui.act.show(e.problem().toText())
-                } finally {
-                    loading = false
-                }
-            }
-        }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.s))
-    }
-    models?.let { found ->
-        val close = { models = null }
-        AlertDialog(
-            onDismissRequest = close,
-            title = { Text(stringResource(R.string.field_model)) },
-            text = {
-                LazyColumn {
-                    items(modelChoices(settings.customLlmModel, found)) { model ->
-                        RadioLine(model, null, model == settings.customLlmModel) {
-                            close()
-                            onPick(model)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextAction(R.string.common_cancel, onClick = close) },
-        )
-    }
-}
-
-@Composable
-private fun ModelStatus.describe(): String = when {
-    model.isBlank() -> stringResource(R.string.server_no_model)
-    ready -> stringResource(R.string.server_model_ready, model)
-    else -> stringResource(R.string.server_model_not_ready, model)
 }
 
 // --- 입력란 -------------------------------------------------------------------
@@ -974,13 +641,18 @@ private fun TermsField(saved: List<String>, onSave: (List<String>) -> Unit) {
 
 /** 키와 토큰. 저장한 값은 다시 보이지 않고 있다는 것만 알린다. */
 @Composable
-fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false) {
+fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false, providerLabel: String? = null) {
     val ui = LocalUi.current
-    val name = stringResource(if (key == SecretKey.SERVER_TOKEN) R.string.server_token else R.string.field_api_key)
+    val baseName = stringResource(if (key == SecretKey.SERVER_TOKEN) R.string.server_token else R.string.field_api_key)
+    val label = if (providerLabel != null && key != SecretKey.SERVER_TOKEN) {
+        stringResource(R.string.cloud_provider_key_label, providerLabel)
+    } else {
+        baseName
+    }
     SecretInputField(
         stateKey = key,
-        label = name,
-        deleteTitle = stringResource(R.string.secret_delete_title, name),
+        label = label,
+        deleteTitle = stringResource(R.string.secret_delete_title, label),
         stored = stored,
         optional = optional,
         sourceHint = key.where(),
@@ -990,23 +662,7 @@ fun SecretField(key: SecretKey, stored: Boolean, optional: Boolean = false) {
 }
 
 @Composable
-private fun ServerTokenField(serverId: String, serverLabel: String, stored: Boolean) {
-    val ui = LocalUi.current
-    val label = stringResource(R.string.server_token)
-    SecretInputField(
-        stateKey = "server_token:$serverId",
-        label = label,
-        deleteTitle = stringResource(R.string.secret_delete_title, serverLabel),
-        stored = stored,
-        optional = false,
-        sourceHint = R.string.secret_from_server,
-        onSave = { value -> ui.data.io { setServerToken(serverId, value) } },
-        onDelete = { ui.data.io { setServerToken(serverId, "") } },
-    )
-}
-
-@Composable
-private fun SecretInputField(
+internal fun SecretInputField(
     stateKey: Any,
     label: String,
     deleteTitle: String,
@@ -1021,21 +677,21 @@ private fun SecretInputField(
     val draft = remember(stateKey) { TextFieldState() }
     var visible by remember(stateKey) { mutableStateOf(false) }
     var removing by remember(stateKey) { mutableStateOf(false) }
+    val statusBadge = stringResource(if (stored) R.string.cloud_key_status_set else R.string.cloud_key_status_unset)
     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         OutlinedSecureTextField(
             draft,
             Modifier.fillMaxWidth(),
             label = { Text(label) },
             supportingText = {
-                Text(
-                    stringResource(
-                        when {
-                            stored -> R.string.secret_stored
-                            optional -> R.string.secret_optional
-                            else -> sourceHint
-                        },
-                    ),
+                val hint = stringResource(
+                    when {
+                        stored -> R.string.secret_stored
+                        optional -> R.string.secret_optional
+                        else -> sourceHint
+                    },
                 )
+                Text(stringResource(R.string.secret_status_line, statusBadge, hint))
             },
             textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailingIcon = {
