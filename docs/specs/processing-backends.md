@@ -151,9 +151,10 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
 | `BackendError::Cancelled` | 즉시 중단 | 작업이나 앱이 취소됐다 |
 | 영구 입력 오류 (`bad_recording`, `bad_codec`, `bad_started_at`, `bad_language`, `bad_id`, `too_large`/413, `unknown codec`, `recording name is not an id`, 로컬 파일 오류) | 즉시 중단 | 다른 후보에 보내도 똑같이 실패한다 |
 | `Permanent("no speech was recognized")` (SD 카드 무음 확정) | 즉시 중단 | 정상 응답으로 말 없음을 확정한 결과다 |
+| `Permanent` TLS 인증서 검증 실패·`WEFT_CA_BUNDLE` 오류 (`is_tls_permanent_error`) | 다음 후보로 전환 (단일 후보 재시도 없음) | 특정 HTTPS/프록시 경로만 실패할 수 있어 명시 Fallback(`OnDevice`·다른 `Server`) 전환을 허용하고 오디오 거부(`rejected_by_model`)와 분리한다 |
 | 그 밖의 `BackendError::Permanent(_)` (예: 후보의 401/403/426 인증·호환 실패) | 즉시 중단 | 잘못된 키·토큰을 숨기고 의도치 않은 클라우드 비용을 내지 않는다 |
 
-- 모든 후보가 실패하면 `Retryable` > `NotConfigured` > `Permanent` 우선순위로 대표 오류를 골라 대기열
+- 모든 후보가 실패하면 `Retryable` > `NotConfigured` > `BlockedByPolicy` / `Permanent(TLS)` > `Permanent` 우선순위로 대표 오류를 골라 대기열
   재시도(지수 백오프)에 넘긴다. 예를 들어 1순위 서버가 `503 overloaded`(`Retryable`)이고 클라우드 Fallback이
   키 없음(`NotConfigured`)이면 `Retryable`을 돌려줘야 대기열이 1순위 서버를 계속 다시 시도한다.
 - 오류 문구에는 실패한 단계/서버 이름과 짧은 이유(200자 이하)만 넣고 토큰, 키, 전사 내용, 로컬 경로는 넣지 않는다.
@@ -274,9 +275,11 @@ LLM은 자원이 많이 들어 선택지로만 둔다. 기본값은 온디바이
   - `Settings.model_options: OnDeviceModelOptions`(`tinyasr`, `cohere`, `sense_voice`, `whisper`, `qwen_asr`, `nemotron`, `llm`)와 `diarization_enabled`(기본 `true`), `diarization_embedding_model`(`"campplus"` 기본 / `"titanet"`), `diarization_threshold`(기본 `0.5`, `[0.1, 1.5]`), `diarization_max_speakers`(기본 `0`=자동, `0..=20`), `diarization_threads`(기본 `0`=자동, `0..=8`)를 `#[serde(default)]`로 저장하고 `tinyasr_threads`와 양방향 동기화한다.
   - Android `crates/weft-llama`(`libweft_llama.so`)는 `weft_llama_{complete,unload,free_string}` 3심볼만 export하고 `weft_llama_jni.c`가 `RTLD_NOW | RTLD_LOCAL` 지연 로드로 `ggml_`/`llama_` 충돌을 원천 차단하며, `LiteRT-LM`과 공존한다.
   - 자체 화자 분리가 없는 모든 온디바이스 STT 결과는 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`NeMo TitaNet Large`)이 설치돼 있을 때 자동 배선되고, Android는 `SttSinkHandle.segment_with_speaker` FFI로 `speaker_id`를 SQLite에 영속화한다(미설치 시 오류 없이 건너뛰며 `DeviceOnly` 외부 연결 0회).
-- **시스템 인증서(TLS) 및 추가 CA 번들 (`TLS-01`–`TLS-08`).**
+- **시스템 인증서(TLS) 및 추가 CA 번들 (`TLS-01`–`TLS-09`).**
   - 모든 외부 HTTPS/WSS 클라이언트(`crates/core` `http.rs`·`live.rs`, `apps/macos` 모델·런타임·`TinyASR` 다운로더, `crates/server` `models.rs`)는 공용 `weft_core::backend::tls`의 단일 `Arc<rustls::ClientConfig>` 빌더로 OS 신뢰 저장소(비-Android `rustls-platform-verifier` + `SharedRustlsConnector`, Android `/apex/com.android.conscrypt/cacerts`·`/system/etc/security/cacerts`·보조 `/data/misc/user/0/cacerts-added` + `AndroidCAStore` FFI `set_extra_ca_ders`)를 기본 신뢰한다.
-  - `WEFT_CA_BUNDLE` 또는 `SSL_CERT_FILE` 환경변수가 지정되면 `File::open` 후 열린 핸들로 정규 파일·크기 상한(16 MiB) 검사 후 PEM `CERTIFICATE` 블록을 파싱해 OS 검증기와 병합한다. 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건이면 조용히 검증을 끄지 않고 fail-closed(`BackendError::Permanent`)로 실패한다.
-  - 실시간 WebSocket(`live.rs`)은 `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`(`*.`, CIDR, trailing dot, loopback `IpAddr::is_loopback()` 자동 제외) 기반 HTTP `CONNECT` 터널(단일 전체 데드라인, Basic 인증 자격 증명 비노출)을 지원하고, HTTP(`http::transport_error`)와 동일하게 명시적 TLS 인증서 검증 실패는 `BackendError::Permanent`로 즉시 종료하며 오류 문구는 `sanitize_error_reason`으로 정제한다.
+  - `WEFT_CA_BUNDLE` 또는 `SSL_CERT_FILE` 환경변수가 지정되면 `O_NONBLOCK`으로 연 파일 핸들에서 정규 파일·크기 상한(16 MiB) 검사 후 PEM `CERTIFICATE` 블록을 파싱해 OS 검증기와 병합한다. 누락·비정규 파일·크기 초과·손상된 `CERTIFICATE` 블록·0건이면 조용히 검증을 끄지 않고 fail-closed(`BackendError::Permanent`)로 실패한다.
+  - 단일 후보 TLS 인증서 검증 실패·`WEFT_CA_BUNDLE` 오류는 재시도 백오프(5회)·실시간 무한 재연결 없이 즉시 `BackendError::Permanent`로 종료하되, 사용자가 명시 설정한 Fallback 후보(`OnDevice`·다른 `Server` 등)가 있으면 다음 후보로 전환한다(`weft-server`에서도 `rejected_by_model`/`bad_request`로 오분류하지 않고 `tls_error`로 표면화).
+  - 실시간 WebSocket(`live.rs`)은 `wss://`에 대해 `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`(`*.`, CIDR, trailing dot, loopback `to_canonical().is_loopback()` 자동 제외) 기반 HTTP `CONNECT` 터널(단일 전체 데드라인, 완료 후 `SO_RCVTIMEO` 복원, Basic 인증 자격 증명 비노출)을 지원하며 오류 문구는 `sanitize_error_reason`으로 정제한다.
+  - `206 Partial Content` 이어받기는 코어 공용 `http::is_valid_content_range_206`로 `bytes {have}-{end}/{total}` 형식을 엄격 검증하고 불일치 시 `.part`를 초기화한다(`crates/server/src/models.rs`, `apps/macos/src/platform/offline_models.rs`).
   - 인증서 검증 비활성화(`disable_verification`, `TrustAll`, `X509TrustManager` 우회 등)는 전 플랫폼에서 금지한다. `127.0.0.1` loopback 호출(`agent_no_proxy`, `local_runtime.rs`, `server/infer.rs`)은 환경변수 프록시를 타지 않도록 `proxy(None)`을 유지한다.
-  - Android 앱은 `res/xml/network_security_config.xml`(`cleartextTrafficPermitted="false"`, `system` + `user` CA)로 모델 다운로드를 보호하며 인증서 검증 실패만 재시도 없이 `ModelFailure.TLS`로 분류·안내한다(일시적 연결 끊김 `SSLException`은 재시도·이어받기 유지). `Core.open()` 이전과 앱 복귀 시마다 `AndroidCAStore`의 `user:*`·`system:*` CA(별칭 단위 예외 격리)를 `set_extra_ca_ders` FFI로 코어에 동기화한다.
+  - Android 앱은 `res/xml/network_security_config.xml`(`cleartextTrafficPermitted="false"`, `system` + `user` CA)로 모델 다운로드를 보호하며 인증서 검증 실패만 재시도 없이 `ModelFailure.TLS`로 분류·안내한다(일시적 연결 끊김 `SSLException`은 재시도·이어받기 유지). `Core.open()` 이전과 앱 복귀 시마다 `AndroidCAStore`의 `user:*`·`system:*` CA(별칭 단위 예외 격리, 변경 없을 때 캐시 유지)를 `set_extra_ca_ders` FFI로 코어에 동기화한다.
