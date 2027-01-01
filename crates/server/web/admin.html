@@ -120,8 +120,18 @@
   .egress-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
   .form-grid { display: grid; gap: .75rem; }
   .field { display: grid; gap: .25rem; }
-  .field label { font-size: .875rem; font-weight: 600; color: var(--soft); }
+  .field label, .field-label { font-size: .875rem; font-weight: 600; color: var(--soft); }
   .field-error { color: var(--error); font-size: .875rem; font-weight: 600; }
+  .custom-section { display: grid; gap: .75rem; padding: .875rem; border-radius: 1rem; background: var(--bg); }
+  .custom-section input { background: var(--card); }
+  .custom-section-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+  .custom-section-title { font-size: .9375rem; font-weight: 700; color: var(--accent); }
+  .header-list { display: grid; gap: .5rem; }
+  .header-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+  .header-row .field { flex: 1 1 11rem; }
+  .header-row button { margin-left: auto; }
+  .header-empty { padding: .5rem 0; }
+  .custom-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-start; }
   .banner { display: flex; gap: .75rem; align-items: flex-start; padding: .875rem 1rem; border-radius: var(--round);
     background: var(--card); color: var(--soft); font-weight: 600; font-size: .9375rem; }
   .banner[data-level=warn] { background: var(--warn-bg); color: var(--on-warn); }
@@ -256,10 +266,25 @@
         <input id="gemini-llm-model" placeholder="gemini-3.5-flash-lite" autocomplete="off"></div>
       <div class="field"><label for="anthropic-model">Anthropic 모델</label>
         <input id="anthropic-model" placeholder="claude-haiku-5-5" autocomplete="off"></div>
-      <div class="field"><label for="custom-llm-url">Custom LLM 주소</label>
-        <input id="custom-llm-url" type="url" placeholder="https://api.example.com/v1" autocomplete="off"></div>
-      <div class="field"><label for="custom-llm-model">Custom LLM 모델</label>
-        <input id="custom-llm-model" placeholder="모델 이름" autocomplete="off"></div>
+      <div id="custom-llm-section" class="custom-section" hidden>
+        <div class="custom-section-head">
+          <span class="custom-section-title">Custom 엔드포인트 · 추가 헤더</span>
+          <button type="button" id="preset-opencode-go">OpenCode Go 프리셋</button>
+        </div>
+        <div class="field"><label for="custom-llm-url">Custom LLM 주소</label>
+          <input id="custom-llm-url" type="url" placeholder="https://api.example.com/v1" autocomplete="off"></div>
+        <div class="field"><label for="custom-llm-model">Custom LLM 모델</label>
+          <input id="custom-llm-model" placeholder="모델 이름" autocomplete="off"></div>
+        <div class="field" role="group" aria-labelledby="custom-headers-label">
+          <span id="custom-headers-label" class="field-label">커스텀 HTTP 헤더</span>
+          <div id="custom-headers-list" class="header-list"></div>
+          <div class="custom-actions">
+            <button type="button" id="add-custom-header"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>헤더 추가</button>
+          </div>
+          <small id="custom-preset-note" class="soft" role="status" hidden></small>
+          <small class="soft">헤더 값의 <code>{{session_id}}</code>는 대화별 안정 세션 ID로 자동 치환됩니다. OpenCode Go는 <code>x-opencode-session: weft-{{session_id}}</code> 헤더가 필요하며, 세션 ID가 없는 조회 요청에서는 동적 헤더를 생략합니다. <code>Authorization</code>, <code>Host</code>, <code>Content-Length</code>, <code>Transfer-Encoding</code> 예약 헤더는 사용할 수 없습니다.</small>
+        </div>
+      </div>
       <div class="field"><label for="acp-model">ACP 에이전트</label>
         <div class="select-wrap"><select id="acp-model">
           <option value="">기본</option>

@@ -98,7 +98,7 @@ def snapshot(state):
         gemini_stt_model=None, deepgram_model=None,
         llm_primary=llm_primary, llm_fallbacks=llm_fallbacks,
         openai_model=None, gemini_llm_model=None, anthropic_model=None,
-        custom_llm_url=None, custom_llm_model=None, acp_model=None,
+        custom_llm_url=None, custom_llm_model=None, custom_llm_headers=[], acp_model=None,
         max_queued_jobs=max_queued_jobs, max_pending_audio_minutes=max_pending_audio_minutes,
     )
     return dict(

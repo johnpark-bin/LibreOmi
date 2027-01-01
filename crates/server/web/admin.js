@@ -85,7 +85,125 @@ const optValue = (id) => {
 };
 const STT_PROVIDERS = ["local", "gemini", "deepgram"];
 const LLM_PROVIDERS = ["local", "acp", "openai", "gemini", "anthropic", "custom"];
+const OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1";
+const OPENCODE_GO_SESSION_HEADER = "x-opencode-session";
+const OPENCODE_GO_SESSION_VALUE = "weft-{{session_id}}";
+const RESERVED_HEADERS = ["authorization", "host", "content-length", "transfer-encoding"];
+const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HEADER_VALUE_RE = /^[\x20-\x7e]*$/;
 const dirty = { stt: false, llm: false, limits: false };
+let customHeadersDraft = [];
+
+function llmUsesCustom(primary, fallbacksText) {
+  if (primary === "custom") return true;
+  return fallbacksText.split(",").map((s) => s.trim().toLowerCase()).includes("custom");
+}
+
+function validateCustomHeaders(headers) {
+  for (const header of headers) {
+    const name = header.name;
+    const value = header.value;
+    if (!name) return "헤더 이름을 입력해야 합니다";
+    if (!HTTP_TOKEN_RE.test(name)) return "헤더 이름에 사용할 수 없는 문자가 있습니다";
+    if (RESERVED_HEADERS.includes(name.toLowerCase())) {
+      return "Authorization, Host, Content-Length, Transfer-Encoding 예약 헤더는 사용할 수 없습니다";
+    }
+    if (!HEADER_VALUE_RE.test(value)) {
+      return "헤더 값에 줄바꿈이나 허용되지 않는 문자가 있습니다";
+    }
+  }
+  return null;
+}
+
+function updateCustomVisibility() {
+  const section = $("custom-llm-section");
+  if (!section) return;
+  section.hidden = !llmUsesCustom($("llm-primary").value, $("llm-fallbacks").value);
+}
+
+function renderCustomHeaders() {
+  const box = $("custom-headers-list");
+  if (!box) return;
+  if (customHeadersDraft.length === 0) {
+    box.replaceChildren(
+      make("small", { className: "soft header-empty" }, "추가 헤더가 없습니다. 필요하면 헤더를 추가하거나 OpenCode Go 프리셋을 적용합니다."),
+    );
+    return;
+  }
+  const nodes = customHeadersDraft.map((header, index) => {
+    const nameId = `custom-header-name-${index}`;
+    const valueId = `custom-header-value-${index}`;
+    const nameInput = make("input", {
+      id: nameId,
+      value: header.name,
+      placeholder: "예: x-opencode-session",
+      autocomplete: "off",
+    });
+    const valueInput = make("input", {
+      id: valueId,
+      value: header.value,
+      placeholder: "예: weft-{{session_id}}",
+      autocomplete: "off",
+    });
+    const removeLabel = header.name.trim() ? `헤더 ${header.name.trim()}` : `헤더 ${index + 1}`;
+    const removeBtn = button("삭제", removeLabel, () => {
+      customHeadersDraft.splice(index, 1);
+      dirty.llm = true;
+      showFieldError("llm-error");
+      renderCustomHeaders();
+      const focusTarget = box.querySelectorAll("button.danger")[Math.min(index, customHeadersDraft.length - 1)]
+        ?? $("add-custom-header");
+      focusTarget?.focus();
+    }, { className: "danger" });
+    removeBtn.type = "button";
+    nameInput.addEventListener("input", () => {
+      customHeadersDraft[index].name = nameInput.value;
+      dirty.llm = true;
+      const label = nameInput.value.trim() ? `헤더 ${nameInput.value.trim()}` : `헤더 ${index + 1}`;
+      removeBtn.setAttribute("aria-label", `${label} 삭제`);
+    });
+    valueInput.addEventListener("input", () => {
+      customHeadersDraft[index].value = valueInput.value;
+      dirty.llm = true;
+    });
+    const nameLabel = make("label", { htmlFor: nameId }, "헤더 이름");
+    const valueLabel = make("label", { htmlFor: valueId }, "헤더 값");
+    return make(
+      "div",
+      { className: "header-row" },
+      make("div", { className: "field" }, nameLabel, nameInput),
+      make("div", { className: "field" }, valueLabel, valueInput),
+      removeBtn,
+    );
+  });
+  box.replaceChildren(...nodes);
+}
+
+function applyOpenCodeGoPreset() {
+  $("custom-llm-url").value = OPENCODE_GO_URL;
+  const existingIndex = customHeadersDraft.findIndex(
+    (h) => h.name.trim().toLowerCase() === OPENCODE_GO_SESSION_HEADER,
+  );
+  if (existingIndex >= 0) {
+    customHeadersDraft[existingIndex] = {
+      name: OPENCODE_GO_SESSION_HEADER,
+      value: OPENCODE_GO_SESSION_VALUE,
+    };
+  } else {
+    customHeadersDraft.push({
+      name: OPENCODE_GO_SESSION_HEADER,
+      value: OPENCODE_GO_SESSION_VALUE,
+    });
+  }
+  dirty.llm = true;
+  showFieldError("llm-error");
+  renderCustomHeaders();
+  const note = $("custom-preset-note");
+  if (note) {
+    note.hidden = false;
+    note.textContent = "OpenCode Go 주소와 x-opencode-session 헤더를 적용했습니다. 모델명을 확인하고 저장합니다.";
+  }
+}
 
 function parseProviderList(text, allowed, label) {
   const out = [];
@@ -119,6 +237,7 @@ function updateChainPreviews() {
   } catch (e) {
     $("llm-chain-preview").textContent = e.message;
   }
+  updateCustomVisibility();
 }
 
 async function copy(text, node) {
@@ -321,6 +440,21 @@ function showRouting(config, q, cloud, secrets, egress) {
     $("custom-llm-url").value = config.custom_llm_url ?? "";
     $("custom-llm-model").value = config.custom_llm_model ?? "";
     $("acp-model").value = config.acp_model ?? "";
+    const incomingHeaders = (config.custom_llm_headers ?? []).map((h) => ({
+      name: h.name ?? "",
+      value: h.value ?? "",
+    }));
+    const headerKey = JSON.stringify(incomingHeaders);
+    if (drawn["custom-headers"] !== headerKey) {
+      drawn["custom-headers"] = headerKey;
+      customHeadersDraft = incomingHeaders;
+      renderCustomHeaders();
+    }
+    const note = $("custom-preset-note");
+    if (note) {
+      note.hidden = true;
+      note.textContent = "";
+    }
   }
   const limitsForm = $("limits-form");
   if (!dirty.limits && !limitsForm.contains(document.activeElement)) {
@@ -462,15 +596,37 @@ $("stt-form").onsubmit = async (event) => {
     showFieldError("stt-error", e.message);
   }
 };
+$("preset-opencode-go").onclick = applyOpenCodeGoPreset;
+$("add-custom-header").onclick = () => {
+  customHeadersDraft.push({ name: "", value: "" });
+  dirty.llm = true;
+  showFieldError("llm-error");
+  renderCustomHeaders();
+  $(`custom-header-name-${customHeadersDraft.length - 1}`)?.focus();
+};
 $("llm-form").onsubmit = async (event) => {
   event.preventDefault();
   showFieldError("llm-error");
   try {
     const primary = $("llm-primary").value;
     const fallbacks = parseProviderList($("llm-fallbacks").value, LLM_PROVIDERS, "요약");
-    const customUrl = optValue("custom-llm-url");
-    if (customUrl && !(customUrl.startsWith("http://") || customUrl.startsWith("https://"))) {
-      throw new Error("Custom LLM 주소는 http:// 또는 https://로 시작해야 합니다");
+    const usesCustom = primary === "custom" || fallbacks.includes("custom");
+    let customUrl = snapshot?.config?.custom_llm_url ?? optValue("custom-llm-url");
+    let customModel = snapshot?.config?.custom_llm_model ?? optValue("custom-llm-model");
+    let customHeaders = null;
+    if (usesCustom) {
+      customUrl = optValue("custom-llm-url");
+      if (customUrl && !(customUrl.startsWith("http://") || customUrl.startsWith("https://"))) {
+        throw new Error("Custom LLM 주소는 http:// 또는 https://로 시작해야 합니다");
+      }
+      customModel = optValue("custom-llm-model");
+      const trimmedHeaders = customHeadersDraft.map((h) => ({
+        name: h.name.trim(),
+        value: h.value,
+      }));
+      const headerError = validateCustomHeaders(trimmedHeaders);
+      if (headerError) throw new Error(headerError);
+      customHeaders = trimmedHeaders;
     }
     const ok = await send({
       set_llm_routing: {
@@ -480,12 +636,14 @@ $("llm-form").onsubmit = async (event) => {
         gemini_model: optValue("gemini-llm-model"),
         anthropic_model: optValue("anthropic-model"),
         custom_url: customUrl,
-        custom_model: optValue("custom-llm-model"),
+        custom_model: customModel,
+        custom_headers: customHeaders,
         acp_model: optValue("acp-model"),
       },
     });
     if (ok) {
       dirty.llm = false;
+      drawn["custom-headers"] = null;
       show();
     }
   } catch (e) {
