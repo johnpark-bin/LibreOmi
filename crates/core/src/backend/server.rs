@@ -14,7 +14,8 @@ use super::{
     BackendError, BackendResult, Cancel, LiveTranscriber, SttBackend, SttEvent, SttOptions,
     SttSink,
     http::{
-        agent, bearer, cancellable, file_error, read_json, segment, short, transport_error, wait,
+        bearer, cancellable, file_error, read_json, segment, short, transport_error, try_agent,
+        wait,
     },
     live::{self, Frame, Incoming, Protocol, Timing},
 };
@@ -128,7 +129,7 @@ impl Server {
     /// 연결 시험. 서버가 준 이름과 모델 상태를 돌려준다.
     pub fn info(&self, cancel: &Cancel) -> BackendResult<ServerInfo> {
         self.check()?;
-        let mut request = agent(self.request_timeout)
+        let mut request = try_agent(self.request_timeout)?
             .get(format!("{}/v1/info", self.url))
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
@@ -145,7 +146,7 @@ impl Server {
     /// 서버에 남은 결과와 오디오를 지운다. 결과를 저장한 뒤 부른다.
     pub fn forget(&self, recording: &RecordingFile, cancel: &Cancel) -> BackendResult<()> {
         self.check()?;
-        let mut request = agent(self.request_timeout)
+        let mut request = try_agent(self.request_timeout)?
             .delete(self.recording_url(recording)?)
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
@@ -181,7 +182,7 @@ impl Server {
 
     /// 서버가 모르는 녹음이면 없다.
     fn status(&self, url: &str, cancel: &Cancel) -> BackendResult<Option<Value>> {
-        let mut request = agent(self.request_timeout)
+        let mut request = try_agent(self.request_timeout)?
             .get(url)
             .header("Authorization", bearer(&self.token))
             .header(PROTOCOL_HEADER.0, PROTOCOL_HEADER.1);
@@ -205,7 +206,7 @@ impl Server {
         let len = file.metadata().map_err(|e| file_error(&e))?.len();
         // 1 Mbps로 올려도 되는 시간.
         let timeout = self.request_timeout + Duration::from_secs(len / 125_000);
-        let mut request = agent(timeout)
+        let mut request = try_agent(timeout)?
             .put(url)
             .query("codec", recording.format.as_str())
             .query("started_at", recording.started_at.to_string())

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     BackendError, BackendResult, Cancel, LlmBackend, LlmReply, LlmRequest,
-    http::{agent, agent_no_proxy, bearer, cancellable, is_rejected_shape, read_json},
+    http::{bearer, cancellable, is_rejected_shape, read_json, try_agent, try_agent_no_proxy},
     server::{LOCAL_ONLY_HEADER, PROTOCOL_HEADER},
 };
 use crate::settings::{CustomHeader, SESSION_ID_PLACEHOLDER, validate_custom_header};
@@ -193,9 +193,9 @@ impl OpenAi {
         }
         let custom_headers = self.resolve_custom_headers(None)?;
         let http_agent = if self.no_proxy {
-            agent_no_proxy(LIST_TIMEOUT)
+            try_agent_no_proxy(LIST_TIMEOUT)?
         } else {
-            agent(LIST_TIMEOUT)
+            try_agent(LIST_TIMEOUT)?
         };
         let mut request = http_agent.get(format!("{}/models", self.url));
         if !self.key.is_empty() {
@@ -225,9 +225,9 @@ impl OpenAi {
     ) -> BackendResult<Value> {
         let custom_headers = self.resolve_custom_headers(session_id)?;
         let http_agent = if self.no_proxy {
-            agent_no_proxy(self.timeout)
+            try_agent_no_proxy(self.timeout)?
         } else {
-            agent(self.timeout)
+            try_agent(self.timeout)?
         };
         let mut request = http_agent.post(format!("{}/chat/completions", self.url));
         if !self.key.is_empty() {

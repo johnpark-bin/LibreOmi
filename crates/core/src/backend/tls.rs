@@ -42,8 +42,15 @@ static PLATFORM_EXTRA_CAS: RwLock<Vec<CertificateDer<'static>>> = RwLock::new(Ve
 static PLATFORM_EXTRA_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct BundleCacheEntry {
+    label: String,
+    path: PathBuf,
+    stamp: Option<(u64, Option<SystemTime>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CacheKey {
-    bundles: Vec<(String, PathBuf, Option<(u64, Option<SystemTime>)>)>,
+    bundles: Vec<BundleCacheEntry>,
     platform_gen: u64,
 }
 
@@ -107,7 +114,11 @@ fn cache_key(bundles: &[(&str, PathBuf)]) -> CacheKey {
     CacheKey {
         bundles: bundles
             .iter()
-            .map(|(k, p)| ((*k).to_owned(), p.clone(), file_stamp(p)))
+            .map(|(k, p)| BundleCacheEntry {
+                label: (*k).to_owned(),
+                path: p.clone(),
+                stamp: file_stamp(p),
+            })
             .collect(),
         platform_gen: PLATFORM_EXTRA_GEN.load(Ordering::Relaxed),
     }
@@ -334,7 +345,6 @@ pub fn ureq_tls_config_with_bundles(bundles: &[(&str, PathBuf)]) -> BackendResul
 
 /// `WEFT_CA_BUNDLE` 등 오류로 `ureq_tls_config()`가 실패했을 때 검증을 끄지 않고 사용하는 OS 기본 검증 설정.
 /// 호출자가 `BackendResult`를 반환할 수 없는 레거시 경로에서만 제한적으로 쓴다.
-#[allow(dead_code)]
 #[cfg(not(target_os = "android"))]
 pub(crate) fn fallback_os_tls_config() -> TlsConfig {
     TlsConfig::builder()
@@ -344,7 +354,6 @@ pub(crate) fn fallback_os_tls_config() -> TlsConfig {
         .build()
 }
 
-#[allow(dead_code)]
 #[cfg(target_os = "android")]
 pub(crate) fn fallback_os_tls_config() -> TlsConfig {
     let certs: Vec<Certificate<'static>> = load_android_system_certs()
@@ -477,31 +486,44 @@ pub fn annotate_transport_error(message: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        process::Command,
-        sync::Arc,
-        thread,
-    };
+pub(crate) mod test_support {
+    use std::{path::PathBuf, process::Command, sync::Arc};
 
     use rustls::{
-        ServerConfig, ServerConnection, StreamOwned,
-        pki_types::{PrivateKeyDer, pem::PemObject},
+        ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     };
 
-    use super::*;
+    use super::crypto_provider;
 
-    struct TestCa {
+    pub(crate) struct TestCa {
         _dir: tempfile::TempDir,
-        ca_cert_pem: PathBuf,
-        server_cert_pem: PathBuf,
-        server_key_pem: PathBuf,
+        pub(crate) ca_cert_pem: PathBuf,
+        pub(crate) server_cert_pem: PathBuf,
+        pub(crate) server_key_pem: PathBuf,
     }
 
-    /// `/usr/bin/openssl` 또는 PATH의 `openssl`로 테스트용 자체 서명 루트 CA와 localhost 서버 인증서를 만든다.
-    fn make_test_ca() -> TestCa {
+    impl TestCa {
+        pub(crate) fn server_config(&self) -> Arc<ServerConfig> {
+            let certs: Vec<CertificateDer<'static>> =
+                CertificateDer::pem_file_iter(&self.server_cert_pem)
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect();
+            let key = PrivateKeyDer::from_pem_file(&self.server_key_pem).unwrap();
+            Arc::new(
+                ServerConfig::builder_with_provider(crypto_provider())
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(certs, key)
+                    .unwrap(),
+            )
+        }
+    }
+
+    /// PATH의 `openssl`로 테스트용 자체 서명 루트 CA와 localhost 서버 인증서를 만든다.
+    pub(crate) fn make_test_ca() -> TestCa {
         let dir = tempfile::tempdir().unwrap();
         let ca_key = dir.path().join("ca.key");
         let ca_cert = dir.path().join("ca.pem");
@@ -581,22 +603,22 @@ mod tests {
             server_key_pem: srv_key,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    use rustls::{ServerConnection, StreamOwned};
+
+    use super::{test_support::*, *};
 
     fn spawn_https_once(ca: &TestCa, body: &'static str) -> String {
-        let certs: Vec<CertificateDer<'static>> =
-            CertificateDer::pem_file_iter(&ca.server_cert_pem)
-                .unwrap()
-                .map(|r| r.unwrap())
-                .collect();
-        let key = PrivateKeyDer::from_pem_file(&ca.server_key_pem).unwrap();
-        let server_cfg = Arc::new(
-            ServerConfig::builder_with_provider(crypto_provider())
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .unwrap(),
-        );
+        let server_cfg = ca.server_config();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         thread::spawn(move || {
@@ -698,20 +720,7 @@ mod tests {
     #[test]
     fn rustls_websocket_config_rejects_untrusted_ca_and_accepts_bundle() {
         let ca = make_test_ca();
-        let certs: Vec<CertificateDer<'static>> =
-            CertificateDer::pem_file_iter(&ca.server_cert_pem)
-                .unwrap()
-                .map(|r| r.unwrap())
-                .collect();
-        let key = PrivateKeyDer::from_pem_file(&ca.server_key_pem).unwrap();
-        let server_cfg = Arc::new(
-            ServerConfig::builder_with_provider(crypto_provider())
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .unwrap(),
-        );
+        let server_cfg = ca.server_config();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server_cfg_clone = server_cfg.clone();

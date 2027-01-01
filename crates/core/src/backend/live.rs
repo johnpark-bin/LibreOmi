@@ -20,6 +20,7 @@ use tungstenite::{
 use super::{
     AudioFormat, BackendError, BackendResult, LiveTranscriber, SttEvent, SttSink,
     http::{CONNECT_TIMEOUT, short, status_error},
+    tls,
 };
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -542,14 +543,22 @@ fn classify(error: tungstenite::Error) -> BackendError {
         tungstenite::Error::Url(_) | tungstenite::Error::HttpFormat(_) => {
             BackendError::Permanent("invalid address".into())
         }
-        other => BackendError::Retryable(short(&other.to_string())),
+        other => BackendError::Retryable(tls::annotate_transport_error(&short(&other.to_string()))),
     }
 }
 
 fn connect(request: Request) -> BackendResult<Socket> {
+    connect_with_bundles(request, &tls::ca_bundle_paths())
+}
+
+fn connect_with_bundles(
+    request: Request,
+    bundles: &[(&str, std::path::PathBuf)],
+) -> BackendResult<Socket> {
     let io = |e: std::io::Error| BackendError::Retryable(short(&e.to_string()));
     let uri = request.uri();
-    let port = match uri_mode(uri).map_err(classify)? {
+    let mode = uri_mode(uri).map_err(classify)?;
+    let port = match mode {
         Mode::Plain => 80,
         Mode::Tls => 443,
     };
@@ -574,10 +583,17 @@ fn connect(request: Request) -> BackendResult<Socket> {
     control
         .set_write_timeout(Some(CONNECT_TIMEOUT))
         .map_err(io)?;
-    let (socket, _) = tungstenite::client_tls(request, tcp).map_err(|e| match e {
-        HandshakeError::Failure(e) => classify(e),
-        HandshakeError::Interrupted(_) => BackendError::Retryable("handshake timed out".into()),
-    })?;
+    let connector = match mode {
+        Mode::Plain => tungstenite::Connector::Plain,
+        Mode::Tls => {
+            tungstenite::Connector::Rustls(tls::rustls_client_config_with_bundles(bundles)?)
+        }
+    };
+    let (socket, _) = tungstenite::client_tls_with_config(request, tcp, None, Some(connector))
+        .map_err(|e| match e {
+            HandshakeError::Failure(e) => classify(e),
+            HandshakeError::Interrupted(_) => BackendError::Retryable("handshake timed out".into()),
+        })?;
     control.set_nonblocking(true).map_err(io)?;
     Ok(socket)
 }
@@ -918,6 +934,62 @@ mod tests {
     #[test]
     fn trace_logs_are_compiled_out() {
         assert!(log::STATIC_MAX_LEVEL < log::LevelFilter::Trace);
+    }
+
+    #[test]
+    fn wss_rejects_untrusted_ca_and_accepts_explicit_bundle() {
+        use rustls::{ServerConnection, StreamOwned};
+        use std::net::TcpListener;
+
+        let ca = super::tls::test_support::make_test_ca();
+        let server_cfg = ca.server_config();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let Ok(tcp) = stream else { break };
+                let cfg = server_cfg.clone();
+                thread::spawn(move || {
+                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+                    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+                    let conn = ServerConnection::new(cfg).unwrap();
+                    let tls = StreamOwned::new(conn, tcp);
+                    if let Ok(mut ws) = tungstenite::accept(tls) {
+                        let _ = ws.send(Message::text("ok"));
+                        let _ = ws.close(None);
+                    }
+                });
+            }
+        });
+        let url = format!("wss://127.0.0.1:{}/", addr.port());
+
+        let err = connect_with_bundles(request(&url, &[]).unwrap(), &[]).unwrap_err();
+        assert!(matches!(err, BackendError::Retryable(_)));
+        assert!(
+            err.to_string().contains("WEFT_CA_BUNDLE"),
+            "expected TLS hint, got: {err}"
+        );
+
+        let mut ws = connect_with_bundles(
+            request(&url, &[]).unwrap(),
+            &[(tls::ENV_WEFT_CA_BUNDLE, ca.ca_cert_pem.clone())],
+        )
+        .unwrap();
+        // nonblocking 소켓이므로 잠시 기다려 수신 확인.
+        let mut got = None;
+        for _ in 0..50 {
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    got = Some(text.to_string());
+                    break;
+                }
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                other => panic!("unexpected ws read: {other:?}"),
+            }
+        }
+        assert_eq!(got.as_deref(), Some("ok"));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::{BackendError, BackendResult, Cancel};
+use super::{BackendError, BackendResult, Cancel, tls};
 use crate::{
     audio::{SAMPLE_RATE, WAV_HEADER_LEN, pcm_to_bytes, wav_header},
     model::Segment,
@@ -26,28 +26,76 @@ const SEGMENT_GAP_MS: i64 = 1_000;
 /// 긴 녹음을 자를 때 끝에서 이만큼 안의 가장 조용한 곳을 고른다.
 const CUT_WINDOW: u64 = 60 * SAMPLE_RATE as u64;
 
-/// 상태 코드를 오류로 바꾸지 않는 에이전트. `total`은 연결부터 응답 본문까지의 상한이다.
-pub fn agent(total: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+/// 상태 코드를 오류로 바꾸지 않고 OS 시스템 인증서(+추가 CA 번들)를 쓰는 에이전트.
+/// `total`은 연결부터 응답 본문까지의 상한이다.
+pub fn try_agent(total: Duration) -> BackendResult<ureq::Agent> {
+    Ok(ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(Some(total))
+        .tls_config(tls::ureq_tls_config()?)
         .user_agent("Weft")
         .build()
-        .into()
+        .into())
+}
+
+/// 대용량 파일 다운로드처럼 전체 시간 제한 없이 응답 헤더/수신 타임아웃과 시스템 인증서를 적용하는 에이전트.
+pub fn try_agent_recv_timeout(recv_response: Duration) -> BackendResult<ureq::Agent> {
+    Ok(ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(recv_response))
+        .tls_config(tls::ureq_tls_config()?)
+        .user_agent("Weft")
+        .build()
+        .into())
+}
+
+/// 환경변수 프록시(`HTTP_PROXY`/`ALL_PROXY`)를 무시하는 loopback 전용 에이전트.
+/// `DeviceOnly` 모드에서 로컬 `127.0.0.1` 추론 요청이 외부 프록시로 우회하는 것을 막는다.
+pub fn try_agent_no_proxy(total: Duration) -> BackendResult<ureq::Agent> {
+    Ok(ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(total))
+        .tls_config(tls::ureq_tls_config()?)
+        .user_agent("Weft")
+        .build()
+        .into())
+}
+
+/// 상태 코드를 오류로 바꾸지 않는 에이전트. `total`은 연결부터 응답 본문까지의 상한이다.
+/// `WEFT_CA_BUNDLE`/`SSL_CERT_FILE`이 잘못된 경우에도 검증을 끄지 않고 OS 기본 검증기로 폴백하며 오류 로그를 남긴다.
+pub fn agent(total: Duration) -> ureq::Agent {
+    try_agent(total).unwrap_or_else(|e| {
+        log::error!("tls_config=error reason={}", short(&e.to_string()));
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(total))
+            .tls_config(tls::fallback_os_tls_config())
+            .user_agent("Weft")
+            .build()
+            .into()
+    })
 }
 
 /// 환경변수 프록시(`HTTP_PROXY`/`ALL_PROXY`)를 무시하는 loopback 전용 에이전트.
 /// `DeviceOnly` 모드에서 로컬 `127.0.0.1` 추론 요청이 외부 프록시로 우회하는 것을 막는다.
 pub fn agent_no_proxy(total: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_global(Some(total))
-        .user_agent("Weft")
-        .build()
-        .into()
+    try_agent_no_proxy(total).unwrap_or_else(|e| {
+        log::error!("tls_config=error reason={}", short(&e.to_string()));
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .proxy(None)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(total))
+            .tls_config(tls::fallback_os_tls_config())
+            .user_agent("Weft")
+            .build()
+            .into()
+    })
 }
 
 /// 블로킹 호출을 따로 돌리고 취소되면 바로 돌아온다.
@@ -79,7 +127,7 @@ pub fn transport_error(error: ureq::Error) -> BackendError {
         ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
             BackendError::Permanent("invalid address".into())
         }
-        other => BackendError::Retryable(short(&other.to_string())),
+        other => BackendError::Retryable(tls::annotate_transport_error(&short(&other.to_string()))),
     }
 }
 
@@ -542,5 +590,35 @@ mod tests {
             Err(BackendError::Retryable(_))
         ));
         assert!(matches!(get("not a url"), Err(BackendError::Permanent(_))));
+    }
+
+    #[test]
+    fn transport_error_annotates_untrusted_https_certificate() {
+        use rustls::{ServerConnection, StreamOwned};
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let ca = super::tls::test_support::make_test_ca();
+        let server_cfg = ca.server_config();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            if let Ok((tcp, _)) = listener.accept() {
+                let conn = ServerConnection::new(server_cfg).unwrap();
+                let mut stream = StreamOwned::new(conn, tcp);
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+            }
+        });
+        let url = format!("https://127.0.0.1:{}/", addr.port());
+        let err =
+            read_json(try_agent(Duration::from_secs(2)).unwrap().get(&url).call()).unwrap_err();
+        assert!(matches!(err, BackendError::Retryable(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("WEFT_CA_BUNDLE"),
+            "expected TLS hint, got: {msg}"
+        );
     }
 }

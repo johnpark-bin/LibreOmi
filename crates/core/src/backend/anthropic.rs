@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{
     BackendError, BackendResult, Cancel, LlmBackend, LlmReply, LlmRequest,
-    http::{agent, cancellable, is_rejected_shape, read_json},
+    http::{cancellable, is_rejected_shape, read_json, try_agent},
 };
 
 pub const MODEL: &str = "claude-haiku-5-5";
@@ -49,7 +49,7 @@ impl Anthropic {
         if self.key.is_empty() {
             return Err(BackendError::NotConfigured("key"));
         }
-        let request = agent(LIST_TIMEOUT)
+        let request = try_agent(LIST_TIMEOUT)?
             .get(format!("{}/v1/models", self.url))
             .header("x-api-key", &self.key)
             .header("anthropic-version", VERSION);
@@ -67,7 +67,7 @@ impl Anthropic {
     }
 
     fn send(&self, body: &Value, cancel: &Cancel) -> BackendResult<Value> {
-        let request = agent(self.timeout)
+        let request = try_agent(self.timeout)?
             .post(format!("{}/v1/messages", self.url))
             .header("x-api-key", &self.key)
             .header("anthropic-version", VERSION);
