@@ -226,13 +226,15 @@ pub(super) fn llm_candidates(settings: &Settings) -> Vec<Candidate> {
 }
 
 /// Fallback 전환 대상 오류인지 판별한다(OA-9).
+/// TLS 인증서 검증 실패·잘못된 CA 번들 오류는 단일 후보 재시도 없이 즉시 실패(`Permanent`)하되,
+/// 사용자가 명시 설정한 다른 후보(온디바이스·다른 서버 등)가 있으면 전환을 허용한다.
 pub(super) fn should_fallback(error: &BackendError) -> bool {
     matches!(
         error,
         BackendError::Retryable(_)
             | BackendError::NotConfigured(_)
             | BackendError::BlockedByPolicy(_)
-    )
+    ) || crate::backend::tls::is_tls_permanent_error(error)
 }
 
 fn error_rank(error: &BackendError) -> u8 {
@@ -240,6 +242,7 @@ fn error_rank(error: &BackendError) -> u8 {
         BackendError::Retryable(_) => 4,
         BackendError::NotConfigured(_) => 3,
         BackendError::BlockedByPolicy(_) => 2,
+        e if crate::backend::tls::is_tls_permanent_error(e) => 2,
         BackendError::Permanent(_) => 1,
         BackendError::Cancelled => 0,
     }
@@ -1150,5 +1153,18 @@ printf '%s\n' '{{"id":2,"result":{{"stopReason":"end_turn"}}}}'
         assert!(out[0].is_user);
         assert_eq!(out[1].speaker_id, 1);
         assert_eq!(out[2].speaker_id, 2);
+    }
+
+    #[test]
+    fn tls_permanent_error_allows_fallback_without_conflating_auth_errors() {
+        let tls_err =
+            BackendError::Permanent("tls: invalid peer certificate: UnknownIssuer".into());
+        let auth_err = BackendError::Permanent("HTTP 401 bad key".into());
+        assert!(should_fallback(&tls_err));
+        assert!(!should_fallback(&auth_err));
+        assert_eq!(
+            pick_representative(vec![auth_err, tls_err.clone()]),
+            tls_err
+        );
     }
 }

@@ -136,6 +136,7 @@ pub(crate) fn download_pack_with_agent(
     const MAX_PACK_GZ_BYTES: u64 = 512 * 1024 * 1024;
     loop {
         let n = reader.read(&mut buf).map_err(|e| {
+            let _ = fs::remove_file(&gz_tmp);
             let raw = e.to_string();
             format!(
                 "stream: {}",

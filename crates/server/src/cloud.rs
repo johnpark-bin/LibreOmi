@@ -391,6 +391,9 @@ pub fn map_llm_backend_error(error: &BackendError) -> InferError {
             InferError::Unavailable
         }
         BackendError::BlockedByPolicy(_) => InferError::Rejected("local_only_required"),
+        e if weft_core::backend::tls::is_tls_permanent_error(e) => {
+            InferError::Rejected("tls_error")
+        }
         BackendError::Permanent(msg) => {
             let lower = msg.to_ascii_lowercase();
             let context_overflow = [
@@ -600,6 +603,20 @@ mod tests {
                 "session_id": "bad\r\nid",
             })),
             Err("bad_request")
+        );
+    }
+
+    #[test]
+    fn map_llm_backend_error_classifies_tls_separately_from_bad_request() {
+        assert_eq!(
+            map_llm_backend_error(&BackendError::Permanent(
+                "tls: invalid peer certificate: UnknownIssuer".into()
+            )),
+            InferError::Rejected("tls_error")
+        );
+        assert_eq!(
+            map_llm_backend_error(&BackendError::Permanent("HTTP 401 bad key".into())),
+            InferError::Rejected("bad_request")
         );
     }
 }

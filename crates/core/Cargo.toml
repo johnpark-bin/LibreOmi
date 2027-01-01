@@ -22,7 +22,7 @@ jiff = "1"
 log = { version = "0.4", features = ["max_level_debug"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 httparse = "1.10"
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "fs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 sha2 = "0.11"

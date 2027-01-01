@@ -1241,17 +1241,12 @@ fn fetch_file_resumable_with_agent(
         let status = response.status().as_u16();
         match status {
             206 => {
-                let expected_prefix = format!("bytes {have}-");
-                let range_ok = response
+                let content_range = response
                     .headers()
                     .get("content-range")
-                    .and_then(|v| v.to_str().ok())
-                    .is_some_and(|v| {
-                        let lower = v.trim().to_ascii_lowercase();
-                        lower.starts_with(&expected_prefix)
-                            && lower.ends_with(&format!("/{}", file.size))
-                    });
-                if !range_ok {
+                    .and_then(|v| v.to_str().ok());
+                if !http::is_valid_content_range_206(content_range, have, file.size) {
+                    let _ = out.set_len(0);
                     return Err("server returned invalid Content-Range".into());
                 }
             }

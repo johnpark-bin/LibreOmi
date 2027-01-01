@@ -272,6 +272,9 @@ impl Session {
                             }
                         }
                         let fail = match err {
+                            ref e if weft_core::backend::tls::is_tls_permanent_error(e) => {
+                                Failure("tls_error", "TLS certificate verification failed", false)
+                            }
                             BackendError::Permanent(_) => {
                                 Failure("rejected_by_model", "the model rejected the audio", false)
                             }

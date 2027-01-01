@@ -405,6 +405,7 @@ impl Queue {
             config.stt_chain()
         };
         let has_fallback = chain.len() > 1;
+        let mut saw_tls_error = false;
 
         for (index, &provider) in chain.iter().enumerate() {
             if job.cancel.is_cancelled() {
@@ -456,6 +457,14 @@ impl Queue {
                         Err(BackendError::Cancelled) => {
                             return Err(failure("cancelled", "cancelled", false));
                         }
+                        Err(ref err) if weft_core::backend::tls::is_tls_permanent_error(err) => {
+                            saw_tls_error = true;
+                            log::warn!(
+                                "event=job_stt_tls_error id={} provider={}",
+                                job.id,
+                                cloud_provider.as_str()
+                            );
+                        }
                         Err(BackendError::Permanent(_)) => {
                             log::warn!(
                                 "event=job_stt_rejected id={} provider={}",
@@ -486,11 +495,19 @@ impl Queue {
                 }
             }
         }
-        Err(failure(
-            "inference_failed",
-            "the model stopped responding",
-            true,
-        ))
+        if saw_tls_error {
+            Err(failure(
+                "tls_error",
+                "TLS certificate verification failed",
+                false,
+            ))
+        } else {
+            Err(failure(
+                "inference_failed",
+                "the model stopped responding",
+                true,
+            ))
+        }
     }
 
     fn transcribe_local(
@@ -727,6 +744,7 @@ pub(crate) fn transcribe_utterance_cloud(
         language: language.to_owned(),
         terms: Vec::new(),
     };
+    let mut saw_tls_error = false;
     for &provider in candidates {
         if !provider.is_cloud() {
             continue;
@@ -744,6 +762,13 @@ pub(crate) fn transcribe_utterance_cloud(
                     .join(" ");
                 return Ok(piece(text, utterance));
             }
+            Err(ref err) if weft_core::backend::tls::is_tls_permanent_error(err) => {
+                saw_tls_error = true;
+                log::warn!(
+                    "event=utterance_stt_tls_error provider={}",
+                    provider.as_str()
+                );
+            }
             Err(BackendError::Permanent(_)) => {
                 return Err(InferError::Rejected("rejected_by_model"));
             }
@@ -759,7 +784,11 @@ pub(crate) fn transcribe_utterance_cloud(
             }
         }
     }
-    Err(InferError::Unavailable)
+    if saw_tls_error {
+        Err(InferError::Rejected("tls_error"))
+    } else {
+        Err(InferError::Unavailable)
+    }
 }
 
 fn write_temp_pcm_recording(pcm: &[i16]) -> io::Result<NamedTempFile> {
