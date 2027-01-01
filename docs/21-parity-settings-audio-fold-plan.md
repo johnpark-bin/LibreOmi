@@ -263,7 +263,7 @@ flowchart TD
 
 #### PF-02 — 코어·FFI·서버 설정 확장: 제공자별 모델, 범용 커스텀 헤더(`{{session_id}}`·OpenCode Go), 전 제공자 `/models` 조회
 - **선행**: 없음 (`PF-01`과 병렬 가능하나 `crates/core` 머지 순서 주의)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `crates/core/src/settings.rs`:
     - `CustomHeader { name: String, value: String }` 및 `Settings.custom_llm_headers: Vec<CustomHeader>` 추가(예약 헤더 `Authorization`/`Host`/`Content-Length`/`Transfer-Encoding`·CR/LF·빈 이름 거부 검증).
@@ -280,8 +280,8 @@ flowchart TD
   - `crates/ffi/src/{lib.rs,types.rs}`: 신규 필드·`list_cloud_llm_models`·`test_llm` 바인딩 노출(구 `custom_llm_models` 하위 호환 유지).
   - `crates/server/src/{config.rs,cloud.rs}`: `Config.custom_llm_headers` 추가 및 `RealCloud::llm`에서 헤더·`session_id` 전달.
 - **완료 조건**: `PFAC-5` 코어 부분, `PFAC-6`, `PFAC-7` 코어 부분 충족, 대역 HTTP 서버 단위 테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-core -p weft-ffi -p weft-server` 통과, `cargo test -p weft-core`(349+11+3 passed, 0 failed), `cargo test -p weft-ffi`(5 passed, 0 failed), `cargo test -p weft-server`(85 passed, 0 failed), `cargo check -p weft-macos` 통과, `cargo clippy -p weft-core -p weft-ffi -p weft-server --all-targets -- -D warnings` 0경고 통과.
+- **남은 쟁점**: 앱→자체 서버(`OpenAi::server`) 간 `session_id` HTTP 전달은 `server-protocol.md` 범위 밖이라 보류(`weft-server` 직접 `session_id` JSON 필드 파싱은 구현됨). Android `ScreenLogicTest.kt`의 `Settings(...)` 생성자는 신규 필드 초기화만 추가했고 Kotlin Gradle 테스트는 `PF-05`에서 FFI 바인딩 재생성과 함께 검증한다.
 
 #### PF-03 — 전 플랫폼 자동 요약 꺼짐 시 수동 제목·요약 입력 UX
 - **선행**: 없음
@@ -476,3 +476,4 @@ flowchart TD
 | 날짜 | 작업 | 요약 및 검증 근거 | 브랜치 |
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `196b13d` 기준 코드·가이드 실측(macOS `edit_conversation` 0건, Android `LiveCapture` 선행 무음 오프셋·`MediaPlayer` 속성/오류 누락·`.rec` 폴백·`others` 원음 누락, 설정 계층 혼재, macOS 서버 편집 부재, macOS 단일 키 입력창·Custom 상시 노출·OpenCode Go `x-opencode-session` 부재, Android `configChanges`/2패인 부재, 플랫폼 Parity 갭, 위젯 입력 소스 고정) 및 소유자 확정(`PFD-1`–`PFD-10`)을 반영해 `PF-01`–`PF-15` 계획 작성, 공통 가이드(`docs/11`·`14`·`18`)·스펙(`processing-backends`·`widget`)·지침(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 선교정 및 충돌 해소 | `docs/2027-01-01-parity-settings-audio-fold-plan` |
+| 2027-01-01 | `PF-02` | `Settings` 제공자별 모델 맵(하위 호환 이행·미러링)·`CustomHeader`·검증·OpenCode Go 프리셋·`widget_input_source`, `LlmRequest.session_id`(`conv-*`/`chat-*`/`test-*`) 및 `OpenAi::with_headers`(`{{session_id}}` 치환, 원문 미노출), `Anthropic::models`·전 제공자 `list_cloud_llm_models`, FFI 래퍼(`HashMap` 변환)·`validate_custom_header`·`opencode_go_preset`, 서버 `Config.custom_llm_headers`·`RealCloud::llm` 헤더/`session_id` 전달 구현. `weft-core`(349+11+3), `weft-ffi`(5), `weft-server`(85), `weft-macos` check, `clippy -D warnings`, `fmt --check` 통과 | `feat/2027-01-01-pf02-core-cloud-headers-models` |
