@@ -136,6 +136,17 @@
   .soft-details { font-size: .875rem; color: var(--soft); }
   .soft-details summary { cursor: pointer; font-weight: 600; padding: .625rem .25rem; min-height: 2.75rem; line-height: 1.5rem; border-radius: .5rem; }
   .soft-details small { display: block; padding: .25rem .25rem 0; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .75rem; }
+  .filter-bar button { padding: 0 1rem; font-size: .875rem; }
+  .model-meta { display: block; color: var(--soft); font-size: .8125rem; }
+  .model-options { flex: 1 0 100%; margin-top: .25rem; border-radius: .75rem; background: var(--bg); padding: 0 .75rem; }
+  .model-options > summary { cursor: pointer; font-size: .875rem; font-weight: 600; color: var(--accent);
+    min-height: 2.75rem; line-height: 2.75rem; list-style-position: inside; }
+  .model-options-form { display: grid; gap: .625rem; padding: .25rem 0 .875rem; }
+  .model-options-form .check-row { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; }
+  .model-options-form input[type=checkbox] { flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; min-height: 1.25rem;
+    padding: 0; accent-color: var(--accent); box-shadow: none; }
+  .model-options-form .form-actions { justify-content: flex-end; }
   .custom-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-start; }
   .banner { display: flex; gap: .75rem; align-items: flex-start; padding: .875rem 1rem; border-radius: var(--round);
     background: var(--card); color: var(--soft); font-weight: 600; font-size: .9375rem; }
@@ -216,7 +227,15 @@
     <h2>접속</h2><dl id="facts" class="group facts"></dl>
     <p class="soft note">여는 주소, 사용자, 웹 관리 화면, 클라우드 API 키는 이 컴퓨터의 터미널에서 <code>weft-server</code>로만 바꿀 수 있습니다.</p>
   </section>
-  <section data-view="models" hidden><h1 tabindex="-1">모델</h1><div id="models"></div></section>
+  <section data-view="models" hidden><h1 tabindex="-1">모델</h1>
+    <div id="model-filters" class="filter-bar" role="group" aria-label="모델 유형 필터">
+      <button type="button" id="model-filter-all" aria-pressed="true">전체</button>
+      <button type="button" id="model-filter-stt" aria-pressed="false">전사</button>
+      <button type="button" id="model-filter-llm" aria-pressed="false">추론</button>
+      <button type="button" id="model-filter-diarization" aria-pressed="false">화자 구분</button>
+    </div>
+    <div id="diarization-summary" class="summary-line" hidden></div>
+    <div id="models"></div></section>
   <section data-view="tokens" hidden><h1 tabindex="-1">토큰</h1>
     <form id="issue" class="card"><label for="name">새 토큰의 이름</label>
       <input id="name" placeholder="예: 내 폰" required maxlength="60" autocomplete="off" aria-describedby="name-hint">

@@ -92,6 +92,9 @@ const RESERVED_HEADERS = ["authorization", "host", "content-length", "transfer-e
 const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const HEADER_VALUE_RE = /^[\x20-\x7e]*$/;
 const dirty = { stt: false, llm: false, limits: false };
+let modelFilter = "all";
+const openOptionCards = new Set();
+const dirtyOptionCards = new Set();
 let customHeadersDraft = [];
 
 function llmUsesCustom(primary, fallbacksText) {
@@ -433,11 +436,41 @@ function show() {
       ["대기열", queueFact], ["외부 전송", egress.factValue],
       ["버전", s.version], ["빌드", s.build || "알 수 없음"]].map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
 
-  draw("models", [s.models, config.stt_model, config.llm_model, s.active_runtime, download], () =>
-    [["전사", "Stt"], ["요약", "Llm"], ["실행 프로그램", null]].flatMap(([title, role]) => [
-      make("h2", {}, title),
-      make("ul", { className: "group" }, ...s.models.filter((m) => m.role === role).map(modelRow)),
-    ]));
+  const modelGroupOf = (m) => m.group ?? (m.role === "Stt" ? "Stt" : m.role === "Llm" ? "Llm" : "Runtime");
+  const visibleGroups = [
+    ["전사 모델 (STT)", "Stt", "all,stt"],
+    ["추론 · 번역 모델 (LLM)", "Llm", "all,llm"],
+    ["공용 화자 구분 모델 (Diarization)", "Diarization", "all,diarization"],
+    ["실행 프로그램 (런타임)", "Runtime", "all"],
+  ].filter(([, , when]) => when.split(",").includes(modelFilter));
+  const diarBox = $("diarization-summary");
+  if (diarBox) {
+    const showDiar = modelFilter === "all" || modelFilter === "diarization";
+    diarBox.hidden = !showDiar || !s.diarization_detail;
+    if (!diarBox.hidden) {
+      diarBox.replaceChildren(
+        make("span", {}, "공용 화자 구분 (pyannote-segmentation-3.0)"),
+        state(s.diarization_ready ? "ok" : "off", s.diarization_detail),
+      );
+    }
+  }
+  const hasEditingOptions = dirtyOptionCards.size > 0;
+  if (!hasEditingOptions) {
+    draw("models", [
+      modelFilter, s.models, config.stt_model, config.llm_model, s.active_runtime,
+      s.active_sherpa_runtime, config.model_options, config.diarization_enabled,
+      config.diarization_embedding_model, config.diarization_threshold,
+      config.diarization_max_speakers, config.diarization_threads, download,
+    ], () =>
+      visibleGroups.flatMap(([title, group]) => {
+        const items = s.models.filter((m) => modelGroupOf(m) === group);
+        if (!items.length) return [];
+        return [
+          make("h2", {}, title),
+          make("ul", { className: "group" }, ...items.map(modelRow)),
+        ];
+      }));
+  }
 
   draw("tokens", [config.tokens, s.last_seen.map(ago)], () =>
     config.tokens.length ? config.tokens.map((t, i) => row(t.name, {
@@ -533,29 +566,266 @@ function showRouting(config, q, cloud, secrets, egress, rawHeaderViews) {
     })));
 }
 
+function defaultModelOptions() {
+  return {
+    tinyasr: { language: "", threads: 0 },
+    cohere: { language: "", use_punct: true, use_itn: true, threads: 0 },
+    sense_voice: { language: "", use_itn: true, threads: 0 },
+    whisper: { language: "", threads: 0 },
+    qwen_asr: { language: "", chunk_seconds: 25, threads: 0, hotwords: "" },
+    nemotron: { latency_ms: 560, threads: 0 },
+    llm: { threads: 0, disable_thinking: true, use_gpu: true, context_size: 8192 },
+  };
+}
+
+function modelOptionsFor(config) {
+  const base = defaultModelOptions();
+  const src = config.model_options ?? {};
+  for (const key of Object.keys(base)) {
+    base[key] = { ...base[key], ...(src[key] ?? {}) };
+  }
+  return base;
+}
+
+function buildOptionField(id, labelText, control) {
+  return make("div", { className: "field" }, make("label", { htmlFor: id }, labelText), control);
+}
+
+function buildCheckField(id, labelText, checked) {
+  const box = make("input", { id, type: "checkbox", checked: Boolean(checked) });
+  return make("div", { className: "check-row" }, box, make("label", { htmlFor: id }, labelText));
+}
+
+function buildModelOptionsPanel(m, config) {
+  const key = m.option_key;
+  if (!key) return null;
+  const opts = modelOptionsFor(config);
+  const cardKey = m.id;
+  const details = make("details", { className: "model-options" });
+  if (openOptionCards.has(cardKey)) details.open = true;
+  details.addEventListener("toggle", () => {
+    if (details.open) openOptionCards.add(cardKey);
+    else openOptionCards.delete(cardKey);
+  });
+  const summary = make("summary", {}, "하위 설정");
+  const form = make("form", { className: "model-options-form", noValidate: true });
+  const errEl = make("p", { className: "field-error", hidden: true });
+  errEl.setAttribute("role", "alert");
+  const showErr = (text) => {
+    errEl.hidden = !text;
+    errEl.textContent = text ?? "";
+  };
+  const pfx = `opt-${m.id}`;
+  const markDirty = () => {
+    dirtyOptionCards.add(cardKey);
+    showErr();
+  };
+  form.addEventListener("input", markDirty);
+  form.addEventListener("change", markDirty);
+
+  const threadInput = (val) => make("input", {
+    id: `${pfx}-threads`, type: "number", min: "0", max: "8", step: "1", value: String(val ?? 0),
+  });
+  const langInput = (val, placeholder = "비우면 자동 (예: ko, en)") => make("input", {
+    id: `${pfx}-lang`, value: val ?? "", placeholder, autocomplete: "off",
+  });
+
+  if (key === "tinyasr") {
+    form.append(
+      buildOptionField(`${pfx}-lang`, "고정 언어 코드", langInput(opts.tinyasr.language)),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.tinyasr.threads)),
+    );
+  } else if (key === "sense_voice") {
+    form.append(
+      buildOptionField(`${pfx}-lang`, "언어 코드 (auto, ko, en, ja, zh, yue)", langInput(opts.sense_voice.language, "auto")),
+      buildCheckField(`${pfx}-itn`, "역텍스트 정규화(ITN) 사용", opts.sense_voice.use_itn),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.sense_voice.threads)),
+    );
+  } else if (key === "cohere") {
+    form.append(
+      buildOptionField(`${pfx}-lang`, "명시 언어 코드", langInput(opts.cohere.language)),
+      buildCheckField(`${pfx}-punct`, "문장부호 출력", opts.cohere.use_punct),
+      buildCheckField(`${pfx}-itn`, "역텍스트 정규화(ITN) 사용", opts.cohere.use_itn),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.cohere.threads)),
+    );
+  } else if (key === "qwen_asr") {
+    form.append(
+      buildOptionField(`${pfx}-lang`, "언어 코드", langInput(opts.qwen_asr.language)),
+      buildOptionField(`${pfx}-chunk`, "VAD 청크 길이(초, 5~30)", make("input", {
+        id: `${pfx}-chunk`, type: "number", min: "5", max: "30", step: "1", value: String(opts.qwen_asr.chunk_seconds ?? 25),
+      })),
+      buildOptionField(`${pfx}-hotwords`, "용어 힌트 (쉼표 구분)", make("input", {
+        id: `${pfx}-hotwords`, value: opts.qwen_asr.hotwords ?? "", placeholder: "예: Weft, Omi", autocomplete: "off",
+      })),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.qwen_asr.threads)),
+    );
+  } else if (key === "whisper") {
+    form.append(
+      buildOptionField(`${pfx}-lang`, "언어 코드", langInput(opts.whisper.language)),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.whisper.threads)),
+    );
+  } else if (key === "nemotron") {
+    const sel = make("select", { id: `${pfx}-latency` });
+    for (const ms of [160, 320, 560, 1120]) {
+      const opt = make("option", { value: String(ms) }, `${ms}ms`);
+      if (Number(opts.nemotron.latency_ms) === ms) opt.selected = true;
+      sel.append(opt);
+    }
+    form.append(
+      buildOptionField(`${pfx}-latency`, "스트리밍 지연 (ms)", make("div", { className: "select-wrap" }, sel)),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.nemotron.threads)),
+    );
+  } else if (key === "llm") {
+    form.append(
+      buildCheckField(`${pfx}-no-think`, "사고 모드 끄기 (--reasoning off)", opts.llm.disable_thinking),
+      buildCheckField(`${pfx}-gpu`, "GPU/Metal 가속 사용", opts.llm.use_gpu),
+      buildOptionField(`${pfx}-ctx`, "컨텍스트 길이 (1024~32768)", make("input", {
+        id: `${pfx}-ctx`, type: "number", min: "1024", max: "32768", step: "512", value: String(opts.llm.context_size ?? 8192),
+      })),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(opts.llm.threads)),
+    );
+  } else if (key === "diarization") {
+    const embSel = make("select", { id: `${pfx}-emb` });
+    for (const [val, label] of [["campplus", "3D-Speaker CAM++ (기본)"], ["titanet", "NeMo TitaNet Large (고정밀)"]]) {
+      const opt = make("option", { value: val }, label);
+      if ((config.diarization_embedding_model ?? "campplus") === val) opt.selected = true;
+      embSel.append(opt);
+    }
+    form.append(
+      buildCheckField(`${pfx}-enabled`, "공용 화자 구분 사용", config.diarization_enabled !== false),
+      buildOptionField(`${pfx}-emb`, "화자 임베딩 모델", make("div", { className: "select-wrap" }, embSel)),
+      buildOptionField(`${pfx}-threshold`, "클러스터링 임계값 (0.1~1.5)", make("input", {
+        id: `${pfx}-threshold`, type: "number", min: "0.1", max: "1.5", step: "0.05",
+        value: String(config.diarization_threshold ?? 0.5),
+      })),
+      buildOptionField(`${pfx}-max-spk`, "최대 화자 수 (0=자동, 1~20)", make("input", {
+        id: `${pfx}-max-spk`, type: "number", min: "0", max: "20", step: "1",
+        value: String(config.diarization_max_speakers ?? 0),
+      })),
+      buildOptionField(`${pfx}-threads`, "스레드 수 (0=자동, 1~8)", threadInput(config.diarization_threads ?? 0)),
+    );
+  }
+
+  const saveBtn = make("button", { type: "submit", className: "main" }, "설정 저장");
+  saveBtn.setAttribute("aria-label", `${m.name} 하위 설정 저장`);
+  form.append(errEl, make("div", { className: "form-actions" }, saveBtn));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    showErr();
+    try {
+      const intVal = (id, min, max, msg) => {
+        const raw = $(id)?.value?.trim() ?? "";
+        if (!/^\d+$/.test(raw)) throw new Error(msg);
+        const n = Number(raw);
+        if (n < min || n > max) throw new Error(msg);
+        return n;
+      };
+      if (key === "diarization") {
+        const threshold = Number($(`${pfx}-threshold`).value);
+        if (!Number.isFinite(threshold) || threshold < 0.1 || threshold > 1.5) {
+          throw new Error("임계값은 0.1~1.5 사이여야 합니다");
+        }
+        const ok = await send({
+          set_diarization_config: {
+            enabled: $(`${pfx}-enabled`).checked,
+            embedding_model: $(`${pfx}-emb`).value,
+            threshold,
+            max_speakers: intVal(`${pfx}-max-spk`, 0, 20, "최대 화자 수는 0~20 사이 정수입니다"),
+            threads: intVal(`${pfx}-threads`, 0, 8, "스레드는 0~8 사이 정수입니다"),
+          },
+        });
+        if (ok) {
+          dirtyOptionCards.delete(cardKey);
+          drawn.models = null;
+          show();
+        }
+        return;
+      }
+      const next = modelOptionsFor(snapshot.config);
+      const threads = intVal(`${pfx}-threads`, 0, 8, "스레드는 0~8 사이 정수입니다");
+      if (key === "tinyasr") {
+        next.tinyasr = { language: $(`${pfx}-lang`).value.trim(), threads };
+      } else if (key === "sense_voice") {
+        next.sense_voice = { language: $(`${pfx}-lang`).value.trim(), use_itn: $(`${pfx}-itn`).checked, threads };
+      } else if (key === "cohere") {
+        next.cohere = {
+          language: $(`${pfx}-lang`).value.trim(),
+          use_punct: $(`${pfx}-punct`).checked,
+          use_itn: $(`${pfx}-itn`).checked,
+          threads,
+        };
+      } else if (key === "qwen_asr") {
+        next.qwen_asr = {
+          language: $(`${pfx}-lang`).value.trim(),
+          chunk_seconds: intVal(`${pfx}-chunk`, 5, 30, "청크 길이는 5~30초 사이입니다"),
+          hotwords: $(`${pfx}-hotwords`).value.trim(),
+          threads,
+        };
+      } else if (key === "whisper") {
+        next.whisper = { language: $(`${pfx}-lang`).value.trim(), threads };
+      } else if (key === "nemotron") {
+        next.nemotron = { latency_ms: Number($(`${pfx}-latency`).value), threads };
+      } else if (key === "llm") {
+        next.llm = {
+          disable_thinking: $(`${pfx}-no-think`).checked,
+          use_gpu: $(`${pfx}-gpu`).checked,
+          context_size: intVal(`${pfx}-ctx`, 1024, 32768, "컨텍스트 크기는 1024~32768 사이입니다"),
+          threads,
+        };
+      }
+      const ok = await send({ set_model_options: { options: next } });
+      if (ok) {
+        dirtyOptionCards.delete(cardKey);
+        drawn.models = null;
+        show();
+      }
+    } catch (e) {
+      showErr(e.message);
+    }
+  };
+  details.append(summary, form);
+  return details;
+}
+
 function modelRow(m) {
-  const { config, download, active_runtime } = snapshot;
-  const used = m.role ? (m.id === config.stt_model || m.id === config.llm_model) : (m.id === active_runtime);
+  const { config, download, active_runtime, active_sherpa_runtime } = snapshot;
+  const group = m.group ?? (m.role === "Stt" ? "Stt" : m.role === "Llm" ? "Llm" : "Runtime");
+  let used = false;
+  if (group === "Diarization") {
+    if (m.id === "pyannote-segmentation-3.0") used = m.installed && config.diarization_enabled !== false;
+    else if (m.id === "speaker-embedding-campplus") used = m.installed && (config.diarization_embedding_model ?? "campplus") === "campplus";
+    else if (m.id === "speaker-embedding-titanet-large") used = m.installed && config.diarization_embedding_model === "titanet";
+  } else if (group === "Runtime") {
+    used = m.runtime_kind === "sherpa_onnx" ? m.id === active_sherpa_runtime : m.id === active_runtime;
+  } else {
+    used = m.id === config.stt_model || m.id === config.llm_model;
+  }
   const mine = download?.id === m.id ? download : null;
+  const metaPrefix = m.family ? `[${m.family}] ` : "";
   const detail = [m.size ? size(m.size) : null, m.note].filter(Boolean).join(" · ");
+  let li;
   if (mine?.active) {
     const done = mine.done / Math.max(mine.total, 1);
-    return row(m.name, {
+    li = row(`${metaPrefix}${m.name}`, {
       detail, level: "busy", text: `${mine.detail} ${percent(done)} (${size(mine.done)})`, progress: done,
       action: button("취소", m.name, act("cancel_download")),
     });
-  }
-  if (!m.installed) {
+  } else if (!m.installed) {
     const action = download?.active && m.size ? null
       : button(m.size ? "받기" : "설치 방법", m.name, act({ download: m.id }), m.size ? { symbol: "download" } : {});
-    return row(m.name, { detail, level: mine ? "warn" : "off", text: mine ? mine.detail : m.size ? "받지 않음" : "설치 필요", action });
+    li = row(`${metaPrefix}${m.name}`, { detail, level: mine ? "warn" : "off", text: mine ? mine.detail : m.size ? "받지 않음" : "설치 필요", action });
+  } else {
+    const isEmbedding = m.id === "speaker-embedding-campplus" || m.id === "speaker-embedding-titanet-large";
+    const action = group === "Runtime" || isEmbedding
+      ? (!used ? button("쓰기", m.name, act({ toggle_model: m.id }), { className: "main" }) : null)
+      : button(used ? "끄기" : "쓰기", m.name, act({ toggle_model: m.id }), { className: used ? "" : "main" });
+    li = row(`${metaPrefix}${m.name}`, {
+      detail, level: used ? "ok" : "off", text: used ? "쓰는 중" : "쓸 수 있음", action,
+    });
   }
-  return row(m.name, {
-    detail, level: used ? "ok" : "off", text: used ? "쓰는 중" : "쓸 수 있음",
-    action: m.role
-      ? button(used ? "끄기" : "쓰기", m.name, act({ toggle_model: m.id }), { className: used ? "" : "main" })
-      : (!used ? button("쓰기", m.name, act({ toggle_model: m.id }), { className: "main" }) : null),
-  });
+  const optionsPanel = buildModelOptionsPanel(m, config);
+  if (optionsPanel) li.append(optionsPanel);
+  return li;
 }
 
 function jobRow(j) {
@@ -610,6 +880,29 @@ for (const [id, value] of [["all", false], ["problems", true]]) {
     $("problems").setAttribute("aria-pressed", String(value));
     if (snapshot) showLogs();
   };
+}
+for (const [id, value] of [
+  ["model-filter-all", "all"],
+  ["model-filter-stt", "stt"],
+  ["model-filter-llm", "llm"],
+  ["model-filter-diarization", "diarization"],
+]) {
+  const btn = $(id);
+  if (btn) {
+    btn.onclick = () => {
+      modelFilter = value;
+      for (const [otherId, otherVal] of [
+        ["model-filter-all", "all"],
+        ["model-filter-stt", "stt"],
+        ["model-filter-llm", "llm"],
+        ["model-filter-diarization", "diarization"],
+      ]) {
+        $(otherId)?.setAttribute("aria-pressed", String(otherVal === value));
+      }
+      drawn.models = null;
+      if (snapshot) show();
+    };
+  }
 }
 $("issue").onsubmit = async (event) => {
   event.preventDefault();

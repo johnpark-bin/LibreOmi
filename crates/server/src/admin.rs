@@ -18,7 +18,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use weft_core::settings::{
-    CustomHeader, OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER, validate_custom_headers,
+    CustomHeader, DIARIZATION_EMBEDDING_CAMPPLUS, DIARIZATION_EMBEDDING_TITANET,
+    OPENCODE_GO_SESSION_VALUE, OnDeviceModelOptions, SESSION_ID_PLACEHOLDER,
+    normalize_diarization_embedding, validate_custom_headers,
 };
 
 use crate::{
@@ -29,11 +31,11 @@ use crate::{
     },
     infer::RoleStatus,
     logs,
-    models::{self, CATALOG, Progress, Role},
+    models::{self, CATALOG, ModelGroup, Progress, Role, RuntimeKind},
     queue::{QueueStats, Status},
 };
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Status,
@@ -81,6 +83,18 @@ pub enum Command {
     SetSecret {
         key: SecretKey,
         value: Option<String>,
+    },
+    /// 온디바이스 모델 카드 하위 설정(`model_options`)을 저장한다.
+    SetModelOptions {
+        options: OnDeviceModelOptions,
+    },
+    /// 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++`/`TitaNet`) 설정을 저장한다.
+    SetDiarizationConfig {
+        enabled: bool,
+        embedding_model: String,
+        threshold: f32,
+        max_speakers: u8,
+        threads: u8,
     },
 }
 
@@ -153,6 +167,24 @@ impl fmt::Debug for Command {
                 .field("max_queued_jobs", max_queued_jobs)
                 .field("max_pending_audio_minutes", max_pending_audio_minutes)
                 .finish(),
+            Self::SetModelOptions { options } => f
+                .debug_struct("SetModelOptions")
+                .field("options", options)
+                .finish(),
+            Self::SetDiarizationConfig {
+                enabled,
+                embedding_model,
+                threshold,
+                max_speakers,
+                threads,
+            } => f
+                .debug_struct("SetDiarizationConfig")
+                .field("enabled", enabled)
+                .field("embedding_model", embedding_model)
+                .field("threshold", threshold)
+                .field("max_speakers", max_speakers)
+                .field("threads", threads)
+                .finish(),
         }
     }
 }
@@ -220,9 +252,17 @@ pub struct Snapshot {
     pub config: Config,
     pub listen_error: Option<String>,
     pub runtime: Option<String>,
-    /// 카탈로그 런타임 중 현재 쓰이고 있는 항목의 ID. 시스템 `llama-server`만 있으면 `None`.
+    /// 카탈로그 `llama.cpp` 런타임 중 현재 쓰이고 있는 항목의 ID. 시스템 `llama-server`만 있으면 `None`.
     #[serde(default)]
     pub active_runtime: Option<String>,
+    /// 카탈로그 `sherpa-onnx` 런타임 중 현재 설치된 항목의 ID.
+    #[serde(default)]
+    pub active_sherpa_runtime: Option<String>,
+    /// 공용 화자 구분(`pyannote` + 선택 임베딩 + `sherpa-onnx-offline-speaker-diarization`) 사용 가능 여부.
+    #[serde(default)]
+    pub diarization_ready: bool,
+    #[serde(default)]
+    pub diarization_detail: String,
     pub stt: RoleStatus,
     pub llm: RoleStatus,
     #[serde(default)]
@@ -273,9 +313,17 @@ pub struct ModelRow {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    pub family: String,
+    #[serde(default)]
     pub note: String,
     pub size: u64,
     pub role: Option<Role>,
+    #[serde(default)]
+    pub group: ModelGroup,
+    #[serde(default)]
+    pub option_key: Option<String>,
+    #[serde(default)]
+    pub runtime_kind: RuntimeKind,
     pub installed: bool,
 }
 
@@ -304,6 +352,7 @@ impl Service {
         let egress = config.egress_status();
         let custom_llm_header_views = custom_header_views(&config.custom_llm_headers);
         redact_custom_headers(&mut config.custom_llm_headers);
+        let (diarization_ready, diarization_detail) = diarization_status(dir, &config);
         Snapshot {
             version: VERSION.into(),
             build: BUILD.into(),
@@ -311,6 +360,9 @@ impl Service {
             listen_error,
             runtime: models::llama_server(dir, preferred_runtime).map(|p| p.display().to_string()),
             active_runtime: models::active_runtime_id(dir, preferred_runtime).map(str::to_owned),
+            active_sherpa_runtime: models::active_sherpa_runtime_id(dir).map(str::to_owned),
+            diarization_ready,
+            diarization_detail,
             stt_level: stt.level(),
             llm_level: llm.level(),
             stt,
@@ -321,9 +373,13 @@ impl Service {
                 .map(|m| ModelRow {
                     id: m.id.into(),
                     name: m.name.into(),
+                    family: m.family.into(),
                     note: m.note.into(),
                     size: m.size(),
                     role: m.role,
+                    group: m.group,
+                    option_key: m.option_key.map(str::to_owned),
+                    runtime_kind: m.runtime_kind,
                     installed: m.installed(dir),
                 })
                 .collect(),
@@ -441,6 +497,23 @@ impl Service {
                 c.max_pending_audio_minutes = max_pending_audio_minutes.filter(|&m| m > 0);
             }),
             Command::SetSecret { key, value } => self.store.set_secret(key, value.as_deref()),
+            Command::SetModelOptions { options } => self
+                .store
+                .update(|c| c.model_options = options.normalized()),
+            Command::SetDiarizationConfig {
+                enabled,
+                embedding_model,
+                threshold,
+                max_speakers,
+                threads,
+            } => self.store.update(|c| {
+                c.diarization_enabled = enabled;
+                c.diarization_embedding_model =
+                    normalize_diarization_embedding(&embedding_model).to_owned();
+                c.diarization_threshold = threshold;
+                c.diarization_max_speakers = max_speakers;
+                c.diarization_threads = threads;
+            }),
         };
         Reply {
             snapshot: Some(self.snapshot()),
@@ -473,8 +546,23 @@ impl Service {
         if !model.installed(&self.store.dir) {
             return Err(io::Error::other("먼저 모델을 받으세요"));
         }
+        if model.group == ModelGroup::Diarization {
+            return self.store.update(|c| match id {
+                models::PYANNOTE_ID => c.diarization_enabled = !c.diarization_enabled,
+                models::CAMPPLUS_ID => {
+                    c.diarization_embedding_model = DIARIZATION_EMBEDDING_CAMPPLUS.into();
+                }
+                models::TITANET_LARGE_ID => {
+                    c.diarization_embedding_model = DIARIZATION_EMBEDDING_TITANET.into();
+                }
+                _ => {}
+            });
+        }
         let Some(role) = model.role else {
-            return self.store.update(|c| c.runtime = Some(id.into()));
+            if model.runtime_kind == RuntimeKind::LlamaServer {
+                return self.store.update(|c| c.runtime = Some(id.into()));
+            }
+            return Ok(());
         };
         self.store.update(|c| {
             let slot = selected(c, role);
@@ -500,14 +588,17 @@ impl Service {
             if !service.downloads.run(model, &service.store.dir, &cancel) {
                 return;
             }
-            // 처음 받은 모델이나 런타임은 바로 쓴다. 이미 고른 것이 있으면 바꾸지 않는다.
-            let save = match model.role {
-                Some(role) => service.store.update(|c| {
+            // 처음 받은 모델이나 llama.cpp 런타임은 바로 쓴다. 이미 고른 것이 있으면 바꾸지 않는다.
+            let save = match (model.group, model.role) {
+                (_, Some(role)) => service.store.update(|c| {
                     selected(c, role).get_or_insert_with(|| model.id.into());
                 }),
-                None => service.store.update(|c| {
-                    c.runtime.get_or_insert_with(|| model.id.into());
-                }),
+                (ModelGroup::Runtime, None) if model.runtime_kind == RuntimeKind::LlamaServer => {
+                    service.store.update(|c| {
+                        c.runtime.get_or_insert_with(|| model.id.into());
+                    })
+                }
+                _ => Ok(()),
             };
             if let Err(e) = save {
                 log::error!("event=config_save_failed error=\"{e}\"");
@@ -603,6 +694,22 @@ fn merge_custom_headers(
             header
         })
         .collect()
+}
+
+fn diarization_status(dir: &Path, config: &Config) -> (bool, String) {
+    if !config.diarization_enabled {
+        return (false, "꺼짐 (전사 결과는 단일 화자로 저장)".into());
+    }
+    if models::sherpa_bin(dir, "sherpa-onnx-offline-speaker-diarization").is_none() {
+        return (false, "sherpa-onnx v2.0.4 런타임이 필요합니다".into());
+    }
+    if models::diarization_paths(dir, &config.diarization_embedding_model).is_none() {
+        return (false, "pyannote와 선택 임베딩 모델을 내려받으세요".into());
+    }
+    (
+        true,
+        format!("준비됨 (임베딩 {})", config.diarization_embedding_model),
+    )
 }
 
 fn selected(config: &mut Config, role: Role) -> &mut Option<String> {
@@ -754,5 +861,19 @@ mod tests {
         assert_eq!(headers[0].value, "");
         assert_eq!(headers[1].value, "");
         assert_eq!(headers[2].value, OPENCODE_GO_SESSION_VALUE);
+    }
+
+    #[test]
+    fn diarization_status_reports_missing_runtime_or_models_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::default();
+        let (ready, detail) = diarization_status(dir.path(), &cfg);
+        assert!(!ready);
+        assert!(detail.contains("sherpa-onnx"));
+
+        cfg.diarization_enabled = false;
+        let (ready, detail) = diarization_status(dir.path(), &cfg);
+        assert!(!ready);
+        assert!(detail.contains("꺼짐"));
     }
 }
