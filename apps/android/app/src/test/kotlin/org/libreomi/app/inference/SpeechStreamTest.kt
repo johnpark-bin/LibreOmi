@@ -447,4 +447,43 @@ class SpeechStreamTest {
         delay(260)
         assertEquals("close cohere-en", log.last())
     }
+
+    @Test
+    fun `startSpeechStream은 start 또는 ready 예외 시 engine을 닫고 원래 예외를 전파한다`() {
+        val boom = IllegalStateException("start failed")
+        val closeBoom = IllegalStateException("close failed")
+        val thrown = runCatching {
+            startSpeechStream(engine, sink) { throw boom }
+        }.exceptionOrNull()
+        assertEquals(boom, thrown)
+        assertEquals(0, engine.closed.count)
+        assertEquals("ready", events.poll())
+
+        val failingCloseEngine = object : SpeechEngine by FakeEngine() {
+            var closeCalls = 0
+            override fun close() {
+                closeCalls++
+                throw closeBoom
+            }
+        }
+        val suppressedThrown = runCatching {
+            startSpeechStream(failingCloseEngine, sink) { throw boom }
+        }.exceptionOrNull()
+        assertEquals(boom, suppressedThrown)
+        assertEquals(1, failingCloseEngine.closeCalls)
+        assertEquals(listOf(closeBoom), suppressedThrown?.suppressed?.toList())
+
+        val readyEngine = FakeEngine()
+        val readyBoom = IllegalStateException("ready failed")
+        val failingSink = object : SttSinkHandleInterface by sink {
+            override fun ready() = throw readyBoom
+        }
+        var startCalled = false
+        val readyThrown = runCatching {
+            startSpeechStream(readyEngine, failingSink) { startCalled = true }
+        }.exceptionOrNull()
+        assertEquals(readyBoom, readyThrown)
+        assertFalse(startCalled)
+        assertEquals(0, readyEngine.closed.count)
+    }
 }

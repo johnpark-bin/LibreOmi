@@ -94,6 +94,7 @@ private fun LicenseNoticesSection() {
     val notices = remember {
         listOf(
             LicenseNotice(R.string.about_license_tinyasr_title, R.string.about_license_tinyasr_body, "licenses/tinyasr.txt"),
+            LicenseNotice(R.string.about_license_sensevoice_title, R.string.about_license_sensevoice_body),
             LicenseNotice(R.string.about_license_nemotron_title, R.string.about_license_nemotron_body),
             LicenseNotice(R.string.about_license_gemma_title, R.string.about_license_gemma_body),
             LicenseNotice(R.string.about_license_lucide_title, R.string.about_license_lucide_body, "licenses/lucide.txt"),

@@ -99,6 +99,44 @@ fun effectiveOnDeviceSttId(platformModels: List<ModelInfo>, id: String): String 
     else -> platformModels.chosen(ModelKind.STT, id)?.id ?: id
 }
 
+/** 미설치 경고 카드에 표시할 온디바이스 전사 모델 이름. 알 수 없으면 `null`. */
+fun onDeviceSttDisplayName(modelId: String, platformModels: List<ModelInfo> = emptyList()): String? {
+    val effectiveId = effectiveOnDeviceSttId(platformModels, modelId)
+    return when {
+        isTinyAsrModelId(effectiveId) -> "TinyASR"
+        effectiveId == COHERE_NANO_MODEL_ID -> "Cohere Transcribe 2.0 Nano"
+        effectiveId == SENSE_VOICE_MODEL_ID -> "SenseVoice Small"
+        effectiveId == NEMOTRON_MODEL_ID -> "Nemotron 3.5"
+        else -> platformModels.find { it.kind == ModelKind.STT && it.id == effectiveId }?.name
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+}
+
+/** 경고 카드에 넣을 문자열 리소스와 선택적 서식 인자. */
+data class GapMessage(@param:StringRes val text: Int, val arg: String? = null)
+
+/** 온디바이스 STT 미설치 경고에는 실제 선택 모델명을 넣고, 나머지 항목은 기본 문구를 쓴다. */
+fun Gap.message(settings: Settings, platformModels: List<ModelInfo> = emptyList()): GapMessage {
+    val modelName = when (this) {
+        Gap.STT_MODEL, Gap.FALLBACK_STT_MODEL ->
+            onDeviceSttDisplayName(settings.onDeviceSttModel, platformModels)
+        else -> null
+    }
+    return when {
+        this == Gap.STT_MODEL && modelName != null -> GapMessage(R.string.gap_stt_model_named, modelName)
+        this == Gap.FALLBACK_STT_MODEL && modelName != null ->
+            GapMessage(R.string.gap_fallback_stt_model_named, modelName)
+        else -> GapMessage(text)
+    }
+}
+
+@Composable
+fun Gap.displayText(settings: Settings, platformModels: List<ModelInfo>): String {
+    val msg = message(settings, platformModels)
+    return if (msg.arg != null) stringResource(msg.text, msg.arg) else stringResource(msg.text)
+}
+
 @StringRes
 fun tinyAsrPackDescription(id: String): Int? = when (id) {
     TINYASR_KO_ID -> R.string.models_tinyasr_pack_ko

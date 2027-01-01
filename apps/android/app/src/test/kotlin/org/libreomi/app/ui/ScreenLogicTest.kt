@@ -850,6 +850,47 @@ class ScreenLogicTest {
                 kind == ModelKind.STT && fakeManager.isReady(kind, senseSelected.onDeviceSttModel, senseReady)
             },
         )
+
+        // 미설치 경고 카드 문구는 실제 선택된 온디바이스 STT 모델명을 포함한다.
+        assertEquals("TinyASR", onDeviceSttDisplayName(TINYASR_MODEL_ID, platform))
+        assertEquals("TinyASR", onDeviceSttDisplayName(TINYASR_KO_ID, platform))
+        assertEquals("Cohere Transcribe 2.0 Nano", onDeviceSttDisplayName(COHERE_NANO_MODEL_ID, platform))
+        assertEquals("SenseVoice Small", onDeviceSttDisplayName(SENSE_VOICE_MODEL_ID, platform))
+        assertEquals("Nemotron 3.5", onDeviceSttDisplayName(NEMOTRON_MODEL_ID, platform))
+        assertEquals("Nemotron 3.5", onDeviceSttDisplayName("", platform))
+        assertNull(onDeviceSttDisplayName("", emptyList()))
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "TinyASR"),
+            Gap.STT_MODEL.message(tinyAsrSettings, platform),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "Cohere Transcribe 2.0 Nano"),
+            Gap.STT_MODEL.message(cohereSelected, platform),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "SenseVoice Small"),
+            Gap.STT_MODEL.message(senseSelected, platform),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_stt_model_named, "Nemotron 3.5"),
+            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = NEMOTRON_MODEL_ID), platform),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_fallback_stt_model_named, "Cohere Transcribe 2.0 Nano"),
+            Gap.FALLBACK_STT_MODEL.message(cohereSelected, platform),
+        )
+        assertEquals(
+            GapMessage(R.string.failure_no_stt_model),
+            Gap.STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+        )
+        assertEquals(
+            GapMessage(R.string.gap_fallback_stt_model),
+            Gap.FALLBACK_STT_MODEL.message(settings.copy(onDeviceSttModel = ""), emptyList()),
+        )
+        assertEquals(
+            GapMessage(R.string.failure_no_llm_model),
+            Gap.LLM_MODEL.message(cohereSelected, platform),
+        )
     }
 
     @Test

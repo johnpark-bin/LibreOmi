@@ -338,8 +338,8 @@ fun ModelsScreen(initialFilter: ModelFilter = ModelFilter.ALL) {
                 ModelCard(
                     model = model,
                     state = states[model.id] ?: ModelState.Missing,
-                    selected = if (hasTinyAsr) selectedSttId == model.id else null,
-                    onSelect = if (hasTinyAsr) ({ selectStt(model.id) }) else null,
+                    selected = selectedSttId == model.id,
+                    onSelect = { selectStt(model.id) },
                     onDownload = { downloading = model.id },
                     onDelete = { deleting = model.id },
                 )
