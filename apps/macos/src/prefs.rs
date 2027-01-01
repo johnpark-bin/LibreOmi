@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use weft_core::{
     audio::{MAX_GAIN_DB, MIN_GAIN_DB},
+    backend::tinyasr,
     model::Backend,
     settings::{
         ButtonAction, CloudLlm, CustomHeader, EgressPolicy, OPENCODE_GO_BASE_URL,
@@ -13,7 +14,87 @@ use weft_core::{
     },
 };
 
-use crate::platform::{audio_input::AudioInputDevice, system_audio::CaptureMode};
+use crate::{
+    i18n::{self, Lang},
+    platform::{
+        audio_input::AudioInputDevice,
+        offline_models::{
+            COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, WHISPER_TURBO_MODEL_ID,
+        },
+        system_audio::CaptureMode,
+    },
+};
+
+pub const ON_DEVICE_STT_MODELS: [&str; 3] = [
+    tinyasr::MODEL_ID,
+    COHERE_STT_MODEL_ID,
+    WHISPER_TURBO_MODEL_ID,
+];
+
+pub const ON_DEVICE_LLM_MODELS: [&str; 2] = [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID];
+
+/// 현재 설정된 `on_device_stt_model`이 후보 모델 ID와 일치하는지 판정한다.
+pub fn is_on_device_stt_selected(selected: &str, candidate: &str) -> bool {
+    if candidate == tinyasr::MODEL_ID {
+        tinyasr::is_tinyasr_model(selected)
+    } else {
+        selected.trim() == candidate
+    }
+}
+
+/// 현재 설정된 `on_device_llm_model`이 후보 모델 ID와 일치하는지 판정한다.
+pub fn is_on_device_llm_selected(selected: &str, candidate: &str) -> bool {
+    selected.trim() == candidate
+}
+
+/// 온디바이스 STT 모델 표시 이름(카드·Live 배너용 전체 이름).
+pub fn on_device_stt_model_label(model_id: &str, lang: Lang) -> &'static str {
+    let trimmed = model_id.trim();
+    if tinyasr::is_tinyasr_model(trimmed) {
+        "TinyASR"
+    } else if trimmed == COHERE_STT_MODEL_ID {
+        "Cohere Transcribe 2 2B Q8"
+    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+        "Whisper large-v3-turbo Q8"
+    } else if trimmed.is_empty() {
+        i18n::tr(lang, "미선택", "Not Selected")
+    } else {
+        i18n::tr(lang, "미지원 모델", "Unsupported Model")
+    }
+}
+
+/// 온디바이스 STT 모델 짧은 이름(`처리 구성` 세그먼트용).
+pub fn on_device_stt_model_short_label(model_id: &str) -> &'static str {
+    let trimmed = model_id.trim();
+    if tinyasr::is_tinyasr_model(trimmed) {
+        "TinyASR"
+    } else if trimmed == COHERE_STT_MODEL_ID {
+        "Cohere 2B"
+    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+        "Whisper turbo"
+    } else {
+        "Unknown"
+    }
+}
+
+/// 온디바이스 LLM 모델 표시 이름(카드·상태 요약용 전체 이름).
+pub fn on_device_llm_model_label(model_id: &str, lang: Lang) -> &'static str {
+    match model_id.trim() {
+        GEMMA_12B_MODEL_ID => "Gemma 4 12B QAT Q4",
+        GEMMA_26B_MODEL_ID => "Gemma 4 26B-A4B QAT Q4",
+        "" => i18n::tr(lang, "미선택", "Not Selected"),
+        _ => i18n::tr(lang, "미지원 모델", "Unsupported Model"),
+    }
+}
+
+/// 온디바이스 LLM 모델 짧은 이름(`처리 구성` 세그먼트용).
+pub fn on_device_llm_model_short_label(model_id: &str) -> &'static str {
+    match model_id.trim() {
+        GEMMA_12B_MODEL_ID => "Gemma 4 12B",
+        GEMMA_26B_MODEL_ID => "Gemma 4 26B-A4B",
+        _ => "Unknown",
+    }
+}
 
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
@@ -1183,6 +1264,83 @@ mod tests {
         assert_eq!(
             scrubbed,
             "exit 1 (opencode, standard, antigravity, -m 1, --mode=acp, --after-empty): [redacted] [redacted] [redacted] [redacted] [redacted] [redacted]"
+        );
+    }
+
+    #[test]
+    fn on_device_model_selectors_and_labels_cover_all_supported_models() {
+        assert_eq!(
+            ON_DEVICE_STT_MODELS,
+            [
+                tinyasr::MODEL_ID,
+                COHERE_STT_MODEL_ID,
+                WHISPER_TURBO_MODEL_ID
+            ]
+        );
+        assert_eq!(
+            ON_DEVICE_LLM_MODELS,
+            [GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID]
+        );
+
+        assert!(is_on_device_stt_selected(
+            tinyasr::MODEL_ID,
+            tinyasr::MODEL_ID
+        ));
+        assert!(is_on_device_stt_selected("tinyasr-ko", tinyasr::MODEL_ID));
+        assert!(!is_on_device_stt_selected(
+            COHERE_STT_MODEL_ID,
+            tinyasr::MODEL_ID
+        ));
+        assert!(is_on_device_stt_selected(
+            COHERE_STT_MODEL_ID,
+            COHERE_STT_MODEL_ID
+        ));
+        assert!(is_on_device_stt_selected(
+            WHISPER_TURBO_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID
+        ));
+        assert!(!is_on_device_stt_selected("", tinyasr::MODEL_ID));
+
+        assert!(is_on_device_llm_selected(
+            GEMMA_12B_MODEL_ID,
+            GEMMA_12B_MODEL_ID
+        ));
+        assert!(!is_on_device_llm_selected(
+            GEMMA_26B_MODEL_ID,
+            GEMMA_12B_MODEL_ID
+        ));
+        assert!(is_on_device_llm_selected(
+            GEMMA_26B_MODEL_ID,
+            GEMMA_26B_MODEL_ID
+        ));
+
+        for lang in [Lang::Ko, Lang::En] {
+            for id in ON_DEVICE_STT_MODELS {
+                assert!(!on_device_stt_model_label(id, lang).is_empty());
+            }
+            for id in ON_DEVICE_LLM_MODELS {
+                assert!(!on_device_llm_model_label(id, lang).is_empty());
+            }
+        }
+        assert_eq!(
+            on_device_stt_model_short_label(tinyasr::MODEL_ID),
+            "TinyASR"
+        );
+        assert_eq!(
+            on_device_stt_model_short_label(COHERE_STT_MODEL_ID),
+            "Cohere 2B"
+        );
+        assert_eq!(
+            on_device_stt_model_short_label(WHISPER_TURBO_MODEL_ID),
+            "Whisper turbo"
+        );
+        assert_eq!(
+            on_device_llm_model_short_label(GEMMA_12B_MODEL_ID),
+            "Gemma 4 12B"
+        );
+        assert_eq!(
+            on_device_llm_model_short_label(GEMMA_26B_MODEL_ID),
+            "Gemma 4 26B-A4B"
         );
     }
 }

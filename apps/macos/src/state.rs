@@ -12,11 +12,24 @@ use weft_core::{
     platform::OnDevice,
     sdcard::SdError,
     session::Notice,
+    settings::Settings,
 };
 
 use crate::{
     i18n::{self, Lang},
-    platform::{keychain::KeychainSecrets, vault::LocalVault},
+    platform::{
+        keychain::KeychainSecrets,
+        local_runtime::{
+            CohereLlamaStt, GemmaLlamaLlm, LlamaModel, LlamaSupervisor, shared_llama_supervisor,
+        },
+        offline_models::{
+            COHERE_STT_MODEL_ID, GEMMA_12B_MODEL_ID, GEMMA_26B_MODEL_ID, WHISPER_TURBO_MODEL_ID,
+            offline_model_paths,
+        },
+        vault::LocalVault,
+        whisper_stt::{WhisperCliStt, whisper_cli_path, whisper_model_path},
+    },
+    transcribe,
 };
 
 /// 코어 엔진 백그라운드 오류 알림(표시 시점의 언어 설정에 맞춰 번역한다).
@@ -187,14 +200,212 @@ fn link_legacy_models_into_shared(shared_dir: &Path) {
     }
 }
 
-struct MacOnDevice;
+/// 온디바이스 STT/LLM 모델 및 로컬 추론 런타임 준비 상태 판정 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnDeviceReadiness {
+    Ready,
+    ModelMissing,
+    RuntimeMissing,
+    Unsupported,
+}
+
+impl OnDeviceReadiness {
+    pub fn is_ready(self) -> bool {
+        self == Self::Ready
+    }
+}
+
+/// 순수 헬퍼: 선택된 온디바이스 STT 모델의 파일·런타임 준비 상태를 판정한다.
+/// 코어 `providers::stt_for_candidate` 라우팅과 1:1 일치하도록 빈 ID는 `Unsupported`로 분류한다.
+pub fn on_device_stt_readiness_with(
+    model: &str,
+    tinyasr_installed: bool,
+    cohere_model_installed: bool,
+    llama_runtime_installed: bool,
+    whisper_model_installed: bool,
+    whisper_runtime_installed: bool,
+) -> OnDeviceReadiness {
+    let trimmed = model.trim();
+    if tinyasr::is_tinyasr_model(trimmed) {
+        if tinyasr_installed {
+            OnDeviceReadiness::Ready
+        } else {
+            OnDeviceReadiness::ModelMissing
+        }
+    } else if trimmed == COHERE_STT_MODEL_ID {
+        if !cohere_model_installed {
+            OnDeviceReadiness::ModelMissing
+        } else if !llama_runtime_installed {
+            OnDeviceReadiness::RuntimeMissing
+        } else {
+            OnDeviceReadiness::Ready
+        }
+    } else if trimmed == WHISPER_TURBO_MODEL_ID {
+        if !whisper_model_installed {
+            OnDeviceReadiness::ModelMissing
+        } else if !whisper_runtime_installed {
+            OnDeviceReadiness::RuntimeMissing
+        } else {
+            OnDeviceReadiness::Ready
+        }
+    } else {
+        OnDeviceReadiness::Unsupported
+    }
+}
+
+/// 공용 모델 저장소와 탐지된 런타임 유무로 선택된 온디바이스 STT 준비 상태를 계산한다.
+pub fn on_device_stt_readiness(
+    model: &str,
+    models_root: &Path,
+    llama_runtime_present: bool,
+    whisper_runtime_present: bool,
+) -> OnDeviceReadiness {
+    on_device_stt_readiness_with(
+        model,
+        transcribe::tinyasr_installed(models_root),
+        offline_model_paths(models_root, COHERE_STT_MODEL_ID).is_some(),
+        llama_runtime_present,
+        whisper_model_path(models_root).is_some(),
+        whisper_runtime_present,
+    )
+}
+
+/// 순수 헬퍼: 선택된 온디바이스 LLM(`Gemma 4`)의 파일·`llama-server` 런타임 준비 상태를 판정한다.
+pub fn on_device_llm_readiness_with(
+    model: &str,
+    gemma_12b_installed: bool,
+    gemma_26b_installed: bool,
+    llama_runtime_installed: bool,
+) -> OnDeviceReadiness {
+    let model_installed = match model.trim() {
+        GEMMA_12B_MODEL_ID => gemma_12b_installed,
+        GEMMA_26B_MODEL_ID => gemma_26b_installed,
+        _ => return OnDeviceReadiness::Unsupported,
+    };
+    if !model_installed {
+        OnDeviceReadiness::ModelMissing
+    } else if !llama_runtime_installed {
+        OnDeviceReadiness::RuntimeMissing
+    } else {
+        OnDeviceReadiness::Ready
+    }
+}
+
+/// 공용 모델 저장소와 `llama-server` 런타임 유무로 선택된 온디바이스 LLM 준비 상태를 계산한다.
+pub fn on_device_llm_readiness(
+    model: &str,
+    models_root: &Path,
+    llama_runtime_present: bool,
+) -> OnDeviceReadiness {
+    on_device_llm_readiness_with(
+        model,
+        offline_model_paths(models_root, GEMMA_12B_MODEL_ID).is_some(),
+        offline_model_paths(models_root, GEMMA_26B_MODEL_ID).is_some(),
+        llama_runtime_present,
+    )
+}
+
+/// `on_device_stt_model`이 비어 있을 때만 기본값 `tinyasr`로 채우고, 사용자가 고른 모델 ID는 보존한다.
+pub fn ensure_default_on_device_stt_model(settings: &mut Settings) -> bool {
+    if settings.on_device_stt_model.trim().is_empty() {
+        settings.on_device_stt_model = tinyasr::MODEL_ID.to_owned();
+        true
+    } else {
+        false
+    }
+}
+
+/// macOS 온디바이스 추론 공급자(OM-03):
+/// - `cohere-transcribe-2.0-q8` → `CohereLlamaStt` (`llama-server` 단일 감독기 공유)
+/// - `whisper-large-v3-turbo-q8` → `WhisperCliStt` (`whisper-cli` 외부 서브프로세스)
+/// - `gemma-4-12b-qat-q4` / `gemma-4-26b-a4b-qat-q4` → `GemmaLlamaLlm` (`llama-server` 단일 감독기 공유)
+pub struct MacOnDevice {
+    supervisor: Arc<LlamaSupervisor>,
+    models_root: Option<PathBuf>,
+    whisper_cli_override: Option<Option<PathBuf>>,
+}
+
+impl MacOnDevice {
+    pub fn shared() -> Self {
+        Self {
+            supervisor: shared_llama_supervisor(),
+            models_root: None,
+            whisper_cli_override: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        supervisor: Arc<LlamaSupervisor>,
+        models_root: PathBuf,
+        whisper_cli_override: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            supervisor,
+            models_root: Some(models_root),
+            whisper_cli_override: Some(whisper_cli_override),
+        }
+    }
+
+    fn models_root(&self) -> PathBuf {
+        self.models_root.clone().unwrap_or_else(shared_models_dir)
+    }
+
+    fn resolve_whisper_cli(&self) -> Option<PathBuf> {
+        match &self.whisper_cli_override {
+            Some(override_path) => override_path.clone().filter(|p| p.is_file()),
+            None => whisper_cli_path(),
+        }
+    }
+
+    /// 지정한 온디바이스 LLM 모델 파일과 `llama-server` 런타임이 모두 준비됐는지 확인한다.
+    #[allow(dead_code)]
+    pub fn has_llm(&self, model: &str) -> bool {
+        let Some(llama_model) = LlamaModel::from_llm_id(model) else {
+            return false;
+        };
+        self.supervisor.is_configured(llama_model)
+    }
+}
+
 impl OnDevice for MacOnDevice {
     fn stt(&self, model: &str) -> BackendResult<Box<dyn SttBackend>> {
-        log::warn!("event=macos_on_device_stt_unconfigured model={model}");
+        let trimmed = model.trim();
+        if trimmed == COHERE_STT_MODEL_ID {
+            self.supervisor.check_configured(LlamaModel::CohereStt)?;
+            return Ok(Box::new(CohereLlamaStt::new(self.supervisor.clone())));
+        }
+        if trimmed == WHISPER_TURBO_MODEL_ID {
+            let root = self.models_root();
+            let Some(cli_path) = self.resolve_whisper_cli() else {
+                log::warn!("event=macos_on_device_stt_unconfigured model={WHISPER_TURBO_MODEL_ID}");
+                return Err(BackendError::NotConfigured("whisper runtime"));
+            };
+            let Some(model_path) = whisper_model_path(&root) else {
+                log::warn!("event=macos_on_device_stt_unconfigured model={WHISPER_TURBO_MODEL_ID}");
+                return Err(BackendError::NotConfigured("whisper model"));
+            };
+            let backend = if self.whisper_cli_override.is_some() {
+                WhisperCliStt::with_paths(Some(cli_path), Some(model_path))
+            } else {
+                WhisperCliStt::new(root)
+            };
+            return Ok(Box::new(backend));
+        }
+        log::warn!("event=macos_on_device_stt_unsupported");
         Err(BackendError::NotConfigured("macOS STT model"))
     }
-    fn llm(&self, _model: &str) -> BackendResult<Box<dyn LlmBackend>> {
-        Err(BackendError::NotConfigured("macOS LLM model"))
+
+    fn llm(&self, model: &str) -> BackendResult<Box<dyn LlmBackend>> {
+        let Some(llama_model) = LlamaModel::from_llm_id(model) else {
+            log::warn!("event=macos_on_device_llm_unsupported");
+            return Err(BackendError::NotConfigured("macOS LLM model"));
+        };
+        self.supervisor.check_configured(llama_model)?;
+        Ok(Box::new(GemmaLlamaLlm::new(
+            self.supervisor.clone(),
+            llama_model.model_id(),
+        )?))
     }
 }
 
@@ -207,7 +418,7 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     let platform = Platform {
         secrets: Box::new(KeychainSecrets::default()),
         vault: Box::new(LocalVault::new(vault_dir)),
-        on_device: Box::new(MacOnDevice),
+        on_device: Box::new(MacOnDevice::shared()),
         listener: Box::new(move |event| {
             if let Ok(mut f) = feed_cb.lock() {
                 route_engine_event(&mut f, event);
@@ -219,11 +430,10 @@ pub fn open_engine() -> Result<(Engine, Arc<Mutex<EngineEventFeed>>), EngineErro
     link_legacy_models_into_shared(&models_dir);
     engine.set_tinyasr_dir(Some(models_dir));
 
-    // macOS 기본 온디바이스 STT가 비어 있으면 코어 내장 TinyASR로 자동 연결한다.
+    // macOS 기본 온디바이스 STT가 비어 있을 때만 TinyASR로 지정하고 사용자 선택(Cohere/Whisper)은 보존한다.
     if let Ok(mut s) = engine.settings()
-        && s.on_device_stt_model.trim().is_empty()
+        && ensure_default_on_device_stt_model(&mut s)
     {
-        s.on_device_stt_model = tinyasr::MODEL_ID.to_owned();
         let _ = engine.save_settings(&s);
     }
 
@@ -325,5 +535,357 @@ mod tests {
                 ChatBridgeEvent::Failed(BackendError::BlockedByPolicy("device-only".into())),
             ]
         );
+    }
+
+    #[test]
+    fn ensure_default_on_device_stt_model_preserves_user_selection() {
+        let mut settings = Settings::default();
+        assert!(ensure_default_on_device_stt_model(&mut settings));
+        assert_eq!(settings.on_device_stt_model, tinyasr::MODEL_ID);
+        assert!(!ensure_default_on_device_stt_model(&mut settings));
+
+        for chosen in [
+            COHERE_STT_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID,
+            tinyasr::MODEL_ID,
+            "tinyasr-ko",
+        ] {
+            settings.on_device_stt_model = chosen.to_owned();
+            assert!(!ensure_default_on_device_stt_model(&mut settings));
+            assert_eq!(settings.on_device_stt_model, chosen);
+        }
+    }
+
+    #[test]
+    fn on_device_stt_readiness_covers_all_model_and_runtime_combinations() {
+        for tiny in [false, true] {
+            for cohere in [false, true] {
+                for llama_rt in [false, true] {
+                    for whisper in [false, true] {
+                        for whisper_rt in [false, true] {
+                            let got_tiny = on_device_stt_readiness_with(
+                                tinyasr::MODEL_ID,
+                                tiny,
+                                cohere,
+                                llama_rt,
+                                whisper,
+                                whisper_rt,
+                            );
+                            assert_eq!(
+                                got_tiny,
+                                if tiny {
+                                    OnDeviceReadiness::Ready
+                                } else {
+                                    OnDeviceReadiness::ModelMissing
+                                }
+                            );
+
+                            let got_cohere = on_device_stt_readiness_with(
+                                COHERE_STT_MODEL_ID,
+                                tiny,
+                                cohere,
+                                llama_rt,
+                                whisper,
+                                whisper_rt,
+                            );
+                            let expected_cohere = match (cohere, llama_rt) {
+                                (false, _) => OnDeviceReadiness::ModelMissing,
+                                (true, false) => OnDeviceReadiness::RuntimeMissing,
+                                (true, true) => OnDeviceReadiness::Ready,
+                            };
+                            assert_eq!(got_cohere, expected_cohere);
+
+                            let got_whisper = on_device_stt_readiness_with(
+                                WHISPER_TURBO_MODEL_ID,
+                                tiny,
+                                cohere,
+                                llama_rt,
+                                whisper,
+                                whisper_rt,
+                            );
+                            let expected_whisper = match (whisper, whisper_rt) {
+                                (false, _) => OnDeviceReadiness::ModelMissing,
+                                (true, false) => OnDeviceReadiness::RuntimeMissing,
+                                (true, true) => OnDeviceReadiness::Ready,
+                            };
+                            assert_eq!(got_whisper, expected_whisper);
+
+                            assert_eq!(
+                                on_device_stt_readiness_with(
+                                    "", tiny, cohere, llama_rt, whisper, whisper_rt
+                                ),
+                                OnDeviceReadiness::Unsupported
+                            );
+                            assert_eq!(
+                                on_device_stt_readiness_with(
+                                    "unknown-stt",
+                                    tiny,
+                                    cohere,
+                                    llama_rt,
+                                    whisper,
+                                    whisper_rt
+                                ),
+                                OnDeviceReadiness::Unsupported
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            on_device_stt_readiness_with("tinyasr-ko", true, false, false, false, false),
+            OnDeviceReadiness::Ready
+        );
+    }
+
+    #[test]
+    fn on_device_llm_readiness_covers_all_model_and_runtime_combinations() {
+        for g12 in [false, true] {
+            for g26 in [false, true] {
+                for llama_rt in [false, true] {
+                    assert_eq!(
+                        on_device_llm_readiness_with(GEMMA_12B_MODEL_ID, g12, g26, llama_rt),
+                        match (g12, llama_rt) {
+                            (false, _) => OnDeviceReadiness::ModelMissing,
+                            (true, false) => OnDeviceReadiness::RuntimeMissing,
+                            (true, true) => OnDeviceReadiness::Ready,
+                        }
+                    );
+                    assert_eq!(
+                        on_device_llm_readiness_with(GEMMA_26B_MODEL_ID, g12, g26, llama_rt),
+                        match (g26, llama_rt) {
+                            (false, _) => OnDeviceReadiness::ModelMissing,
+                            (true, false) => OnDeviceReadiness::RuntimeMissing,
+                            (true, true) => OnDeviceReadiness::Ready,
+                        }
+                    );
+                    assert_eq!(
+                        on_device_llm_readiness_with("", g12, g26, llama_rt),
+                        OnDeviceReadiness::Unsupported
+                    );
+                    assert_eq!(
+                        on_device_llm_readiness_with("unknown-llm", g12, g26, llama_rt),
+                        OnDeviceReadiness::Unsupported
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mac_on_device_dispatches_cohere_whisper_and_gemma_and_checks_readiness() {
+        use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+        use crate::platform::offline_models::{LLAMA_RUNTIME_ID, find_offline_model};
+
+        let base = std::env::temp_dir().join(format!("weft-mac-ondevice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let models = base.join("models");
+        let rt_dir = base.join("runtime").join(LLAMA_RUNTIME_ID);
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&rt_dir).unwrap();
+
+        let fake_llama = rt_dir.join("llama-server");
+        let fake_whisper = base.join("whisper-cli");
+
+        // 1) 모델·런타임 모두 미설치 → 전부 NotConfigured / has_llm == false
+        let missing_sup = Arc::new(LlamaSupervisor::for_test(
+            fake_llama.clone(),
+            models.clone(),
+            Duration::from_secs(5),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        ));
+        let unready = MacOnDevice::for_test(missing_sup, models.clone(), None);
+        assert!(matches!(
+            unready.stt(COHERE_STT_MODEL_ID),
+            Err(BackendError::NotConfigured(_))
+        ));
+        assert!(matches!(
+            unready.stt(WHISPER_TURBO_MODEL_ID),
+            Err(BackendError::NotConfigured("whisper runtime"))
+        ));
+        assert!(matches!(
+            unready.stt(""),
+            Err(BackendError::NotConfigured("macOS STT model"))
+        ));
+        assert!(matches!(
+            unready.stt(tinyasr::MODEL_ID),
+            Err(BackendError::NotConfigured("macOS STT model"))
+        ));
+        assert!(!unready.has_llm(GEMMA_12B_MODEL_ID));
+        assert!(!unready.has_llm(GEMMA_26B_MODEL_ID));
+        assert!(!unready.has_llm(""));
+        assert!(matches!(
+            unready.llm(GEMMA_12B_MODEL_ID),
+            Err(BackendError::NotConfigured(_))
+        ));
+        assert!(matches!(
+            unready.llm("unknown-llm"),
+            Err(BackendError::NotConfigured("macOS LLM model"))
+        ));
+
+        // 2) 모델 파일만 설치(런타임 누락) → RuntimeMissing 및 NotConfigured
+        for id in [
+            COHERE_STT_MODEL_ID,
+            WHISPER_TURBO_MODEL_ID,
+            GEMMA_12B_MODEL_ID,
+            GEMMA_26B_MODEL_ID,
+        ] {
+            for f in find_offline_model(id).unwrap().files {
+                fs::write(models.join(f.name), b"stub").unwrap();
+            }
+        }
+        assert_eq!(
+            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, false, false),
+            OnDeviceReadiness::RuntimeMissing
+        );
+        assert_eq!(
+            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, false, false),
+            OnDeviceReadiness::RuntimeMissing
+        );
+        assert_eq!(
+            on_device_llm_readiness(GEMMA_12B_MODEL_ID, &models, false),
+            OnDeviceReadiness::RuntimeMissing
+        );
+        assert!(matches!(
+            unready.stt(COHERE_STT_MODEL_ID),
+            Err(BackendError::NotConfigured("llama-server runtime"))
+        ));
+        assert!(matches!(
+            unready.llm(GEMMA_12B_MODEL_ID),
+            Err(BackendError::NotConfigured("llama-server runtime"))
+        ));
+        assert!(!unready.has_llm(GEMMA_12B_MODEL_ID));
+
+        // 3) 런타임 설치(가짜 실행 파일) → Whisper/Cohere STT 및 Gemma 12B/26B LLM 정상 분기
+        fs::write(&fake_llama, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_llama, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&fake_whisper, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_whisper, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let ready_sup = Arc::new(LlamaSupervisor::for_test(
+            fake_llama,
+            models.clone(),
+            Duration::from_secs(5),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        ));
+        let ready = MacOnDevice::for_test(ready_sup, models.clone(), Some(fake_whisper));
+        assert_eq!(
+            on_device_stt_readiness(COHERE_STT_MODEL_ID, &models, true, true),
+            OnDeviceReadiness::Ready
+        );
+        assert_eq!(
+            on_device_stt_readiness(WHISPER_TURBO_MODEL_ID, &models, true, true),
+            OnDeviceReadiness::Ready
+        );
+        assert_eq!(
+            on_device_llm_readiness(GEMMA_12B_MODEL_ID, &models, true),
+            OnDeviceReadiness::Ready
+        );
+        assert_eq!(
+            on_device_llm_readiness(GEMMA_26B_MODEL_ID, &models, true),
+            OnDeviceReadiness::Ready
+        );
+
+        assert!(ready.stt(COHERE_STT_MODEL_ID).is_ok());
+        assert!(ready.stt(WHISPER_TURBO_MODEL_ID).is_ok());
+        assert!(ready.has_llm(GEMMA_12B_MODEL_ID));
+        assert!(ready.has_llm(GEMMA_26B_MODEL_ID));
+        assert!(!ready.has_llm(""));
+        assert!(ready.llm(GEMMA_12B_MODEL_ID).is_ok());
+        assert!(ready.llm(GEMMA_26B_MODEL_ID).is_ok());
+
+        // 4) Whisper 파일만 누락 → whisper model NotConfigured
+        fs::remove_file(models.join("ggml-large-v3-turbo-q8_0.bin")).unwrap();
+        assert!(matches!(
+            ready.stt(WHISPER_TURBO_MODEL_ID),
+            Err(BackendError::NotConfigured("whisper model"))
+        ));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn engine_persists_cohere_whisper_and_gemma_selection_across_reopen() {
+        use weft_core::{
+            platform::{PlatformError, PlatformResult, SecretStore, VaultFolder},
+            settings::Settings,
+        };
+
+        struct MemSecrets;
+        impl SecretStore for MemSecrets {
+            fn get(&self, _: &str) -> PlatformResult<Option<String>> {
+                Ok(None)
+            }
+            fn set(&self, _: &str, _: &str) -> PlatformResult<()> {
+                Ok(())
+            }
+        }
+        struct NoopVault;
+        impl VaultFolder for NoopVault {
+            fn read(&self, _: &str) -> PlatformResult<Option<Vec<u8>>> {
+                Ok(None)
+            }
+            fn write(&self, _: &str, _: &[u8]) -> PlatformResult<()> {
+                Err(PlatformError::Failed("unused".into()))
+            }
+            fn delete(&self, _: &str) -> PlatformResult<()> {
+                Ok(())
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("weft-ondevice-persist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let open_and_apply_default = |d: &Path| -> Engine {
+            let platform = Platform {
+                secrets: Box::new(MemSecrets),
+                vault: Box::new(NoopVault),
+                on_device: Box::new(MacOnDevice::shared()),
+                listener: Box::new(|_| {}),
+            };
+            let eng = Engine::open(d, platform).unwrap();
+            let mut s: Settings = eng.settings().unwrap();
+            if ensure_default_on_device_stt_model(&mut s) {
+                eng.save_settings(&s).unwrap();
+            }
+            eng
+        };
+
+        // 최초 기동: 빈 값은 tinyasr로 기본 지정
+        let eng = open_and_apply_default(&dir);
+        assert_eq!(
+            eng.settings().unwrap().on_device_stt_model,
+            tinyasr::MODEL_ID
+        );
+        let mut s = eng.settings().unwrap();
+        s.on_device_stt_model = COHERE_STT_MODEL_ID.to_owned();
+        s.on_device_llm_model = GEMMA_12B_MODEL_ID.to_owned();
+        eng.save_settings(&s).unwrap();
+        drop(eng);
+
+        // 재기동: Cohere + Gemma 12B 선택 보존(덮어쓰기 금지)
+        let eng = open_and_apply_default(&dir);
+        let s = eng.settings().unwrap();
+        assert_eq!(s.on_device_stt_model, COHERE_STT_MODEL_ID);
+        assert_eq!(s.on_device_llm_model, GEMMA_12B_MODEL_ID);
+        let mut s = s;
+        s.on_device_stt_model = WHISPER_TURBO_MODEL_ID.to_owned();
+        s.on_device_llm_model = GEMMA_26B_MODEL_ID.to_owned();
+        eng.save_settings(&s).unwrap();
+        drop(eng);
+
+        // 재기동: Whisper + Gemma 26B 선택 보존
+        let eng = open_and_apply_default(&dir);
+        let s = eng.settings().unwrap();
+        assert_eq!(s.on_device_stt_model, WHISPER_TURBO_MODEL_ID);
+        assert_eq!(s.on_device_llm_model, GEMMA_26B_MODEL_ID);
+        drop(eng);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

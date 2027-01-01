@@ -199,17 +199,20 @@ flowchart TD
 
 #### OM-03 — macOS `MacOnDevice` 통합 및 온디바이스 STT/LLM 모델 선택 UI
 - **선행**: `OM-01`, `OM-02`
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
-  - `apps/macos/src/state.rs`: `MacOnDevice::stt(model)`이 `cohere-transcribe-2.0-q8`·`whisper-large-v3-turbo-q8`을, `MacOnDevice::llm(model)`과 `has_llm(model)`이 `gemma-4-12b-qat-q4`·`gemma-4-26b-a4b-qat-q4`를 실제 실행기로 연결하도록 구현(모델·런타임 미설치 시 명확한 `NotConfigured` 반환).
+  - `apps/macos/src/state.rs`: `MacOnDevice::stt(model)`이 `cohere-transcribe-2.0-q8`·`whisper-large-v3-turbo-q8`을, `MacOnDevice::llm(model)`과 고유 메서드 `has_llm(model)`이 `gemma-4-12b-qat-q4`·`gemma-4-26b-a4b-qat-q4`를 실제 실행기로 연결(`weft_core::platform::OnDevice` 트레잇은 미변경, 미지원·빈 ID·모델/런타임 누락 시 명확한 `NotConfigured` 반환). `ensure_default_on_device_stt_model`로 빈 값일 때만 `tinyasr` 기본 지정하고 사용자 선택(Cohere/Whisper/Gemma) 보존. 순수 준비 판정 헬퍼(`on_device_stt_readiness_with`/`on_device_stt_readiness`/`on_device_llm_readiness_with`/`on_device_llm_readiness`) 추가.
+  - `apps/macos/src/prefs.rs`: `ON_DEVICE_STT_MODELS`·`ON_DEVICE_LLM_MODELS` 상수, 선택 판정·한/영 모델 라벨(전체/축약) 헬퍼 추가.
   - `apps/macos/src/main.rs`:
-    - `has_any_on_device_stt_model()`을 `Settings.on_device_stt_model` 기준으로 확장(TinyASR 언어팩 OR 선택한 Cohere/Whisper 파일+런타임 준비 여부 판정).
-    - `SettingsTab::Models`와 `SettingsTab::Processing`에 **활성 온디바이스 전사 모델 선택기**(`TinyASR` / `Cohere Transcribe 2 2B Q8` / `Whisper large-v3-turbo Q8`) 및 **활성 온디바이스 요약 모델 선택기**(`Gemma 4 12B QAT Q4` / `Gemma 4 26B-A4B QAT Q4`) 추가, 각 모델 카드에 `선택` / `사용 중` 배지 및 `llama.cpp` 런타임 1클릭 설치 버튼 제공.
-    - `Live` 상단/배너에 현재 선택된 온디바이스 STT 모델명 및 미설치/런타임 누락 시 1클릭 이동 CTA 표시.
-  - `apps/macos/src/i18n.rs` 한/영 문자열 및 `no_untranslated_korean_literals_in_macos_ui_sources` 통과.
+    - `has_any_on_device_stt_model()`을 선택된 `on_device_stt_model` 기준(`on_device_stt_readiness().is_ready()`)으로 확장.
+    - `SettingsTab::Models` 상단 `활성 온디바이스 모델` 카드(STT 3종: `TinyASR` / `Cohere Transcribe 2 2B Q8` / `Whisper large-v3-turbo Q8`, LLM 2종: `Gemma 4 12B QAT Q4` / `Gemma 4 26B-A4B QAT Q4`), 각 모델 카드의 `사용 중` 배지/`선택` 버튼, `로컬 추론 런타임` 카드(`llama.cpp b13678` 탐지 경로 + 1클릭 다운로드/진행률/취소(`DeviceOnly` 명시 클릭 허용), `whisper-cli` 탐지 + `brew install whisper-cpp` 안내/`명령 복사`/`새로고침`, `weft-server` 감지 상태) 추가.
+    - `SettingsTab::Processing`에서 `STT`/`LLM == Backend::OnDevice`일 때 활성 온디바이스 모델 선택기 표시, `processing_backend_gaps`·`chat_llm_blocker`·`classify_chat_backend_error` 연동(Gemma 4 + `llama-server` 준비 시 질문하기 차단 해제, 미준비 시 `ChatShortcut::Models` 바로가기).
+    - `Live` 화면 히어로 보조 줄에 선택 모델명/상태 표시 및 `LiveOnDeviceBanner` 정밀 분기(TinyASR 팩 받기 / Cohere 런타임 1클릭 설치 / Whisper 명령 복사 / 모델 탭 이동).
+    - `cx.on_app_quit` 및 `Drop for WeftView`에서 `shared_llama_supervisor().shutdown()` 호출해 고아 `llama-server` 0 보장.
+  - `apps/macos/src/i18n.rs` 기준 한/영 동시 제공 및 `no_untranslated_korean_literals_in_macos_ui_sources` 통과.
 - **완료 조건**: `OMAC-1`, `OMAC-2`, `OMAC-3` 충족, `weft-macos` clippy 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-macos` 통과, `cargo clippy --locked --all-targets -p weft-macos -- -D warnings` 0경고 통과, `cargo test --locked -p weft-macos` `98 passed; 0 failed`(`MacOnDevice` STT/LLM 분기·`has_llm`, 준비 상태 전 조합, `Engine` 재기동 선택 보존, `processing_backend_gaps`/`chat_llm_blocker`/`classify_chat_backend_error`, `LiveOnDeviceBanner`, `no_untranslated_korean_literals_in_macos_ui_sources` 포함).
+- **남은 쟁점**: 실제 GGUF/Whisper 가중치 다운로드 기반 통합 전사·요약 및 `Weft.app` 릴리스 빌드·실앱 스크린샷 점검(Catppuccin Latte/Mocha)은 `OM-07`·`OM-09`–`OM-12`에서 수행. `weft_core::platform::OnDevice`에는 `has_llm` 메서드가 없어 `apps/macos` `MacOnDevice` 고유 메서드로 제공함.
 
 #### OM-04 — Android `ModelCatalog.kt` 확장 (`Cohere Transcribe 2.0 Nano` · `SenseVoice Small` SHA-256 정본)
 - **선행**: 없음 (macOS 트랙과 병렬 가능)
@@ -346,3 +349,4 @@ flowchart TD
 | 2027-01-01 | `OM-02` | `whisper-cli` 외부 서브프로세스 방식 확정(`unsafe_code = "deny"`, 번들 0 증가, `codesign` 무충돌, Homebrew `ggml-metal.so` 가속) 및 `apps/macos/src/platform/whisper_stt.rs`(`WhisperCliStt` `SttBackend`, VAD 분할·JSON 파싱·언어 정규화·환각 필터·임시 WAV/자식 RAII 정리) 구현, `weft-macos` fmt·clippy 0경고·테스트 `85 passed; 0 failed` | `feat/2027-01-01-om02-macos-whisper-stt` |
 | 2027-01-01 | `OM-05` 완료 | `sherpa-onnx 2.0.4` 유지 상태에서 `OfflineSherpaSpeech.kt`(Cohere/SenseVoice `OfflineRecognizer` + `Silero VAD` + `UtteranceBuffer` 상한 + 언어 폴백), `KeyedIdlePool` 통합 풀, `fragileFilesFor` 모델별 검증 일반화 및 `SpeechStreamTest` 검증 완료 | `feat/2027-01-01-om05-06-android` |
 | 2027-01-01 | `OM-06` 완료 | `CohereNanoPendingCard` 제거 후 `ModelsScreen`·`ProcessingScreen`에 `TinyASR`·`Cohere Nano`·`SenseVoice`·`Nemotron` 다중 STT 전환 UI, 미설치 바로가기, Cohere 명시 언어/폴백 안내, `Processing.kt` 정밀 ID 판정, 한/영 문자열 및 `ScreenLogicTest`·`ScreensTest` 갱신 완료 | `feat/2027-01-01-om05-06-android` |
+| 2027-01-01 | `OM-03` | macOS `MacOnDevice` 실연결(`CohereLlamaStt`/`WhisperCliStt`/`GemmaLlamaLlm`·`has_llm`·재기동 선택 보존·종료 시 `shutdown()`), 준비 상태 헬퍼·`has_any_on_device_stt_model()` 확장, `Models`/`Processing`/`Live` 선택·배지·`llama.cpp` 1클릭 설치·`whisper-cli` 복사 UI, `processing_backend_gaps`/`chat_llm_blocker` 연동(`weft-macos` fmt·clippy 0경고·`98 passed; 0 failed`) | `feat/2027-01-01-om03-macos-wiring-ui` |
