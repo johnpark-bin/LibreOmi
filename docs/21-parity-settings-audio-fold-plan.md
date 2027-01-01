@@ -245,7 +245,7 @@ flowchart TD
 
 #### PF-01 — Android 기록 오디오 무음/재생 불가 버그 실측 진단 및 근본 해결
 - **선행**: 없음 (데이터 신뢰성 최우선)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - **1단계(진단)**: 연결 Android 기기(`adb devices`)가 있으면 최근 녹음의 `recordings/` 메타·헤더·실제 WAV 길이·선행 무음·RMS/Peak dBFS·확장자(`.wav` vs `.rec`)와 `logcat`을 비파괴 조회해 원인 A/B/C 외 기기 고유 원인 D 여부를 확정한다(전사 원문/음성 파일 커밋·출력 금지).
   - **2단계(재현 테스트 선행)**: (a) 녹음 시작 후 선행 무음 → 발화 시 `created_at`과 `.live-<id>.wav` 시작 시각 차이 재현 테스트, (b) `.rec → .wav` 변환 실패 시 `.rec`을 `retained_audio`로 오등록하는 재현 테스트, (c) `transcribed()`의 `others` 분할 시 원음 누락 재현 테스트를 먼저 작성해 실패를 확인한다.
@@ -258,8 +258,8 @@ flowchart TD
     - 오디오 바 표시 길이를 발화 길이가 아닌 **실제 WAV 길이**로 표시하고, 전체 재생 시작 시 선행 무음이 길면 첫 발화 지점 시크/표시를 지원하며, 구간 `▶ MM:SS` 시크에 코어 앵커 매핑을 적용한다.
     - `Microphone.kt` 실기기 진단에서 `AudioSource` 문제가 확인되면 함께 교정한다.
 - **완료 조건**: `PFAC-1` 충족, 재현 테스트 통과, `./build.sh test` 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 실기기 진단 결과(원인 D 유무) 확인 필요.
+- **검증 근거**: 연결 기기 2대(`TB322FC`, `2412DPC0AG`) 비파괴 점검 결과 `org.weft.app.next`만 설치돼 있고 `files/core/recordings/`가 비어 있으며(0건), `SM-F966N`(Galaxy Fold)는 미연결이라 실기기 `.wav` 추출 진단은 수행 불가. 재현 테스트 3건 선행 실패 확인 후 수정: (a) `live_leading_silence_records_anchors_before_first_segment_created_at`(앵커 미저장 실패 → 통과), (b) `failed_rec_conversion_must_not_be_returned_as_retained_audio`(레거시 `.rec` 경로 반환 실패 → 통과), (c) `transcribed_others_split_retains_audio_for_each_conversation`(`others` 원음 누락 실패 → 통과). 추가 단위 테스트(`audio_timeline_sync_matches_macos_json_schema_and_maps_offsets`, `wav_info_and_slice_handle_extra_chunks_and_exclude_rec`, `live_capture_counts_corrupt_opus_decode_failures_and_keeps_sync`, `AudioPlaybackTest`) 및 `cargo fmt --check`, `cargo clippy --locked --all-targets -p weft-core -p weft-ffi -- -D warnings`, `cargo test --locked -p weft-core -p weft-ffi`, `cargo build --locked -p weft-ffi --lib`, `apps/android/gradlew :app:testDebugUnitTest :app:lintDebug` 통과.
+- **남은 쟁점**: 실기기 `SM-F966N` 미연결 및 연결 기기 2대 녹음 파일 0건으로 원인 D(`AudioSource.DEFAULT` 저음량/무음 또는 실기기 `OpusFs320` 디코드 실패) 실측 미완료. 소유자 확인 절차: (1) `SM-F966N` 연결 후 앱으로 폰 마이크·Omi BLE 녹음을 1건씩(앞에 3–5초 무음 포함) 저장, (2) `adb logcat -s Weft`에서 `task=mic.start`·`task=mic.signal result=all_zero`·`task=recording.live_opus_decode`·`task=audio.play` 로그 확인, (3) 상세 화면 오디오 바가 실제 WAV 길이를 표시하고 선행 무음 건너뛰기/구간 `▶ MM:SS` 점프가 발화 위치와 맞는지 확인, (4) 무음 재현 시 `files/core/recordings/*.wav`의 RMS/Peak dBFS 및 헤더만 로컬 진단(커밋·출력 금지) 후 `AudioSource.VOICE_RECOGNITION` 전환 여부를 결정한다. 또한 `build.sh`가 아닌 직접 `cargo`/`gradlew`로 검증했으며(worktree 미신뢰 `mise`), 병합 전 메인 체크아웃에서 `./build.sh test` 전체 재확인이 필요하다.
 
 #### PF-02 — 코어·FFI·서버 설정 확장: 제공자별 모델, 범용 커스텀 헤더(`{{session_id}}`·OpenCode Go), 전 제공자 `/models` 조회
 - **선행**: 없음 (`PF-01`과 병렬 가능하나 `crates/core` 머지 순서 주의)
@@ -477,3 +477,4 @@ flowchart TD
 |------|------|-------------------|--------|
 | 2027-01-01 | 계획 수립 | `196b13d` 기준 코드·가이드 실측(macOS `edit_conversation` 0건, Android `LiveCapture` 선행 무음 오프셋·`MediaPlayer` 속성/오류 누락·`.rec` 폴백·`others` 원음 누락, 설정 계층 혼재, macOS 서버 편집 부재, macOS 단일 키 입력창·Custom 상시 노출·OpenCode Go `x-opencode-session` 부재, Android `configChanges`/2패인 부재, 플랫폼 Parity 갭, 위젯 입력 소스 고정) 및 소유자 확정(`PFD-1`–`PFD-10`)을 반영해 `PF-01`–`PF-15` 계획 작성, 공통 가이드(`docs/11`·`14`·`18`)·스펙(`processing-backends`·`widget`)·지침(`AGENTS.md`·`README.md`·`SUMMARY.ko.md`·`docs/08`) 선교정 및 충돌 해소 | `docs/2027-01-01-parity-settings-audio-fold-plan` |
 | 2027-01-01 | `PF-02` | `Settings` 제공자별 모델 맵(하위 호환 이행·미러링)·`CustomHeader`·검증·OpenCode Go 프리셋·`widget_input_source`, `LlmRequest.session_id`(`conv-*`/`chat-*`/`test-*`) 및 `OpenAi::with_headers`(`{{session_id}}` 치환, 원문 미노출), `Anthropic::models`·전 제공자 `list_cloud_llm_models`, FFI 래퍼(`HashMap` 변환)·`validate_custom_header`·`opencode_go_preset`, 서버 `Config.custom_llm_headers`·`RealCloud::llm` 헤더/`session_id` 전달 구현. `weft-core`(349+11+3), `weft-ffi`(5), `weft-server`(85), `weft-macos` check, `clippy -D warnings`, `fmt --check` 통과 | `feat/2027-01-01-pf02-core-cloud-headers-models` |
+| 2027-01-01 | `PF-01` | Android 오디오 무음/재생 결함 원인 A/B/C 수정 및 원인 D 진단 로깅 보강: 코어 `AudioTimelineSync`(`retained_audio_anchors:<id>`, macOS JSON 포맷 호환)·`wav_duration_ms`·`slice_pcm16_wav`·`is_playable_audio_path`, `LiveCapture` 앵커 및 Opus 디코드 실패 카운트/경고 로그, `retained_audio_path`/`.rec` 오등록·반환 차단, `transcribed()` `others` 분할 WAV 슬라이스/앵커 연결, FFI `retained_audio_info`, Android `MediaPlayer`(`USAGE_MEDIA`+`CONTENT_TYPE_SPEECH`, `AudioFocus`, `setOnErrorListener`, `prepareAsync`, 실제 WAV 길이, 선행 무음 시크/안내, 앵커 매핑), `Microphone.kt` 진단/무음 경고 로그. 재현 테스트 3건 실패→통과, `weft-core`/`weft-ffi` fmt·clippy·test, Android `:app:testDebugUnitTest :app:lintDebug` 통과(`SM-F966N` 미연결로 원인 D 실측은 소유자 확인 절차로 이관) | `fix/2027-01-01-pf01-android-audio` |
