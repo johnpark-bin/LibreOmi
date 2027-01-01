@@ -17,11 +17,13 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use weft_core::settings::{CustomHeader, validate_custom_headers};
+
 use crate::{
     BUILD, Service, VERSION, acp,
     config::{
-        Config, EgressStatus, LlmProvider, SecretKey, SecretsStatus, SttProvider, dedup_chain,
-        normalize_optional,
+        Config, EgressStatus, LlmProvider, SecretKey, SecretsStatus, SttProvider,
+        custom_header_error_message, dedup_chain, normalize_optional,
     },
     infer::RoleStatus,
     logs,
@@ -61,6 +63,9 @@ pub enum Command {
         anthropic_model: Option<String>,
         custom_url: Option<String>,
         custom_model: Option<String>,
+        /// `None`이면 기존 커스텀 헤더를 그대로 보존한다(구 클라이언트·비활성 상태 저장 호환).
+        #[serde(default)]
+        custom_headers: Option<Vec<CustomHeader>>,
         acp_model: Option<String>,
     },
     /// 파일 전사 과부하 상한을 설정한다. `None`이나 `Some(0)`은 무제한이다.
@@ -118,18 +123,24 @@ impl fmt::Debug for Command {
                 anthropic_model,
                 custom_url,
                 custom_model,
+                custom_headers,
                 acp_model,
-            } => f
-                .debug_struct("SetLlmRouting")
-                .field("primary", primary)
-                .field("fallbacks", fallbacks)
-                .field("openai_model", openai_model)
-                .field("gemini_model", gemini_model)
-                .field("anthropic_model", anthropic_model)
-                .field("custom_url", custom_url)
-                .field("custom_model", custom_model)
-                .field("acp_model", acp_model)
-                .finish(),
+            } => {
+                let header_names = custom_headers
+                    .as_ref()
+                    .map(|hs| hs.iter().map(|h| h.name.as_str()).collect::<Vec<_>>());
+                f.debug_struct("SetLlmRouting")
+                    .field("primary", primary)
+                    .field("fallbacks", fallbacks)
+                    .field("openai_model", openai_model)
+                    .field("gemini_model", gemini_model)
+                    .field("anthropic_model", anthropic_model)
+                    .field("custom_url", custom_url)
+                    .field("custom_model", custom_model)
+                    .field("custom_header_names", &header_names)
+                    .field("acp_model", acp_model)
+                    .finish()
+            }
             Self::SetOverloadLimits {
                 max_queued_jobs,
                 max_pending_audio_minutes,
@@ -361,6 +372,7 @@ impl Service {
                 anthropic_model,
                 custom_url,
                 custom_model,
+                custom_headers,
                 acp_model,
             } => {
                 let custom_url = normalize_optional(custom_url);
@@ -369,6 +381,13 @@ impl Service {
                 {
                     Err(io::Error::other(
                         "Custom LLM 주소는 http:// 또는 https://로 시작해야 합니다",
+                    ))
+                } else if let Some(Err(reason)) =
+                    custom_headers.as_deref().map(validate_custom_headers)
+                {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        custom_header_error_message(reason),
                     ))
                 } else {
                     let mut chain = dedup_chain(primary, &fallbacks);
@@ -381,6 +400,9 @@ impl Service {
                         c.anthropic_model = normalize_optional(anthropic_model);
                         c.custom_llm_url = custom_url;
                         c.custom_llm_model = normalize_optional(custom_model);
+                        if let Some(headers) = custom_headers {
+                            c.custom_llm_headers = headers;
+                        }
                         c.acp_model = normalize_optional(acp_model);
                     })
                 }
