@@ -387,6 +387,7 @@ assert.ok(html.includes('id="custom-llm-section" class="custom-section" hidden')
 assert.ok(html.includes('id="preset-opencode-go"'));
 assert.ok(html.includes('id="add-custom-header"'));
 assert.ok(html.includes("{{session_id}}"));
+assert.ok(html.includes("<details") && html.includes("헤더 · 세션 ID 상세 안내"));
 assert.ok(!html.includes('type="password"'));
 assert.ok(!js.includes("set_secret"));
 
@@ -566,10 +567,13 @@ vm.runInContext(js, ctx);
   assert.equal(teamVal.value, "");
   assert.equal(teamVal.placeholder, "새 값으로 교체(비워 두면 유지)");
 
-  // 4. OpenCode Go 프리셋 적용: URL 설정, x-opencode-session 공개 템플릿 평문 입력, 기존 x-team 보존
+  // 4. 빈 헤더 행이 있어도 OpenCode Go 프리셋 적용 시 빈 행 제거, 기존 x-team 보존, 공개 템플릿 평문 입력
+  getEl("add-custom-header").onclick();
+  assert.equal(getEl("custom-headers-list").querySelectorAll("button.danger").length, 2);
   getEl("preset-opencode-go").onclick();
   assert.equal(getEl("custom-llm-url").value, "https://opencode.ai/inference/go/openai/v1");
   assert.equal(getEl("custom-preset-note").hidden, false);
+  assert.equal(getEl("custom-headers-list").querySelectorAll("button.danger").length, 2);
   const presetVal = doc.getElementById("custom-header-value-1");
   assert.equal(presetVal.type, "text");
   assert.equal(presetVal.value, "weft-{{session_id}}");
@@ -600,7 +604,20 @@ vm.runInContext(js, ctx);
     { name: "x-opencode-session", value: "weft-{{session_id}}" },
   ]);
 
-  // 7. primary를 openai로 바꾸고 fallback 비우면 다시 숨김
+  // 7. 빈 헤더 행 추가 상태에서 OpenCode Go 프리셋 클릭 시 빈 행이 제거되고 x-opencode-session 1행만 남음
+  const remaining = getEl("custom-headers-list").querySelectorAll("button.danger");
+  assert.equal(remaining.length, 1);
+  remaining[0].onclick();
+  assert.equal(getEl("custom-headers-list").querySelectorAll("button.danger").length, 0);
+  getEl("add-custom-header").onclick();
+  getEl("add-custom-header").onclick();
+  assert.equal(getEl("custom-headers-list").querySelectorAll("button.danger").length, 2);
+  getEl("preset-opencode-go").onclick();
+  assert.equal(getEl("custom-headers-list").querySelectorAll("button.danger").length, 1);
+  assert.equal(doc.getElementById("custom-header-name-0").value, "x-opencode-session");
+  assert.equal(doc.getElementById("custom-header-value-0").value, "weft-{{session_id}}");
+
+  // 8. primary를 openai로 바꾸고 fallback 비우면 다시 숨김
   getEl("llm-primary").value = "openai";
   getEl("llm-fallbacks").value = "";
   getEl("llm-form").dispatch("change");
@@ -867,7 +884,7 @@ vm.runInContext(js, ctx);
   const renamedBadge = list.children[0].querySelectorAll("span").find((el) => el.className === "state");
   assert.ok(renamedBadge, "state badge element must exist");
   assert.equal(renamedBadge.hidden, true);
-  assert.equal(apiVal.placeholder, "예: weft-{{session_id}} 또는 토큰 값");
+  assert.equal(apiVal.placeholder, "weft-{{session_id}} 또는 값");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

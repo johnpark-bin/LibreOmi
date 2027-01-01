@@ -167,7 +167,7 @@ function renderCustomHeaders() {
     const nameInput = make("input", {
       id: nameId,
       value: header.name,
-      placeholder: "예: x-opencode-session",
+      placeholder: "x-opencode-session",
       autocomplete: "off",
     });
     const valueInput = make("input", {
@@ -176,7 +176,7 @@ function renderCustomHeaders() {
       value: header.value,
       placeholder: isStoredSecret
         ? "새 값으로 교체(비워 두면 유지)"
-        : "예: weft-{{session_id}} 또는 토큰 값",
+        : "weft-{{session_id}} 또는 값",
       autocomplete: "off",
     });
     const badge = state("ok", headerBadgeText(header));
@@ -206,7 +206,7 @@ function renderCustomHeaders() {
       const sameName = nameInput.value.trim().toLowerCase() === customHeadersDraft[index].originalName.trim().toLowerCase();
       valueInput.placeholder = isStoredSecret && sameName
         ? "새 값으로 교체(비워 두면 유지)"
-        : "예: weft-{{session_id}} 또는 토큰 값";
+        : "weft-{{session_id}} 또는 값";
       syncBadge();
     });
     valueInput.addEventListener("input", () => {
@@ -233,6 +233,9 @@ function renderCustomHeaders() {
 
 function applyOpenCodeGoPreset() {
   $("custom-llm-url").value = OPENCODE_GO_URL;
+  customHeadersDraft = customHeadersDraft.filter(
+    (h) => h.configured || h.name.trim() !== "" || h.value.trim() !== "",
+  );
   const presetEntry = {
     name: OPENCODE_GO_SESSION_HEADER,
     value: OPENCODE_GO_SESSION_VALUE,
