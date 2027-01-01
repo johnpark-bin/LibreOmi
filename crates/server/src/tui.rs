@@ -15,10 +15,17 @@ use ratatui::{
     widgets::{Block, BorderType, Cell, Clear, Paragraph, Row, Table, TableState, Tabs, Wrap},
 };
 
+use weft_core::settings::{
+    CustomHeader, OPENCODE_GO_BASE_URL, OPENCODE_GO_SESSION_HEADER, opencode_go_header,
+    validate_custom_header,
+};
+
 use crate::{
     BUILD, VERSION, acp,
     admin::{Command, Health, JobRow, Level, ModelRow, Reply, Snapshot, request},
-    config::{Config, LlmProvider, SecretKey, SecretsStatus, SttProvider},
+    config::{
+        Config, LlmProvider, SecretKey, SecretsStatus, SttProvider, custom_header_error_message,
+    },
     infer::RoleStatus,
     models::{Role, gb},
     queue::Status,
@@ -28,14 +35,35 @@ const TABS: [&str; 6] = ["상태", "모델", "토큰", "대기열", "로그", "�
 const REFRESH: Duration = Duration::from_millis(700);
 const LOGS: usize = 4;
 const ROUTING: usize = 5;
-const ROUTING_ROWS: usize = 19;
 const PAGE: usize = 10;
 /// Catppuccin Mauve 보라 강조에 대응하는 터미널 16색(사용자 터미널 테마·NO_COLOR 존중).
 const ACCENT: Color = Color::Magenta;
 /// 이보다 작으면 줄이 깨진다.
 const SMALLEST: (u16, u16) = (60, 16);
 
-type SubmitFn = fn(&str, &Config) -> Result<Command, String>;
+type SubmitFn = Box<dyn Fn(&str, &Config) -> Result<Command, String>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoutingRow {
+    SttPrimary,
+    SttFallbacks,
+    GeminiSttModel,
+    DeepgramModel,
+    LlmPrimary,
+    LlmFallbacks,
+    OpenaiModel,
+    GeminiLlmModel,
+    AnthropicModel,
+    CustomLlmUrl,
+    CustomLlmModel,
+    CustomPresetOpenCodeGo,
+    CustomHeader(usize),
+    CustomHeaderAdd,
+    AcpModel,
+    MaxQueuedJobs,
+    MaxPendingAudioMinutes,
+    Secret(SecretKey),
+}
 
 enum Popup {
     Input {
@@ -43,6 +71,7 @@ enum Popup {
         hint: &'static str,
         text: String,
         masked: bool,
+        trim_input: bool,
         submit: SubmitFn,
     },
     /// `None`은 화면을 끝낸다.
@@ -137,7 +166,7 @@ impl App {
             s.config.tokens.len(),
             s.jobs.len(),
             s.logs.len(),
-            ROUTING_ROWS,
+            routing_rows(&s.config).len(),
         ][self.tab]
     }
 
@@ -170,14 +199,20 @@ impl App {
                     hint,
                     mut text,
                     masked,
+                    trim_input,
                     submit,
                 },
                 code,
             ) => {
                 match code {
                     KeyCode::Enter => {
+                        let submitted = if trim_input {
+                            text.trim()
+                        } else {
+                            text.as_str()
+                        };
                         let result = match self.snapshot.as_ref() {
-                            Some(s) => submit(text.trim(), &s.config),
+                            Some(s) => submit(submitted, &s.config),
                             None => Err("서버 상태를 아직 받지 못했습니다".into()),
                         };
                         match result {
@@ -193,6 +228,7 @@ impl App {
                     hint,
                     text,
                     masked,
+                    trim_input,
                     submit,
                 });
             }
@@ -259,11 +295,12 @@ impl App {
                     hint: "이 컴퓨터만 127.0.0.1:7443, 모든 망 0.0.0.0:7443",
                     text: s.config.listen.to_string(),
                     masked: false,
-                    submit: |text, _| {
+                    trim_input: true,
+                    submit: Box::new(|text, _| {
                         text.parse()
                             .map(Command::Listen)
                             .map_err(|_| "IP:포트 형식으로 적으세요".into())
-                    },
+                    }),
                 });
             }
             (0, KeyCode::Char('u')) => {
@@ -272,10 +309,11 @@ impl App {
                     hint: "쉼표로 나눕니다. 비우면 토큰만 확인합니다",
                     text: s.config.users.join(", "),
                     masked: false,
-                    submit: |text, _| {
+                    trim_input: true,
+                    submit: Box::new(|text, _| {
                         let users = text.split(',').map(str::trim).filter(|u| !u.is_empty());
                         Ok(Command::Users(users.map(str::to_owned).collect()))
-                    },
+                    }),
                 });
             }
             (0, KeyCode::Char('w')) => return Some(Command::Web(!s.config.web)),
@@ -294,10 +332,11 @@ impl App {
                     hint: "어느 폰의 것인지 알아볼 이름. 예: 내 폰",
                     text: String::new(),
                     masked: false,
-                    submit: |text, _| match text {
+                    trim_input: true,
+                    submit: Box::new(|text, _| match text {
                         "" => Err("이름을 적으세요".into()),
                         name => Ok(Command::IssueToken(name.into())),
-                    },
+                    }),
                 });
             }
             (2, KeyCode::Char('d')) => {
@@ -323,16 +362,33 @@ impl App {
                 None => {}
             },
             (ROUTING, KeyCode::Char('d')) => {
-                if let Some(key) = secret_row(self.selected)
-                    && secret_configured(s.secrets, key)
-                {
-                    self.popup = Some(Popup::Confirm(
-                        format!(
-                            "'{}' API 키를 삭제할까요? 이 키를 쓰는 클라우드 경로는 동작하지 않습니다.",
-                            key.as_str()
-                        ),
-                        Some(Command::SetSecret { key, value: None }),
-                    ));
+                match routing_rows(&s.config).get(self.selected).copied() {
+                    Some(RoutingRow::CustomHeader(index)) => {
+                        if let Some(header) = s.config.custom_llm_headers.get(index) {
+                            let mut next = s.config.custom_llm_headers.clone();
+                            next.remove(index);
+                            let cmd =
+                                llm_command(&s.config, s.config.llm_primary, None, |cmd, _| {
+                                    if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                        *custom_headers = Some(next);
+                                    }
+                                });
+                            self.popup = Some(Popup::Confirm(
+                                format!("'{}' 커스텀 헤더를 삭제할까요?", header.name),
+                                Some(cmd),
+                            ));
+                        }
+                    }
+                    Some(RoutingRow::Secret(key)) if secret_configured(s.secrets, key) => {
+                        self.popup = Some(Popup::Confirm(
+                            format!(
+                                "'{}' API 키를 삭제할까요? 이 키를 쓰는 클라우드 경로는 동작하지 않습니다.",
+                                key.as_str()
+                            ),
+                            Some(Command::SetSecret { key, value: None }),
+                        ));
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -342,11 +398,12 @@ impl App {
 
     fn routing_enter(&self, s: &Snapshot) -> Option<Result<Popup, Command>> {
         let cfg = &s.config;
-        let input = |title, hint, text, masked, submit| Popup::Input {
+        let input = |title, hint, text, masked, trim_input, submit: SubmitFn| Popup::Input {
             title,
             hint,
             text,
             masked,
+            trim_input,
             submit,
         };
         let list = |items: &[String]| items.join(", ");
@@ -360,8 +417,9 @@ impl App {
             .iter()
             .map(|p| p.as_str().into())
             .collect();
-        Some(Ok(match self.selected {
-            0 => {
+        let row = routing_rows(cfg).get(self.selected).copied()?;
+        Some(Ok(match row {
+            RoutingRow::SttPrimary => {
                 return Some(Err(stt_command(
                     cfg,
                     next_stt(cfg.stt_primary),
@@ -370,31 +428,34 @@ impl App {
                     None,
                 )));
             }
-            1 => input(
+            RoutingRow::SttFallbacks => input(
                 "전사 Fallback (순서대로)",
                 "쉼표 구분: local, gemini, deepgram (비우면 없음)",
                 list(&stt_fb),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let fallbacks = parse_stt_list(text)?;
                     Ok(stt_command(c, c.stt_primary, Some(fallbacks), None, None))
-                },
+                }),
             ),
-            2 => input(
+            RoutingRow::GeminiSttModel => input(
                 "Gemini 전사 모델",
                 "비우면 기본값 (gemini-transcribe-1)",
                 cfg.gemini_stt_model.clone().unwrap_or_default(),
                 false,
-                |text, c| Ok(stt_command(c, c.stt_primary, None, Some(opt(text)), None)),
+                true,
+                Box::new(|text, c| Ok(stt_command(c, c.stt_primary, None, Some(opt(text)), None))),
             ),
-            3 => input(
+            RoutingRow::DeepgramModel => input(
                 "Deepgram 모델",
                 "비우면 기본값 (nova-3)",
                 cfg.deepgram_model.clone().unwrap_or_default(),
                 false,
-                |text, c| Ok(stt_command(c, c.stt_primary, None, None, Some(opt(text)))),
+                true,
+                Box::new(|text, c| Ok(stt_command(c, c.stt_primary, None, None, Some(opt(text))))),
             ),
-            4 => {
+            RoutingRow::LlmPrimary => {
                 return Some(Err(llm_command(
                     cfg,
                     next_llm(cfg.llm_primary),
@@ -402,48 +463,52 @@ impl App {
                     |_, _| {},
                 )));
             }
-            5 => input(
+            RoutingRow::LlmFallbacks => input(
                 "요약 Fallback (순서대로)",
                 "local, acp, openai, gemini, anthropic, custom (비우면 없음)",
                 list(&llm_fb),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let fallbacks = parse_llm_list(text)?;
                     Ok(llm_command(c, c.llm_primary, Some(fallbacks), |_, _| {}))
-                },
+                }),
             ),
-            6 => input(
+            RoutingRow::OpenaiModel => input(
                 "OpenAI 모델",
                 "비우면 기본값 (gpt-6-luna)",
                 cfg.openai_model.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { openai_model, .. } = cmd {
                             *openai_model = opt(text);
                         }
                     }))
-                },
+                }),
             ),
-            7 => input(
+            RoutingRow::GeminiLlmModel => input(
                 "Gemini 요약 모델",
                 "비우면 기본값 (gemini-3.5-flash-lite)",
                 cfg.gemini_llm_model.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { gemini_model, .. } = cmd {
                             *gemini_model = opt(text);
                         }
                     }))
-                },
+                }),
             ),
-            8 => input(
+            RoutingRow::AnthropicModel => input(
                 "Anthropic 모델",
                 "비우면 기본값 (claude-haiku-5-5)",
                 cfg.anthropic_model.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting {
                             anthropic_model, ..
@@ -452,14 +517,15 @@ impl App {
                             *anthropic_model = opt(text);
                         }
                     }))
-                },
+                }),
             ),
-            9 => input(
+            RoutingRow::CustomLlmUrl => input(
                 "Custom LLM 주소",
                 "http:// 또는 https://로 시작 (비우면 해제)",
                 cfg.custom_llm_url.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let value = opt(text);
                     if let Some(url) = &value
                         && !(url.starts_with("http://") || url.starts_with("https://"))
@@ -471,27 +537,84 @@ impl App {
                             *custom_url = value.clone();
                         }
                     }))
-                },
+                }),
             ),
-            10 => input(
+            RoutingRow::CustomLlmModel => input(
                 "Custom LLM 모델",
                 "OpenAI 호환 엔드포인트 모델명 (비우면 해제)",
                 cfg.custom_llm_model.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
                         if let Command::SetLlmRouting { custom_model, .. } = cmd {
                             *custom_model = opt(text);
                         }
                     }))
-                },
+                }),
             ),
-            11 => input(
+            RoutingRow::CustomPresetOpenCodeGo => {
+                let next_headers = opencode_go_headers(&cfg.custom_llm_headers);
+                return Some(Err(llm_command(cfg, cfg.llm_primary, None, |cmd, _| {
+                    if let Command::SetLlmRouting {
+                        custom_url,
+                        custom_headers,
+                        ..
+                    } = cmd
+                    {
+                        *custom_url = Some(OPENCODE_GO_BASE_URL.to_owned());
+                        *custom_headers = Some(next_headers);
+                    }
+                })));
+            }
+            RoutingRow::CustomHeader(index) => {
+                let existing = cfg.custom_llm_headers.get(index)?;
+                input(
+                    "커스텀 헤더 편집",
+                    "이름: 값 형식. {{session_id}} 치환 지원 (삭제는 d)",
+                    format!("{}: {}", existing.name, existing.value),
+                    false,
+                    false,
+                    Box::new(move |text, c| {
+                        let header = parse_header_entry(text)?;
+                        let mut next = c.custom_llm_headers.clone();
+                        if index < next.len() {
+                            next[index] = header;
+                        } else {
+                            next.push(header);
+                        }
+                        Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                            if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                                *custom_headers = Some(next);
+                            }
+                        }))
+                    }),
+                )
+            }
+            RoutingRow::CustomHeaderAdd => input(
+                "커스텀 헤더 추가",
+                "이름: 값 형식. {{session_id}} 치환 지원 (예약 헤더 금지)",
+                String::new(),
+                false,
+                false,
+                Box::new(|text, c| {
+                    let header = parse_header_entry(text)?;
+                    let mut next = c.custom_llm_headers.clone();
+                    next.push(header);
+                    Ok(llm_command(c, c.llm_primary, None, |cmd, _| {
+                        if let Command::SetLlmRouting { custom_headers, .. } = cmd {
+                            *custom_headers = Some(next);
+                        }
+                    }))
+                }),
+            ),
+            RoutingRow::AcpModel => input(
                 "ACP 에이전트",
                 "claude-haiku, claude-sonnet, codex, antigravity (비우면 기본)",
                 cfg.acp_model.clone().unwrap_or_default(),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let value = opt(text);
                     if let Some(id) = &value
                         && acp::find(id).is_none()
@@ -506,42 +629,39 @@ impl App {
                             *acp_model = value.clone();
                         }
                     }))
-                },
+                }),
             ),
-            12 => input(
+            RoutingRow::MaxQueuedJobs => input(
                 "최대 대기 건수",
                 "초과 시 503 overloaded. 0 또는 빈 값은 무제한",
                 cfg.max_queued_jobs
                     .map_or_else(String::new, |n| n.to_string()),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let max_queued_jobs = parse_limit(text)?;
                     Ok(Command::SetOverloadLimits {
                         max_queued_jobs,
                         max_pending_audio_minutes: c.max_pending_audio_minutes,
                     })
-                },
+                }),
             ),
-            13 => input(
+            RoutingRow::MaxPendingAudioMinutes => input(
                 "최대 대기 오디오(분)",
                 "초과 시 503 overloaded. 0 또는 빈 값은 무제한",
                 cfg.max_pending_audio_minutes
                     .map_or_else(String::new, |n| n.to_string()),
                 false,
-                |text, c| {
+                true,
+                Box::new(|text, c| {
                     let max_pending_audio_minutes = parse_limit(text)?;
                     Ok(Command::SetOverloadLimits {
                         max_queued_jobs: c.max_queued_jobs,
                         max_pending_audio_minutes,
                     })
-                },
+                }),
             ),
-            14 => secret_input(SecretKey::Gemini),
-            15 => secret_input(SecretKey::Deepgram),
-            16 => secret_input(SecretKey::Openai),
-            17 => secret_input(SecretKey::Anthropic),
-            18 => secret_input(SecretKey::CustomLlm),
-            _ => return None,
+            RoutingRow::Secret(key) => secret_input(key),
         }))
     }
 
@@ -684,16 +804,21 @@ impl App {
                 }
                 3 if self.rows() > 0 => keys.push(("d", "지우기")),
                 ROUTING => {
-                    let action = match self.selected {
-                        0 | 4 => "전환",
-                        14..=18 => "키 입력",
+                    let selected = routing_rows(&s.config).get(self.selected).copied();
+                    let action = match selected {
+                        Some(RoutingRow::SttPrimary | RoutingRow::LlmPrimary) => "전환",
+                        Some(RoutingRow::CustomPresetOpenCodeGo) => "프리셋 적용",
+                        Some(RoutingRow::CustomHeaderAdd) => "추가",
+                        Some(RoutingRow::Secret(_)) => "키 입력",
                         _ => "편집",
                     };
                     keys.push(("Enter", action));
-                    if let Some(key) = secret_row(self.selected)
-                        && secret_configured(s.secrets, key)
-                    {
-                        keys.push(("d", "키 삭제"));
+                    match selected {
+                        Some(RoutingRow::CustomHeader(_)) => keys.push(("d", "헤더 삭제")),
+                        Some(RoutingRow::Secret(key)) if secret_configured(s.secrets, key) => {
+                            keys.push(("d", "키 삭제"));
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -923,81 +1048,116 @@ impl App {
         let row = |kind: &'static str, name: &'static str, value: Cell<'static>| {
             Row::new([Cell::from(kind).dim(), Cell::from(name), value])
         };
-        let rows = vec![
-            row(
-                "전사",
-                "전사 1순위",
-                Cell::from(cfg.stt_primary.as_str().to_owned()),
-            ),
-            row("전사", "전사 Fallback", Cell::from(stt_fb)),
-            row(
-                "전사",
-                "Gemini 전사 모델",
-                Cell::from(opt_text(
-                    &cfg.gemini_stt_model,
-                    "기본 (gemini-transcribe-1)",
-                )),
-            ),
-            row(
-                "전사",
-                "Deepgram 모델",
-                Cell::from(opt_text(&cfg.deepgram_model, "기본 (nova-3)")),
-            ),
-            row(
-                "요약",
-                "요약 1순위",
-                Cell::from(cfg.llm_primary.as_str().to_owned()),
-            ),
-            row("요약", "요약 Fallback", Cell::from(llm_fb)),
-            row(
-                "요약",
-                "OpenAI 모델",
-                Cell::from(opt_text(&cfg.openai_model, "기본 (gpt-6-luna)")),
-            ),
-            row(
-                "요약",
-                "Gemini 요약 모델",
-                Cell::from(opt_text(
-                    &cfg.gemini_llm_model,
-                    "기본 (gemini-3.5-flash-lite)",
-                )),
-            ),
-            row(
-                "요약",
-                "Anthropic 모델",
-                Cell::from(opt_text(&cfg.anthropic_model, "기본 (claude-haiku-5-5)")),
-            ),
-            row(
-                "요약",
-                "Custom LLM 주소",
-                Cell::from(opt_text(&cfg.custom_llm_url, "미설정")),
-            ),
-            row(
-                "요약",
-                "Custom LLM 모델",
-                Cell::from(opt_text(&cfg.custom_llm_model, "미설정")),
-            ),
-            row(
-                "요약",
-                "ACP 에이전트",
-                Cell::from(opt_text(&cfg.acp_model, "기본")),
-            ),
-            row(
-                "상한",
-                "최대 대기 건수",
-                Cell::from(limit_text(cfg.max_queued_jobs, "건")),
-            ),
-            row(
-                "상한",
-                "최대 대기 오디오(분)",
-                Cell::from(limit_text(cfg.max_pending_audio_minutes, "분")),
-            ),
-            row("키", "gemini", secret_cell(s.secrets.gemini)),
-            row("키", "deepgram", secret_cell(s.secrets.deepgram)),
-            row("키", "openai", secret_cell(s.secrets.openai)),
-            row("키", "anthropic", secret_cell(s.secrets.anthropic)),
-            row("키", "custom_llm", secret_cell(s.secrets.custom_llm)),
-        ];
+        let rows = routing_rows(cfg)
+            .into_iter()
+            .map(|entry| match entry {
+                RoutingRow::SttPrimary => row(
+                    "전사",
+                    "전사 1순위",
+                    Cell::from(cfg.stt_primary.as_str().to_owned()),
+                ),
+                RoutingRow::SttFallbacks => {
+                    row("전사", "전사 Fallback", Cell::from(stt_fb.clone()))
+                }
+                RoutingRow::GeminiSttModel => row(
+                    "전사",
+                    "Gemini 전사 모델",
+                    Cell::from(opt_text(
+                        &cfg.gemini_stt_model,
+                        "기본 (gemini-transcribe-1)",
+                    )),
+                ),
+                RoutingRow::DeepgramModel => row(
+                    "전사",
+                    "Deepgram 모델",
+                    Cell::from(opt_text(&cfg.deepgram_model, "기본 (nova-3)")),
+                ),
+                RoutingRow::LlmPrimary => row(
+                    "요약",
+                    "요약 1순위",
+                    Cell::from(cfg.llm_primary.as_str().to_owned()),
+                ),
+                RoutingRow::LlmFallbacks => {
+                    row("요약", "요약 Fallback", Cell::from(llm_fb.clone()))
+                }
+                RoutingRow::OpenaiModel => row(
+                    "요약",
+                    "OpenAI 모델",
+                    Cell::from(opt_text(&cfg.openai_model, "기본 (gpt-6-luna)")),
+                ),
+                RoutingRow::GeminiLlmModel => row(
+                    "요약",
+                    "Gemini 요약 모델",
+                    Cell::from(opt_text(
+                        &cfg.gemini_llm_model,
+                        "기본 (gemini-3.5-flash-lite)",
+                    )),
+                ),
+                RoutingRow::AnthropicModel => row(
+                    "요약",
+                    "Anthropic 모델",
+                    Cell::from(opt_text(&cfg.anthropic_model, "기본 (claude-haiku-5-5)")),
+                ),
+                RoutingRow::CustomLlmUrl => row(
+                    "요약",
+                    "Custom LLM 주소",
+                    Cell::from(opt_text(&cfg.custom_llm_url, "미설정")),
+                ),
+                RoutingRow::CustomLlmModel => row(
+                    "요약",
+                    "Custom LLM 모델",
+                    Cell::from(opt_text(&cfg.custom_llm_model, "미설정")),
+                ),
+                RoutingRow::CustomPresetOpenCodeGo => row(
+                    "요약",
+                    "OpenCode Go 프리셋",
+                    Cell::from("URL·x-opencode-session"),
+                ),
+                RoutingRow::CustomHeader(index) => {
+                    let text = cfg
+                        .custom_llm_headers
+                        .get(index)
+                        .map(|h| format!("{}: {}", h.name, h.value))
+                        .unwrap_or_default();
+                    row("헤더", "추가 헤더", Cell::from(text))
+                }
+                RoutingRow::CustomHeaderAdd => row(
+                    "헤더",
+                    "커스텀 헤더 추가",
+                    Cell::from("이름:값 ({{session_id}})"),
+                ),
+                RoutingRow::AcpModel => row(
+                    "요약",
+                    "ACP 에이전트",
+                    Cell::from(opt_text(&cfg.acp_model, "기본")),
+                ),
+                RoutingRow::MaxQueuedJobs => row(
+                    "상한",
+                    "최대 대기 건수",
+                    Cell::from(limit_text(cfg.max_queued_jobs, "건")),
+                ),
+                RoutingRow::MaxPendingAudioMinutes => row(
+                    "상한",
+                    "최대 대기 오디오(분)",
+                    Cell::from(limit_text(cfg.max_pending_audio_minutes, "분")),
+                ),
+                RoutingRow::Secret(SecretKey::Gemini) => {
+                    row("키", "gemini", secret_cell(s.secrets.gemini))
+                }
+                RoutingRow::Secret(SecretKey::Deepgram) => {
+                    row("키", "deepgram", secret_cell(s.secrets.deepgram))
+                }
+                RoutingRow::Secret(SecretKey::Openai) => {
+                    row("키", "openai", secret_cell(s.secrets.openai))
+                }
+                RoutingRow::Secret(SecretKey::Anthropic) => {
+                    row("키", "anthropic", secret_cell(s.secrets.anthropic))
+                }
+                RoutingRow::Secret(SecretKey::CustomLlm) => {
+                    row("키", "custom_llm", secret_cell(s.secrets.custom_llm))
+                }
+            })
+            .collect();
         let widths = [
             Constraint::Length(4),
             Constraint::Length(20),
@@ -1184,7 +1344,7 @@ fn draw_popup(frame: &mut Frame, popup: &Popup, error: &str) {
     };
     // 줄 수는 전각 낱말의 줄바꿈 때문에 넉넉히 잡는다.
     let height = match popup {
-        Popup::Input { .. } => 5,
+        Popup::Input { .. } => 4 + wrapped_height(&lines[2], inside),
         Popup::About { .. } => lines.len() as u16 + 2,
         _ => 7,
     };
@@ -1525,6 +1685,72 @@ fn stt_command(
     }
 }
 
+fn llm_uses_custom(cfg: &Config) -> bool {
+    cfg.llm_primary == LlmProvider::Custom || cfg.llm_fallbacks.contains(&LlmProvider::Custom)
+}
+
+fn routing_rows(cfg: &Config) -> Vec<RoutingRow> {
+    let mut rows = vec![
+        RoutingRow::SttPrimary,
+        RoutingRow::SttFallbacks,
+        RoutingRow::GeminiSttModel,
+        RoutingRow::DeepgramModel,
+        RoutingRow::LlmPrimary,
+        RoutingRow::LlmFallbacks,
+        RoutingRow::OpenaiModel,
+        RoutingRow::GeminiLlmModel,
+        RoutingRow::AnthropicModel,
+    ];
+    if llm_uses_custom(cfg) {
+        rows.push(RoutingRow::CustomLlmUrl);
+        rows.push(RoutingRow::CustomLlmModel);
+        rows.push(RoutingRow::CustomPresetOpenCodeGo);
+        for index in 0..cfg.custom_llm_headers.len() {
+            rows.push(RoutingRow::CustomHeader(index));
+        }
+        rows.push(RoutingRow::CustomHeaderAdd);
+    }
+    rows.extend([
+        RoutingRow::AcpModel,
+        RoutingRow::MaxQueuedJobs,
+        RoutingRow::MaxPendingAudioMinutes,
+        RoutingRow::Secret(SecretKey::Gemini),
+        RoutingRow::Secret(SecretKey::Deepgram),
+        RoutingRow::Secret(SecretKey::Openai),
+        RoutingRow::Secret(SecretKey::Anthropic),
+        RoutingRow::Secret(SecretKey::CustomLlm),
+    ]);
+    rows
+}
+
+fn opencode_go_headers(existing: &[CustomHeader]) -> Vec<CustomHeader> {
+    let mut next = existing.to_vec();
+    let preset = opencode_go_header();
+    if let Some(slot) = next
+        .iter_mut()
+        .find(|h| h.name.eq_ignore_ascii_case(OPENCODE_GO_SESSION_HEADER))
+    {
+        *slot = preset;
+    } else {
+        next.push(preset);
+    }
+    next
+}
+
+fn parse_header_entry(text: &str) -> Result<CustomHeader, String> {
+    let Some((raw_name, raw_value)) = text.split_once(':') else {
+        return Err("이름: 값 형식으로 입력하세요".into());
+    };
+    let name = raw_name.trim();
+    let value = raw_value.trim_matches(' ');
+    validate_custom_header(name, value)
+        .map_err(|reason| custom_header_error_message(reason).to_owned())?;
+    Ok(CustomHeader {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    })
+}
+
 fn llm_command(
     cfg: &Config,
     primary: LlmProvider,
@@ -1539,21 +1765,11 @@ fn llm_command(
         anthropic_model: cfg.anthropic_model.clone(),
         custom_url: cfg.custom_llm_url.clone(),
         custom_model: cfg.custom_llm_model.clone(),
+        custom_headers: None,
         acp_model: cfg.acp_model.clone(),
     };
     mutate(&mut cmd, cfg);
     cmd
-}
-
-fn secret_row(index: usize) -> Option<SecretKey> {
-    match index {
-        14 => Some(SecretKey::Gemini),
-        15 => Some(SecretKey::Deepgram),
-        16 => Some(SecretKey::Openai),
-        17 => Some(SecretKey::Anthropic),
-        18 => Some(SecretKey::CustomLlm),
-        _ => None,
-    }
 }
 
 fn secret_configured(status: SecretsStatus, key: SecretKey) -> bool {
@@ -1568,27 +1784,33 @@ fn secret_configured(status: SecretsStatus, key: SecretKey) -> bool {
 
 fn secret_input(key: SecretKey) -> Popup {
     let (title, submit): (&'static str, SubmitFn) = match key {
-        SecretKey::Gemini => ("gemini API 키", |text, _| {
-            require_secret(SecretKey::Gemini, text)
-        }),
-        SecretKey::Deepgram => ("deepgram API 키", |text, _| {
-            require_secret(SecretKey::Deepgram, text)
-        }),
-        SecretKey::Openai => ("openai API 키", |text, _| {
-            require_secret(SecretKey::Openai, text)
-        }),
-        SecretKey::Anthropic => ("anthropic API 키", |text, _| {
-            require_secret(SecretKey::Anthropic, text)
-        }),
-        SecretKey::CustomLlm => ("custom_llm API 키", |text, _| {
-            require_secret(SecretKey::CustomLlm, text)
-        }),
+        SecretKey::Gemini => (
+            "gemini API 키",
+            Box::new(|text, _| require_secret(SecretKey::Gemini, text)),
+        ),
+        SecretKey::Deepgram => (
+            "deepgram API 키",
+            Box::new(|text, _| require_secret(SecretKey::Deepgram, text)),
+        ),
+        SecretKey::Openai => (
+            "openai API 키",
+            Box::new(|text, _| require_secret(SecretKey::Openai, text)),
+        ),
+        SecretKey::Anthropic => (
+            "anthropic API 키",
+            Box::new(|text, _| require_secret(SecretKey::Anthropic, text)),
+        ),
+        SecretKey::CustomLlm => (
+            "custom_llm API 키",
+            Box::new(|text, _| require_secret(SecretKey::CustomLlm, text)),
+        ),
     };
     Popup::Input {
         title,
         hint: "입력값은 화면에 표시되지 않습니다. 삭제는 d를 누르세요",
         text: String::new(),
         masked: true,
+        trim_input: true,
         submit,
     }
 }
@@ -2036,18 +2258,20 @@ mod tests {
             })
         );
 
-        // Row 9: Custom LLM 주소 검증
+        // Custom 미선택 시에는 Custom URL/모델/프리셋/헤더 행이 숨겨진다.
+        let hidden_routing = screen(&app);
+        assert!(
+            !hidden_routing.contains("CustomLLM주소")
+                && !hidden_routing.contains("OpenCodeGo프리셋")
+                && !hidden_routing.contains("커스텀헤더추가"),
+            "{hidden_routing}"
+        );
+
+        // Row 9: ACP 에이전트 검증 (Custom 숨김 상태)
         for _ in 0..8 {
             press(&mut app, &[KeyCode::Down]);
         }
         press(&mut app, &[KeyCode::Enter]);
-        press(&mut app, &typed("ftp://invalid"));
-        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
-        assert!(screen(&app).contains("http://또는https://"));
-        press(&mut app, &[KeyCode::Esc]);
-
-        // Row 11: ACP 에이전트 검증
-        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
         press(&mut app, &typed("unknown-agent"));
         assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
         assert!(screen(&app).contains("claude-haiku"));
@@ -2058,11 +2282,12 @@ mod tests {
             Some(Command::SetLlmRouting {
                 acp_model: Some(ref m),
                 openai_model: Some(ref o),
+                custom_headers: None,
                 ..
             }) if m == "claude-haiku" && o == "o-llm"
         ));
 
-        // Row 13: 최대 대기 오디오(분) — 0은 무제한(None)
+        // Row 11: 최대 대기 오디오(분) — 0은 무제한(None)
         press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
         press(&mut app, &typed("0"));
         assert_eq!(
@@ -2072,6 +2297,15 @@ mod tests {
                 max_pending_audio_minutes: None,
             })
         );
+
+        // Custom이 Fallback에 포함되면 Custom 주소/모델/프리셋/헤더 행이 나타난다.
+        app.snapshot.as_mut().unwrap().config.llm_fallbacks = vec![LlmProvider::Custom];
+        app.selected = 9;
+        press(&mut app, &[KeyCode::Enter]);
+        press(&mut app, &typed("ftp://invalid"));
+        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
+        assert!(screen(&app).contains("http://또는https://"));
+        press(&mut app, &[KeyCode::Esc]);
     }
 
     #[test]
@@ -2140,11 +2374,10 @@ mod tests {
         let mut app = app(false);
         app.snapshot.as_mut().unwrap().secrets.deepgram = true;
         press(&mut app, &typed("6"));
-        for _ in 0..14 {
+        // Custom 미선택 시 Row 12: gemini (미설정) — d 삭제 힌트가 보이지 않는다.
+        for _ in 0..12 {
             press(&mut app, &[KeyCode::Down]);
         }
-
-        // Row 14: gemini (미설정) — d 삭제 힌트가 보이지 않는다.
         assert!(!screen(&app).contains("d키삭제"));
         press(&mut app, &[KeyCode::Enter]);
         assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
@@ -2163,7 +2396,7 @@ mod tests {
             })
         );
 
-        // Row 15: deepgram (설정됨) — d 키 삭제가 보이고 확인을 거친다.
+        // Row 13: deepgram (설정됨) — d 키 삭제가 보이고 확인을 거친다.
         press(&mut app, &[KeyCode::Down]);
         assert!(screen(&app).contains("d키삭제"));
         assert_eq!(press(&mut app, &typed("dn")), None);
@@ -2174,5 +2407,127 @@ mod tests {
                 value: None,
             })
         );
+    }
+
+    #[test]
+    fn custom_llm_section_is_conditional_and_supports_preset_and_header_crud() {
+        let mut app = app(false);
+        press(&mut app, &typed("6"));
+        assert!(!llm_uses_custom(&app.snapshot.as_ref().unwrap().config));
+        assert!(!screen(&app).contains("OpenCodeGo프리셋"));
+
+        // Fallback에 custom이 포함되면 즉시 노출되고 모든 해상도에서 깨지지 않는다.
+        {
+            let cfg = &mut app.snapshot.as_mut().unwrap().config;
+            cfg.llm_fallbacks = vec![LlmProvider::Custom];
+            cfg.custom_llm_headers = vec![CustomHeader {
+                name: "x-team".into(),
+                value: "alpha".into(),
+            }];
+        }
+        for (width, height) in [(60, 16), (80, 24), (120, 40)] {
+            app.selected = 11; // OpenCode Go 프리셋 행
+            let preset_shown = sized(&app, width, height);
+            assert!(
+                preset_shown.contains("OpenCodeGo프리셋")
+                    && preset_shown.contains("URL·x-opencode-session")
+                    && preset_shown.contains("Enter프리셋적용"),
+                "{width}×{height} preset: {preset_shown}"
+            );
+            app.selected = 13; // 커스텀 헤더 추가 행까지 스크롤
+            let add_shown = sized(&app, width, height);
+            assert!(
+                add_shown.contains("x-team:alpha")
+                    && add_shown.contains("{{session_id}}")
+                    && add_shown.contains("Enter추가"),
+                "{width}×{height} add: {add_shown}"
+            );
+        }
+
+        // OpenCode Go 프리셋 적용: 기존 헤더(x-team)는 보존하고 x-opencode-session을 추가한다.
+        app.selected = 11;
+        let preset_cmd = press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(
+            preset_cmd,
+            Some(Command::SetLlmRouting {
+                primary: LlmProvider::Local,
+                fallbacks: vec![LlmProvider::Custom],
+                openai_model: None,
+                gemini_model: None,
+                anthropic_model: None,
+                custom_url: Some(OPENCODE_GO_BASE_URL.into()),
+                custom_model: None,
+                custom_headers: Some(vec![
+                    CustomHeader {
+                        name: "x-team".into(),
+                        value: "alpha".into(),
+                    },
+                    opencode_go_header(),
+                ]),
+                acp_model: None,
+            })
+        );
+
+        // 커스텀 헤더 편집 (Row 12: x-team) — 예약 헤더·CR/LF·빈 이름 거부 및 값 원문 비노출.
+        app.selected = 12;
+        assert!(sized(&app, 80, 24).contains("d헤더삭제"));
+        press(&mut app, &[KeyCode::Enter]);
+        press(&mut app, &[KeyCode::Backspace; 13]);
+        let canary = "canary-val-no-leak";
+        press(&mut app, &typed(&format!("Authorization: {canary}")));
+        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
+        let err_screen = sized(&app, 80, 24);
+        assert!(err_screen.contains("예약헤더"), "{err_screen}");
+        assert!(err_screen.contains("사용할수없습니다"), "{err_screen}");
+        assert!(!app.message.contains(canary));
+        press(&mut app, &[KeyCode::Esc]);
+
+        // 커스텀 헤더 추가 (Row 13) — 후행 CR 거부, 빈 이름 거부, 정상 입력.
+        app.selected = 13;
+        press(&mut app, &[KeyCode::Enter]);
+        press(&mut app, &typed(": empty-name"));
+        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
+        assert!(app.message.contains("헤더 이름"));
+        assert!(!app.message.contains("empty-name"));
+        press(&mut app, &[KeyCode::Backspace; 12]);
+        press(&mut app, &typed("x-bad: ok"));
+        press(&mut app, &[KeyCode::Char('\r')]);
+        assert_eq!(press(&mut app, &[KeyCode::Enter]), None);
+        assert!(app.message.contains("줄바꿈"));
+        assert!(!app.message.contains("ok"));
+        press(&mut app, &[KeyCode::Backspace; 10]);
+        press(&mut app, &typed("x-env: prod"));
+        let add_cmd = press(&mut app, &[KeyCode::Enter]);
+        assert!(matches!(
+            add_cmd,
+            Some(Command::SetLlmRouting {
+                custom_headers: Some(ref hs),
+                ..
+            }) if hs.len() == 2 && hs[1].name == "x-env" && hs[1].value == "prod"
+        ));
+
+        // 커스텀 헤더 삭제 (Row 12) — 확인 팝업에 헤더 값 원문을 노출하지 않는다.
+        app.selected = 12;
+        press(&mut app, &[KeyCode::Char('d')]);
+        assert!(matches!(
+            &app.popup,
+            Some(Popup::Confirm(msg, _)) if msg.contains("x-team") && !msg.contains("alpha")
+        ));
+        assert!(sized(&app, 80, 24).contains("커스텀헤더를삭제할까요?"));
+        assert_eq!(press(&mut app, &[KeyCode::Char('n')]), None);
+        press(&mut app, &[KeyCode::Char('d')]);
+        assert!(matches!(
+            press(&mut app, &[KeyCode::Char('y')]),
+            Some(Command::SetLlmRouting {
+                custom_headers: Some(ref hs),
+                ..
+            }) if hs.is_empty()
+        ));
+
+        // llm_primary == Custom이어도 노출된다.
+        let cfg = &mut app.snapshot.as_mut().unwrap().config;
+        cfg.llm_primary = LlmProvider::Custom;
+        cfg.llm_fallbacks.clear();
+        assert!(llm_uses_custom(cfg));
     }
 }
