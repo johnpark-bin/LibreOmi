@@ -91,6 +91,21 @@ def snapshot(state):
         llm_uses_external=llm_uses_external,
         llm_uses_acp=llm_uses_acp,
     )
+    opencode_go_session_value = "weft-{{session_id}}"
+    raw_headers = []
+    custom_llm_header_views = [
+        dict(
+            name=h["name"],
+            public_value=h["value"] if h["value"] == opencode_go_session_value else "",
+            configured=bool(h["value"]),
+            has_session_placeholder="{{session_id}}" in h["value"],
+        )
+        for h in raw_headers
+    ]
+    custom_llm_headers = [
+        dict(name=h["name"], value=h["value"] if h["value"] == opencode_go_session_value else "")
+        for h in raw_headers
+    ]
     config = dict(
         listen="127.0.0.1:7443", users=["me@example.com"], web=True, tokens=tokens if has else [],
         stt_model=stt["model"], llm_model=llm["model"],
@@ -98,7 +113,7 @@ def snapshot(state):
         gemini_stt_model=None, deepgram_model=None,
         llm_primary=llm_primary, llm_fallbacks=llm_fallbacks,
         openai_model=None, gemini_llm_model=None, anthropic_model=None,
-        custom_llm_url=None, custom_llm_model=None, custom_llm_headers=[], acp_model=None,
+        custom_llm_url=None, custom_llm_model=None, custom_llm_headers=custom_llm_headers, acp_model=None,
         max_queued_jobs=max_queued_jobs, max_pending_audio_minutes=max_pending_audio_minutes,
     )
     return dict(
@@ -107,6 +122,7 @@ def snapshot(state):
         stt=stt, llm=llm, stt_level=levels[0], llm_level=levels[1], live=1 if state == "busy" else 0, models=models,
         download=download, last_seen=[now - 3 * minute, None][: len(config["tokens"])], jobs=jobs,
         logs=logs if has else [], secrets=secrets, queue=queue, cloud_enabled=cloud_enabled, egress=egress,
+        custom_llm_header_views=custom_llm_header_views,
     )
 
 

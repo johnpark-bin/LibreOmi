@@ -121,6 +121,35 @@ function updateCustomVisibility() {
   section.hidden = !llmUsesCustom($("llm-primary").value, $("llm-fallbacks").value);
 }
 
+function headerBadgeText(header) {
+  if (!header.configured || header.isPublic) return "";
+  if (header.name.trim().toLowerCase() !== header.originalName.trim().toLowerCase()) return "";
+  if (header.value.length > 0) return "새 값으로 교체 예정";
+  return header.hasSessionPlaceholder ? "설정됨 ({{session_id}})" : "설정됨";
+}
+
+function normalizeHeaderViews(rawViews, fallbackHeaders) {
+  const source = Array.isArray(rawViews)
+    ? rawViews
+    : (fallbackHeaders ?? []).map((h) => ({
+      name: h.name ?? "",
+      public_value: h.value === OPENCODE_GO_SESSION_VALUE ? h.value : "",
+      configured: Boolean(h.value),
+      has_session_placeholder: String(h.value ?? "").includes("{{session_id}}"),
+    }));
+  return source.map((v) => {
+    const isPublic = v.public_value === OPENCODE_GO_SESSION_VALUE;
+    return {
+      name: v.name ?? "",
+      value: isPublic ? OPENCODE_GO_SESSION_VALUE : "",
+      configured: Boolean(v.configured),
+      hasSessionPlaceholder: Boolean(v.has_session_placeholder),
+      isPublic,
+      originalName: v.name ?? "",
+    };
+  });
+}
+
 function renderCustomHeaders() {
   const box = $("custom-headers-list");
   if (!box) return;
@@ -133,6 +162,8 @@ function renderCustomHeaders() {
   const nodes = customHeadersDraft.map((header, index) => {
     const nameId = `custom-header-name-${index}`;
     const valueId = `custom-header-value-${index}`;
+    const isPublicValue = header.isPublic || header.value === OPENCODE_GO_SESSION_VALUE;
+    const isStoredSecret = header.configured && !header.isPublic;
     const nameInput = make("input", {
       id: nameId,
       value: header.name,
@@ -141,10 +172,21 @@ function renderCustomHeaders() {
     });
     const valueInput = make("input", {
       id: valueId,
+      type: isPublicValue ? "text" : "password",
       value: header.value,
-      placeholder: "예: weft-{{session_id}}",
+      placeholder: isStoredSecret
+        ? "새 값으로 교체(비워 두면 유지)"
+        : "예: weft-{{session_id}} 또는 토큰 값",
       autocomplete: "off",
     });
+    const badge = state("ok", headerBadgeText(header));
+    const syncBadge = () => {
+      const text = headerBadgeText(customHeadersDraft[index]);
+      badge.hidden = !text;
+      if (text) badge.replaceChildren(icon(ICONS.ok), text);
+    };
+    const initialBadge = headerBadgeText(header);
+    badge.hidden = !initialBadge;
     const removeLabel = header.name.trim() ? `헤더 ${header.name.trim()}` : `헤더 ${index + 1}`;
     const removeBtn = button("삭제", removeLabel, () => {
       customHeadersDraft.splice(index, 1);
@@ -161,18 +203,28 @@ function renderCustomHeaders() {
       dirty.llm = true;
       const label = nameInput.value.trim() ? `헤더 ${nameInput.value.trim()}` : `헤더 ${index + 1}`;
       removeBtn.setAttribute("aria-label", `${label} 삭제`);
+      const sameName = nameInput.value.trim().toLowerCase() === customHeadersDraft[index].originalName.trim().toLowerCase();
+      valueInput.placeholder = isStoredSecret && sameName
+        ? "새 값으로 교체(비워 두면 유지)"
+        : "예: weft-{{session_id}} 또는 토큰 값";
+      syncBadge();
     });
     valueInput.addEventListener("input", () => {
       customHeadersDraft[index].value = valueInput.value;
+      if (valueInput.value !== OPENCODE_GO_SESSION_VALUE) {
+        customHeadersDraft[index].isPublic = false;
+      }
       dirty.llm = true;
+      syncBadge();
     });
     const nameLabel = make("label", { htmlFor: nameId }, "헤더 이름");
     const valueLabel = make("label", { htmlFor: valueId }, "헤더 값");
+    const valueLabelRow = make("div", { className: "field-label-row" }, valueLabel, badge);
     return make(
       "div",
       { className: "header-row" },
       make("div", { className: "field" }, nameLabel, nameInput),
-      make("div", { className: "field" }, valueLabel, valueInput),
+      make("div", { className: "field" }, valueLabelRow, valueInput),
       removeBtn,
     );
   });
@@ -181,19 +233,21 @@ function renderCustomHeaders() {
 
 function applyOpenCodeGoPreset() {
   $("custom-llm-url").value = OPENCODE_GO_URL;
+  const presetEntry = {
+    name: OPENCODE_GO_SESSION_HEADER,
+    value: OPENCODE_GO_SESSION_VALUE,
+    configured: true,
+    hasSessionPlaceholder: true,
+    isPublic: true,
+    originalName: OPENCODE_GO_SESSION_HEADER,
+  };
   const existingIndex = customHeadersDraft.findIndex(
     (h) => h.name.trim().toLowerCase() === OPENCODE_GO_SESSION_HEADER,
   );
   if (existingIndex >= 0) {
-    customHeadersDraft[existingIndex] = {
-      name: OPENCODE_GO_SESSION_HEADER,
-      value: OPENCODE_GO_SESSION_VALUE,
-    };
+    customHeadersDraft[existingIndex] = presetEntry;
   } else {
-    customHeadersDraft.push({
-      name: OPENCODE_GO_SESSION_HEADER,
-      value: OPENCODE_GO_SESSION_VALUE,
-    });
+    customHeadersDraft.push(presetEntry);
   }
   dirty.llm = true;
   showFieldError("llm-error");
@@ -402,11 +456,11 @@ function show() {
   draw("jobs", s.jobs.map((j) => [j, ago(j.created_at)]), () =>
     s.jobs.length ? s.jobs.map(jobRow) : [empty("list-checks", "처리할 녹음이 없습니다. 폰이 보내면 여기에 나옵니다.")]);
 
-  showRouting(config, q, cloud, secrets, egress);
+  showRouting(config, q, cloud, secrets, egress, s.custom_llm_header_views);
   showLogs();
 }
 
-function showRouting(config, q, cloud, secrets, egress) {
+function showRouting(config, q, cloud, secrets, egress, rawHeaderViews) {
   const banner = $("routing-cloud");
   banner.dataset.level = cloud ? "warn" : "off";
   banner.querySelector("use").setAttribute("href", `#i-${ICONS[cloud ? "warn" : "off"]}`);
@@ -440,10 +494,7 @@ function showRouting(config, q, cloud, secrets, egress) {
     $("custom-llm-url").value = config.custom_llm_url ?? "";
     $("custom-llm-model").value = config.custom_llm_model ?? "";
     $("acp-model").value = config.acp_model ?? "";
-    const incomingHeaders = (config.custom_llm_headers ?? []).map((h) => ({
-      name: h.name ?? "",
-      value: h.value ?? "",
-    }));
+    const incomingHeaders = normalizeHeaderViews(rawHeaderViews, config.custom_llm_headers);
     const headerKey = JSON.stringify(incomingHeaders);
     if (drawn["custom-headers"] !== headerKey) {
       drawn["custom-headers"] = headerKey;
@@ -598,7 +649,14 @@ $("stt-form").onsubmit = async (event) => {
 };
 $("preset-opencode-go").onclick = applyOpenCodeGoPreset;
 $("add-custom-header").onclick = () => {
-  customHeadersDraft.push({ name: "", value: "" });
+  customHeadersDraft.push({
+    name: "",
+    value: "",
+    configured: false,
+    hasSessionPlaceholder: false,
+    isPublic: false,
+    originalName: "",
+  });
   dirty.llm = true;
   showFieldError("llm-error");
   renderCustomHeaders();

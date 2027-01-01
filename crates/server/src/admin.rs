@@ -17,7 +17,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use weft_core::settings::{CustomHeader, validate_custom_headers};
+use weft_core::settings::{
+    CustomHeader, OPENCODE_GO_SESSION_VALUE, SESSION_ID_PLACEHOLDER, validate_custom_headers,
+};
 
 use crate::{
     BUILD, Service, VERSION, acp,
@@ -64,6 +66,8 @@ pub enum Command {
         custom_url: Option<String>,
         custom_model: Option<String>,
         /// `None`이면 기존 커스텀 헤더를 그대로 보존한다(구 클라이언트·비활성 상태 저장 호환).
+        /// `Some(list)`에서 기존 헤더와 이름이 같고(대소문자 무시) `value`가 빈 항목은 저장된 값을 유지한다.
+        /// 비어 있지 않은 값은 교체하고, 목록에서 빠진 헤더는 삭제한다.
         #[serde(default)]
         custom_headers: Option<Vec<CustomHeader>>,
         acp_model: Option<String>,
@@ -244,6 +248,24 @@ pub struct Snapshot {
     /// 외부 전송 여부와 로컬 전용 헤더 지원 상태.
     #[serde(default)]
     pub egress: EgressStatus,
+    /// 마스킹된 커스텀 HTTP 헤더 뷰. 공개 `weft-{{session_id}}` 템플릿 외 임의 값은 비워 둔다.
+    #[serde(default)]
+    pub custom_llm_header_views: Vec<CustomHeaderView>,
+}
+
+/// 관리 화면(`Snapshot`)에 싣는 커스텀 HTTP 헤더 요약. 임의 값 원문은 절대 포함하지 않는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomHeaderView {
+    pub name: String,
+    /// 공개 `weft-{{session_id}}` 템플릿일 때만 원문을 싣고, 그 외는 빈 문자열이다.
+    #[serde(default)]
+    pub public_value: String,
+    /// 저장된 값이 비어 있지 않은지 여부.
+    #[serde(default)]
+    pub configured: bool,
+    /// 저장된 값에 `{{session_id}}` 치환 토큰이 들어 있는지 여부.
+    #[serde(default)]
+    pub has_session_placeholder: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,7 +291,7 @@ pub struct JobRow {
 
 impl Service {
     pub fn snapshot(&self) -> Snapshot {
-        let config = self.store.get();
+        let mut config = self.store.get();
         let dir = &self.store.dir;
         let last_seen = self.last_seen.lock().unwrap();
         let listen_error = self.listen_error.lock().unwrap().clone();
@@ -280,6 +302,8 @@ impl Service {
         let queue = self.queue.stats(&config);
         let cloud_enabled = config.has_cloud();
         let egress = config.egress_status();
+        let custom_llm_header_views = custom_header_views(&config.custom_llm_headers);
+        redact_custom_headers(&mut config.custom_llm_headers);
         Snapshot {
             version: VERSION.into(),
             build: BUILD.into(),
@@ -326,6 +350,7 @@ impl Service {
             queue,
             cloud_enabled,
             egress,
+            custom_llm_header_views,
             config,
         }
     }
@@ -401,7 +426,8 @@ impl Service {
                         c.custom_llm_url = custom_url;
                         c.custom_llm_model = normalize_optional(custom_model);
                         if let Some(headers) = custom_headers {
-                            c.custom_llm_headers = headers;
+                            c.custom_llm_headers =
+                                merge_custom_headers(&c.custom_llm_headers, headers);
                         }
                         c.acp_model = normalize_optional(acp_model);
                     })
@@ -528,6 +554,57 @@ impl Service {
 
 const SOCKET: &str = "admin.sock";
 
+fn custom_header_views(headers: &[CustomHeader]) -> Vec<CustomHeaderView> {
+    headers
+        .iter()
+        .map(|h| {
+            let is_public = h.value == OPENCODE_GO_SESSION_VALUE;
+            CustomHeaderView {
+                name: h.name.clone(),
+                public_value: if is_public {
+                    h.value.clone()
+                } else {
+                    String::new()
+                },
+                configured: !h.value.is_empty(),
+                has_session_placeholder: h.value.contains(SESSION_ID_PLACEHOLDER),
+            }
+        })
+        .collect()
+}
+
+fn redact_custom_headers(headers: &mut [CustomHeader]) {
+    for header in headers {
+        if header.value != OPENCODE_GO_SESSION_VALUE {
+            header.value.clear();
+        }
+    }
+}
+
+/// 이름이 같은 기존 헤더(대소문자 무시)를 순서대로 짝지어 `value`가 비어 있을 때만 기존 값을 보존한다.
+fn merge_custom_headers(
+    existing: &[CustomHeader],
+    incoming: Vec<CustomHeader>,
+) -> Vec<CustomHeader> {
+    let mut used = vec![false; existing.len()];
+    incoming
+        .into_iter()
+        .map(|mut header| {
+            if let Some(idx) = existing
+                .iter()
+                .enumerate()
+                .position(|(i, old)| !used[i] && old.name.eq_ignore_ascii_case(&header.name))
+            {
+                used[idx] = true;
+                if header.value.is_empty() {
+                    header.value = existing[idx].value.clone();
+                }
+            }
+            header
+        })
+        .collect()
+}
+
 fn selected(config: &mut Config, role: Role) -> &mut Option<String> {
     match role {
         Role::Stt => &mut config.stt_model,
@@ -592,5 +669,90 @@ mod tests {
         let dbg = format!("{cmd:?}");
         assert!(!dbg.contains("sk-do-not-print"));
         assert!(dbg.contains("configured: true"));
+    }
+
+    #[test]
+    fn custom_header_views_mask_arbitrary_values_and_merge_preserves_empty() {
+        let canary = "super-secret-header-canary";
+        let mut headers = vec![
+            CustomHeader {
+                name: "x-api-token".into(),
+                value: canary.into(),
+            },
+            CustomHeader {
+                name: "x-dynamic".into(),
+                value: format!("{canary}-{{{{session_id}}}}"),
+            },
+            CustomHeader {
+                name: "x-opencode-session".into(),
+                value: OPENCODE_GO_SESSION_VALUE.into(),
+            },
+        ];
+        let views = custom_header_views(&headers);
+        assert_eq!(
+            views,
+            vec![
+                CustomHeaderView {
+                    name: "x-api-token".into(),
+                    public_value: String::new(),
+                    configured: true,
+                    has_session_placeholder: false,
+                },
+                CustomHeaderView {
+                    name: "x-dynamic".into(),
+                    public_value: String::new(),
+                    configured: true,
+                    has_session_placeholder: true,
+                },
+                CustomHeaderView {
+                    name: "x-opencode-session".into(),
+                    public_value: OPENCODE_GO_SESSION_VALUE.into(),
+                    configured: true,
+                    has_session_placeholder: true,
+                },
+            ]
+        );
+        let views_json = serde_json::to_string(&views).unwrap();
+        assert!(!views_json.contains(canary));
+
+        let merged = merge_custom_headers(
+            &headers,
+            vec![
+                CustomHeader {
+                    name: "X-API-Token".into(),
+                    value: String::new(),
+                },
+                CustomHeader {
+                    name: "x-renamed".into(),
+                    value: String::new(),
+                },
+                CustomHeader {
+                    name: "x-opencode-session".into(),
+                    value: "replaced-val".into(),
+                },
+            ],
+        );
+        assert_eq!(
+            merged,
+            vec![
+                CustomHeader {
+                    name: "X-API-Token".into(),
+                    value: canary.into(),
+                },
+                CustomHeader {
+                    name: "x-renamed".into(),
+                    value: String::new(),
+                },
+                CustomHeader {
+                    name: "x-opencode-session".into(),
+                    value: "replaced-val".into(),
+                },
+            ]
+        );
+
+        redact_custom_headers(&mut headers);
+        assert_eq!(headers[0].value, "");
+        assert_eq!(headers[1].value, "");
+        assert_eq!(headers[2].value, OPENCODE_GO_SESSION_VALUE);
     }
 }
