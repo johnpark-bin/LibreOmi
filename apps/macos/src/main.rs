@@ -72,7 +72,7 @@ use crate::{
         },
         calendar::{
             CalendarAuthState, CalendarEvent, LocalCalendar, cell_day_range_ms, civil_from_unix_ms,
-            conv_overlaps_day, days_in_month, event_overlaps_day, filter_events,
+            conv_overlaps_day, days_from_civil, days_in_month, event_overlaps_day, filter_events,
             format_cell_day_label, list_local_calendars, month_grid_42_cells,
             query_calendar_auth_state, query_events_safe, request_calendar_access,
         },
@@ -558,6 +558,15 @@ struct WeftView {
     memories: Vec<Memory>,
     tasks: Vec<Task>,
     chat_messages: Vec<ChatMessage>,
+    memory_input_error: Option<String>,
+    editing_memory_id: Option<String>,
+    memory_edit_error: Option<String>,
+    task_input_error: Option<String>,
+    editing_task_id: Option<String>,
+    task_edit_error: Option<String>,
+    chat_input_error: Option<String>,
+    chat_thinking: bool,
+    chat_error: Option<ChatErrorNotice>,
     jobs: Vec<Job>,
     speaker_profiles: Vec<SpeakerProfile>,
     servers: Vec<ServerProfile>,
@@ -581,7 +590,10 @@ struct WeftView {
     conv_edit_title_input: Entity<TextInput>,
     conv_edit_summary_input: Entity<TextInput>,
     memory_input: Entity<TextInput>,
+    memory_edit_input: Entity<TextInput>,
     task_input: Entity<TextInput>,
+    task_edit_title_input: Entity<TextInput>,
+    task_edit_due_input: Entity<TextInput>,
     chat_input: Entity<TextInput>,
     server_name_input: Entity<TextInput>,
     server_url_input: Entity<TextInput>,
@@ -881,9 +893,34 @@ impl WeftView {
                 cx,
             )
         });
+        let memory_edit_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "메모리 내용 편집…", "Edit memory content…"),
+                false,
+                cx,
+            )
+        });
         let task_input = cx.new(|cx| {
             TextInput::new(
                 i18n::tr(lang, "새 할 일 제목…", "New task title…"),
+                false,
+                cx,
+            )
+        });
+        let task_edit_title_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(lang, "할 일 제목 편집…", "Edit task title…"),
+                false,
+                cx,
+            )
+        });
+        let task_edit_due_input = cx.new(|cx| {
+            TextInput::new(
+                i18n::tr(
+                    lang,
+                    "기한 (YYYY-MM-DD 또는 YYYY-MM-DD HH:MM, 비우면 없음)",
+                    "Due (YYYY-MM-DD or YYYY-MM-DD HH:MM, empty for none)",
+                ),
                 false,
                 cx,
             )
@@ -1350,6 +1387,15 @@ impl WeftView {
             memories: Vec::new(),
             tasks: Vec::new(),
             chat_messages: Vec::new(),
+            memory_input_error: None,
+            editing_memory_id: None,
+            memory_edit_error: None,
+            task_input_error: None,
+            editing_task_id: None,
+            task_edit_error: None,
+            chat_input_error: None,
+            chat_thinking: false,
+            chat_error: None,
             jobs: Vec::new(),
             speaker_profiles: Vec::new(),
             servers,
@@ -1379,7 +1425,10 @@ impl WeftView {
             conv_edit_title_input,
             conv_edit_summary_input,
             memory_input,
+            memory_edit_input,
             task_input,
+            task_edit_title_input,
+            task_edit_due_input,
             chat_input,
             server_name_input,
             server_url_input,
@@ -1414,6 +1463,31 @@ impl WeftView {
         };
         view.refresh_data(cx);
         view.sync_widget_snapshot();
+        // 빈 입력 오류는 사용자가 다시 입력을 시작하면 즉시 해제한다.
+        let mi = view.memory_input.clone();
+        cx.observe(&mi, |this, inp, cx| {
+            if this.memory_input_error.is_some() && !inp.read(cx).value().trim().is_empty() {
+                this.memory_input_error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let ti = view.task_input.clone();
+        cx.observe(&ti, |this, inp, cx| {
+            if this.task_input_error.is_some() && !inp.read(cx).value().trim().is_empty() {
+                this.task_input_error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let ci = view.chat_input.clone();
+        cx.observe(&ci, |this, inp, cx| {
+            if this.chat_input_error.is_some() && !inp.read(cx).value().trim().is_empty() {
+                this.chat_input_error = None;
+                cx.notify();
+            }
+        })
+        .detach();
         // 메뉴 막대 NSMenu 명령, weft:// 딥링크, 모델 다운로드 완료, BLE/Process Tap 상태를 주기적으로 반영한다.
         cx.spawn(async move |this, cx| {
             loop {
@@ -1560,7 +1634,7 @@ impl WeftView {
             self.playing_segment = None;
             changed = true;
         }
-        let (feed_err, feed_changed, sd_events) = self
+        let (feed_err, feed_changed, sd_events, chat_events) = self
             .engine_feed
             .as_ref()
             .and_then(|feed| feed.lock().ok())
@@ -1568,9 +1642,10 @@ impl WeftView {
                 let err = f.last_error.take();
                 let chg = std::mem::take(&mut f.data_changed);
                 let sd = std::mem::take(&mut f.sd_events);
-                (err, chg, sd)
+                let chat = std::mem::take(&mut f.chat_events);
+                (err, chg, sd, chat)
             })
-            .unwrap_or((None, false, Vec::new()));
+            .unwrap_or((None, false, Vec::new(), Vec::new()));
         if let Some(err) = feed_err {
             self.status_toast = Some(err.format(self.lang));
             changed = true;
@@ -1581,7 +1656,24 @@ impl WeftView {
             }
             changed = true;
         }
-        if feed_changed {
+        let mut need_refresh = feed_changed;
+        if !chat_events.is_empty() {
+            for ev in &chat_events {
+                if let Some(toast) =
+                    apply_chat_bridge_event(&mut self.chat_thinking, &mut self.chat_error, ev, lang)
+                {
+                    self.status_toast = Some(toast);
+                }
+                if matches!(
+                    ev,
+                    state::ChatBridgeEvent::Answer | state::ChatBridgeEvent::Failed(_)
+                ) {
+                    need_refresh = true;
+                }
+            }
+            changed = true;
+        }
+        if need_refresh {
             self.refresh_data(cx);
             changed = true;
         }
@@ -3128,6 +3220,1422 @@ impl WeftView {
         cx.notify();
     }
 
+    fn show_toast(&mut self, message: impl Into<String>) {
+        self.status_toast = Some(message.into());
+    }
+
+    fn open_source_conversation(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            self.show_toast(data_action_error_message(
+                DataAction::OpenSourceConversation,
+                self.lang,
+            ));
+            cx.notify();
+            return;
+        };
+        match engine.with_store(|s| s.conversation(conv_id)) {
+            Ok(Some(_)) => {
+                self.page = Page::History;
+                self.select_conversation(conv_id, cx);
+            }
+            Ok(None) => {
+                self.show_toast(i18n::tr(
+                    self.lang,
+                    "원본 대화를 찾을 수 없습니다 (삭제되었을 수 있습니다)",
+                    "Source conversation not found (it may have been deleted)",
+                ));
+                cx.notify();
+            }
+            Err(_) => {
+                log::warn!("event=open_source_conversation_failed");
+                self.show_toast(data_action_error_message(
+                    DataAction::OpenSourceConversation,
+                    self.lang,
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    fn submit_new_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.memory_input.read(cx).value().to_owned();
+        let content = match validate_non_empty_input(&raw, EmptyInputKind::Memory, self.lang) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.memory_input_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.memory_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(engine) = &self.engine else {
+            let msg = data_action_error_message(DataAction::AddMemory, self.lang);
+            self.memory_input_error = Some(msg.to_owned());
+            self.show_toast(msg);
+            cx.notify();
+            return;
+        };
+        let mem = Memory {
+            id: new_id(),
+            content,
+            category: "fact".into(),
+            created_at: now_ms(),
+            source_conversation_id: None,
+        };
+        match engine.with_store(|s| s.save_memory(&mem)) {
+            Ok(()) => {
+                self.memory_input_error = None;
+                self.memory_input.update(cx, |i, cx| i.clear(cx));
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(self.lang, "메모리를 추가했습니다", "Memory added"));
+            }
+            Err(_) => {
+                log::warn!("event=memory_save_failed");
+                let msg = data_action_error_message(DataAction::AddMemory, self.lang);
+                self.memory_input_error = Some(msg.to_owned());
+                self.show_toast(msg);
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_edit_memory(&mut self, mem: &Memory, window: &mut Window, cx: &mut Context<Self>) {
+        let content = mem.content.clone();
+        self.memory_edit_input
+            .update(cx, |inp, cx| inp.set_value(content, cx));
+        self.editing_memory_id = Some(mem.id.clone());
+        self.memory_edit_error = None;
+        let fh = self.memory_edit_input.read(cx).focus_handle(cx);
+        fh.focus(window, cx);
+        cx.notify();
+    }
+
+    fn save_memory_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.editing_memory_id.clone() else {
+            return;
+        };
+        let raw = self.memory_edit_input.read(cx).value().to_owned();
+        let content = match validate_non_empty_input(&raw, EmptyInputKind::Memory, self.lang) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.memory_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.memory_edit_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(engine) = &self.engine else {
+            let msg = data_action_error_message(DataAction::EditMemory, self.lang);
+            self.memory_edit_error = Some(msg.to_owned());
+            self.show_toast(msg);
+            cx.notify();
+            return;
+        };
+        match engine.with_store(|s| s.update_memory(&id, &content)) {
+            Ok(()) => {
+                self.editing_memory_id = None;
+                self.memory_edit_error = None;
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(
+                    self.lang,
+                    "메모리를 수정했습니다",
+                    "Memory updated",
+                ));
+            }
+            Err(_) => {
+                log::warn!("event=memory_update_failed");
+                let msg = data_action_error_message(DataAction::EditMemory, self.lang);
+                self.memory_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_memory_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing_memory_id = None;
+        self.memory_edit_error = None;
+        cx.notify();
+    }
+
+    fn delete_memory_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            self.show_toast(data_action_error_message(
+                DataAction::DeleteMemory,
+                self.lang,
+            ));
+            cx.notify();
+            return;
+        };
+        match engine.with_store(|s| s.delete_memory(id)) {
+            Ok(()) => {
+                if self.editing_memory_id.as_deref() == Some(id) {
+                    self.editing_memory_id = None;
+                    self.memory_edit_error = None;
+                }
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(
+                    self.lang,
+                    "메모리를 삭제했습니다",
+                    "Memory deleted",
+                ));
+            }
+            Err(_) => {
+                log::warn!("event=memory_delete_failed");
+                self.show_toast(data_action_error_message(
+                    DataAction::DeleteMemory,
+                    self.lang,
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    fn submit_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.task_input.read(cx).value().to_owned();
+        let title = match validate_non_empty_input(&raw, EmptyInputKind::Task, self.lang) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.task_input_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.task_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(engine) = &self.engine else {
+            let msg = data_action_error_message(DataAction::AddTask, self.lang);
+            self.task_input_error = Some(msg.to_owned());
+            self.show_toast(msg);
+            cx.notify();
+            return;
+        };
+        let now = now_ms();
+        let task = Task {
+            id: new_id(),
+            title,
+            description: None,
+            due_date: None,
+            created_at: now,
+            source_conversation_id: None,
+            is_completed: false,
+            notification_id: weft_core::model::notification_id_for(now),
+        };
+        match engine.with_store(|s| s.save_task(&task)) {
+            Ok(()) => {
+                self.task_input_error = None;
+                self.task_input.update(cx, |i, cx| i.clear(cx));
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(self.lang, "태스크를 추가했습니다", "Task added"));
+            }
+            Err(_) => {
+                log::warn!("event=task_save_failed");
+                let msg = data_action_error_message(DataAction::AddTask, self.lang);
+                self.task_input_error = Some(msg.to_owned());
+                self.show_toast(msg);
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_edit_task(&mut self, task: &Task, window: &mut Window, cx: &mut Context<Self>) {
+        let title = task.title.clone();
+        let due_text = task
+            .due_date
+            .map(|ms| format_task_due_date(ms, local_tz_offset_minutes(ms)))
+            .unwrap_or_default();
+        self.task_edit_title_input
+            .update(cx, |inp, cx| inp.set_value(title, cx));
+        self.task_edit_due_input
+            .update(cx, |inp, cx| inp.set_value(due_text, cx));
+        self.editing_task_id = Some(task.id.clone());
+        self.task_edit_error = None;
+        let fh = self.task_edit_title_input.read(cx).focus_handle(cx);
+        fh.focus(window, cx);
+        cx.notify();
+    }
+
+    fn save_task_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.editing_task_id.clone() else {
+            return;
+        };
+        let raw_title = self.task_edit_title_input.read(cx).value().to_owned();
+        let title = match validate_non_empty_input(&raw_title, EmptyInputKind::Task, self.lang) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.task_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.task_edit_title_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let raw_due = self.task_edit_due_input.read(cx).value().to_owned();
+        let due_date = match parse_task_due_date_input(&raw_due, local_tz_offset_minutes) {
+            Ok(d) => d,
+            Err(err) => {
+                let msg = task_due_parse_error_message(err, self.lang);
+                self.task_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.task_edit_due_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(engine) = &self.engine else {
+            let msg = data_action_error_message(DataAction::EditTask, self.lang);
+            self.task_edit_error = Some(msg.to_owned());
+            self.show_toast(msg);
+            cx.notify();
+            return;
+        };
+        let existing = match engine.with_store(|s| s.task(&id)) {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                self.editing_task_id = None;
+                self.task_edit_error = None;
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(
+                    self.lang,
+                    "태스크가 이미 삭제되었습니다",
+                    "Task has already been deleted",
+                ));
+                cx.notify();
+                return;
+            }
+            Err(_) => {
+                log::warn!("event=task_load_for_edit_failed");
+                let msg = data_action_error_message(DataAction::EditTask, self.lang);
+                self.task_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                cx.notify();
+                return;
+            }
+        };
+        let updated = Task {
+            title,
+            due_date,
+            ..existing
+        };
+        match engine.with_store(|s| s.save_task(&updated)) {
+            Ok(()) => {
+                self.editing_task_id = None;
+                self.task_edit_error = None;
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(self.lang, "태스크를 수정했습니다", "Task updated"));
+            }
+            Err(_) => {
+                log::warn!("event=task_update_failed");
+                let msg = data_action_error_message(DataAction::EditTask, self.lang);
+                self.task_edit_error = Some(msg.to_owned());
+                self.show_toast(msg);
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_task_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing_task_id = None;
+        self.task_edit_error = None;
+        cx.notify();
+    }
+
+    fn toggle_task_by_id(&mut self, id: &str, completed: bool, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            self.show_toast(data_action_error_message(DataAction::ToggleTask, self.lang));
+            cx.notify();
+            return;
+        };
+        match engine.with_store(|s| s.set_task_completed(id, completed)) {
+            Ok(()) => {
+                self.refresh_data(cx);
+            }
+            Err(_) => {
+                log::warn!("event=task_toggle_failed");
+                self.show_toast(data_action_error_message(DataAction::ToggleTask, self.lang));
+            }
+        }
+        cx.notify();
+    }
+
+    fn delete_task_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            self.show_toast(data_action_error_message(DataAction::DeleteTask, self.lang));
+            cx.notify();
+            return;
+        };
+        match engine.with_store(|s| s.delete_task(id)) {
+            Ok(()) => {
+                if self.editing_task_id.as_deref() == Some(id) {
+                    self.editing_task_id = None;
+                    self.task_edit_error = None;
+                }
+                self.refresh_data(cx);
+                self.show_toast(i18n::tr(self.lang, "태스크를 삭제했습니다", "Task deleted"));
+            }
+            Err(_) => {
+                log::warn!("event=task_delete_failed");
+                self.show_toast(data_action_error_message(DataAction::DeleteTask, self.lang));
+            }
+        }
+        cx.notify();
+    }
+
+    fn submit_chat_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat_thinking {
+            self.show_toast(i18n::tr(
+                self.lang,
+                "답변을 생성 중입니다. 잠시만 기다려 주세요.",
+                "Generating an answer. Please wait a moment.",
+            ));
+            cx.notify();
+            return;
+        }
+        let raw = self.chat_input.read(cx).value().to_owned();
+        let q = match validate_non_empty_input(&raw, EmptyInputKind::Chat, self.lang) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.chat_input_error = Some(msg.to_owned());
+                self.show_toast(msg);
+                let fh = self.chat_input.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(engine) = &self.engine else {
+            let notice = chat_engine_unavailable_notice(self.lang);
+            self.show_toast(notice.message.clone());
+            self.chat_error = Some(notice);
+            cx.notify();
+            return;
+        };
+        self.chat_input_error = None;
+        self.chat_error = None;
+        self.chat_thinking = true;
+        match engine.ask(&q) {
+            Ok(()) => {
+                self.chat_input.update(cx, |i, cx| i.clear(cx));
+                self.refresh_data(cx);
+            }
+            Err(err) => {
+                self.chat_thinking = false;
+                log::warn!("event=chat_ask_failed");
+                let notice = classify_chat_engine_error(&err, self.lang);
+                self.show_toast(notice.message.clone());
+                self.chat_error = Some(notice);
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_chat_shortcut(&mut self, shortcut: ChatShortcut, cx: &mut Context<Self>) {
+        self.page = Page::Settings;
+        self.settings_tab = shortcut.settings_tab();
+        cx.notify();
+    }
+
+    fn render_chat_notice_card(
+        &self,
+        notice: &ChatErrorNotice,
+        is_error: bool,
+        dismissible: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let lang = self.lang;
+        let icon_color = if is_error { p.danger } else { p.warn };
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(8.));
+        for shortcut in &notice.shortcuts {
+            let sc = *shortcut;
+            let icon = match sc {
+                ChatShortcut::Processing => "icons/sliders-horizontal.svg",
+                ChatShortcut::CloudModels => "icons/cloud.svg",
+                ChatShortcut::Servers => "icons/server.svg",
+            };
+            actions = actions.child(ui::components::soft_button(
+                sc.label(lang),
+                Some(icon),
+                false,
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_chat_shortcut(sc, cx);
+                }),
+            ));
+        }
+        let mut header_row = div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().flex_shrink_0().child(assets::icon(
+                        "icons/info.svg",
+                        15.,
+                        icon_color,
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(icon_color)
+                            .child(notice.title.clone()),
+                    ),
+            );
+        if dismissible {
+            header_row = header_row.child(
+                div()
+                    .flex_shrink_0()
+                    .p(px(4.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.chat_error = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child(assets::icon("icons/x.svg", 13., p.subtle)),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(8.))
+            .px(px(16.))
+            .py(px(12.))
+            .rounded(px(12.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(if is_error { p.danger } else { p.border })
+            .child(header_row)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(p.text)
+                    .child(notice.message.clone()),
+            )
+            .when(!notice.shortcuts.is_empty(), |d| d.child(actions))
+    }
+
+    fn render_memories(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let lang = self.lang;
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/lightbulb.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(t(lang, Key::NavMemories)),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                        lang,
+                        "대화에서 추출되거나 직접 저장한 핵심 사실·맥락입니다.",
+                        "Key facts and context extracted from conversations or added manually.",
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_key_down(cx.listener(
+                                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                                            let composing =
+                                                this.memory_input.read(cx).buffer.marked.is_some();
+                                            if is_plain_enter_submit(event, composing) {
+                                                this.submit_new_memory(window, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(self.memory_input.clone()),
+                            )
+                            .child(div().flex_shrink_0().child(ui::components::primary_button(
+                                i18n::tr(lang, "추가", "Add"),
+                                Some("icons/plus.svg"),
+                                p,
+                                cx.listener(|this, _, window, cx| {
+                                    this.submit_new_memory(window, cx);
+                                }),
+                            ))),
+                    )
+                    .when_some(self.memory_input_error.clone(), |d, err| {
+                        d.child(div().text_xs().text_color(p.danger).child(err))
+                    }),
+            );
+        if self.memories.is_empty() {
+            col = col.child(
+                ui::components::inset_group(p).child(ui::components::empty_state(
+                    "icons/lightbulb.svg",
+                    i18n::tr(lang, "저장된 메모리가 없습니다", "No memories saved"),
+                    i18n::tr(
+                        lang,
+                        "위 입력란에 기억할 사실을 적거나 대화를 녹음해 보세요.",
+                        "Write a fact above or record a conversation to populate memories.",
+                    ),
+                    p,
+                )),
+            );
+        } else {
+            let mut group = ui::components::inset_group(p);
+            let memories = self.memories.clone();
+            for (i, mem) in memories.iter().enumerate() {
+                if i > 0 {
+                    group = group.child(ui::components::hairline(p));
+                }
+                if self.editing_memory_id.as_deref() == Some(mem.id.as_str()) {
+                    group = group.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .px(px(16.))
+                            .py(px(12.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(p.accent)
+                            .on_key_down(cx.listener(
+                                |this, event: &gpui::KeyDownEvent, window, cx| {
+                                    let composing =
+                                        this.memory_edit_input.read(cx).buffer.marked.is_some();
+                                    if composing {
+                                        return;
+                                    }
+                                    if is_plain_enter_submit(event, false) {
+                                        this.save_memory_edit(window, cx);
+                                    } else if event.keystroke.key.as_str() == "escape" {
+                                        this.cancel_memory_edit(cx);
+                                    }
+                                },
+                            ))
+                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                lang,
+                                "메모리 수정",
+                                "Edit memory",
+                            )))
+                            .child(self.memory_edit_input.clone())
+                            .when_some(self.memory_edit_error.clone(), |d, err| {
+                                d.child(div().text_xs().text_color(p.danger).child(err))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(ui::components::primary_button(
+                                        i18n::tr(lang, "저장", "Save"),
+                                        Some("icons/check.svg"),
+                                        p,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.save_memory_edit(window, cx);
+                                        }),
+                                    ))
+                                    .child(ui::components::soft_button(
+                                        i18n::tr(lang, "취소", "Cancel"),
+                                        Some("icons/x.svg"),
+                                        false,
+                                        p,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.cancel_memory_edit(cx);
+                                        }),
+                                    )),
+                            ),
+                    );
+                    continue;
+                }
+                let edit_mem = mem.clone();
+                let del_id = mem.id.clone();
+                let src_cid = mem
+                    .source_conversation_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned);
+                let created_label =
+                    format_list_datetime(mem.created_at, local_tz_offset_minutes(mem.created_at));
+                group = group.child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_start()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .child(mem.content.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(10.))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.subtle)
+                                                .child(created_label),
+                                        )
+                                        .when_some(src_cid, |row, cid| {
+                                            row.child(
+                                                div()
+                                                    .flex()
+                                                    .flex_shrink_0()
+                                                    .items_center()
+                                                    .gap(px(4.))
+                                                    .px(px(6.))
+                                                    .py(px(2.))
+                                                    .rounded(px(6.))
+                                                    .bg(p.elevated)
+                                                    .text_xs()
+                                                    .text_color(p.accent)
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(
+                                                        gpui::MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            this.open_source_conversation(&cid, cx);
+                                                        }),
+                                                    )
+                                                    .child(assets::icon(
+                                                        "icons/file-text.svg",
+                                                        11.,
+                                                        p.accent,
+                                                    ))
+                                                    .child(i18n::tr(
+                                                        lang,
+                                                        "원본 대화",
+                                                        "Source conversation",
+                                                    )),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .p(px(6.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.start_edit_memory(&edit_mem, window, cx);
+                                            }),
+                                        )
+                                        .child(assets::icon("icons/pencil.svg", 14., p.subtle)),
+                                )
+                                .child(
+                                    div()
+                                        .p(px(6.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.delete_memory_by_id(&del_id, cx);
+                                            }),
+                                        )
+                                        .child(assets::icon("icons/trash.svg", 14., p.subtle)),
+                                ),
+                        ),
+                );
+            }
+            col = col.child(group);
+        }
+        col.into_any_element()
+    }
+
+    fn render_tasks(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let lang = self.lang;
+        let now = now_ms();
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/list-checks.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(t(lang, Key::NavTasks)),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                        lang,
+                        "회의나 기록에서 나온 할 일을 체크하며 관리합니다.",
+                        "Track and check off action items from meetings and notes.",
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_key_down(cx.listener(
+                                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                                            let composing =
+                                                this.task_input.read(cx).buffer.marked.is_some();
+                                            if is_plain_enter_submit(event, composing) {
+                                                this.submit_new_task(window, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(self.task_input.clone()),
+                            )
+                            .child(div().flex_shrink_0().child(ui::components::primary_button(
+                                i18n::tr(lang, "추가", "Add"),
+                                Some("icons/plus.svg"),
+                                p,
+                                cx.listener(|this, _, window, cx| {
+                                    this.submit_new_task(window, cx);
+                                }),
+                            ))),
+                    )
+                    .when_some(self.task_input_error.clone(), |d, err| {
+                        d.child(div().text_xs().text_color(p.danger).child(err))
+                    }),
+            );
+        if self.tasks.is_empty() {
+            col = col.child(
+                ui::components::inset_group(p).child(ui::components::empty_state(
+                    "icons/list-checks.svg",
+                    i18n::tr(lang, "등록된 태스크가 없습니다", "No tasks yet"),
+                    i18n::tr(
+                        lang,
+                        "위 입력란에 할 일을 추가하거나 대화를 요약해 보세요.",
+                        "Add a task above or summarize a conversation to generate action items.",
+                    ),
+                    p,
+                )),
+            );
+        } else {
+            let (pending, completed) = sort_tasks_for_display(&self.tasks);
+            for (section_title, items) in [
+                (
+                    match lang {
+                        Lang::Ko => format!("할 일 ({})", pending.len()),
+                        Lang::En => format!("Pending ({})", pending.len()),
+                    },
+                    pending,
+                ),
+                (
+                    match lang {
+                        Lang::Ko => format!("완료됨 ({})", completed.len()),
+                        Lang::En => format!("Completed ({})", completed.len()),
+                    },
+                    completed,
+                ),
+            ] {
+                if items.is_empty() {
+                    continue;
+                }
+                col = col.child(ui::components::section_label(section_title, p));
+                let mut group = ui::components::inset_group(p);
+                for (i, task) in items.iter().enumerate() {
+                    if i > 0 {
+                        group = group.child(ui::components::hairline(p));
+                    }
+                    if self.editing_task_id.as_deref() == Some(task.id.as_str()) {
+                        group = group.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(8.))
+                                .px(px(16.))
+                                .py(px(12.))
+                                .bg(p.elevated)
+                                .border_1()
+                                .border_color(p.accent)
+                                .on_key_down(cx.listener(
+                                    |this, event: &gpui::KeyDownEvent, window, cx| {
+                                        let composing = this
+                                            .task_edit_title_input
+                                            .read(cx)
+                                            .buffer
+                                            .marked
+                                            .is_some()
+                                            || this
+                                                .task_edit_due_input
+                                                .read(cx)
+                                                .buffer
+                                                .marked
+                                                .is_some();
+                                        if composing {
+                                            return;
+                                        }
+                                        if is_plain_enter_submit(event, false) {
+                                            this.save_task_edit(window, cx);
+                                        } else if event.keystroke.key.as_str() == "escape" {
+                                            this.cancel_task_edit(cx);
+                                        }
+                                    },
+                                ))
+                                .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                    lang,
+                                    "태스크 수정",
+                                    "Edit task",
+                                )))
+                                .child(self.task_edit_title_input.clone())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.))
+                                        .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                                            lang,
+                                            "기한 (YYYY-MM-DD 또는 YYYY-MM-DD HH:MM, 로컬 시각)",
+                                            "Due date (YYYY-MM-DD or YYYY-MM-DD HH:MM, local time)",
+                                        )))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .child(self.task_edit_due_input.clone()),
+                                                )
+                                                .child(div().flex_shrink_0().child(
+                                                    ui::components::soft_button(
+                                                        i18n::tr(
+                                                            lang,
+                                                            "내일 09:00",
+                                                            "Tomorrow 09:00",
+                                                        ),
+                                                        Some("icons/calendar.svg"),
+                                                        false,
+                                                        p,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            let ms = tomorrow_morning_ms(
+                                                                now_ms(),
+                                                                local_tz_offset_minutes,
+                                                            );
+                                                            let text = format_task_due_date(
+                                                                ms,
+                                                                local_tz_offset_minutes(ms),
+                                                            );
+                                                            this.task_edit_due_input.update(
+                                                                cx,
+                                                                |inp, cx| {
+                                                                    inp.set_value(text, cx);
+                                                                },
+                                                            );
+                                                            this.task_edit_error = None;
+                                                            cx.notify();
+                                                        }),
+                                                    ),
+                                                ))
+                                                .child(div().flex_shrink_0().child(
+                                                    ui::components::soft_button(
+                                                        i18n::tr(lang, "기한 해제", "Clear due"),
+                                                        Some("icons/x.svg"),
+                                                        false,
+                                                        p,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.task_edit_due_input.update(
+                                                                cx,
+                                                                |inp, cx| {
+                                                                    inp.clear(cx);
+                                                                },
+                                                            );
+                                                            this.task_edit_error = None;
+                                                            cx.notify();
+                                                        }),
+                                                    ),
+                                                )),
+                                        ),
+                                )
+                                .when_some(self.task_edit_error.clone(), |d, err| {
+                                    d.child(div().text_xs().text_color(p.danger).child(err))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(ui::components::primary_button(
+                                            i18n::tr(lang, "저장", "Save"),
+                                            Some("icons/check.svg"),
+                                            p,
+                                            cx.listener(|this, _, window, cx| {
+                                                this.save_task_edit(window, cx);
+                                            }),
+                                        ))
+                                        .child(ui::components::soft_button(
+                                            i18n::tr(lang, "취소", "Cancel"),
+                                            Some("icons/x.svg"),
+                                            false,
+                                            p,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.cancel_task_edit(cx);
+                                            }),
+                                        )),
+                                ),
+                        );
+                        continue;
+                    }
+                    let id = task.id.clone();
+                    let del_id = task.id.clone();
+                    let edit_task = task.clone();
+                    let done = task.is_completed;
+                    let overdue = is_task_overdue(task, now);
+                    let due_label = task.due_date.map(|ms| {
+                        let formatted = format_task_due_date(ms, local_tz_offset_minutes(ms));
+                        if overdue {
+                            match lang {
+                                Lang::Ko => format!("기한 지남 · {formatted}"),
+                                Lang::En => format!("Overdue · {formatted}"),
+                            }
+                        } else {
+                            formatted
+                        }
+                    });
+                    let src_cid = task
+                        .source_conversation_id
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned);
+                    let desc = task
+                        .description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    group = group.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_start()
+                            .gap(px(12.))
+                            .px(px(16.))
+                            .py(px(12.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(10.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .mt(px(1.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(18.))
+                                            .h(px(18.))
+                                            .rounded(px(999.))
+                                            .bg(if done { p.accent } else { p.elevated })
+                                            .border_1()
+                                            .border_color(if done { p.accent } else { p.border })
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_task_by_id(&id, !done, cx);
+                                                }),
+                                            )
+                                            .when(done, |d| {
+                                                d.child(assets::icon(
+                                                    "icons/check.svg",
+                                                    11.,
+                                                    p.on_accent,
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(4.))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .text_sm()
+                                                    .text_color(if done {
+                                                        p.subtle
+                                                    } else {
+                                                        p.text
+                                                    })
+                                                    .child(task.title.clone()),
+                                            )
+                                            .when_some(desc, |d, text| {
+                                                d.child(
+                                                    div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .text_xs()
+                                                        .text_color(p.muted)
+                                                        .child(text),
+                                                )
+                                            })
+                                            .when(due_label.is_some() || src_cid.is_some(), |d| {
+                                                d.child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .items_center()
+                                                        .gap(px(8.))
+                                                        .when_some(due_label, |row, label| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_shrink_0()
+                                                                    .items_center()
+                                                                    .gap(px(4.))
+                                                                    .text_xs()
+                                                                    .text_color(if overdue {
+                                                                        p.danger
+                                                                    } else {
+                                                                        p.subtle
+                                                                    })
+                                                                    .child(assets::icon(
+                                                                        "icons/calendar.svg",
+                                                                        11.,
+                                                                        if overdue {
+                                                                            p.danger
+                                                                        } else {
+                                                                            p.subtle
+                                                                        },
+                                                                    ))
+                                                                    .child(label),
+                                                            )
+                                                        })
+                                                        .when_some(src_cid, |row, cid| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_shrink_0()
+                                                                    .items_center()
+                                                                    .gap(px(4.))
+                                                                    .px(px(6.))
+                                                                    .py(px(2.))
+                                                                    .rounded(px(6.))
+                                                                    .bg(p.elevated)
+                                                                    .text_xs()
+                                                                    .text_color(p.accent)
+                                                                    .cursor_pointer()
+                                                                    .on_mouse_down(
+                                                                        gpui::MouseButton::Left,
+                                                                        cx.listener(
+                                                                            move |this, _, _, cx| {
+                                                                                this.open_source_conversation(&cid, cx);
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                    .child(assets::icon(
+                                                                        "icons/file-text.svg",
+                                                                        11.,
+                                                                        p.accent,
+                                                                    ))
+                                                                    .child(i18n::tr(
+                                                                        lang,
+                                                                        "원본 대화",
+                                                                        "Source conversation",
+                                                                    )),
+                                                            )
+                                                        }),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .p(px(6.))
+                                            .rounded(px(6.))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, window, cx| {
+                                                    this.start_edit_task(&edit_task, window, cx);
+                                                }),
+                                            )
+                                            .child(assets::icon("icons/pencil.svg", 14., p.subtle)),
+                                    )
+                                    .child(
+                                        div()
+                                            .p(px(6.))
+                                            .rounded(px(6.))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.delete_task_by_id(&del_id, cx);
+                                                }),
+                                            )
+                                            .child(assets::icon("icons/trash.svg", 14., p.subtle)),
+                                    ),
+                            ),
+                    );
+                }
+                col = col.child(group);
+            }
+        }
+        col.into_any_element()
+    }
+
+    fn render_chat(&self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let lang = self.lang;
+        let has_active_server = self.servers.iter().any(|s| s.is_active());
+        let blocker = chat_llm_blocker(
+            self.llm_backend,
+            &self.llm_fallbacks,
+            self.llm_disabled,
+            self.egress_policy,
+            has_active_server,
+            self.cloud_llm,
+            &self.custom_llm_url,
+            &self.custom_llm_model,
+            &self.cloud_secret_status,
+            lang,
+        );
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(assets::icon("icons/message-circle.svg", 20., p.accent))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .text_color(p.text)
+                                    .child(t(lang, Key::NavChat)),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(i18n::tr(
+                        lang,
+                        "저장된 대화·메모리를 바탕으로 질문하고 답변을 확인합니다.",
+                        "Ask questions grounded in your saved conversations and memories.",
+                    ))),
+            )
+            .when_some(blocker, |d, notice| {
+                d.child(self.render_chat_notice_card(&notice, false, false, p, cx))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_key_down(cx.listener(
+                                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                                            let composing =
+                                                this.chat_input.read(cx).buffer.marked.is_some();
+                                            if is_plain_enter_submit(event, composing) {
+                                                this.submit_chat_question(window, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(self.chat_input.clone()),
+                            )
+                            .child(div().flex_shrink_0().child(if self.chat_thinking {
+                                ui::components::disabled_button(
+                                    i18n::tr(lang, "생성 중…", "Thinking…"),
+                                    Some("icons/hourglass.svg"),
+                                    p,
+                                )
+                            } else {
+                                ui::components::primary_button(
+                                    i18n::tr(lang, "질문", "Ask"),
+                                    Some("icons/message-circle.svg"),
+                                    p,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.submit_chat_question(window, cx);
+                                    }),
+                                )
+                            })),
+                    )
+                    .when_some(self.chat_input_error.clone(), |d, err| {
+                        d.child(div().text_xs().text_color(p.danger).child(err))
+                    }),
+            );
+        if self.chat_messages.is_empty() && !self.chat_thinking && self.chat_error.is_none() {
+            col = col.child(
+                ui::components::inset_group(p).child(ui::components::empty_state(
+                    "icons/message-circle.svg",
+                    i18n::tr(lang, "아직 대화가 없습니다", "No messages yet"),
+                    i18n::tr(
+                        lang,
+                        "지난 회의 내용이나 기억해 둔 정보를 자유롭게 물어보세요.",
+                        "Ask anything about past meetings or saved memories.",
+                    ),
+                    p,
+                )),
+            );
+        } else {
+            for msg in &self.chat_messages {
+                col = col.child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .min_w_0()
+                        .when(msg.is_user, |d| d.justify_end())
+                        .child(
+                            div()
+                                .max_w(px(560.))
+                                .min_w_0()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(12.))
+                                .bg(if msg.is_user {
+                                    p.accent_soft
+                                } else {
+                                    p.surface
+                                })
+                                .text_sm()
+                                .text_color(if msg.is_user {
+                                    p.on_accent_soft
+                                } else {
+                                    p.text
+                                })
+                                .child(msg.text.clone()),
+                        ),
+                );
+            }
+            if self.chat_thinking {
+                col = col.child(
+                    div().flex().w_full().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(12.))
+                            .bg(p.surface)
+                            .text_sm()
+                            .text_color(p.subtle)
+                            .child(assets::icon("icons/hourglass.svg", 14., p.accent))
+                            .child(i18n::tr(lang, "답변 생성 중…", "Generating answer…")),
+                    ),
+                );
+            }
+            if let Some(err) = self.chat_error.clone() {
+                col = col.child(self.render_chat_notice_card(&err, true, true, p, cx));
+            }
+        }
+        col.into_any_element()
+    }
+
     fn set_policy(&mut self, policy: EgressPolicy, cx: &mut Context<Self>) {
         self.egress_policy = policy;
         if let Some(engine) = &self.engine
@@ -3474,8 +4982,24 @@ impl WeftView {
                 i18n::tr(lang, "새 메모리 내용…", "New memory content…"),
             ),
             (
+                &self.memory_edit_input,
+                i18n::tr(lang, "메모리 내용 편집…", "Edit memory content…"),
+            ),
+            (
                 &self.task_input,
                 i18n::tr(lang, "새 할 일 제목…", "New task title…"),
+            ),
+            (
+                &self.task_edit_title_input,
+                i18n::tr(lang, "할 일 제목 편집…", "Edit task title…"),
+            ),
+            (
+                &self.task_edit_due_input,
+                i18n::tr(
+                    lang,
+                    "기한 (YYYY-MM-DD 또는 YYYY-MM-DD HH:MM, 비우면 없음)",
+                    "Due (YYYY-MM-DD or YYYY-MM-DD HH:MM, empty for none)",
+                ),
             ),
             (
                 &self.chat_input,
@@ -12882,7 +14406,6 @@ impl WeftView {
 impl Render for WeftView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(window.appearance());
-        let lang = self.lang;
         let tr = |k: Key| t(self.lang, k);
 
         let expanded = self.sidebar_open;
@@ -13157,374 +14680,9 @@ impl Render for WeftView {
             Page::Live => self.render_live(p, cx),
             Page::History => self.render_history(p, cx),
             Page::Calendar => self.render_calendar(p, cx),
-            Page::Memories => {
-                let mut col =
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .w_full()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .child(assets::icon("icons/lightbulb.svg", 20., p.accent))
-                                        .child(
-                                            div()
-                                                .text_xl()
-                                                .text_color(p.text)
-                                                .child(tr(Key::NavMemories)),
-                                        ),
-                                )
-                                .child(div().text_xs().text_color(p.muted).child(
-                                    i18n::tr(lang, "대화에서 추출되거나 직접 저장한 핵심 사실·맥락입니다.", "Key facts and context extracted from conversations or added manually."),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(div().flex_1().min_w_0().child(self.memory_input.clone()))
-                                .child(ui::components::primary_button(
-                                    i18n::tr(lang, "추가", "Add"),
-                                    Some("icons/plus.svg"),
-                                    p,
-                                    cx.listener(|this, _, _, cx| {
-                                        let content =
-                                            this.memory_input.read(cx).value().trim().to_owned();
-                                        if let Some(engine) = &this.engine
-                                            && !content.is_empty()
-                                        {
-                                            let mem = Memory {
-                                                id: new_id(),
-                                                content,
-                                                category: "fact".into(),
-                                                created_at: now_ms(),
-                                                source_conversation_id: None,
-                                            };
-                                            let _ = engine.with_store(|s| s.save_memory(&mem));
-                                            this.memory_input.update(cx, |i, cx| i.clear(cx));
-                                            this.refresh_data(cx);
-                                            cx.notify();
-                                        }
-                                    }),
-                                )),
-                        );
-                if self.memories.is_empty() {
-                    col = col.child(ui::components::inset_group(p).child(
-                        ui::components::empty_state(
-                            "icons/lightbulb.svg",
-                            i18n::tr(lang, "저장된 메모리가 없습니다", "No memories saved"),
-                            i18n::tr(
-                                lang,
-                                "위 입력란에 기억할 사실을 적거나 대화를 녹음해 보세요.",
-                                "Write a fact above or record a conversation to populate memories.",
-                            ),
-                            p,
-                        ),
-                    ));
-                } else {
-                    let mut group = ui::components::inset_group(p);
-                    for (i, mem) in self.memories.iter().enumerate() {
-                        let mid = mem.id.clone();
-                        if i > 0 {
-                            group = group.child(ui::components::hairline(p));
-                        }
-                        group = group.child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap(px(12.))
-                                .px(px(16.))
-                                .py(px(12.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_sm()
-                                        .text_color(p.text)
-                                        .child(mem.content.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .p(px(6.))
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine {
-                                                    let _ = engine
-                                                        .with_store(|s| s.delete_memory(&mid));
-                                                    this.refresh_data(cx);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(assets::icon("icons/trash.svg", 14., p.subtle)),
-                                ),
-                        );
-                    }
-                    col = col.child(group);
-                }
-                col.into_any_element()
-            }
-            Page::Tasks => {
-                let mut col = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(assets::icon("icons/list-checks.svg", 20., p.accent))
-                                    .child(
-                                        div().text_xl().text_color(p.text).child(tr(Key::NavTasks)),
-                                    ),
-                            )
-                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
-                                lang,
-                                "회의나 기록에서 나온 할 일을 체크하며 관리합니다.",
-                                "Track and check off action items from meetings and notes.",
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(div().flex_1().min_w_0().child(self.task_input.clone()))
-                            .child(ui::components::primary_button(
-                                i18n::tr(lang, "추가", "Add"),
-                                Some("icons/plus.svg"),
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    let title = this.task_input.read(cx).value().trim().to_owned();
-                                    if let Some(engine) = &this.engine
-                                        && !title.is_empty()
-                                    {
-                                        let now = now_ms();
-                                        let task = Task {
-                                            id: new_id(),
-                                            title,
-                                            description: None,
-                                            due_date: None,
-                                            created_at: now,
-                                            source_conversation_id: None,
-                                            is_completed: false,
-                                            notification_id: weft_core::model::notification_id_for(
-                                                now,
-                                            ),
-                                        };
-                                        let _ = engine.with_store(|s| s.save_task(&task));
-                                        this.task_input.update(cx, |i, cx| i.clear(cx));
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            )),
-                    );
-                if self.tasks.is_empty() {
-                    col = col.child(ui::components::inset_group(p).child(
-                        ui::components::empty_state(
-                            "icons/list-checks.svg",
-                            i18n::tr(lang, "등록된 태스크가 없습니다", "No tasks yet"),
-                            i18n::tr(lang, "위 입력란에 할 일을 추가하거나 대화를 요약해 보세요.", "Add a task above or summarize a conversation to generate action items."),
-                            p,
-                        ),
-                    ));
-                } else {
-                    let mut group = ui::components::inset_group(p);
-                    for (i, task) in self.tasks.iter().enumerate() {
-                        let id = task.id.clone();
-                        let del_id = task.id.clone();
-                        let done = task.is_completed;
-                        if i > 0 {
-                            group = group.child(ui::components::hairline(p));
-                        }
-                        group = group.child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap(px(12.))
-                                .px(px(16.))
-                                .py(px(12.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(10.))
-                                        .flex_1()
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine {
-                                                    let _ = engine.with_store(|s| {
-                                                        s.set_task_completed(&id, !done)
-                                                    });
-                                                    this.refresh_data(cx);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .w(px(18.))
-                                                .h(px(18.))
-                                                .rounded(px(999.))
-                                                .bg(if done { p.accent } else { p.elevated })
-                                                .border_1()
-                                                .border_color(if done {
-                                                    p.accent
-                                                } else {
-                                                    p.border
-                                                })
-                                                .when(done, |d| {
-                                                    d.child(assets::icon(
-                                                        "icons/check.svg",
-                                                        11.,
-                                                        p.on_accent,
-                                                    ))
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(if done { p.subtle } else { p.text })
-                                                .child(task.title.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .p(px(6.))
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(engine) = &this.engine {
-                                                    let _ = engine
-                                                        .with_store(|s| s.delete_task(&del_id));
-                                                    this.refresh_data(cx);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .child(assets::icon("icons/trash.svg", 14., p.subtle)),
-                                ),
-                        );
-                    }
-                    col = col.child(group);
-                }
-                col.into_any_element()
-            }
-            Page::Chat => {
-                let mut col = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(assets::icon("icons/message-circle.svg", 20., p.accent))
-                                    .child(
-                                        div().text_xl().text_color(p.text).child(tr(Key::NavChat)),
-                                    ),
-                            )
-                            .child(div().text_xs().text_color(p.muted).child(i18n::tr(
-                                lang,
-                                "저장된 대화·메모리를 바탕으로 질문하고 답변을 확인합니다.",
-                                "Ask questions grounded in your saved conversations and memories.",
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(div().flex_1().min_w_0().child(self.chat_input.clone()))
-                            .child(ui::components::primary_button(
-                                i18n::tr(lang, "질문", "Ask"),
-                                Some("icons/message-circle.svg"),
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    let q = this.chat_input.read(cx).value().trim().to_owned();
-                                    if let Some(engine) = &this.engine
-                                        && !q.is_empty()
-                                    {
-                                        let _ = engine.ask(&q);
-                                        this.chat_input.update(cx, |i, cx| i.clear(cx));
-                                        this.refresh_data(cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            )),
-                    );
-                if self.chat_messages.is_empty() {
-                    col = col.child(ui::components::inset_group(p).child(
-                        ui::components::empty_state(
-                            "icons/message-circle.svg",
-                            i18n::tr(lang, "아직 대화가 없습니다", "No messages yet"),
-                            i18n::tr(
-                                lang,
-                                "지난 회의 내용이나 기억해 둔 정보를 자유롭게 물어보세요.",
-                                "Ask anything about past meetings or saved memories.",
-                            ),
-                            p,
-                        ),
-                    ));
-                } else {
-                    for msg in &self.chat_messages {
-                        col = col.child(
-                            div()
-                                .flex()
-                                .w_full()
-                                .when(msg.is_user, |d| d.justify_end())
-                                .child(
-                                    div()
-                                        .max_w(px(560.))
-                                        .px(px(14.))
-                                        .py(px(10.))
-                                        .rounded(px(12.))
-                                        .bg(if msg.is_user {
-                                            p.accent_soft
-                                        } else {
-                                            p.surface
-                                        })
-                                        .text_sm()
-                                        .text_color(p.text)
-                                        .child(msg.text.clone()),
-                                ),
-                        );
-                    }
-                }
-                col.into_any_element()
-            }
+            Page::Memories => self.render_memories(p, cx),
+            Page::Tasks => self.render_tasks(p, cx),
+            Page::Chat => self.render_chat(p, cx),
             Page::Settings => self.render_settings(p, cx),
         };
 
@@ -14422,6 +15580,663 @@ fn speech_language_label(code: &str, lang: Lang) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyInputKind {
+    Memory,
+    Task,
+    Chat,
+}
+
+fn validate_non_empty_input(
+    raw: &str,
+    kind: EmptyInputKind,
+    lang: Lang,
+) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        return Ok(trimmed.to_owned());
+    }
+    Err(match kind {
+        EmptyInputKind::Memory => i18n::tr(
+            lang,
+            "저장할 메모리 내용을 입력해 주세요.",
+            "Please enter memory content to save.",
+        ),
+        EmptyInputKind::Task => i18n::tr(
+            lang,
+            "할 일 제목을 입력해 주세요.",
+            "Please enter a task title.",
+        ),
+        EmptyInputKind::Chat => i18n::tr(
+            lang,
+            "질문할 내용을 입력해 주세요.",
+            "Please enter a question to ask.",
+        ),
+    })
+}
+
+fn is_plain_enter_submit(event: &gpui::KeyDownEvent, composing: bool) -> bool {
+    !composing
+        && event.keystroke.key.as_str() == "enter"
+        && !event.keystroke.modifiers.shift
+        && !event.keystroke.modifiers.platform
+        && !event.keystroke.modifiers.control
+        && !event.keystroke.modifiers.alt
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DataAction {
+    AddMemory,
+    EditMemory,
+    DeleteMemory,
+    AddTask,
+    EditTask,
+    ToggleTask,
+    DeleteTask,
+    OpenSourceConversation,
+}
+
+fn data_action_error_message(action: DataAction, lang: Lang) -> &'static str {
+    match action {
+        DataAction::AddMemory => i18n::tr(
+            lang,
+            "메모리를 저장하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not save memory. Please try again shortly.",
+        ),
+        DataAction::EditMemory => i18n::tr(
+            lang,
+            "메모리를 수정하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not update memory. Please try again shortly.",
+        ),
+        DataAction::DeleteMemory => i18n::tr(
+            lang,
+            "메모리를 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not delete memory. Please try again shortly.",
+        ),
+        DataAction::AddTask => i18n::tr(
+            lang,
+            "태스크를 저장하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not save task. Please try again shortly.",
+        ),
+        DataAction::EditTask => i18n::tr(
+            lang,
+            "태스크를 수정하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not update task. Please try again shortly.",
+        ),
+        DataAction::ToggleTask => i18n::tr(
+            lang,
+            "태스크 완료 상태를 변경하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not update task status. Please try again shortly.",
+        ),
+        DataAction::DeleteTask => i18n::tr(
+            lang,
+            "태스크를 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not delete task. Please try again shortly.",
+        ),
+        DataAction::OpenSourceConversation => i18n::tr(
+            lang,
+            "원본 대화를 열지 못했습니다. 잠시 후 다시 시도하세요.",
+            "Could not open the source conversation. Please try again shortly.",
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskDueParseError {
+    InvalidFormat,
+    InvalidDate,
+    InvalidTime,
+    OutOfRange,
+}
+
+fn task_due_parse_error_message(err: TaskDueParseError, lang: Lang) -> &'static str {
+    match err {
+        TaskDueParseError::InvalidFormat => i18n::tr(
+            lang,
+            "기한 형식은 YYYY-MM-DD 또는 YYYY-MM-DD HH:MM 입니다 (비우면 기한 없음).",
+            "Use YYYY-MM-DD or YYYY-MM-DD HH:MM for the due date (leave empty for none).",
+        ),
+        TaskDueParseError::InvalidDate => i18n::tr(
+            lang,
+            "올바른 달력 날짜가 아닙니다. 연·월·일을 확인하세요.",
+            "Invalid calendar date. Check the year, month, and day.",
+        ),
+        TaskDueParseError::InvalidTime => i18n::tr(
+            lang,
+            "올바른 시각이 아닙니다 (00:00–23:59).",
+            "Invalid time (use 00:00–23:59).",
+        ),
+        TaskDueParseError::OutOfRange => i18n::tr(
+            lang,
+            "기한 연도는 1970년부터 9999년 사이여야 합니다.",
+            "Due date year must be between 1970 and 9999.",
+        ),
+    }
+}
+
+fn parse_ascii_digits(s: &str, expected_len: usize) -> Option<u32> {
+    if s.len() != expected_len || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u32>().ok()
+}
+
+fn local_civil_to_unix_ms(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    tz_offset_for_ms: impl Fn(i64) -> i32,
+) -> i64 {
+    let days = days_from_civil(year, month, day);
+    let wall_secs = days
+        .saturating_mul(86_400)
+        .saturating_add(i64::from(hour) * 3_600)
+        .saturating_add(i64::from(minute) * 60);
+    let approx_ms = wall_secs.saturating_mul(1_000);
+    let offset_1 = i64::from(tz_offset_for_ms(approx_ms)) * 60_000;
+    let adjusted = approx_ms.saturating_sub(offset_1);
+    let offset_2 = i64::from(tz_offset_for_ms(adjusted)) * 60_000;
+    approx_ms.saturating_sub(offset_2)
+}
+
+fn parse_task_due_date_input(
+    raw: &str,
+    tz_offset_for_ms: impl Fn(i64) -> i32,
+) -> Result<Option<i64>, TaskDueParseError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = trimmed.split_whitespace();
+    let date_part = parts.next().ok_or(TaskDueParseError::InvalidFormat)?;
+    let time_part = parts.next();
+    if parts.next().is_some() {
+        return Err(TaskDueParseError::InvalidFormat);
+    }
+    let date_fields: Vec<&str> = date_part.split('-').collect();
+    if date_fields.len() != 3 {
+        return Err(TaskDueParseError::InvalidFormat);
+    }
+    let year_u = parse_ascii_digits(date_fields[0], 4).ok_or(TaskDueParseError::InvalidFormat)?;
+    let month = parse_ascii_digits(date_fields[1], 2).ok_or(TaskDueParseError::InvalidFormat)?;
+    let day = parse_ascii_digits(date_fields[2], 2).ok_or(TaskDueParseError::InvalidFormat)?;
+    if !(1970..=9999).contains(&year_u) {
+        return Err(TaskDueParseError::OutOfRange);
+    }
+    let year = year_u as i32;
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return Err(TaskDueParseError::InvalidDate);
+    }
+    let (hour, minute) = match time_part {
+        None => (9, 0),
+        Some(tp) => {
+            let time_fields: Vec<&str> = tp.split(':').collect();
+            if time_fields.len() != 2 {
+                return Err(TaskDueParseError::InvalidFormat);
+            }
+            let h =
+                parse_ascii_digits(time_fields[0], 2).ok_or(TaskDueParseError::InvalidFormat)?;
+            let m =
+                parse_ascii_digits(time_fields[1], 2).ok_or(TaskDueParseError::InvalidFormat)?;
+            if h > 23 || m > 59 {
+                return Err(TaskDueParseError::InvalidTime);
+            }
+            (h, m)
+        }
+    };
+    Ok(Some(local_civil_to_unix_ms(
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        tz_offset_for_ms,
+    )))
+}
+
+fn format_task_due_date(ms: i64, tz_offset_minutes: i32) -> String {
+    format_list_datetime(ms, tz_offset_minutes)
+}
+
+fn tomorrow_morning_ms(now_ms: i64, tz_offset_for_ms: impl Fn(i64) -> i32) -> i64 {
+    let offset = tz_offset_for_ms(now_ms);
+    let (y, m, d) = civil_from_unix_ms(now_ms, offset);
+    let tomorrow_days = days_from_civil(y, m, d).saturating_add(1);
+    let approx_tomorrow_ms = tomorrow_days
+        .saturating_mul(86_400)
+        .saturating_add(9 * 3_600)
+        .saturating_mul(1_000);
+    let (ty, tm, td) = civil_from_unix_ms(approx_tomorrow_ms, 0);
+    local_civil_to_unix_ms(ty, tm, td, 9, 0, tz_offset_for_ms)
+}
+
+fn sort_tasks_for_display(tasks: &[Task]) -> (Vec<Task>, Vec<Task>) {
+    let mut pending = Vec::new();
+    let mut completed = Vec::new();
+    for task in tasks {
+        if task.is_completed {
+            completed.push(task.clone());
+        } else {
+            pending.push(task.clone());
+        }
+    }
+    pending.sort_by(|a, b| match (a.due_date, b.due_date) {
+        (Some(da), Some(db)) => da.cmp(&db).then_with(|| b.created_at.cmp(&a.created_at)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => b.created_at.cmp(&a.created_at),
+    });
+    completed.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+    (pending, completed)
+}
+
+fn is_task_overdue(task: &Task, now_ms: i64) -> bool {
+    !task.is_completed && task.due_date.is_some_and(|due| due < now_ms)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatShortcut {
+    Processing,
+    CloudModels,
+    Servers,
+}
+
+impl ChatShortcut {
+    fn settings_tab(self) -> SettingsTab {
+        match self {
+            Self::Processing => SettingsTab::Processing,
+            Self::CloudModels => SettingsTab::CloudModels,
+            Self::Servers => SettingsTab::Servers,
+        }
+    }
+
+    fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Processing => i18n::tr(lang, "처리 구성", "Processing"),
+            Self::CloudModels => i18n::tr(lang, "클라우드 모델", "Cloud Models"),
+            Self::Servers => i18n::tr(lang, "자체 서버", "Self-Hosted Servers"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatNoticeKind {
+    Disabled,
+    BlockedByDeviceOnly,
+    BlockedByPrivateOnly,
+    CloudNotConfigured,
+    ServerNotConfigured,
+    OnDeviceNotConfigured,
+    Retryable,
+    Permanent,
+    Cancelled,
+    EngineUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChatErrorNotice {
+    kind: ChatNoticeKind,
+    title: String,
+    message: String,
+    shortcuts: Vec<ChatShortcut>,
+}
+
+fn chat_notice(
+    kind: ChatNoticeKind,
+    title: impl Into<String>,
+    message: impl Into<String>,
+    shortcuts: Vec<ChatShortcut>,
+) -> ChatErrorNotice {
+    ChatErrorNotice {
+        kind,
+        title: title.into(),
+        message: message.into(),
+        shortcuts,
+    }
+}
+
+fn chat_engine_unavailable_notice(lang: Lang) -> ChatErrorNotice {
+    chat_notice(
+        ChatNoticeKind::EngineUnavailable,
+        i18n::tr(lang, "질문을 보낼 수 없습니다", "Unable to send question"),
+        i18n::tr(
+            lang,
+            "로컬 처리 엔진이 준비되지 않았습니다. 앱을 다시 시작한 뒤 시도하세요.",
+            "The local processing engine is not ready. Restart the app and try again.",
+        ),
+        Vec::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_llm_blocker(
+    llm_backend: Backend,
+    llm_fallbacks: &[Backend],
+    llm_disabled: bool,
+    policy: EgressPolicy,
+    has_active_server: bool,
+    cloud_llm: CloudLlm,
+    custom_llm_url: &str,
+    custom_llm_model: &str,
+    secrets: &BTreeMap<&'static str, bool>,
+    lang: Lang,
+) -> Option<ChatErrorNotice> {
+    if llm_disabled || llm_backend == Backend::Disabled {
+        return Some(chat_notice(
+            ChatNoticeKind::Disabled,
+            i18n::tr(
+                lang,
+                "요약·질문 LLM이 꺼져 있습니다",
+                "LLM for summaries and chat is disabled",
+            ),
+            i18n::tr(
+                lang,
+                "현재 '요약 생성(LLM)'이 '사용 안 함'으로 설정되어 질문에 답할 수 없습니다. '처리 구성'에서 사용할 경로를 선택하세요.",
+                "LLM is currently set to Disabled, so questions cannot be answered. Select an active backend under Processing.",
+            ),
+            vec![ChatShortcut::Processing],
+        ));
+    }
+
+    let mut order = Vec::with_capacity(1 + llm_fallbacks.len());
+    order.push(llm_backend);
+    order.extend(weft_core::settings::clean_fallbacks(
+        llm_backend,
+        llm_fallbacks,
+    ));
+
+    let allowed: Vec<Backend> = order
+        .into_iter()
+        .filter(|b| *b != Backend::Disabled)
+        .filter(|b| match policy {
+            EgressPolicy::Standard => true,
+            EgressPolicy::PrivateOnly => *b != Backend::Cloud,
+            EgressPolicy::DeviceOnly => *b == Backend::OnDevice,
+        })
+        .collect();
+
+    let cloud_ready = cloud_llm_test_ready(cloud_llm, custom_llm_url, custom_llm_model, secrets);
+    let any_usable = allowed.iter().any(|b| match b {
+        Backend::Cloud => cloud_ready,
+        Backend::Server => has_active_server,
+        Backend::OnDevice | Backend::Disabled => false,
+    });
+    if any_usable {
+        return None;
+    }
+
+    match (policy, llm_backend) {
+        (EgressPolicy::DeviceOnly, Backend::Cloud | Backend::Server) => Some(chat_notice(
+            ChatNoticeKind::BlockedByDeviceOnly,
+            i18n::tr(
+                lang,
+                "기기 내 완결 정책이 질문을 차단했습니다",
+                "Device-Only policy blocks chat requests",
+            ),
+            i18n::tr(
+                lang,
+                "현재 '기기 내 완결' 정책이 켜져 있어 클라우드·자체 서버로 질문을 보낼 수 없습니다. '처리 구성'에서 전송 정책을 확인하세요.",
+                "Device-Only policy prevents sending questions to cloud or self-hosted servers. Review your egress policy under Processing.",
+            ),
+            vec![ChatShortcut::Processing],
+        )),
+        (EgressPolicy::PrivateOnly, Backend::Cloud) => Some(chat_notice(
+            ChatNoticeKind::BlockedByPrivateOnly,
+            i18n::tr(
+                lang,
+                "사설망·로컬 전용 정책이 클라우드 질문을 차단했습니다",
+                "Private / Local Only policy blocks cloud chat",
+            ),
+            i18n::tr(
+                lang,
+                "현재 '사설망·로컬 전용' 정책이 켜져 있어 클라우드 LLM으로 질문을 보낼 수 없습니다. '처리 구성'에서 정책을 바꾸거나 자체 서버를 연결하세요.",
+                "Private / Local Only policy prevents sending questions to a cloud LLM. Update the policy under Processing or configure a self-hosted server.",
+            ),
+            vec![ChatShortcut::Processing, ChatShortcut::Servers],
+        )),
+        (_, Backend::Cloud) => Some(chat_notice(
+            ChatNoticeKind::CloudNotConfigured,
+            i18n::tr(
+                lang,
+                "클라우드 LLM 설정이 필요합니다",
+                "Cloud LLM configuration required",
+            ),
+            if cloud_llm == CloudLlm::Custom {
+                i18n::tr(
+                    lang,
+                    "Custom LLM 엔드포인트 URL 또는 모델 이름이 비어 있습니다. '클라우드 모델'에서 설정을 저장하세요.",
+                    "Custom LLM endpoint URL or model name is missing. Save both under Cloud Models.",
+                )
+            } else {
+                i18n::tr(
+                    lang,
+                    "선택한 클라우드 LLM 제공자의 API 키가 설정되지 않았습니다. '클라우드 모델'에서 API 키를 저장하세요.",
+                    "No API key is saved for the selected cloud LLM provider. Save an API key under Cloud Models.",
+                )
+            },
+            vec![ChatShortcut::CloudModels, ChatShortcut::Processing],
+        )),
+        (_, Backend::Server) => Some(chat_notice(
+            ChatNoticeKind::ServerNotConfigured,
+            i18n::tr(
+                lang,
+                "활성 자체 서버가 없습니다",
+                "No active self-hosted server",
+            ),
+            i18n::tr(
+                lang,
+                "자체 서버 경로를 쓰려면 활성화된 서버 프로파일을 등록하세요.",
+                "Add and enable a self-hosted server profile to answer questions via server.",
+            ),
+            vec![ChatShortcut::Servers, ChatShortcut::Processing],
+        )),
+        (_, Backend::OnDevice) => Some(chat_notice(
+            ChatNoticeKind::OnDeviceNotConfigured,
+            i18n::tr(
+                lang,
+                "온디바이스 LLM이 연결되지 않았습니다",
+                "On-device LLM is not configured",
+            ),
+            i18n::tr(
+                lang,
+                "macOS에서는 아직 온디바이스 요약·질문 모델이 연결되지 않았습니다. '처리 구성'에서 자체 서버 또는 '클라우드 모델'을 선택하세요.",
+                "On-device LLM is not wired on macOS yet. Choose a self-hosted server or Cloud Models under Processing.",
+            ),
+            vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+        )),
+        (_, Backend::Disabled) => None,
+    }
+}
+
+fn classify_chat_backend_error(
+    err: &weft_core::backend::BackendError,
+    lang: Lang,
+) -> ChatErrorNotice {
+    use weft_core::backend::BackendError;
+    match err {
+        BackendError::NotConfigured(what) => match *what {
+            "llm disabled" => chat_notice(
+                ChatNoticeKind::Disabled,
+                i18n::tr(
+                    lang,
+                    "요약·질문 LLM이 꺼져 있습니다",
+                    "LLM for summaries and chat is disabled",
+                ),
+                i18n::tr(
+                    lang,
+                    "현재 '요약 생성(LLM)'이 꺼져 있습니다. '처리 구성'에서 백엔드를 선택하세요.",
+                    "LLM is currently disabled. Select a backend under Processing.",
+                ),
+                vec![ChatShortcut::Processing],
+            ),
+            "macOS LLM model" => chat_notice(
+                ChatNoticeKind::OnDeviceNotConfigured,
+                i18n::tr(
+                    lang,
+                    "온디바이스 LLM이 연결되지 않았습니다",
+                    "On-device LLM is not configured",
+                ),
+                i18n::tr(
+                    lang,
+                    "macOS 온디바이스 LLM이 아직 연결되지 않았습니다. '처리 구성'이나 '클라우드 모델'에서 다른 경로를 설정하세요.",
+                    "On-device LLM is not wired on macOS yet. Configure another route under Processing or Cloud Models.",
+                ),
+                vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+            ),
+            "key" | "model" => chat_notice(
+                ChatNoticeKind::CloudNotConfigured,
+                i18n::tr(
+                    lang,
+                    "클라우드 LLM 설정이 필요합니다",
+                    "Cloud LLM configuration required",
+                ),
+                i18n::tr(
+                    lang,
+                    "API 키 또는 모델 설정이 비어 있습니다. '클라우드 모델'에서 설정을 완료하세요.",
+                    "API key or model configuration is missing. Complete setup under Cloud Models.",
+                ),
+                vec![ChatShortcut::CloudModels, ChatShortcut::Processing],
+            ),
+            _ => chat_notice(
+                ChatNoticeKind::CloudNotConfigured,
+                i18n::tr(
+                    lang,
+                    "LLM 설정이 완료되지 않았습니다",
+                    "LLM is not configured",
+                ),
+                i18n::tr(
+                    lang,
+                    "선택된 경로의 주소·키·모델 설정을 '처리 구성' 또는 '클라우드 모델'에서 확인하세요.",
+                    "Check the selected backend address, API key, or model under Processing or Cloud Models.",
+                ),
+                vec![ChatShortcut::Processing, ChatShortcut::CloudModels],
+            ),
+        },
+        BackendError::BlockedByPolicy(reason) => {
+            let lower = reason.to_ascii_lowercase();
+            if lower.contains("private") {
+                chat_notice(
+                    ChatNoticeKind::BlockedByPrivateOnly,
+                    i18n::tr(
+                        lang,
+                        "사설망·로컬 전용 정책으로 차단되었습니다",
+                        "Blocked by Private / Local Only policy",
+                    ),
+                    i18n::tr(
+                        lang,
+                        "현재 전송 정책이 외부 클라우드 질문 전송을 차단했습니다. '처리 구성'에서 정책을 확인하세요.",
+                        "The current egress policy blocked outbound cloud chat requests. Review it under Processing.",
+                    ),
+                    vec![ChatShortcut::Processing, ChatShortcut::Servers],
+                )
+            } else {
+                chat_notice(
+                    ChatNoticeKind::BlockedByDeviceOnly,
+                    i18n::tr(
+                        lang,
+                        "전송 정책으로 차단되었습니다",
+                        "Blocked by egress policy",
+                    ),
+                    i18n::tr(
+                        lang,
+                        "현재 '기기 내 완결' 정책이 원격 질문 전송을 차단했습니다. '처리 구성'에서 전송 정책을 확인하세요.",
+                        "The current Device-Only policy blocked remote chat requests. Review your egress policy under Processing.",
+                    ),
+                    vec![ChatShortcut::Processing],
+                )
+            }
+        }
+        BackendError::Retryable(_) => chat_notice(
+            ChatNoticeKind::Retryable,
+            i18n::tr(
+                lang,
+                "답변 생성을 잠시 완료하지 못했습니다",
+                "Could not generate an answer right now",
+            ),
+            i18n::tr(
+                lang,
+                "네트워크 또는 서버 응답이 일시적으로 지연·거절되었습니다. 잠시 후 다시 질문해 보세요.",
+                "A temporary network or server issue prevented answering. Please try again shortly.",
+            ),
+            vec![ChatShortcut::Processing],
+        ),
+        BackendError::Permanent(_) => chat_notice(
+            ChatNoticeKind::Permanent,
+            i18n::tr(
+                lang,
+                "질문 요청이 거절되었습니다",
+                "Chat request was rejected",
+            ),
+            i18n::tr(
+                lang,
+                "API 키, 모델 이름 또는 서버 주소를 '클라우드 모델'·'처리 구성'에서 확인하세요.",
+                "Verify your API key, model name, or server address under Cloud Models or Processing.",
+            ),
+            vec![ChatShortcut::CloudModels, ChatShortcut::Processing],
+        ),
+        BackendError::Cancelled => chat_notice(
+            ChatNoticeKind::Cancelled,
+            i18n::tr(
+                lang,
+                "답변 생성이 취소되었습니다",
+                "Answer generation cancelled",
+            ),
+            i18n::tr(
+                lang,
+                "진행 중이던 답변 생성이 취소되었습니다. 필요하면 다시 질문하세요.",
+                "Answer generation was cancelled. Ask again if needed.",
+            ),
+            Vec::new(),
+        ),
+    }
+}
+
+fn classify_chat_engine_error(err: &weft_core::engine::EngineError, lang: Lang) -> ChatErrorNotice {
+    use weft_core::engine::EngineError;
+    match err {
+        EngineError::Backend(be) => classify_chat_backend_error(be, lang),
+        other => chat_notice(
+            ChatNoticeKind::EngineUnavailable,
+            i18n::tr(
+                lang,
+                "질문을 전송하지 못했습니다",
+                "Could not send question",
+            ),
+            engine_error_message(other, lang),
+            Vec::new(),
+        ),
+    }
+}
+
+fn apply_chat_bridge_event(
+    thinking: &mut bool,
+    chat_error: &mut Option<ChatErrorNotice>,
+    event: &state::ChatBridgeEvent,
+    lang: Lang,
+) -> Option<String> {
+    match event {
+        state::ChatBridgeEvent::Thinking => {
+            *thinking = true;
+            *chat_error = None;
+            None
+        }
+        state::ChatBridgeEvent::Answer => {
+            *thinking = false;
+            *chat_error = None;
+            None
+        }
+        state::ChatBridgeEvent::Failed(err) => {
+            *thinking = false;
+            let notice = classify_chat_backend_error(err, lang);
+            let toast = notice.message.clone();
+            *chat_error = Some(notice);
+            Some(toast)
+        }
+    }
+}
+
 fn queue_eta_summary(qp: &weft_core::engine::QueueProgress, lang: Lang) -> String {
     if let Some(ms) = qp.eta_ms.filter(|&ms| ms > 0) {
         return match lang {
@@ -14660,6 +16475,297 @@ mod tests {
     }
 
     #[test]
+    fn empty_input_guard_trims_and_localizes_messages() {
+        for kind in [
+            EmptyInputKind::Memory,
+            EmptyInputKind::Task,
+            EmptyInputKind::Chat,
+        ] {
+            assert!(validate_non_empty_input("   \t ", kind, Lang::Ko).is_err());
+            assert!(validate_non_empty_input("", kind, Lang::En).is_err());
+            assert_eq!(
+                validate_non_empty_input("  hello  ", kind, Lang::En),
+                Ok("hello".to_owned())
+            );
+            let en = validate_non_empty_input("", kind, Lang::En).unwrap_err();
+            assert!(!en.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)));
+        }
+    }
+
+    #[test]
+    fn task_due_date_parser_validates_format_leap_year_time_and_roundtrips() {
+        let kst = |_: i64| 9 * 60;
+        assert_eq!(parse_task_due_date_input("   ", kst), Ok(None));
+
+        let ms_default_time = parse_task_due_date_input("2027-03-15", kst)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            format_task_due_date(ms_default_time, 9 * 60),
+            "2027-03-15 09:00"
+        );
+
+        let ms_exact = parse_task_due_date_input("2024-02-29 18:45", kst)
+            .unwrap()
+            .unwrap();
+        assert_eq!(format_task_due_date(ms_exact, 9 * 60), "2024-02-29 18:45");
+
+        assert_eq!(
+            parse_task_due_date_input("2027-02-29", kst),
+            Err(TaskDueParseError::InvalidDate)
+        );
+        assert_eq!(
+            parse_task_due_date_input("2027-13-01", kst),
+            Err(TaskDueParseError::InvalidDate)
+        );
+        assert_eq!(
+            parse_task_due_date_input("2027-03-15 24:00", kst),
+            Err(TaskDueParseError::InvalidTime)
+        );
+        assert_eq!(
+            parse_task_due_date_input("2027/03/15", kst),
+            Err(TaskDueParseError::InvalidFormat)
+        );
+        assert_eq!(
+            parse_task_due_date_input("1969-12-31", kst),
+            Err(TaskDueParseError::OutOfRange)
+        );
+        assert_eq!(
+            parse_task_due_date_input("2027-03-15 09:00 extra", kst),
+            Err(TaskDueParseError::InvalidFormat)
+        );
+
+        let tmr = tomorrow_morning_ms(ms_default_time, kst);
+        assert_eq!(format_task_due_date(tmr, 9 * 60), "2027-03-16 09:00");
+    }
+
+    #[test]
+    fn sort_tasks_and_overdue_match_android_order() {
+        let mk = |id: &str, due: Option<i64>, created: i64, done: bool| Task {
+            id: id.into(),
+            title: id.into(),
+            description: None,
+            due_date: due,
+            created_at: created,
+            source_conversation_id: None,
+            is_completed: done,
+            notification_id: 1,
+        };
+        let tasks = vec![
+            mk("undated-old", None, 10, false),
+            mk("undated-new", None, 30, false),
+            mk("late", Some(500), 20, false),
+            mk("early", Some(100), 5, false),
+            mk("done-old", Some(50), 1, true),
+            mk("done-new", None, 40, true),
+        ];
+        let (pending, completed) = sort_tasks_for_display(&tasks);
+        assert_eq!(
+            pending.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["early", "late", "undated-new", "undated-old"]
+        );
+        assert_eq!(
+            completed.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["done-new", "done-old"]
+        );
+        assert!(is_task_overdue(&pending[0], 200));
+        assert!(!is_task_overdue(&pending[1], 200));
+        assert!(!is_task_overdue(&completed[1], 200));
+    }
+
+    #[test]
+    fn chat_llm_blocker_detects_disabled_policy_and_missing_config() {
+        let secrets = BTreeMap::new();
+        let disabled = chat_llm_blocker(
+            Backend::Disabled,
+            &[],
+            true,
+            EgressPolicy::Standard,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::Ko,
+        )
+        .unwrap();
+        assert_eq!(disabled.kind, ChatNoticeKind::Disabled);
+        assert!(disabled.shortcuts.contains(&ChatShortcut::Processing));
+
+        let dev_blocked = chat_llm_blocker(
+            Backend::Cloud,
+            &[],
+            false,
+            EgressPolicy::DeviceOnly,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::Ko,
+        )
+        .unwrap();
+        assert_eq!(dev_blocked.kind, ChatNoticeKind::BlockedByDeviceOnly);
+        assert!(dev_blocked.shortcuts.contains(&ChatShortcut::Processing));
+
+        let priv_blocked = chat_llm_blocker(
+            Backend::Cloud,
+            &[],
+            false,
+            EgressPolicy::PrivateOnly,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(priv_blocked.kind, ChatNoticeKind::BlockedByPrivateOnly);
+        assert!(priv_blocked.shortcuts.contains(&ChatShortcut::Processing));
+
+        // PrivateOnly에서도 활성 자체 서버 Fallback이 있으면 질문 가능.
+        assert!(
+            chat_llm_blocker(
+                Backend::Cloud,
+                &[Backend::Server],
+                false,
+                EgressPolicy::PrivateOnly,
+                true,
+                CloudLlm::OpenAi,
+                "",
+                "",
+                &secrets,
+                Lang::Ko,
+            )
+            .is_none()
+        );
+
+        let cloud_missing = chat_llm_blocker(
+            Backend::Cloud,
+            &[],
+            false,
+            EgressPolicy::Standard,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::Ko,
+        )
+        .unwrap();
+        assert_eq!(cloud_missing.kind, ChatNoticeKind::CloudNotConfigured);
+        assert!(cloud_missing.shortcuts.contains(&ChatShortcut::CloudModels));
+
+        let mut ok_secrets = BTreeMap::new();
+        ok_secrets.insert(SecretKey::OpenAi.as_str(), true);
+        assert!(
+            chat_llm_blocker(
+                Backend::Cloud,
+                &[],
+                false,
+                EgressPolicy::Standard,
+                false,
+                CloudLlm::OpenAi,
+                "",
+                "",
+                &ok_secrets,
+                Lang::Ko,
+            )
+            .is_none()
+        );
+
+        let on_device = chat_llm_blocker(
+            Backend::OnDevice,
+            &[],
+            false,
+            EgressPolicy::DeviceOnly,
+            false,
+            CloudLlm::OpenAi,
+            "",
+            "",
+            &secrets,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(on_device.kind, ChatNoticeKind::OnDeviceNotConfigured);
+    }
+
+    #[test]
+    fn chat_bridge_event_state_and_error_classification_hide_secrets() {
+        use weft_core::backend::BackendError;
+
+        let mut thinking = false;
+        let mut err = None;
+        assert!(
+            apply_chat_bridge_event(
+                &mut thinking,
+                &mut err,
+                &state::ChatBridgeEvent::Thinking,
+                Lang::Ko
+            )
+            .is_none()
+        );
+        assert!(thinking);
+        assert!(err.is_none());
+
+        assert!(
+            apply_chat_bridge_event(
+                &mut thinking,
+                &mut err,
+                &state::ChatBridgeEvent::Answer,
+                Lang::Ko
+            )
+            .is_none()
+        );
+        assert!(!thinking);
+        assert!(err.is_none());
+
+        thinking = true;
+        let secret = "sk-super-secret-value";
+        let toast = apply_chat_bridge_event(
+            &mut thinking,
+            &mut err,
+            &state::ChatBridgeEvent::Failed(BackendError::Permanent(secret.into())),
+            Lang::En,
+        )
+        .unwrap();
+        assert!(!thinking);
+        assert!(!toast.contains(secret));
+        assert!(!toast.contains("Permanent("));
+        let notice = err.unwrap();
+        assert_eq!(notice.kind, ChatNoticeKind::Permanent);
+        assert!(notice.shortcuts.contains(&ChatShortcut::CloudModels));
+        assert!(notice.shortcuts.contains(&ChatShortcut::Processing));
+        assert!(
+            !notice
+                .message
+                .chars()
+                .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+        );
+    }
+
+    #[test]
+    fn data_action_error_messages_are_localized_without_hangul_in_english() {
+        for action in [
+            DataAction::AddMemory,
+            DataAction::EditMemory,
+            DataAction::DeleteMemory,
+            DataAction::AddTask,
+            DataAction::EditTask,
+            DataAction::ToggleTask,
+            DataAction::DeleteTask,
+            DataAction::OpenSourceConversation,
+        ] {
+            let ko = data_action_error_message(action, Lang::Ko);
+            let en = data_action_error_message(action, Lang::En);
+            assert!(!ko.trim().is_empty());
+            assert!(!en.trim().is_empty());
+            assert!(!en.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)));
+        }
+    }
+
+    #[test]
     fn engine_and_mcp_error_messages_do_not_leak_paths_or_secrets() {
         use weft_core::engine::EngineError;
         use weft_core::platform::PlatformError;
@@ -14698,5 +16804,165 @@ mod tests {
                 assert!(!msg.contains("Failed("));
             }
         }
+    }
+
+    #[test]
+    fn memories_and_tasks_store_round_trip_preserves_metadata() {
+        let store = weft_core::store::Store::open_in_memory().unwrap();
+        let mem = Memory {
+            id: "mem-1".into(),
+            content: "Initial memory".into(),
+            category: "fact".into(),
+            created_at: 1_700_000_000_000,
+            source_conversation_id: Some("conv-42".into()),
+        };
+        store.save_memory(&mem).unwrap();
+        store.update_memory("mem-1", "Updated memory").unwrap();
+        let mems = store.memories().unwrap();
+        assert_eq!(mems.len(), 1);
+        assert_eq!(mems[0].content, "Updated memory");
+        assert_eq!(mems[0].category, "fact");
+        assert_eq!(mems[0].created_at, 1_700_000_000_000);
+        assert_eq!(mems[0].source_conversation_id.as_deref(), Some("conv-42"));
+        store.delete_memory("mem-1").unwrap();
+        assert!(store.memories().unwrap().is_empty());
+
+        let kst = |_: i64| 9 * 60;
+        let due_ms = parse_task_due_date_input("2027-04-10 14:30", kst)
+            .unwrap()
+            .unwrap();
+        let task = Task {
+            id: "task-1".into(),
+            title: "Draft report".into(),
+            description: Some("Keep this note".into()),
+            due_date: None,
+            created_at: 1_700_000_000_000,
+            source_conversation_id: Some("conv-99".into()),
+            is_completed: false,
+            notification_id: 77,
+        };
+        store.save_task(&task).unwrap();
+        let existing = store.task("task-1").unwrap().unwrap();
+        let updated = Task {
+            title: "Finalize report".into(),
+            due_date: Some(due_ms),
+            ..existing
+        };
+        store.save_task(&updated).unwrap();
+        let loaded = store.task("task-1").unwrap().unwrap();
+        assert_eq!(loaded.title, "Finalize report");
+        assert_eq!(loaded.due_date, Some(due_ms));
+        assert_eq!(loaded.description.as_deref(), Some("Keep this note"));
+        assert_eq!(loaded.source_conversation_id.as_deref(), Some("conv-99"));
+        assert_eq!(loaded.notification_id, 77);
+
+        // 기한 해제 + 완료 토글 + 삭제.
+        let cleared = Task {
+            due_date: parse_task_due_date_input("", kst).unwrap(),
+            ..loaded
+        };
+        store.save_task(&cleared).unwrap();
+        assert_eq!(store.task("task-1").unwrap().unwrap().due_date, None);
+        store.set_task_completed("task-1", true).unwrap();
+        assert!(store.task("task-1").unwrap().unwrap().is_completed);
+        store.delete_task("task-1").unwrap();
+        assert!(store.tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn engine_ask_with_disabled_llm_routes_answer_failed_to_chat_notice() {
+        use weft_core::{
+            backend::{BackendError, BackendResult, LlmBackend, SttBackend},
+            engine::{Engine, Platform},
+            platform::{OnDevice, PlatformResult, SecretStore, VaultFolder},
+        };
+
+        struct EmptySecrets;
+        impl SecretStore for EmptySecrets {
+            fn get(&self, _key: &str) -> PlatformResult<Option<String>> {
+                Ok(None)
+            }
+            fn set(&self, _key: &str, _value: &str) -> PlatformResult<()> {
+                Ok(())
+            }
+        }
+        struct EmptyVault;
+        impl VaultFolder for EmptyVault {
+            fn read(&self, _path: &str) -> PlatformResult<Option<Vec<u8>>> {
+                Ok(None)
+            }
+            fn write(&self, _path: &str, _bytes: &[u8]) -> PlatformResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _path: &str) -> PlatformResult<()> {
+                Ok(())
+            }
+        }
+        struct NoOnDevice;
+        impl OnDevice for NoOnDevice {
+            fn stt(&self, _model: &str) -> BackendResult<Box<dyn SttBackend>> {
+                Err(BackendError::NotConfigured("stt model"))
+            }
+            fn llm(&self, _model: &str) -> BackendResult<Box<dyn LlmBackend>> {
+                Err(BackendError::NotConfigured("macOS LLM model"))
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("weft-wf06-test-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let feed = Arc::new(Mutex::new(state::EngineEventFeed::default()));
+        let feed_cb = feed.clone();
+        let engine = Engine::open(
+            &dir,
+            Platform {
+                secrets: Box::new(EmptySecrets),
+                vault: Box::new(EmptyVault),
+                on_device: Box::new(NoOnDevice),
+                listener: Box::new(move |ev| {
+                    if let Ok(mut f) = feed_cb.lock() {
+                        state::route_engine_event(&mut f, ev);
+                    }
+                }),
+            },
+        )
+        .unwrap();
+        let mut settings = engine.settings().unwrap();
+        settings.llm = Backend::Disabled;
+        engine.save_settings(&settings).unwrap();
+
+        let mut thinking = true;
+        let mut chat_error = None;
+        engine.ask("What happened?").unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut got_events = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(mut f) = feed.lock()
+                && !f.chat_events.is_empty()
+            {
+                got_events = std::mem::take(&mut f.chat_events);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            matches!(got_events.as_slice(), [state::ChatBridgeEvent::Failed(_)]),
+            "unexpected chat events: {got_events:?}"
+        );
+        let toast =
+            apply_chat_bridge_event(&mut thinking, &mut chat_error, &got_events[0], Lang::En);
+        assert!(!thinking);
+        assert!(toast.is_some());
+        let notice = chat_error.unwrap();
+        assert!(notice.shortcuts.contains(&ChatShortcut::Processing));
+        assert!(!notice.message.contains("NotConfigured"));
+
+        let msgs = engine.with_store(|s| s.chat(10)).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].is_user);
+        assert_eq!(msgs[0].text, "What happened?");
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -287,7 +287,7 @@ flowchart TD
 
 #### WF-06 — macOS 메모리 · 태스크 · 질문(`Chat`) 실동작 점검 및 UX/동등성 보완
 - **선행**: 없음
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**:
   - `apps/macos/src/main.rs` (`Page::Memories`, `Page::Tasks`, `Page::Chat`):
     - 빈 입력 상태에서 `추가`/`질문` 클릭 시 입력란 포커스 + 안내 토스트 표시(무반응 먹통 인상 제거).
@@ -297,8 +297,8 @@ flowchart TD
     - Android 동등성: **메모리 내용 수정**, **태스크 제목 수정 및 기한(`due_date`) 설정/해제**, **대화 출처 링크 이동**.
   - 종단 단위 테스트(메모리 추가·수정·삭제, 태스크 추가·완료·기한·삭제, 질문 전송·오류 처리) 추가.
 - **완료 조건**: `WFAC-6` 충족, `weft-macos` clippy 0경고·테스트 통과.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `cargo fmt --check -p weft-macos` 통과, `cargo test -p weft-macos` 60 passed/0 failed(`no_untranslated_korean_literals_in_macos_ui_sources`, `latte_and_mocha_semantic_pairs_meet_wcag_aa`, `state::tests::route_engine_event_bridges_chat_thinking_answer_and_failure`, `tests::empty_input_guard_trims_and_localizes_messages`, `tests::task_due_date_parser_validates_format_leap_year_time_and_roundtrips`, `tests::sort_tasks_and_overdue_match_android_order`, `tests::chat_llm_blocker_detects_disabled_policy_and_missing_config`, `tests::chat_bridge_event_state_and_error_classification_hide_secrets`, `tests::data_action_error_messages_are_localized_without_hangul_in_english`, `tests::memories_and_tasks_store_round_trip_preserves_metadata`, `tests::engine_ask_with_disabled_llm_routes_answer_failed_to_chat_notice` 포함), `cargo clippy -p weft-macos --all-targets -- -D warnings` 0경고 통과.
+- **남은 쟁점**: ① `WF-01`의 `Backend::Acp` 병합 시 `chat_llm_blocker` `match` 분기에 `Backend::Acp` 연결 필요(`WF-07`). ② 코어 `jobs::answer`가 `Backend::Disabled` 시 `NotConfigured("address")`를 반환하므로 사전 배너에서 `Disabled`를 직접 안내하고 런타임 실패는 `처리 구성`/`클라우드 모델` 바로가기로 보완함. ③ 실앱 렌더링·한글 IME 수동 확인은 `WF-12`–`WF-15`에서 수행.
 
 #### WF-07 — macOS 로컬 코딩 하네스 ACP 직접 연동
 - **선행**: `WF-01`
@@ -433,3 +433,4 @@ flowchart TD
 | 2027-01-01 | 계획 수립 | `94b1cbe` 기준 코드 실측(`StatusWidget` 대기열 상태 상실, `Recorder.toggleRecording`→`widgetInputSource` 혼동 및 백그라운드 `PHONE_MIC` FGS 차단, Fold 펼침→접힘 `WindowAdaptiveInfo` 재동기화 부재·One UI 잠금 제약, `ButtonSettingsScreen` 레이아웃 문법 불일치, `LiveScreen` Fold 억지 2열, macOS `Memories`/`Tasks`/`Chat` 무피드백·에러 삼킴, `crates/server/src/acp.rs` macOS 미공유, `build.sh` macOS `install` 부재, 권한 통합 페이지·캘린더 계정 그룹핑·macOS 캘린더→목록 강제 전환·대화 내 검색 부재) 및 소유자 확정(`WFD-1`–`WFD-13`)을 반영해 `WF-01`–`WF-15` 계획 작성 및 가이드·스펙·목차 선교정 | `docs/2027-01-01-widgets-omi-fold-acp-search-plan` |
 | 2027-01-01 | `WF-05` | `build.sh` `install --platform macos [--mode dev\|release]` 배선(`ditto` 스테이징→`osascript`/`pkill` 안전 종료→원자적 교체·롤백→`codesign --verify --deep --strict`), macOS `--device` 및 `install --platform ios` 거부, `WEFT_MACOS_INSTALL_DIR` 오버라이드, `scripts/build_test.sh` 계약 테스트 56건 통과, 스펙·매뉴얼 갱신(실제 `/Applications/Weft.app` 설치는 `WF-15`에서 수행) | `build/2027-01-01-wf05-macos-install` |
 | 2027-01-01 | `WF-04` 완료 | `MainActivity.onConfigurationChanged` 틱 발행 + `rememberWindowAdaptiveInfo()`(`LocalWindowInfo`·`LocalConfiguration`·`WindowMetricsCalculator`·구성 변경/`ON_RESUME` 틱·힌지 경계 정제) + `wasTwoPane` `rememberSaveable` + `AdaptiveTwoPane` `paneStartInWindowDp` 캐시 리셋 + `useLiveTwoColumn(isListening)` 3단계 단일 시선 캔버스(`LiveScreen` 대기 `680dp` 단일 카드 / 녹음 중 Compact·Medium 상단 고정 제어 바 / Expanded·Compact Height 2열) + `docs/04` One UI 안내 + `AdaptiveLayoutTest` 갱신·전이 테스트 추가. `weft-ffi` 빌드 및 Android `:app:testDebugUnitTest`(158건 통과, 실패 0, 기존 스킵 2)·`:app:lintDebug`·`:app:assembleDebug` 통과 | `feat/2027-01-01-wf04-android-fold-live` |
+| 2027-01-01 | `WF-06` 완료 | macOS `Page::Memories`/`Tasks`/`Chat` 빈 입력 포커스·인라인 오류·토스트, IME 조합 가드 `Enter` 제출, `let _ =` 오류 삼킴 제거, `state.rs` `Event::Thinking`/`Answer`/`AnswerFailed` 브리지 및 로딩/중복 전송 방지/LLM 미설정·정책 차단(`Disabled`/`DeviceOnly`/`PrivateOnly`) 배너·바로가기(`처리 구성`/`클라우드 모델`/`자체 서버`), 메모리 인라인 수정(`update_memory`), 태스크 제목·기한(`YYYY-MM-DD[ HH:MM]`, `내일 09:00`, `기한 해제`) 편집·정렬·기한 지남 표시, `source_conversation_id` 원본 대화 이동 보강 (`cargo fmt --check`, `cargo test` 60/60, `cargo clippy --all-targets -- -D warnings` 통과) | `feat/2027-01-01-wf06-macos-memories-tasks-chat` |
