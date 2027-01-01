@@ -197,11 +197,11 @@ flowchart TD
 
 #### UM-04 — Android 6대 STT 군 완성 및 공용 화자 구분(`pyannote-segmentation-3.0` + `CAM++` / `TitaNet`) 배선
 - **선행**: `UM-02` (`UM-03`과 병렬 가능)
-- **상태**: `대기`
+- **상태**: `완료`
 - **범위**: **`sherpa-onnx 2.0.4` 유지** 상태에서 `ModelCatalog.kt`·`OfflineSherpaSpeech.kt`·`LocalInference.kt`에 `Qwen3-ASR 0.6B`(VAD 시뮬레이션 스트리밍), `Whisper small / large-v3-turbo`(ONNX), `Nemotron` 오프라인/스트리밍 추가. `SherpaDiarizer.kt`(신규)에서 `OfflineSpeakerDiarization` + `OfflineSpeakerSegmentationPyannoteModelConfig` + `CAM++`/`TitaNet` 임베딩을 구현해 자체 화자 분리가 없는 모든 온디바이스 STT 결과에 자동 배선.
 - **완료 조건**: `UMAC-3`, `UMAC-7` Android 충족.
-- **검증 근거**: 미실행
-- **남은 쟁점**: 없음.
+- **검증 근거**: `git diff apps/android/app/build.gradle.kts` 빈 출력(`sherpaVersion = "2.0.4"` 유지). `ModelCatalog.kt`에 `Qwen3-ASR 0.6B`(고RAM `1.9GB`, `tokenizer/` 하위 경로 원자적 설치), `Whisper small/large-v3-turbo`(`turbo` 고RAM `1.7GB`), `Nemotron 160/320/1120ms`(기존 `560ms` ID 하위 호환, tar 실측 `encoder.int8.onnx` 바이트 반영), `DIARIZATION_CATALOG`(`pyannote-segmentation-3.0`·`CAM++`·`TitaNet Large`, `CATALOG`와 분리 및 `DOWNLOAD_CATALOG` 통합) 등록 완료. `OfflineSherpaSpeech.kt`·`SherpaSpeech.kt`·`LocalInference.kt`·`SpeechStream.kt`·`IdlePool.kt`·`SherpaDiarizer.kt` 배선 및 OOM 시 풀 즉시 해제+`Retryable` 변환 완료. `mise exec -- ./build.sh test --target app --platform android` 통과(184 tests: 182 passed, 2 skipped, 0 failed, `lintDebug` 통과, 컴파일 경고 0건).
+- **남은 쟁점**: (1) `SttSinkHandle.segment(text, start_at, end_at)`(`crates/ffi/src/on_device.rs`)가 현재 `speaker_id: 0`을 고정해 생성하므로, `LocalInference`/`DiarizingSpeechEngine`에서 계산한 `speakerId`를 코어 SQLite `Segment.speaker_id`로 끝까지 전달하려면 병렬 브랜치 통합 단계(`UM-09`)에서 `SttSinkHandle::segment_with_speaker` 등 FFI 확장이 필요하다(Android `UM-04` 범위 및 `SttSinkHandleInterface` 호환 유지를 위해 `crates/ffi` 미수정). (2) 실기기 Android에서 `Qwen3-ASR 0.6B`·`Whisper`·`pyannote` 실제 추론·메모리 실측은 `UM-09` 이후 확인. (3) `ModelsScreen.kt` 3대 유형 그룹핑(`화자 구분` 탭 및 `diarizationModels` 연결)·모델 하위 설정 아코디언은 `UM-05`에서 수행.
 
 #### UM-05 — Android `ModelsScreen` · `ProcessingScreen` 유형별 그룹핑 및 모델 하위 설정 UI 개편
 - **선행**: `UM-03`, `UM-04`
@@ -290,3 +290,4 @@ flowchart TD
 | 2027-01-01 | `UM-01` 완료 | HF/GitHub API 실측 및 스트림 SHA-256으로 `Qwen3-ASR`, `Whisper ONNX/GGUF`, `Nemotron`, `Gemma 4 E2B GGUF`, `Qwen3/3.5`, `Hy-MT3-1.8B`, `pyannote-segmentation-3.0`, `CAM++`, `NeMo TitaNet`, `sherpa-onnx v2.0.4` macOS/Linux 런타임 해시·라이선스를 `docs/13-model-selection.md` §13에 정본 등록 (`SenseVoice-Large`·`Qwen3-ASR` 공식 스트리밍 미공개 확정) | `docs/2027-01-01-um01-model-catalog` |
 | 2027-01-01 | `UM-02` 완료 | `OnDeviceModelOptions`(7개 모델군)·`diarization_*` 필드(`diarization_enabled` 기본 true, `campplus`/`titanet`, 임계값 0.5, 최대 화자 0=자동) 및 `tinyasr_threads` 양방향 동기화, `SpeakerTurn`/`SpeakerSegment` serde·상대 겹침 매핑·자동 실행 정책, FFI 노출 완료. `docs/13` §13 `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` 해시 64자 보정. `./build.sh test --target core` 통과 | `feat/2027-01-01-um02-core-settings-diarization` |
 | 2027-01-01 | `UM-08` 완료 | 자체 서버 6대 STT(`TinyASR` 코어 직접·`SenseVoice`·`Cohere 2B`·`Qwen3-ASR`·`Whisper`·`Nemotron`)·3대 LLM(`Gemma`·`Qwen`·`Hy-MT`)·공용 화자 구분(`pyannote`+`CAM++`/`TitaNet`)·`sherpa-onnx v2.0.4` 런타임 정본 해시 카탈로그, `config` 하위 호환·정규화, `infer`/`queue` 화자 구분 자동 배선, TUI/Web 3그룹+필터+종속 하위 설정 UI 완료. `node --check` 및 `./build.sh test --target server`(101 passed) 통과 | `feat/2027-01-01-um08-server` |
+| 2027-01-01 | `UM-04` 완료 | `sherpa-onnx 2.0.4` 유지 상태로 `ModelCatalog.kt` 확장(`Qwen3-ASR 0.6B`·`Whisper small/turbo`·`Nemotron 160/320/1120ms`·`DIARIZATION_CATALOG`), `ModelStore.kt` `installPath` 원자적 하위 경로 설치, `OfflineSherpaSpeech.kt`/`SherpaSpeech.kt`/`LocalInference.kt`/`SpeechStream.kt` 6대 STT 단일 `KeyedIdlePool`·OOM `Retryable`+풀 해제 및 `SherpaDiarizer.kt`(코어 FFI 겹침 매핑·미설치 스킵·`DeviceOnly` 네트워크 0회) 신설 완료. `mise exec -- ./build.sh test --target app --platform android` 통과(182 passed, 2 skipped, `lintDebug` 통과) | `feat/2027-01-01-um04-android-stt-diar` |

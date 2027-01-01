@@ -27,7 +27,14 @@ import org.libreomi.app.session.parseButtonToggleSource
 import org.libreomi.app.session.resolveToggleOutcome
 import org.libreomi.app.inference.CATALOG
 import org.libreomi.app.inference.COHERE_NANO_MODEL_ID
+import org.libreomi.app.inference.DIARIZATION_CATALOG
 import org.libreomi.app.inference.DOWNLOAD_CATALOG
+import org.libreomi.app.inference.NEMOTRON_1120MS_MODEL_ID
+import org.libreomi.app.inference.NEMOTRON_160MS_MODEL_ID
+import org.libreomi.app.inference.NEMOTRON_320MS_MODEL_ID
+import org.libreomi.app.inference.QWEN3_ASR_06B_MODEL_ID
+import org.libreomi.app.inference.WHISPER_SMALL_MODEL_ID
+import org.libreomi.app.inference.WHISPER_TURBO_MODEL_ID
 import org.libreomi.app.inference.ModelInfo
 import org.libreomi.app.inference.ModelKind
 import org.libreomi.app.inference.ModelManager
@@ -627,7 +634,7 @@ class ScreenLogicTest {
     fun downloadCatalogCombinesAllPacksWhilePlatformCatalogStaysSeparate() {
         val allIds = DOWNLOAD_CATALOG.map { it.id }
         assertEquals(allIds.size, allIds.toSet().size)
-        assertEquals((CATALOG + TINYASR_CATALOG).map { it.id }, allIds)
+        assertEquals((CATALOG + TINYASR_CATALOG + DIARIZATION_CATALOG).map { it.id }, allIds)
         assertEquals(38, TINYASR_PACK_SPECS.size)
         assertEquals(40, TINYASR_CATALOG.size)
         assertEquals(38, TINYASR_LANGUAGE_PACK_IDS.size)
@@ -1195,7 +1202,17 @@ class ScreenLogicTest {
         val llmOnly = filterPlatformModels(catalogModels, ModelFilter.LLM)
         val allFiltered = filterPlatformModels(catalogModels, ModelFilter.ALL)
         assertEquals(
-            listOf(COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID, NEMOTRON_MODEL_ID),
+            listOf(
+                COHERE_NANO_MODEL_ID,
+                SENSE_VOICE_MODEL_ID,
+                QWEN3_ASR_06B_MODEL_ID,
+                WHISPER_SMALL_MODEL_ID,
+                WHISPER_TURBO_MODEL_ID,
+                NEMOTRON_160MS_MODEL_ID,
+                NEMOTRON_320MS_MODEL_ID,
+                NEMOTRON_1120MS_MODEL_ID,
+                NEMOTRON_MODEL_ID,
+            ),
             sttOnly.map { it.id },
         )
         assertEquals(listOf("gemma-4-e2b", "gemma-4-e4b"), llmOnly.map { it.id })

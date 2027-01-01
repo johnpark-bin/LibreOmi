@@ -15,6 +15,8 @@ import uniffi.weft.InferenceFailure
 import uniffi.weft.LocalLlmReply
 import uniffi.weft.LocalLlmRequest
 import uniffi.weft.OnDevice
+import uniffi.weft.Segment
+import uniffi.weft.Settings
 import uniffi.weft.SttSinkHandle
 import uniffi.weft.SttSinkHandleInterface
 import uniffi.weft.SttStream
@@ -30,17 +32,60 @@ private sealed interface PooledRecognizer : AutoCloseable {
     }
 }
 
-/** 전사는 sherpa-onnx(온라인·오프라인), LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
+/**
+ * 발화 종료 시 공용 화자 구분을 자동 호출하기 위한 경량 `SpeechEngine` 래퍼.
+ * 화자 구분이 비활성이거나 모델 미설치면 래퍼를 씌우지 않아 추가 버퍼를 할당하지 않는다.
+ */
+internal class DiarizingSpeechEngine(
+    private val delegate: SpeechEngine,
+    private val maxBufferSamples: Int = UtteranceBuffer.MAX_BUFFER_SAMPLES,
+    private val onDiarize: (audio: FloatArray, text: String) -> Unit,
+) : SpeechEngine {
+    private val buffer = UtteranceBuffer(maxBufferSamples)
+
+    override fun isSpeech(window: FloatArray): Boolean = delegate.isSpeech(window)
+
+    override fun accept(samples: FloatArray): String {
+        buffer.append(samples)
+        return delegate.accept(samples)
+    }
+
+    override fun endUtterance(): String {
+        val text = delegate.endUtterance()
+        val audio = buffer.drain()
+        if (text.isNotBlank() && audio.isNotEmpty()) {
+            onDiarize(audio, text)
+        }
+        return text
+    }
+
+    override fun resetSpeech() {
+        buffer.clear()
+        delegate.resetSpeech()
+    }
+
+    override fun close() {
+        buffer.clear()
+        delegate.close()
+    }
+}
+
+/** 전사는 sherpa-onnx(온라인·오프라인), 화자 구분은 pyannote+임베딩, LLM은 LiteRT-LM. 모델은 처음 쓸 때 올리고 쉬면 내린다. */
 class LocalInference internal constructor(
     private val root: File,
     private val freeMemory: () -> Long,
     scope: CoroutineScope,
+    settingsProvider: () -> Settings? = { null },
+    private val diarizer: SherpaDiarizer = SherpaDiarizer(root, freeMemory, scope),
 ) : OnDevice {
     constructor(context: Context, scope: CoroutineScope) : this(
         modelRoot(context),
         { freeMemory(context) },
         scope,
     )
+
+    @Volatile
+    internal var runtimeSettings: () -> Settings? = settingsProvider
 
     private val recognizers = KeyedIdlePool<SttPoolKey, PooledRecognizer>(scope, IDLE_MS, PooledRecognizer::close)
     private val engines = IdlePool(scope, IDLE_MS, ::loadLlm, Engine::close)
@@ -52,21 +97,87 @@ class LocalInference internal constructor(
         openStt(model, language, sink as SttSinkHandleInterface)
 
     internal fun openStt(model: String, language: String, sink: SttSinkHandleInterface): SttStream = guarded("stt") {
-        val chosen = pick(ModelKind.STT, model)
+        val settings = runtimeSettings()
+        val chosen = resolveSttModel(model, settings)
         val dir = dirOf(chosen)
-        val key = sttPoolKey(chosen, language)
+        val key = sttPoolKey(chosen, language, settings = settings)
         val lease = recognizers.acquire(key) { loadRecognizer(key, chosen) }
-        val engine: SpeechEngine = try {
+        val maxUtteranceSamples = if (chosen.sttEngine == SttEngine.OFFLINE_QWEN3_ASR) {
+            key.chunkSeconds * SpeechStream.RATE
+        } else {
+            SpeechStream.MAX_UTTERANCE
+        }
+        val baseEngine: SpeechEngine = try {
             when (val pooled = lease.value) {
                 is PooledRecognizer.Online -> SherpaSpeech(pooled.recognizer, dir, language, lease::close)
-                is PooledRecognizer.Offline -> OfflineSherpaSpeech(pooled.recognizer, dir, lease::close)
+                is PooledRecognizer.Offline -> OfflineSherpaSpeech(
+                    recognizer = pooled.recognizer,
+                    dir = dir,
+                    release = lease::close,
+                    maxSpeechSeconds = key.chunkSeconds.toFloat(),
+                    languageHint = if (chosen.sttEngine == SttEngine.OFFLINE_QWEN3_ASR) key.language else "",
+                )
             }
         } catch (e: Throwable) {
             lease.close()
             throw e
         }
-        startSpeechStream(engine, sink)
+        val shouldAutoDiarize = shouldDiarizeOnDevice(settings, chosen.id) &&
+            settings != null &&
+            resolveDiarizationModelPaths(root, settings.diarizationEmbeddingModel) != null
+        val engine: SpeechEngine = if (shouldAutoDiarize) {
+            DiarizingSpeechEngine(
+                delegate = baseEngine,
+                maxBufferSamples = maxUtteranceSamples + 2 * SpeechStream.RATE,
+            ) { audio, text ->
+                // 발화 단위 자동 화자 구분 배선. 실패·OOM 시에도 전사 텍스트는 보존한다.
+                runCatching {
+                    val seg = Segment(
+                        text = text,
+                        speakerId = 0L,
+                        start = 0.0,
+                        end = audio.size.toDouble() / SpeechStream.RATE,
+                        isUser = false,
+                        startAt = null,
+                        endAt = null,
+                        rawText = null,
+                        userEdited = false,
+                    )
+                    diarizer.diarize(audio, listOf(seg), chosen.id, settings)
+                }.onFailure { err ->
+                    if (err is OutOfMemoryError || "out of memory" in err.message.orEmpty()) {
+                        releaseAllPools()
+                    }
+                }
+            }
+        } else {
+            baseEngine
+        }
+        startSpeechStream(
+            engine = engine,
+            sink = sink,
+            maxUtteranceSamples = maxUtteranceSamples,
+            onOutOfMemory = ::releaseAllPools,
+        )
     }
+
+    /**
+     * 파일 전사/대화 완료 후 전체 오디오에 공용 화자 구분을 실행해 `speakerId`가 매핑된 목록을 반환한다.
+     * 정책상 비활성이거나 화자 구분 모델이 미설치면 오류 없이 원본 `segments`를 반환한다.
+     */
+    internal fun diarizeSegments(
+        modelId: String,
+        audio: FloatArray,
+        segments: List<Segment>,
+        settings: Settings? = runtimeSettings(),
+        startedAtMs: Long? = null,
+    ): List<Segment> = diarizer.diarize(
+        audio = audio,
+        segments = segments,
+        modelId = modelId,
+        settings = settings,
+        startedAtMs = startedAtMs,
+    )
 
     override fun complete(model: String, request: LocalLlmRequest, cancel: CancelHandle): LocalLlmReply =
         LocalLlmReply(complete(model, request, cancel::isCancelled))
@@ -86,6 +197,24 @@ class LocalInference internal constructor(
 
     override fun hasLlm(model: String) = find(ModelKind.LLM, model) != null
 
+    /** OOM 등 메모리 압박 시 유휴 풀을 즉시 모두 비워 앱 강제 종료를 방지한다. */
+    internal fun releaseAllPools() {
+        recognizers.clear()
+        engines.clear()
+        diarizer.clear()
+    }
+
+    /** Nemotron 지연 옵션(160/320/560/1120ms)과 기존 560ms ID 하위 호환을 함께 해석한다. */
+    private fun resolveSttModel(id: String, settings: Settings?): CatalogModel {
+        val effectiveId = if (id == NEMOTRON_MODEL_ID && settings != null) {
+            val variantId = nemotronModelIdForLatency(settings.modelOptions.nemotron.latencyMs.toInt())
+            find(ModelKind.STT, variantId)?.id ?: id
+        } else {
+            id
+        }
+        return pick(ModelKind.STT, effectiveId)
+    }
+
     /** 고른 모델. 고르지 않았거나 모르는 이름이면 기본 모델, 그것도 없으면 받아 둔 모델이다. */
     private fun find(kind: ModelKind, id: String): CatalogModel? {
         val known = CATALOG.filter { it.kind == kind }
@@ -102,9 +231,9 @@ class LocalInference internal constructor(
         if (!fragileFilesIntact(dir, model)) throw InferenceFailure.Permanent("stt: model is damaged")
         needMemory(model.memoryBytes)
         return when (speechBackendKindFor(model)) {
-            SpeechBackendKind.ONLINE_STREAMING -> PooledRecognizer.Online(openRecognizer(dir))
+            SpeechBackendKind.ONLINE_STREAMING -> PooledRecognizer.Online(openRecognizer(dir, key.threads))
             SpeechBackendKind.OFFLINE_UTTERANCE ->
-                PooledRecognizer.Offline(openOfflineRecognizer(model, dir, key.language))
+                PooledRecognizer.Offline(openOfflineRecognizer(model, dir, key))
         }
     }
 
@@ -120,6 +249,7 @@ class LocalInference internal constructor(
     } catch (e: InferenceFailure) {
         throw e
     } catch (_: OutOfMemoryError) {
+        releaseAllPools()
         throw InferenceFailure.Retryable("$what: out of memory")
     } catch (e: LiteRtLmJniException) {
         val code = Regex("Status Code: \\d+").find(e.message.orEmpty())?.value
@@ -128,9 +258,13 @@ class LocalInference internal constructor(
         throw InferenceFailure.Retryable("$what: $code")
     } catch (e: Exception) {
         // C++의 `bad_alloc`도 평범한 예외로 온다.
-        if ("alloc" in e.message.orEmpty()) throw InferenceFailure.Retryable("$what: out of memory")
+        if ("alloc" in e.message.orEmpty()) {
+            releaseAllPools()
+            throw InferenceFailure.Retryable("$what: out of memory")
+        }
         throw InferenceFailure.Permanent("$what: cannot open the model (${e.javaClass.simpleName})")
     } catch (e: LinkageError) {
+        releaseAllPools()
         throw InferenceFailure.Permanent("$what: ${e.javaClass.simpleName}")
     }
 
@@ -150,9 +284,16 @@ class LocalInference internal constructor(
 internal fun startSpeechStream(
     engine: SpeechEngine,
     sink: SttSinkHandleInterface,
+    maxUtteranceSamples: Int = SpeechStream.MAX_UTTERANCE,
+    onOutOfMemory: (() -> Unit)? = null,
     start: (SpeechStream) -> Unit = SpeechStream::start,
 ): SpeechStream = try {
-    SpeechStream(engine, sink).also {
+    SpeechStream(
+        engine = engine,
+        sink = sink,
+        maxUtteranceSamples = maxUtteranceSamples,
+        onOutOfMemory = onOutOfMemory,
+    ).also {
         sink.ready()
         start(it)
     }

@@ -2,17 +2,21 @@ package org.libreomi.app.inference
 
 import com.k2fsa.sherpa.onnx.OfflineCohereTranscribeModelConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import java.util.Locale
+import uniffi.weft.Settings
 
-/** 발열 및 온디바이스 LLM 메모리·CPU 경합을 줄이기 위한 오프라인 전사 스레드 수. */
+/** 발열 및 온디바이스 LLM 메모리·CPU 경합을 줄이기 위한 오프라인 전사 기본 스레드 수. */
 internal const val OFFLINE_NUM_THREADS = 2
+internal const val DEFAULT_MAX_VAD_SPEECH_SECONDS = 25
 
 /** Cohere Transcribe 2.0 Nano가 지원하는 14개 ISO-639-1 언어 코드. */
 internal val COHERE_SUPPORTED_LANGUAGES: Set<String> = setOf(
@@ -23,6 +27,14 @@ internal val COHERE_SUPPORTED_LANGUAGES: Set<String> = setOf(
 internal val SENSE_VOICE_SUPPORTED_LANGUAGES: Set<String> = setOf(
     "auto", "zh", "en", "ja", "ko", "yue",
 )
+
+/** 스레드 수 정규화. `0` 이하 또는 `8` 초과는 기본 스레드 수(또는 8 상한)로 보정한다. */
+internal fun resolveInferenceThreads(raw: UByte, defaultThreads: Int = OFFLINE_NUM_THREADS): Int =
+    raw.toInt().let { if (it in 1..8) it else defaultThreads }
+
+/** Qwen3-ASR VAD 청킹 시뮬레이션 스트리밍 최대 길이(초, `5..=30`, 0이면 25). */
+internal fun resolveQwenChunkSeconds(raw: UByte): Int =
+    raw.toInt().let { if (it == 0) DEFAULT_MAX_VAD_SPEECH_SECONDS else it.coerceIn(5, 30) }
 
 /**
  * `OfflineCohereTranscribeModelConfig`는 명시 언어를 권장한다(OMA-4).
@@ -45,6 +57,12 @@ internal fun resolveSenseVoiceLanguage(speechLanguage: String): String {
     return if (normalized in SENSE_VOICE_SUPPORTED_LANGUAGES) normalized else "auto"
 }
 
+/** Whisper는 빈 문자열(`""`)이 자동 언어 감지다. `"auto"`도 `""`로 정규화한다. */
+internal fun resolveWhisperLanguage(speechLanguage: String): String {
+    val normalized = normalizeSpeechLanguage(speechLanguage)
+    return if (normalized == "auto") "" else normalized
+}
+
 internal enum class SpeechBackendKind {
     ONLINE_STREAMING,
     OFFLINE_UTTERANCE,
@@ -52,59 +70,148 @@ internal enum class SpeechBackendKind {
 
 internal fun speechBackendKindFor(model: CatalogModel): SpeechBackendKind = when (model.sttEngine) {
     SttEngine.ONLINE_NEMOTRON -> SpeechBackendKind.ONLINE_STREAMING
-    SttEngine.OFFLINE_COHERE, SttEngine.OFFLINE_SENSE_VOICE -> SpeechBackendKind.OFFLINE_UTTERANCE
+    SttEngine.OFFLINE_COHERE,
+    SttEngine.OFFLINE_SENSE_VOICE,
+    SttEngine.OFFLINE_QWEN3_ASR,
+    SttEngine.OFFLINE_WHISPER,
+    -> SpeechBackendKind.OFFLINE_UTTERANCE
 }
 
 /**
  * 인식기 유휴 풀의 캐시 키.
- * - `ONLINE_NEMOTRON`: 언어를 스트림마다 지정하므로 언어 변경으로 재적재하지 않는다.
- * - `OFFLINE_COHERE` / `OFFLINE_SENSE_VOICE`: 모델 설정에 언어가 들어가므로 해석된 언어별로 구분한다.
+ * - `ONLINE_NEMOTRON`: 언어는 스트림마다 지정하고 스레드 수가 바뀔 때만 재적재한다.
+ * - 오프라인 모델(`Cohere` / `SenseVoice` / `Qwen3-ASR` / `Whisper`): 모델 설정·옵션별로 구분해 전환 시 즉시 교체한다.
  */
 internal data class SttPoolKey(
     val modelId: String,
     val engine: SttEngine,
     val language: String,
+    val threads: Int = OFFLINE_NUM_THREADS,
+    val usePunct: Boolean = true,
+    val useItn: Boolean = true,
+    val chunkSeconds: Int = DEFAULT_MAX_VAD_SPEECH_SECONDS,
+    val hotwords: String = "",
 )
 
 internal fun sttPoolKey(
     model: CatalogModel,
     language: String,
     deviceLang: String = Locale.getDefault().language,
-): SttPoolKey {
-    val resolvedLang = when (model.sttEngine) {
-        SttEngine.ONLINE_NEMOTRON -> ""
-        SttEngine.OFFLINE_COHERE -> resolveCohereLanguage(language, deviceLang)
-        SttEngine.OFFLINE_SENSE_VOICE -> resolveSenseVoiceLanguage(language)
+    settings: Settings? = null,
+): SttPoolKey = when (model.sttEngine) {
+    SttEngine.ONLINE_NEMOTRON -> SttPoolKey(
+        modelId = model.id,
+        engine = model.sttEngine,
+        language = "",
+        threads = resolveInferenceThreads(settings?.modelOptions?.nemotron?.threads ?: 0u, ONLINE_NUM_THREADS),
+    )
+    SttEngine.OFFLINE_COHERE -> {
+        val opt = settings?.modelOptions?.cohere
+        val lang = opt?.language?.takeIf { it.isNotBlank() } ?: language
+        SttPoolKey(
+            modelId = model.id,
+            engine = model.sttEngine,
+            language = resolveCohereLanguage(lang, deviceLang),
+            threads = resolveInferenceThreads(opt?.threads ?: 0u),
+            usePunct = opt?.usePunct ?: true,
+            useItn = opt?.useItn ?: true,
+        )
     }
-    return SttPoolKey(model.id, model.sttEngine, resolvedLang)
+    SttEngine.OFFLINE_SENSE_VOICE -> {
+        val opt = settings?.modelOptions?.senseVoice
+        val lang = opt?.language?.takeIf { it.isNotBlank() } ?: language
+        SttPoolKey(
+            modelId = model.id,
+            engine = model.sttEngine,
+            language = resolveSenseVoiceLanguage(lang),
+            threads = resolveInferenceThreads(opt?.threads ?: 0u),
+            useItn = opt?.useItn ?: true,
+        )
+    }
+    SttEngine.OFFLINE_QWEN3_ASR -> {
+        val opt = settings?.modelOptions?.qwenAsr
+        val lang = opt?.language?.takeIf { it.isNotBlank() } ?: language
+        val resolvedLang = normalizeSpeechLanguage(lang).let { if (it == "auto") "" else it }
+        SttPoolKey(
+            modelId = model.id,
+            engine = model.sttEngine,
+            language = resolvedLang,
+            threads = resolveInferenceThreads(opt?.threads ?: 0u),
+            chunkSeconds = resolveQwenChunkSeconds(opt?.chunkSeconds ?: 0u),
+            hotwords = opt?.hotwords?.trim().orEmpty(),
+        )
+    }
+    SttEngine.OFFLINE_WHISPER -> {
+        val opt = settings?.modelOptions?.whisper
+        val lang = opt?.language?.takeIf { it.isNotBlank() } ?: language
+        SttPoolKey(
+            modelId = model.id,
+            engine = model.sttEngine,
+            language = resolveWhisperLanguage(lang),
+            threads = resolveInferenceThreads(opt?.threads ?: 0u),
+        )
+    }
 }
 
 internal fun offlineRecognizerConfig(
     model: CatalogModel,
     dir: File,
     language: String,
+): OfflineRecognizerConfig = offlineRecognizerConfig(
+    model = model,
+    dir = dir,
+    key = SttPoolKey(model.id, model.sttEngine, language),
+)
+
+internal fun offlineRecognizerConfig(
+    model: CatalogModel,
+    dir: File,
+    key: SttPoolKey,
 ): OfflineRecognizerConfig {
     val modelConfig = when (model.sttEngine) {
         SttEngine.OFFLINE_COHERE -> OfflineModelConfig(
             cohereTranscribe = OfflineCohereTranscribeModelConfig(
                 encoder = dir.resolve("encoder.onnx").path,
                 decoder = dir.resolve("decoder.onnx").path,
-                language = language,
-                usePunct = true,
-                useItn = true,
+                language = key.language,
+                usePunct = key.usePunct,
+                useItn = key.useItn,
             ),
             tokens = dir.resolve("tokens.txt").path,
-            numThreads = OFFLINE_NUM_THREADS,
+            numThreads = key.threads,
         )
         SttEngine.OFFLINE_SENSE_VOICE -> OfflineModelConfig(
             senseVoice = OfflineSenseVoiceModelConfig(
                 model = dir.resolve("model.int8.onnx").path,
-                language = language,
-                useInverseTextNormalization = true,
+                language = key.language,
+                useInverseTextNormalization = key.useItn,
             ),
             tokens = dir.resolve("tokens.txt").path,
-            numThreads = OFFLINE_NUM_THREADS,
+            numThreads = key.threads,
         )
+        SttEngine.OFFLINE_QWEN3_ASR -> OfflineModelConfig(
+            qwen3Asr = OfflineQwen3AsrModelConfig(
+                convFrontend = dir.resolve("conv_frontend.onnx").path,
+                encoder = dir.resolve("encoder.int8.onnx").path,
+                decoder = dir.resolve("decoder.int8.onnx").path,
+                tokenizer = dir.resolve("tokenizer").path,
+                hotwords = key.hotwords,
+            ),
+            numThreads = key.threads,
+        )
+        SttEngine.OFFLINE_WHISPER -> {
+            val prefix = if (model.id == WHISPER_TURBO_MODEL_ID) "turbo" else "small"
+            OfflineModelConfig(
+                whisper = OfflineWhisperModelConfig(
+                    encoder = dir.resolve("$prefix-encoder.int8.onnx").path,
+                    decoder = dir.resolve("$prefix-decoder.int8.onnx").path,
+                    language = key.language,
+                    task = "transcribe",
+                ),
+                tokens = dir.resolve("$prefix-tokens.txt").path,
+                numThreads = key.threads,
+            )
+        }
         SttEngine.ONLINE_NEMOTRON -> error("ONLINE_NEMOTRON does not use OfflineRecognizer")
     }
     return OfflineRecognizerConfig(modelConfig = modelConfig)
@@ -113,10 +220,10 @@ internal fun offlineRecognizerConfig(
 internal fun openOfflineRecognizer(
     model: CatalogModel,
     dir: File,
-    language: String,
+    key: SttPoolKey,
 ): OfflineRecognizer = OfflineRecognizer(
     assetManager = null,
-    config = offlineRecognizerConfig(model, dir, language),
+    config = offlineRecognizerConfig(model, dir, key),
 )
 
 /**
@@ -207,6 +314,8 @@ internal class OfflineSherpaSpeech(
     private val recognizer: OfflineRecognizer,
     dir: File,
     private val release: () -> Unit,
+    private val maxSpeechSeconds: Float = DEFAULT_MAX_VAD_SPEECH_SECONDS.toFloat(),
+    private val languageHint: String = "",
 ) : SpeechEngine {
     private val vad = Vad(
         config = VadModelConfig(
@@ -216,7 +325,7 @@ internal class OfflineSherpaSpeech(
                 minSilenceDuration = SpeechStream.MIN_SILENCE.toFloat() / SpeechStream.RATE,
                 minSpeechDuration = SpeechStream.MIN_SPEECH.toFloat() / SpeechStream.RATE,
                 windowSize = SpeechStream.WINDOW,
-                maxSpeechDuration = MAX_VAD_SPEECH_SECONDS,
+                maxSpeechDuration = maxSpeechSeconds,
             ),
             sampleRate = SpeechStream.RATE,
         ),
@@ -229,7 +338,7 @@ internal class OfflineSherpaSpeech(
             vad.clear()
             vad.isSpeechDetected()
         },
-        decodeAudio = { audio -> decodeOfflineUtterance(recognizer, audio) },
+        decodeAudio = { audio -> decodeOfflineUtterance(recognizer, audio, languageHint) },
         resetVad = vad::reset,
         releaseResources = {
             try {
@@ -238,6 +347,7 @@ internal class OfflineSherpaSpeech(
                 release()
             }
         },
+        maxBufferSamples = ((maxSpeechSeconds.toInt() + 7).coerceAtLeast(32)) * SpeechStream.RATE,
     )
 
     override fun isSpeech(window: FloatArray): Boolean = core.isSpeech(window)
@@ -247,11 +357,14 @@ internal class OfflineSherpaSpeech(
     override fun close() = core.close()
 
     private companion object {
-        const val MAX_VAD_SPEECH_SECONDS = 25f
-
-        fun decodeOfflineUtterance(recognizer: OfflineRecognizer, audio: FloatArray): String {
+        fun decodeOfflineUtterance(
+            recognizer: OfflineRecognizer,
+            audio: FloatArray,
+            languageHint: String,
+        ): String {
             val stream = recognizer.createStream()
             return try {
+                if (languageHint.isNotEmpty()) stream.setOption("language", languageHint)
                 stream.acceptWaveform(audio, SpeechStream.RATE)
                 recognizer.decode(stream)
                 recognizer.getResult(stream).text

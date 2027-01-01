@@ -50,7 +50,8 @@ class AppGraph(val context: Application) {
     val vault = SafVault(context)
 
     val models: ModelManager = ModelDownloads(context, scope) { this.core.retryJobs() }
-    private val inference: OnDevice = LocalInference(context, scope)
+    private val localInference = LocalInference(context, scope)
+    private val inference: OnDevice = localInference
 
     val core: Core = Core.open(
         context.filesDir.resolve("core").apply { mkdirs() }.path,
@@ -60,7 +61,9 @@ class AppGraph(val context: Application) {
         events,
         AndroidLog,
     ).also { it.setTinyasrDir(modelRoot(context).absolutePath) }
-    val data = AppData(core, events, scope)
+    val data = AppData(core, events, scope).also { appData ->
+        localInference.runtimeSettings = { appData.settings.value }
+    }
 
     val language = AppLanguage(context, data)
     val foreground = AppForeground(context).visible

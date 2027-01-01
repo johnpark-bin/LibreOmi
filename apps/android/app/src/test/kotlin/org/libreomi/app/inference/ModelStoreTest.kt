@@ -360,20 +360,138 @@ class ModelStoreTest {
         }
         assertTrue(senseVoice.memoryBytes > senseVoice.downloadBytes)
 
-        // 기존 카탈로그와 ID·파일 무회귀 확인
+        // 기존 카탈로그와 ID·파일 무회귀 및 신규 6대 STT/공용 화자 구분 카탈로그 검증
         val catalogIds = CATALOG.map { it.id }
         assertEquals(catalogIds.size, catalogIds.toSet().size)
         assertEquals(
-            listOf(NEMOTRON_MODEL_ID, COHERE_NANO_MODEL_ID, SENSE_VOICE_MODEL_ID, "gemma-4-e2b", "gemma-4-e4b"),
+            listOf(
+                NEMOTRON_MODEL_ID,
+                COHERE_NANO_MODEL_ID,
+                SENSE_VOICE_MODEL_ID,
+                "gemma-4-e2b",
+                "gemma-4-e4b",
+                QWEN3_ASR_06B_MODEL_ID,
+                WHISPER_SMALL_MODEL_ID,
+                WHISPER_TURBO_MODEL_ID,
+                NEMOTRON_160MS_MODEL_ID,
+                NEMOTRON_320MS_MODEL_ID,
+                NEMOTRON_1120MS_MODEL_ID,
+            ),
             catalogIds,
         )
         assertEquals(40, TINYASR_CATALOG.size)
-        assertEquals((CATALOG + TINYASR_CATALOG).map { it.id }, DOWNLOAD_CATALOG.map { it.id })
+        assertEquals(
+            listOf(DIARIZATION_PYANNOTE_ID, DIARIZATION_CAMPPLUS_ID, DIARIZATION_TITANET_ID),
+            DIARIZATION_CATALOG.map { it.id },
+        )
+        assertEquals(
+            (CATALOG + TINYASR_CATALOG + DIARIZATION_CATALOG).map { it.id },
+            DOWNLOAD_CATALOG.map { it.id },
+        )
         assertEquals(DOWNLOAD_CATALOG.size, DOWNLOAD_CATALOG.map { it.id }.toSet().size)
         for (model in listOf(cohere, senseVoice)) {
             assertEquals(model.files.size, model.installs.size)
             assertTrue(model.files.all { it.bytes > 0L && hex64.matches(it.sha256) })
             assertFalse(isTinyAsrModelId(model.id))
+        }
+
+        val qwen = CATALOG.first { it.id == QWEN3_ASR_06B_MODEL_ID }
+        assertEquals(SttEngine.OFFLINE_QWEN3_ASR, qwen.sttEngine)
+        assertTrue(qwen.highMemoryWarning)
+        assertEquals(1_900_000_000L, qwen.memoryBytes)
+        assertEquals(
+            setOf(
+                "conv_frontend.onnx",
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "tokenizer/vocab.json",
+                "tokenizer/merges.txt",
+                "tokenizer/tokenizer_config.json",
+                "silero_vad.onnx",
+            ),
+            qwen.installs.keys,
+        )
+        assertEquals(VAD, qwen.files.last())
+
+        val whisperSmall = CATALOG.first { it.id == WHISPER_SMALL_MODEL_ID }
+        assertEquals(SttEngine.OFFLINE_WHISPER, whisperSmall.sttEngine)
+        assertFalse(whisperSmall.highMemoryWarning)
+        assertEquals(
+            setOf("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt", "silero_vad.onnx"),
+            whisperSmall.installs.keys,
+        )
+
+        val whisperTurbo = CATALOG.first { it.id == WHISPER_TURBO_MODEL_ID }
+        assertEquals(SttEngine.OFFLINE_WHISPER, whisperTurbo.sttEngine)
+        assertTrue(whisperTurbo.highMemoryWarning)
+        assertEquals(1_700_000_000L, whisperTurbo.memoryBytes)
+        assertEquals(
+            setOf("turbo-encoder.int8.onnx", "turbo-decoder.int8.onnx", "turbo-tokens.txt", "silero_vad.onnx"),
+            whisperTurbo.installs.keys,
+        )
+
+        val nemotron160 = CATALOG.first { it.id == NEMOTRON_160MS_MODEL_ID }
+        val nemotron320 = CATALOG.first { it.id == NEMOTRON_320MS_MODEL_ID }
+        val nemotron1120 = CATALOG.first { it.id == NEMOTRON_1120MS_MODEL_ID }
+        assertEquals(NEMOTRON_160MS_MODEL_ID, nemotronModelIdForLatency(160))
+        assertEquals(NEMOTRON_320MS_MODEL_ID, nemotronModelIdForLatency(320))
+        assertEquals(NEMOTRON_MODEL_ID, nemotronModelIdForLatency(560))
+        assertEquals(NEMOTRON_1120MS_MODEL_ID, nemotronModelIdForLatency(1120))
+        assertEquals(NEMOTRON_MODEL_ID, nemotronModelIdForLatency(999))
+        for (variant in listOf(nemotron160, nemotron320, nemotron1120)) {
+            assertEquals(SttEngine.ONLINE_NEMOTRON, variant.sttEngine)
+            assertEquals(setOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "silero_vad.onnx"), variant.installs.keys)
+        }
+        assertEquals(657_601_518L, nemotron160.installs["encoder.int8.onnx"])
+        assertEquals(657_601_518L, nemotron320.installs["encoder.int8.onnx"])
+        assertEquals(657_601_521L, nemotron1120.installs["encoder.int8.onnx"])
+
+        // 모든 신규 STT·화자 구분 파일의 SHA-256 64자 소문자 hex 및 URL 검증
+        val allNewModels = listOf(qwen, whisperSmall, whisperTurbo, nemotron160, nemotron320, nemotron1120) + DIARIZATION_CATALOG
+        for (newModel in allNewModels) {
+            for (file in newModel.files) {
+                assertTrue("${newModel.id}: ${file.sha256}", hex64.matches(file.sha256))
+                assertTrue("${newModel.id}: ${file.bytes}", file.bytes > 0L)
+                assertFalse("${newModel.id}: ${file.url}", file.url.contains("/resolve/main/"))
+            }
+        }
+        for (dModel in DIARIZATION_CATALOG) {
+            assertEquals(ModelKind.DIARIZATION, dModel.kind)
+        }
+        assertEquals(1_540_506L, DIARIZATION_CATALOG.first { it.id == DIARIZATION_PYANNOTE_ID }.downloadBytes)
+        assertEquals(28_281_165L, DIARIZATION_CATALOG.first { it.id == DIARIZATION_CAMPPLUS_ID }.downloadBytes)
+        assertEquals(101_405_493L, DIARIZATION_CATALOG.first { it.id == DIARIZATION_TITANET_ID }.downloadBytes)
+        assertEquals(
+            "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+            DIARIZATION_CATALOG.first { it.id == DIARIZATION_PYANNOTE_ID }.files.single().sha256,
+        )
+        assertEquals(
+            "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+            DIARIZATION_CATALOG.first { it.id == DIARIZATION_CAMPPLUS_ID }.files.single().sha256,
+        )
+        assertEquals(
+            "d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77",
+            DIARIZATION_CATALOG.first { it.id == DIARIZATION_TITANET_ID }.files.single().sha256,
+        )
+    }
+
+    @Test
+    fun `installPath가 있는 파일은 하위 폴더에 원자적으로 설치되고 경로 이탈은 거부된다`() = runBlocking {
+        server.files["/vocab.json"] = weights
+        val nested = model(
+            RemoteFile("${server.url}/vocab.json", weights.size.toLong(), sha(weights), installPath = "tokenizer/vocab.json"),
+        )
+        assertEquals(ModelState.Ready, store(nested).install("m"))
+        assertArrayEquals(weights, root.resolve("m/tokenizer/vocab.json").readBytes())
+        assertTrue(leftovers().isEmpty())
+        root.resolve("m").deleteRecursively()
+
+        for (badPath in listOf("../evil", "/etc/passwd", "tokenizer/../evil", "a\\b")) {
+            val bad = model(
+                RemoteFile("${server.url}/vocab.json", weights.size.toLong(), sha(weights), installPath = badPath),
+            )
+            assertEquals(badPath, ModelState.Failed(ModelFailure.CORRUPT), store(bad).install("m"))
+            assertFalse(root.resolve("m").exists())
         }
     }
 
