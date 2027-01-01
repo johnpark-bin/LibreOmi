@@ -662,6 +662,76 @@ impl Engine {
         Ok(changed)
     }
 
+    /// 실시간 녹음 종료 후 전체 오디오 화자 구분 결과(`turns`)를 저장된 대화 조각에 겹침 매핑하고
+    /// 비연속 화자 ID를 `0, 1, 2, …`(표시 `화자 1, 2, …`)로 재정렬해 저장한다.
+    /// `is_user == true` 조각은 그대로 보존한다.
+    pub fn apply_speaker_turns(
+        &self,
+        conversation_id: &str,
+        turns: &[crate::diarization::SpeakerTurn],
+    ) -> store::Result<usize> {
+        if turns.is_empty() {
+            return Ok(0);
+        }
+        let (changed, queued) = self.shared.store().transaction(|s| {
+            let Some(mut conv) = s.conversation(conversation_id)? else {
+                return Ok((0, false));
+            };
+            if conv.segments.is_empty() {
+                return Ok((0, false));
+            }
+            let original_ids: Vec<i64> = conv.segments.iter().map(|seg| seg.speaker_id).collect();
+            let non_user_indices: Vec<usize> = conv
+                .segments
+                .iter()
+                .enumerate()
+                .filter_map(|(i, seg)| (!seg.is_user).then_some(i))
+                .collect();
+            if non_user_indices.is_empty() {
+                return Ok((0, false));
+            }
+            let mut target: Vec<crate::model::Segment> = non_user_indices
+                .iter()
+                .map(|&i| conv.segments[i].clone())
+                .collect();
+            let all_absolute = target
+                .iter()
+                .all(|seg| seg.start_at.is_some() && seg.end_at.is_some());
+            if all_absolute {
+                crate::diarization::assign_speakers_by_overlap(&mut target, turns);
+            } else {
+                crate::diarization::assign_speakers_by_relative_overlap(&mut target, turns);
+            }
+            for (&i, seg) in non_user_indices.iter().zip(target) {
+                conv.segments[i].speaker_id = seg.speaker_id;
+            }
+            crate::diarization::compact_segment_speakers(&mut conv.segments);
+            let changed = conv
+                .segments
+                .iter()
+                .zip(original_ids.iter())
+                .filter(|(seg, orig)| seg.speaker_id != **orig)
+                .count();
+            if changed == 0 {
+                return Ok((0, false));
+            }
+            s.save_conversation(&conv)?;
+            let mut queued = false;
+            if !Settings::load(s)?.vault_folder.is_empty() {
+                s.put_job(NOTE, conversation_id, "", now_ms())?;
+                queued = true;
+            }
+            Ok((changed, queued))
+        })?;
+        if changed > 0 {
+            self.shared.changed(&[Topic::Conversations]);
+            if queued {
+                self.jobs_changed();
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn conversations_in_range(
         &self,
         from_ms: i64,

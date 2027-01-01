@@ -3266,26 +3266,116 @@ impl WeftView {
                 != weft_core::settings::AudioRetention::DeleteAfterTranscribe
                 || is_pinned;
             let mut saved_audio = false;
+            let mut diarize_audio: Option<(std::path::PathBuf, bool, bool)> = None;
+            let can_diarize_live = self.capture_mode != CaptureMode::MicAndSystem
+                && self.engine.as_ref().is_some_and(|e| {
+                    e.settings().is_ok_and(|s| {
+                        weft_core::diarization::should_run_on_device_diarization(
+                            &s,
+                            &self.on_device_stt_model,
+                        )
+                    })
+                });
             if raw_tmp.is_file() && keep_audio {
                 if let Some(cid) = &known_conv_id {
                     let wav_path = rec_dir.join(format!("{cid}.wav"));
                     if write_pcm_file_as_wav(&raw_tmp, &wav_path).is_some() {
                         self.bind_retained_audio(cid, &wav_path, sync_snapshot.as_ref());
                         saved_audio = true;
+                        if can_diarize_live {
+                            diarize_audio = Some((wav_path, true, false));
+                        }
                     }
                 } else {
                     let pending_wav = rec_dir.join(format!(".pending-{origin_ms}.wav"));
                     if write_pcm_file_as_wav(&raw_tmp, &pending_wav).is_some() {
+                        if can_diarize_live {
+                            diarize_audio = Some((pending_wav.clone(), true, false));
+                        }
                         self.pending_audio_saves.push(PendingAudioSave {
                             origin_ms,
                             wav_path: pending_wav,
-                            sync: sync_snapshot.unwrap_or_default(),
+                            sync: sync_snapshot.clone().unwrap_or_default(),
                         });
                         saved_audio = true;
                     }
                 }
             }
+            // 원음을 보관하지 않더라도 실시간 종료 시 전체 PCM 재화자구분을 위해 임시 파일로 분리한다.
+            if diarize_audio.is_none() && raw_tmp.is_file() && can_diarize_live {
+                let tag = known_conv_id.as_deref().unwrap_or("live");
+                let tmp_pcm = rec_dir.join(format!(".diarize-{tag}-{origin_ms}.pcm"));
+                if std::fs::rename(&raw_tmp, &tmp_pcm).is_ok() {
+                    diarize_audio = Some((tmp_pcm, false, true));
+                }
+            }
             remove_recovery_files(&rec_dir);
+            if let (Some((audio_path, is_wav, delete_after)), Some(engine)) =
+                (diarize_audio, self.engine.clone())
+            {
+                let model_id = self.on_device_stt_model.clone();
+                let target_cid = known_conv_id.clone();
+                let sync_for_diar = sync_snapshot.clone();
+                std::thread::spawn(move || {
+                    struct TempGuard(Option<std::path::PathBuf>);
+                    impl Drop for TempGuard {
+                        fn drop(&mut self) {
+                            if let Some(path) = self.0.take() {
+                                let _ = std::fs::remove_file(path);
+                            }
+                        }
+                    }
+                    let _guard = TempGuard(delete_after.then(|| audio_path.clone()));
+                    let Ok(settings) = engine.settings() else {
+                        return;
+                    };
+                    let cancel = weft_core::backend::Cancel::default();
+                    let models_root = state::shared_models_dir();
+                    let Ok(turns) = platform::diarizer::diarize_live_session_file(
+                        &models_root,
+                        None,
+                        &settings,
+                        &model_id,
+                        &audio_path,
+                        is_wav,
+                        sync_for_diar.as_ref(),
+                        origin_ms,
+                        &cancel,
+                    ) else {
+                        return;
+                    };
+                    if turns.is_empty() {
+                        return;
+                    }
+                    // `engine.stop()` 직후 비동기 저장 완료를 짧게 기다려 대화 ID를 확정한다.
+                    for _ in 0..20 {
+                        let resolved_cid = target_cid.clone().or_else(|| {
+                            engine
+                                .with_store(|s| s.conversations("", 10, 0))
+                                .ok()
+                                .and_then(|list| {
+                                    list.into_iter()
+                                        .find(|c| c.created_at >= origin_ms - 5_000)
+                                        .map(|c| c.id)
+                                })
+                        });
+                        if let Some(cid) = resolved_cid
+                            && matches!(engine.with_store(|s| s.conversation(&cid)), Ok(Some(_)))
+                        {
+                            if let Ok(changed) = engine.apply_speaker_turns(&cid, &turns) {
+                                log::info!(
+                                    "event=macos_live_diarization_applied conv={} turns={} changed={}",
+                                    cid,
+                                    turns.len(),
+                                    changed
+                                );
+                            }
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                });
+            }
             self.refresh_data(cx);
             self.recording = false;
             self.paused = false;

@@ -30,7 +30,7 @@ Android SDK는 [`docs/04-android-platform-notes.md`](../04-android-platform-note
 | 빌드 파일 삭제 | `cargo clean`, `apps/android/gradlew -p apps/android clean` |
 
 폰이 여러 대면 `--device <ID>`를 붙인다. ID는 `adb devices`로 확인한다. macOS `install`은
-`/Applications/Weft.app`에 원자적으로 설치하며 `--device`를 받지 않는다(`WEFT_MACOS_INSTALL_DIR`로 설치 폴더를
+`~/Applications/Weft.app`에 원자적으로 설치하며 `--device`를 받지 않는다(`WEFT_MACOS_INSTALL_DIR`로 설치 폴더를
 바꿀 수 있다).
 
 릴리스는 서명 설정([`docs/08-dev-workflow.md`](../08-dev-workflow.md) §7.2)이 있어야 설치된다. 디버그 앱과 id가 달라 함께

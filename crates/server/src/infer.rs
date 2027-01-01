@@ -809,6 +809,7 @@ pub fn parse_diarization_output(stdout: &str) -> Vec<SpeakerTurn> {
             });
         }
     }
+    weft_core::diarization::compact_speaker_turns(&mut turns);
     turns
 }
 
