@@ -16,5 +16,6 @@ pub mod retention;
 pub mod system_audio;
 pub mod tinyasr_catalog;
 pub mod vault;
+pub mod whisper_stt;
 pub mod widget_bridge;
 pub mod window;
