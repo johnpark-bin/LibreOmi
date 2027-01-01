@@ -17,6 +17,16 @@ pub enum CloudStt {
     Deepgram,
 }
 
+impl CloudStt {
+    /// `serde(rename_all = "snake_case")` 및 `cloud_stt_models` 맵 키와 동일한 이름.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::Deepgram => "deepgram",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CloudLlm {
@@ -25,6 +35,106 @@ pub enum CloudLlm {
     Anthropic,
     /// 주소를 직접 넣는 OpenAI 호환 서비스. 키가 없어도 된다.
     Custom,
+}
+
+impl CloudLlm {
+    /// `serde(rename_all = "snake_case")` 및 `cloud_llm_models` 맵 키와 동일한 이름.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAi => "open_ai",
+            Self::Anthropic => "anthropic",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+/// OpenCode Go OpenAI 호환 베이스 URL 프리셋.
+pub const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+/// OpenCode Go 대화별 안정 세션 ID 헤더 이름.
+pub const OPENCODE_GO_SESSION_HEADER: &str = "x-opencode-session";
+/// OpenCode Go 대화별 안정 세션 ID 헤더 값 템플릿.
+pub const OPENCODE_GO_SESSION_VALUE: &str = "weft-{{session_id}}";
+/// 커스텀 헤더 값에서 요청별 안정 세션 ID로 치환되는 플레이스홀더.
+pub const SESSION_ID_PLACEHOLDER: &str = "{{session_id}}";
+/// 커스텀 헤더로 덮어쓸 수 없는 예약 헤더(소문자).
+pub const RESERVED_CUSTOM_HEADERS: &[&str] = &[
+    "authorization",
+    "host",
+    "content-length",
+    "transfer-encoding",
+];
+
+/// Custom LLM 요청에 붙이는 추가 HTTP 헤더.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// OpenCode Go 기본 세션 헤더 항목.
+pub fn opencode_go_header() -> CustomHeader {
+    CustomHeader {
+        name: OPENCODE_GO_SESSION_HEADER.into(),
+        value: OPENCODE_GO_SESSION_VALUE.into(),
+    }
+}
+
+fn is_http_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// HTTP 헤더 값으로 안전한지(CR/LF/NUL/제어 문자 및 비-ASCII 없음) 확인한다.
+pub fn is_valid_header_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b >= 0x20 && b != 0x7f && b.is_ascii())
+}
+
+/// 커스텀 HTTP 헤더 이름·값을 검증한다. 오류 메시지에 헤더 값 원문을 절대 넣지 않는다.
+pub fn validate_custom_header(name: &str, value: &str) -> std::result::Result<(), &'static str> {
+    if name.is_empty() {
+        return Err("header name is empty");
+    }
+    if !name.bytes().all(is_http_token_byte) {
+        return Err("header name contains invalid characters");
+    }
+    if RESERVED_CUSTOM_HEADERS
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+    {
+        return Err("header name is reserved");
+    }
+    if !is_valid_header_value(value) {
+        return Err("header value contains invalid characters");
+    }
+    Ok(())
+}
+
+/// 커스텀 HTTP 헤더 목록 전체를 검증한다.
+pub fn validate_custom_headers(headers: &[CustomHeader]) -> std::result::Result<(), &'static str> {
+    for header in headers {
+        validate_custom_header(&header.name, &header.value)?;
+    }
+    Ok(())
 }
 
 /// 외부 통신 차단 정책(회사 보안 모드). 스펙: docs/specs/processing-backends.md.
@@ -214,11 +324,23 @@ pub struct Settings {
     pub replacements: Vec<ReplacementRule>,
     pub cloud_stt: CloudStt,
     pub cloud_llm: CloudLlm,
-    /// 비어 있으면 업체별 기본 모델.
+    /// 비어 있으면 업체별 기본 모델. 하위 호환 미러 필드다.
     pub cloud_stt_model: String,
     pub cloud_llm_model: String,
+    /// 제공자별 선택 STT 모델(`CloudStt::as_str()` -> 모델명).
+    #[serde(default)]
+    pub cloud_stt_models: BTreeMap<String, String>,
+    /// 제공자별 선택 LLM 모델(`CloudLlm::as_str()` -> 모델명).
+    #[serde(default)]
+    pub cloud_llm_models: BTreeMap<String, String>,
     pub custom_llm_url: String,
     pub custom_llm_model: String,
+    /// Custom LLM 요청에 붙일 추가 HTTP 헤더.
+    #[serde(default)]
+    pub custom_llm_headers: Vec<CustomHeader>,
+    /// 위젯 기본 입력 소스. 빈 값이면 플랫폼 기본값을 쓴다.
+    #[serde(default)]
+    pub widget_input_source: String,
     /// 하위 호환 미러 필드. 저장 시 첫 번째 활성 프로파일(없으면 첫 프로파일)의 주소로 맞춘다.
     pub server_url: String,
     /// 자체 서버 프로파일. 인덱스 0이 1순위다.
@@ -280,8 +402,12 @@ impl Default for Settings {
             cloud_llm: CloudLlm::Gemini,
             cloud_stt_model: String::new(),
             cloud_llm_model: String::new(),
+            cloud_stt_models: BTreeMap::new(),
+            cloud_llm_models: BTreeMap::new(),
             custom_llm_url: String::new(),
             custom_llm_model: String::new(),
+            custom_llm_headers: Vec::new(),
+            widget_input_source: String::new(),
             server_url: String::new(),
             servers: Vec::new(),
             on_device_stt_model: String::new(),
@@ -314,6 +440,7 @@ impl Settings {
     pub fn load(store: &Store) -> Result<Self> {
         let mut settings: Self = store.get("settings")?.unwrap_or_default();
         settings.migrate_legacy_server();
+        settings.migrate_legacy_models();
         Ok(settings)
     }
 
@@ -321,6 +448,75 @@ impl Settings {
         let prev: Option<Self> = store.get("settings")?;
         let normalized = self.normalized(prev.as_ref());
         store.put("settings", &normalized)
+    }
+
+    /// 지정한 클라우드 STT 제공자의 선택 모델명. 맵에 없으면 현재 활성 제공자 단일 필드로 폴백한다.
+    pub fn cloud_stt_model_for(&self, provider: CloudStt) -> &str {
+        if let Some(model) = self
+            .cloud_stt_models
+            .get(provider.as_str())
+            .map(String::as_str)
+            .filter(|m| !m.trim().is_empty())
+        {
+            return model;
+        }
+        if self.cloud_stt == provider {
+            return self.cloud_stt_model.trim();
+        }
+        ""
+    }
+
+    /// 지정한 클라우드 STT 제공자의 선택 모델명을 저장하고 활성 제공자면 단일 필드를 미러링한다.
+    pub fn set_cloud_stt_model(&mut self, provider: CloudStt, model: &str) {
+        let trimmed = model.trim();
+        if trimmed.is_empty() {
+            self.cloud_stt_models.remove(provider.as_str());
+        } else {
+            self.cloud_stt_models
+                .insert(provider.as_str().into(), trimmed.into());
+        }
+        if self.cloud_stt == provider {
+            self.cloud_stt_model = trimmed.into();
+        }
+    }
+
+    /// 지정한 클라우드 LLM 제공자의 선택 모델명. 맵에 없으면 하위 호환 단일 필드로 폴백한다.
+    pub fn cloud_llm_model_for(&self, provider: CloudLlm) -> &str {
+        if let Some(model) = self
+            .cloud_llm_models
+            .get(provider.as_str())
+            .map(String::as_str)
+            .filter(|m| !m.trim().is_empty())
+        {
+            return model;
+        }
+        if provider == CloudLlm::Custom {
+            let custom = self.custom_llm_model.trim();
+            if !custom.is_empty() {
+                return custom;
+            }
+        }
+        if self.cloud_llm == provider {
+            return self.cloud_llm_model.trim();
+        }
+        ""
+    }
+
+    /// 지정한 클라우드 LLM 제공자의 선택 모델명을 저장하고 하위 호환 단일 필드를 미러링한다.
+    pub fn set_cloud_llm_model(&mut self, provider: CloudLlm, model: &str) {
+        let trimmed = model.trim();
+        if trimmed.is_empty() {
+            self.cloud_llm_models.remove(provider.as_str());
+        } else {
+            self.cloud_llm_models
+                .insert(provider.as_str().into(), trimmed.into());
+        }
+        if provider == CloudLlm::Custom {
+            self.custom_llm_model = trimmed.into();
+        }
+        if self.cloud_llm == provider {
+            self.cloud_llm_model = trimmed.into();
+        }
     }
 
     /// 저장 전 정규화 규칙을 적용한 사본.
@@ -353,6 +549,25 @@ impl Settings {
             });
             raw_url
         };
+        let (cloud_stt_models, cloud_stt_model) = normalize_single_provider_models(
+            &self.cloud_stt_models,
+            self.cloud_stt.as_str(),
+            &self.cloud_stt_model,
+            prev.map(|p| {
+                (
+                    &p.cloud_stt_models,
+                    p.cloud_stt.as_str(),
+                    p.cloud_stt_model.as_str(),
+                )
+            }),
+        );
+        let (cloud_llm_models, cloud_llm_model, custom_llm_model) = normalize_llm_provider_models(
+            &self.cloud_llm_models,
+            self.cloud_llm,
+            &self.cloud_llm_model,
+            &self.custom_llm_model,
+            prev,
+        );
         let stt = if self.stt == Backend::Disabled {
             Backend::OnDevice
         } else {
@@ -369,10 +584,17 @@ impl Settings {
             .filter(|id| !id.is_empty() && seen_cals.insert(id.clone()))
             .collect();
         let session_idle_reminder_ms = self.session_idle_reminder_ms.max(0);
+        let widget_input_source = self.widget_input_source.trim().to_owned();
         Self {
             stt,
             terms,
             replacements,
+            cloud_stt_model,
+            cloud_llm_model,
+            cloud_stt_models,
+            cloud_llm_models,
+            custom_llm_model,
+            widget_input_source,
             servers,
             server_url,
             stt_fallbacks,
@@ -403,6 +625,151 @@ impl Settings {
             }
         }
     }
+
+    fn migrate_legacy_models(&mut self) {
+        self.cloud_stt_models = clean_model_map(&self.cloud_stt_models);
+        let stt_key = self.cloud_stt.as_str();
+        let stt_single = self.cloud_stt_model.trim();
+        if !self.cloud_stt_models.contains_key(stt_key) && !stt_single.is_empty() {
+            self.cloud_stt_models
+                .insert(stt_key.into(), stt_single.into());
+        }
+        self.cloud_stt_model = self
+            .cloud_stt_models
+            .get(stt_key)
+            .cloned()
+            .unwrap_or_default();
+
+        self.cloud_llm_models = clean_model_map(&self.cloud_llm_models);
+        let custom_key = CloudLlm::Custom.as_str();
+        let custom_single = self.custom_llm_model.trim();
+        if !self.cloud_llm_models.contains_key(custom_key) && !custom_single.is_empty() {
+            self.cloud_llm_models
+                .insert(custom_key.into(), custom_single.into());
+        }
+        let llm_key = self.cloud_llm.as_str();
+        let llm_single = self.cloud_llm_model.trim();
+        if !self.cloud_llm_models.contains_key(llm_key) && !llm_single.is_empty() {
+            self.cloud_llm_models
+                .insert(llm_key.into(), llm_single.into());
+        }
+        self.custom_llm_model = self
+            .cloud_llm_models
+            .get(custom_key)
+            .cloned()
+            .unwrap_or_default();
+        self.cloud_llm_model = self
+            .cloud_llm_models
+            .get(llm_key)
+            .cloned()
+            .unwrap_or_default();
+    }
+}
+
+fn clean_model_map(models: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    models
+        .iter()
+        .filter_map(|(k, v)| {
+            let key = k.trim();
+            let val = v.trim();
+            (!key.is_empty() && !val.is_empty()).then(|| (key.to_owned(), val.to_owned()))
+        })
+        .collect()
+}
+
+fn apply_map_value(map: &mut BTreeMap<String, String>, key: &str, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        map.remove(key);
+    } else {
+        map.insert(key.into(), trimmed.into());
+    }
+}
+
+fn normalize_single_provider_models(
+    raw_map: &BTreeMap<String, String>,
+    key: &str,
+    raw_single: &str,
+    prev: Option<(&BTreeMap<String, String>, &str, &str)>,
+) -> (BTreeMap<String, String>, String) {
+    let mut map = clean_model_map(raw_map);
+    let single = raw_single.trim();
+    let prev_map = prev.map(|(m, _, _)| clean_model_map(m));
+    let map_key_changed = prev_map
+        .as_ref()
+        .is_some_and(|pm| pm.get(key) != map.get(key));
+    let single_changed = prev.is_some_and(|(_, _, ps)| ps.trim() != single);
+    let provider_changed = prev.is_some_and(|(_, pk, _)| pk != key);
+
+    if !map.contains_key(key)
+        && !single.is_empty()
+        && (!provider_changed || single_changed)
+        && (!map_key_changed || map.is_empty())
+    {
+        map.insert(key.into(), single.into());
+    } else if single_changed && !map_key_changed && (!provider_changed || !single.is_empty()) {
+        apply_map_value(&mut map, key, single);
+    }
+    let mirrored = map.get(key).cloned().unwrap_or_default();
+    (map, mirrored)
+}
+
+fn normalize_llm_provider_models(
+    raw_map: &BTreeMap<String, String>,
+    provider: CloudLlm,
+    raw_single: &str,
+    raw_custom: &str,
+    prev: Option<&Settings>,
+) -> (BTreeMap<String, String>, String, String) {
+    let mut map = clean_model_map(raw_map);
+    let custom_key = CloudLlm::Custom.as_str();
+    let llm_key = provider.as_str();
+    let single = raw_single.trim();
+    let custom = raw_custom.trim();
+    let prev_map = prev.map(|p| clean_model_map(&p.cloud_llm_models));
+
+    let custom_map_changed = prev_map
+        .as_ref()
+        .is_some_and(|pm| pm.get(custom_key) != map.get(custom_key));
+    let custom_changed = prev.is_some_and(|p| p.custom_llm_model.trim() != custom);
+    if !map.contains_key(custom_key)
+        && !custom.is_empty()
+        && (!custom_map_changed || map.is_empty())
+    {
+        map.insert(custom_key.into(), custom.into());
+    } else if custom_changed && !custom_map_changed {
+        apply_map_value(&mut map, custom_key, custom);
+    }
+
+    let llm_map_changed = prev_map
+        .as_ref()
+        .is_some_and(|pm| pm.get(llm_key) != map.get(llm_key));
+    let single_changed = prev.is_some_and(|p| p.cloud_llm_model.trim() != single);
+    let provider_changed = prev.is_some_and(|p| p.cloud_llm != provider);
+    if provider == CloudLlm::Custom {
+        // Custom에서는 `custom_llm_model` 변경이 우선이며, `cloud_llm_model`만 바뀐 구 호출도 수용한다.
+        if !custom_changed && !custom_map_changed && single_changed && !provider_changed {
+            apply_map_value(&mut map, custom_key, single);
+        } else if !map.contains_key(custom_key)
+            && !single.is_empty()
+            && (!provider_changed || single_changed)
+            && (!llm_map_changed || map.is_empty())
+        {
+            map.insert(custom_key.into(), single.into());
+        }
+    } else if !map.contains_key(llm_key)
+        && !single.is_empty()
+        && (!provider_changed || single_changed)
+        && (!llm_map_changed || map.is_empty())
+    {
+        map.insert(llm_key.into(), single.into());
+    } else if single_changed && !llm_map_changed && (!provider_changed || !single.is_empty()) {
+        apply_map_value(&mut map, llm_key, single);
+    }
+
+    let custom_mirrored = map.get(custom_key).cloned().unwrap_or_default();
+    let llm_mirrored = map.get(llm_key).cloned().unwrap_or_default();
+    (map, llm_mirrored, custom_mirrored)
 }
 
 /// 클라우드 사용량. 온디바이스와 자체 서버는 세지 않는다.
@@ -758,5 +1125,161 @@ mod tests {
             Settings::load(&store).unwrap().audio_retention,
             AudioRetention::DeleteAfterTranscribe
         );
+    }
+
+    #[test]
+    fn provider_enum_keys_match_serde_names() {
+        for provider in [CloudStt::Gemini, CloudStt::Deepgram] {
+            assert_eq!(
+                serde_json::to_string(&provider).unwrap(),
+                format!("\"{}\"", provider.as_str())
+            );
+        }
+        for provider in [
+            CloudLlm::Gemini,
+            CloudLlm::OpenAi,
+            CloudLlm::Anthropic,
+            CloudLlm::Custom,
+        ] {
+            assert_eq!(
+                serde_json::to_string(&provider).unwrap(),
+                format!("\"{}\"", provider.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_models_migrate_mirror_and_preserve_across_provider_switches() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "settings",
+                &serde_json::json!({
+                    "cloud_stt": "deepgram",
+                    "cloud_stt_model": "nova-3",
+                    "cloud_llm": "open_ai",
+                    "cloud_llm_model": "gpt-6-mini",
+                    "custom_llm_model": "my-custom"
+                }),
+            )
+            .unwrap();
+
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.cloud_stt_model_for(CloudStt::Deepgram), "nova-3");
+        assert_eq!(
+            loaded.cloud_stt_models.get("deepgram").map(String::as_str),
+            Some("nova-3")
+        );
+        assert_eq!(loaded.cloud_llm_model_for(CloudLlm::OpenAi), "gpt-6-mini");
+        assert_eq!(loaded.cloud_llm_model_for(CloudLlm::Custom), "my-custom");
+
+        // 제공자만 전환해도 이전 제공자 모델은 보존되고 새 제공자 단일 필드는 덮어쓰지 않는다.
+        let mut switched = loaded;
+        switched.cloud_llm = CloudLlm::Anthropic;
+        switched.save(&store).unwrap();
+        let after_switch = Settings::load(&store).unwrap();
+        assert_eq!(after_switch.cloud_llm_model, "");
+        assert_eq!(
+            after_switch.cloud_llm_model_for(CloudLlm::OpenAi),
+            "gpt-6-mini"
+        );
+        assert_eq!(
+            after_switch.cloud_llm_model_for(CloudLlm::Custom),
+            "my-custom"
+        );
+
+        // 헬퍼로 각 제공자 모델을 저장하고 Custom으로 전환 시 미러링되는지 확인.
+        let mut edited = after_switch;
+        edited.set_cloud_llm_model(CloudLlm::Anthropic, "claude-sonnet");
+        edited.set_cloud_llm_model(CloudLlm::Gemini, "gemini-flash");
+        edited.save(&store).unwrap();
+        let saved = Settings::load(&store).unwrap();
+        assert_eq!(saved.cloud_llm_model, "claude-sonnet");
+        assert_eq!(saved.cloud_llm_model_for(CloudLlm::OpenAi), "gpt-6-mini");
+        assert_eq!(saved.cloud_llm_model_for(CloudLlm::Gemini), "gemini-flash");
+        assert_eq!(
+            saved.cloud_llm_model_for(CloudLlm::Anthropic),
+            "claude-sonnet"
+        );
+
+        // 구 단일 필드 수정(맵 미수정)도 정상 반영된다.
+        let mut legacy_edit = saved;
+        legacy_edit.cloud_llm_model = "claude-opus".into();
+        legacy_edit.save(&store).unwrap();
+        assert_eq!(
+            Settings::load(&store)
+                .unwrap()
+                .cloud_llm_model_for(CloudLlm::Anthropic),
+            "claude-opus"
+        );
+
+        // Custom 전환 및 모델 비우기.
+        let mut to_custom = Settings::load(&store).unwrap();
+        to_custom.cloud_llm = CloudLlm::Custom;
+        to_custom.save(&store).unwrap();
+        let on_custom = Settings::load(&store).unwrap();
+        assert_eq!(on_custom.cloud_llm_model, "my-custom");
+        assert_eq!(on_custom.custom_llm_model, "my-custom");
+
+        let mut cleared = on_custom;
+        cleared.set_cloud_llm_model(CloudLlm::Custom, "");
+        cleared.save(&store).unwrap();
+        let after_clear = Settings::load(&store).unwrap();
+        assert!(after_clear.cloud_llm_model.is_empty());
+        assert!(after_clear.custom_llm_model.is_empty());
+        assert!(!after_clear.cloud_llm_models.contains_key("custom"));
+    }
+
+    #[test]
+    fn custom_header_validation_rejects_reserved_crlf_and_bad_names() {
+        assert_eq!(
+            opencode_go_header(),
+            CustomHeader {
+                name: "x-opencode-session".into(),
+                value: "weft-{{session_id}}".into(),
+            }
+        );
+        assert!(validate_custom_header("x-opencode-session", "weft-{{session_id}}").is_ok());
+        assert!(validate_custom_header("X-Team-Id", "alpha 1").is_ok());
+        assert!(validate_custom_header("X-Empty-Val", "").is_ok());
+
+        for name in [
+            "",
+            "X Bad",
+            " X-Lead",
+            "X-Trail ",
+            "X:Colon",
+            "X\r\nInjected",
+            "Authorization",
+            "authorization",
+            "HOST",
+            "Content-Length",
+            "transfer-encoding",
+        ] {
+            assert!(validate_custom_header(name, "ok").is_err(), "{name:?}");
+        }
+
+        for bad_val in ["a\rb", "a\nb", "a\0b", "a\tb", "한글"] {
+            let err = validate_custom_header("X-Test", bad_val).unwrap_err();
+            assert!(!err.contains(bad_val));
+        }
+    }
+
+    #[test]
+    fn custom_headers_and_widget_input_source_default_and_roundtrip() {
+        let store = Store::open_in_memory().unwrap();
+        let defaults = Settings::load(&store).unwrap();
+        assert!(defaults.custom_llm_headers.is_empty());
+        assert!(defaults.widget_input_source.is_empty());
+
+        let settings = Settings {
+            custom_llm_headers: vec![opencode_go_header()],
+            widget_input_source: " phone_mic ".into(),
+            ..defaults
+        };
+        settings.save(&store).unwrap();
+        let loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.custom_llm_headers, vec![opencode_go_header()]);
+        assert_eq!(loaded.widget_input_source, "phone_mic");
     }
 }

@@ -158,6 +158,7 @@ pub fn summarize(
         terms,
         replacements,
         &[],
+        None,
         at,
         tz,
         cancel,
@@ -179,6 +180,34 @@ pub fn summarize_with_context(
     tz: &TimeZone,
     cancel: &Cancel,
 ) -> (TokenUsage, BackendResult<Insights>) {
+    summarize_with_session(
+        llm,
+        segments,
+        known,
+        terms,
+        replacements,
+        calendar_context,
+        None,
+        at,
+        tz,
+        cancel,
+    )
+}
+
+/// 선택적 캘린더 참고 맥락과 안정 세션 ID(`conv-<id>`)를 포함해 요약한다.
+#[expect(clippy::too_many_arguments, reason = "부르는 곳이 하나다")]
+pub fn summarize_with_session(
+    llm: &dyn LlmBackend,
+    segments: &[Segment],
+    known: &[String],
+    terms: &[String],
+    replacements: &[ReplacementRule],
+    calendar_context: &[String],
+    session_id: Option<&str>,
+    at: i64,
+    tz: &TimeZone,
+    cancel: &Cancel,
+) -> (TokenUsage, BackendResult<Insights>) {
     let mut usage = TokenUsage::default();
     let result = extract(
         llm,
@@ -187,6 +216,7 @@ pub fn summarize_with_context(
         terms,
         replacements,
         calendar_context,
+        session_id,
         at,
         tz,
         cancel,
@@ -203,6 +233,24 @@ pub fn answer(
     memories: &[Memory],
     recent: &[ConversationSummary],
     terms: &[String],
+    now: i64,
+    tz: &TimeZone,
+    cancel: &Cancel,
+) -> (TokenUsage, BackendResult<String>) {
+    answer_with_session(
+        llm, question, memories, recent, terms, None, now, tz, cancel,
+    )
+}
+
+/// 안정 세션 ID(`chat-<id>`)를 함께 넘겨 질문에 답한다.
+#[expect(clippy::too_many_arguments, reason = "부르는 곳이 하나다")]
+pub fn answer_with_session(
+    llm: &dyn LlmBackend,
+    question: &str,
+    memories: &[Memory],
+    recent: &[ConversationSummary],
+    terms: &[String],
+    session_id: Option<&str>,
     now: i64,
     tz: &TimeZone,
     cancel: &Cancel,
@@ -244,6 +292,7 @@ pub fn answer(
         text,
         ANSWER_MAX_TOKENS,
         None,
+        session_id,
         cancel,
         &mut usage,
     )
@@ -262,6 +311,7 @@ fn extract(
     terms: &[String],
     replacements: &[ReplacementRule],
     calendar_context: &[String],
+    session_id: Option<&str>,
     at: i64,
     tz: &TimeZone,
     cancel: &Cancel,
@@ -309,6 +359,7 @@ fn extract(
             format!("{header}{text}"),
             SUMMARY_MAX_TOKENS,
             Some(schema(true)),
+            session_id,
             cancel,
             usage,
         )?;
@@ -364,6 +415,7 @@ fn extract(
                 partial_json(group),
                 SUMMARY_MAX_TOKENS,
                 Some(schema(false)),
+                session_id,
                 cancel,
                 usage,
             )?;
@@ -468,12 +520,14 @@ fn main_topics(parts: &[Insights], known: &[String]) -> Vec<String> {
     }))
 }
 
+#[expect(clippy::too_many_arguments, reason = "내부 호출 헬퍼")]
 fn call(
     llm: &dyn LlmBackend,
     system: String,
     text: String,
     max_tokens: u32,
     json_schema: Option<Value>,
+    session_id: Option<&str>,
     cancel: &Cancel,
     usage: &mut TokenUsage,
 ) -> BackendResult<String> {
@@ -486,6 +540,7 @@ fn call(
         }],
         max_tokens,
         json_schema,
+        session_id: session_id.map(str::to_owned),
     };
     let reply = llm.complete(&request, cancel)?;
     usage.input += reply.input_tokens;
@@ -1310,6 +1365,53 @@ mod tests {
             !llm_empty.sent()[0]
                 .system
                 .contains(EXTRACT_CALENDAR_CONTEXT)
+        );
+    }
+
+    #[test]
+    fn session_id_flows_to_all_summary_chunks_merge_and_answers() {
+        let p1 = part(1);
+        let p2 = part(2);
+        let merged = r#"{"title":"전체","summary":"통합 요약"}"#;
+        let llm = Fake::new(1_600, &[&p1, &p2, merged]);
+        let long_a = "가".repeat(150);
+        let long_b = "나".repeat(150);
+        let (_, res) = summarize_with_session(
+            &llm,
+            &[segment(&long_a), segment(&long_b)],
+            &[],
+            &[],
+            &[],
+            &[],
+            Some("conv-abc"),
+            AT,
+            &seoul(),
+            &Cancel::default(),
+        );
+        assert!(res.is_ok());
+        let sent = llm.sent();
+        assert_eq!(sent.len(), 3, "expected 2 chunk + 1 merge calls");
+        assert!(
+            sent.iter()
+                .all(|r| r.session_id.as_deref() == Some("conv-abc"))
+        );
+
+        let qa = Fake::new(100_000, &["답변"]);
+        let (_, ans) = answer_with_session(
+            &qa,
+            "질문?",
+            &[],
+            &[],
+            &[],
+            Some("chat-2027-01-01-m1"),
+            AT,
+            &seoul(),
+            &Cancel::default(),
+        );
+        assert_eq!(ans.unwrap(), "답변");
+        assert_eq!(
+            qa.sent()[0].session_id.as_deref(),
+            Some("chat-2027-01-01-m1")
         );
     }
 }

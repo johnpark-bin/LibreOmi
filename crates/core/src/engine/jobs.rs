@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
 
 use super::{
     Event, Msg, NOTE, SUMMARIZE, Shared, TRANSCRIBE, Topic, lock, now_ms, providers, save_chat,
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     backend::{AudioFormat, BackendError, BackendResult, LlmMessage, LlmRequest, SttOptions},
     insights::{self, Insights, TokenUsage},
-    model::{Backend, Memory, Source, Task, is_short, new_id},
+    model::{Backend, ChatMessage, Memory, Source, Task, is_short, new_id},
     platform::PlatformError,
     recording::RecordingFile,
     replacements,
@@ -413,6 +413,7 @@ pub(super) fn test_llm(shared: &Shared, settings: &Settings) -> BackendResult<()
         // 추론 모델이 생각하다 답을 내지 못하지 않을 만큼.
         max_tokens: 1_024,
         json_schema: None,
+        session_id: Some(format!("test-{}", new_id())),
     };
     let reply = providers::llm(shared, settings)?.complete(&request, &shared.shutdown)?;
     let usage = TokenUsage {
@@ -524,13 +525,15 @@ fn summarize(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
         } else {
             &[]
         };
-        let (usage, result) = insights::summarize_with_context(
+        let session_id = format!("conv-{}", conversation.id);
+        let (usage, result) = insights::summarize_with_session(
             llm.as_ref(),
             &conversation.segments,
             &topics,
             &settings.terms,
             &settings.replacements,
             cal_slice,
+            Some(&session_id),
             conversation.created_at,
             &TimeZone::system(),
             &shared.shutdown,
@@ -693,17 +696,45 @@ fn note(shared: &Shared, job: &Job) -> BackendResult<Outcome> {
     }
 }
 
+/// 같은 날의 채팅 기록이 유지되는 동안 안정적인 세션 ID(`chat-<YYYY-MM-DD>[-<id>]`)를 만든다.
+/// 기록을 지우고 새로 묻거나 날짜가 바뀌면 새 세션 ID가 부여된다.
+fn chat_session_id(messages: &[ChatMessage], now: i64, tz: &TimeZone) -> String {
+    let day = Timestamp::from_millisecond(now)
+        .unwrap_or_default()
+        .to_zoned_datetime(tz.clone())
+        .date();
+    let first_id = messages
+        .iter()
+        .find(|m| {
+            Timestamp::from_millisecond(m.created_at)
+                .unwrap_or_default()
+                .to_zoned_datetime(tz.clone())
+                .date()
+                == day
+        })
+        .map(|m| m.id.trim())
+        .filter(|id| !id.is_empty());
+    match first_id {
+        Some(id) => format!("chat-{day}-{id}"),
+        None => format!("chat-{day}"),
+    }
+}
+
 /// 질문에 답하고 채팅에 남긴다. 질문은 부르기 전에 저장돼 있다.
 pub(super) fn answer(shared: &Shared, question: &str) {
     let result = (|| {
-        let (settings, memories, recent) = {
+        let now = now_ms();
+        let tz = TimeZone::system();
+        let (settings, memories, recent, chat_history) = {
             let store = shared.store();
             (
                 Settings::load(&store).map_err(|e| storage(&e))?,
                 store.memories().map_err(|e| storage(&e))?,
                 store.conversations("", 5, 0).map_err(|e| storage(&e))?,
+                store.chat(200).map_err(|e| storage(&e))?,
             )
         };
+        let session_id = chat_session_id(&chat_history, now, &tz);
         let candidates = providers::llm_candidates(&settings);
         if candidates.is_empty() {
             return Err(BackendError::NotConfigured("address"));
@@ -727,14 +758,15 @@ pub(super) fn answer(shared: &Shared, question: &str) {
                 }
                 Err(e) => return Err(e),
             };
-            let (usage, answer) = insights::answer(
+            let (usage, answer) = insights::answer_with_session(
                 llm.as_ref(),
                 question,
                 &memories,
                 &recent,
                 &settings.terms,
-                now_ms(),
-                &TimeZone::system(),
+                Some(&session_id),
+                now,
+                &tz,
                 &shared.shutdown,
             );
             add_tokens(shared, &settings, backend, usage);
@@ -799,5 +831,34 @@ mod tests {
             owned,
             Err(BackendError::Permanent(ref msg)) if msg.contains("owned boom")
         ));
+    }
+
+    #[test]
+    fn chat_session_id_is_stable_within_same_day_and_changes_on_reset_or_new_day() {
+        let tz = TimeZone::fixed(jiff::tz::offset(9));
+        let day1 = 1_782_000_000_000; // 2026-06-21 09:00 KST
+        let day2 = day1 + 24 * 3_600_000;
+        let msg = |id: &str, created_at: i64| ChatMessage {
+            id: id.into(),
+            conversation_id: None,
+            text: "q".into(),
+            is_user: true,
+            created_at,
+        };
+        let first = chat_session_id(&[msg("u1", day1)], day1, &tz);
+        let second = chat_session_id(
+            &[msg("u1", day1), msg("u2", day1 + 60_000)],
+            day1 + 60_000,
+            &tz,
+        );
+        assert_eq!(first, "chat-2026-06-21-u1");
+        assert_eq!(first, second);
+        let cleared = chat_session_id(&[msg("u3", day1 + 120_000)], day1 + 120_000, &tz);
+        assert_eq!(cleared, "chat-2026-06-21-u3");
+        assert_ne!(first, cleared);
+        let next_day = chat_session_id(&[msg("u1", day1), msg("u4", day2)], day2, &tz);
+        assert_eq!(next_day, "chat-2026-06-22-u4");
+        assert_ne!(first, next_day);
+        assert_eq!(chat_session_id(&[], day1, &tz), "chat-2026-06-21");
     }
 }

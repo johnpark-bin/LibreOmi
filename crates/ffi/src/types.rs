@@ -25,8 +25,8 @@ pub use weft_core::{
     replacements::{CorrectionSuggestion, ReplacementRule},
     session::{Haptic, Link, Notice, State},
     settings::{
-        AudioRetention, ButtonAction, CloudLlm, CloudStt, EgressPolicy, LlmPrice, SecretKey,
-        ServerProfile, Settings,
+        AudioRetention, ButtonAction, CloudLlm, CloudStt, CustomHeader, EgressPolicy, LlmPrice,
+        SecretKey, ServerProfile,
     },
     store::Job,
     transcript_format::{CopyOptions, CopyPreset},
@@ -359,6 +359,19 @@ pub struct LlmPrice {
 }
 
 #[uniffi::remote(Record)]
+pub struct CustomHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenCodeGoPreset {
+    pub base_url: String,
+    pub header_name: String,
+    pub header_value: String,
+}
+
+#[uniffi::remote(Record)]
 pub struct ServerProfile {
     pub id: String,
     pub name: String,
@@ -366,7 +379,8 @@ pub struct ServerProfile {
     pub enabled: bool,
 }
 
-#[uniffi::remote(Record)]
+/// UniFFI는 `BTreeMap` 대신 `HashMap`을 내보내므로 코어 `Settings`와 1:1 변환 래퍼를 둔다.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Settings {
     pub stt: Backend,
     pub llm: Backend,
@@ -386,8 +400,12 @@ pub struct Settings {
     pub cloud_llm: CloudLlm,
     pub cloud_stt_model: String,
     pub cloud_llm_model: String,
+    pub cloud_stt_models: HashMap<String, String>,
+    pub cloud_llm_models: HashMap<String, String>,
     pub custom_llm_url: String,
     pub custom_llm_model: String,
+    pub custom_llm_headers: Vec<CustomHeader>,
+    pub widget_input_source: String,
     pub server_url: String,
     pub servers: Vec<ServerProfile>,
     pub on_device_stt_model: String,
@@ -412,6 +430,116 @@ pub struct Settings {
     pub rationale_shown: bool,
     pub battery_prompt_shown: bool,
     pub llm_prices: HashMap<String, LlmPrice>,
+}
+
+impl From<weft_core::settings::Settings> for Settings {
+    fn from(s: weft_core::settings::Settings) -> Self {
+        Self {
+            stt: s.stt,
+            llm: s.llm,
+            egress_policy: s.egress_policy,
+            allow_model_download_in_device_only: s.allow_model_download_in_device_only,
+            allow_loopback_mcp_in_device_only: s.allow_loopback_mcp_in_device_only,
+            visible_calendar_ids: s.visible_calendar_ids,
+            use_calendar_context_for_summary: s.use_calendar_context_for_summary,
+            session_idle_reminder_ms: s.session_idle_reminder_ms,
+            audio_retention: s.audio_retention,
+            stt_fallbacks: s.stt_fallbacks,
+            llm_fallbacks: s.llm_fallbacks,
+            speech_language: s.speech_language,
+            terms: s.terms,
+            replacements: s.replacements,
+            cloud_stt: s.cloud_stt,
+            cloud_llm: s.cloud_llm,
+            cloud_stt_model: s.cloud_stt_model,
+            cloud_llm_model: s.cloud_llm_model,
+            cloud_stt_models: s.cloud_stt_models.into_iter().collect(),
+            cloud_llm_models: s.cloud_llm_models.into_iter().collect(),
+            custom_llm_url: s.custom_llm_url,
+            custom_llm_model: s.custom_llm_model,
+            custom_llm_headers: s.custom_llm_headers,
+            widget_input_source: s.widget_input_source,
+            server_url: s.server_url,
+            servers: s.servers,
+            on_device_stt_model: s.on_device_stt_model,
+            tinyasr_threads: s.tinyasr_threads,
+            on_device_llm_model: s.on_device_llm_model,
+            vault_folder: s.vault_folder,
+            note_path_rule: s.note_path_rule,
+            daily_path_rule: s.daily_path_rule,
+            daily_notes: s.daily_notes,
+            saved_device_id: s.saved_device_id,
+            saved_device_name: s.saved_device_name,
+            recording_paused: s.recording_paused,
+            button_single_tap: s.button_single_tap,
+            button_double_tap: s.button_double_tap,
+            mcp_enabled: s.mcp_enabled,
+            app_language: s.app_language,
+            notify_battery: s.notify_battery,
+            notify_task_reminders: s.notify_task_reminders,
+            notify_processing: s.notify_processing,
+            exact_task_reminders: s.exact_task_reminders,
+            capture_ble_session: s.capture_ble_session,
+            rationale_shown: s.rationale_shown,
+            battery_prompt_shown: s.battery_prompt_shown,
+            llm_prices: s.llm_prices,
+        }
+    }
+}
+
+impl From<Settings> for weft_core::settings::Settings {
+    fn from(s: Settings) -> Self {
+        Self {
+            stt: s.stt,
+            llm: s.llm,
+            egress_policy: s.egress_policy,
+            allow_model_download_in_device_only: s.allow_model_download_in_device_only,
+            allow_loopback_mcp_in_device_only: s.allow_loopback_mcp_in_device_only,
+            visible_calendar_ids: s.visible_calendar_ids,
+            use_calendar_context_for_summary: s.use_calendar_context_for_summary,
+            session_idle_reminder_ms: s.session_idle_reminder_ms,
+            audio_retention: s.audio_retention,
+            stt_fallbacks: s.stt_fallbacks,
+            llm_fallbacks: s.llm_fallbacks,
+            speech_language: s.speech_language,
+            terms: s.terms,
+            replacements: s.replacements,
+            cloud_stt: s.cloud_stt,
+            cloud_llm: s.cloud_llm,
+            cloud_stt_model: s.cloud_stt_model,
+            cloud_llm_model: s.cloud_llm_model,
+            cloud_stt_models: s.cloud_stt_models.into_iter().collect(),
+            cloud_llm_models: s.cloud_llm_models.into_iter().collect(),
+            custom_llm_url: s.custom_llm_url,
+            custom_llm_model: s.custom_llm_model,
+            custom_llm_headers: s.custom_llm_headers,
+            widget_input_source: s.widget_input_source,
+            server_url: s.server_url,
+            servers: s.servers,
+            on_device_stt_model: s.on_device_stt_model,
+            tinyasr_threads: s.tinyasr_threads,
+            on_device_llm_model: s.on_device_llm_model,
+            vault_folder: s.vault_folder,
+            note_path_rule: s.note_path_rule,
+            daily_path_rule: s.daily_path_rule,
+            daily_notes: s.daily_notes,
+            saved_device_id: s.saved_device_id,
+            saved_device_name: s.saved_device_name,
+            recording_paused: s.recording_paused,
+            button_single_tap: s.button_single_tap,
+            button_double_tap: s.button_double_tap,
+            mcp_enabled: s.mcp_enabled,
+            app_language: s.app_language,
+            notify_battery: s.notify_battery,
+            notify_task_reminders: s.notify_task_reminders,
+            notify_processing: s.notify_processing,
+            exact_task_reminders: s.exact_task_reminders,
+            capture_ble_session: s.capture_ble_session,
+            rationale_shown: s.rationale_shown,
+            battery_prompt_shown: s.battery_prompt_shown,
+            llm_prices: s.llm_prices,
+        }
+    }
 }
 
 #[uniffi::remote(Record)]
@@ -735,5 +863,52 @@ impl From<EngineError> for CoreError {
             EngineError::NothingPending => Self::NothingPending,
             EngineError::Stopped => Self::Stopped,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_roundtrips_new_fields_between_core_and_ffi() {
+        let mut core = weft_core::settings::Settings {
+            custom_llm_headers: vec![weft_core::settings::opencode_go_header()],
+            widget_input_source: "phone_mic".into(),
+            ..weft_core::settings::Settings::default()
+        };
+        core.set_cloud_stt_model(CloudStt::Deepgram, "nova-3");
+        core.set_cloud_llm_model(CloudLlm::OpenAi, "gpt-6-mini");
+
+        let ffi: Settings = core.clone().into();
+        assert_eq!(
+            ffi.cloud_stt_models.get("deepgram").map(String::as_str),
+            Some("nova-3")
+        );
+        assert_eq!(
+            ffi.cloud_llm_models.get("open_ai").map(String::as_str),
+            Some("gpt-6-mini")
+        );
+        assert_eq!(
+            ffi.custom_llm_headers,
+            vec![weft_core::settings::opencode_go_header()]
+        );
+        assert_eq!(ffi.widget_input_source, "phone_mic");
+
+        let back: weft_core::settings::Settings = ffi.into();
+        assert_eq!(back, core);
+
+        let preset = crate::opencode_go_preset();
+        assert_eq!(preset.base_url, weft_core::settings::OPENCODE_GO_BASE_URL);
+        assert_eq!(
+            preset.header_name,
+            weft_core::settings::OPENCODE_GO_SESSION_HEADER
+        );
+        assert_eq!(
+            preset.header_value,
+            weft_core::settings::OPENCODE_GO_SESSION_VALUE
+        );
+        assert!(crate::validate_custom_header(&preset.header_name, &preset.header_value).is_ok());
+        assert!(crate::validate_custom_header("Authorization", "secret").is_err());
     }
 }

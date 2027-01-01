@@ -11,6 +11,7 @@ use super::{
     http::{agent, bearer, cancellable, is_rejected_shape, read_json},
     server::{LOCAL_ONLY_HEADER, PROTOCOL_HEADER},
 };
+use crate::settings::{CustomHeader, SESSION_ID_PLACEHOLDER, validate_custom_header};
 
 /// 가장 싸고 빠른 현재 모델. 근거는 docs/13-model-selection.md §4.
 pub const OPENAI_MODEL: &str = "gpt-6-luna";
@@ -34,6 +35,8 @@ pub struct OpenAi {
     own_server: bool,
     /// `PrivateOnly` 모드에서 서버에 로컬 전용 강제 헤더를 붙인다.
     local_only: bool,
+    custom_headers: Vec<CustomHeader>,
+    header_error: Option<&'static str>,
     timeout: Duration,
 }
 
@@ -91,6 +94,8 @@ impl OpenAi {
             reasoning: false,
             own_server: false,
             local_only: false,
+            custom_headers: Vec::new(),
+            header_error: None,
             timeout: TIMEOUT,
         }
     }
@@ -118,6 +123,52 @@ impl OpenAi {
         self
     }
 
+    /// 커스텀 HTTP 헤더를 붙인다. 저장 검증을 우회해도 전송 전에 다시 검증한다.
+    pub fn with_headers(mut self, headers: Vec<CustomHeader>) -> Self {
+        self.custom_headers.clear();
+        self.header_error = None;
+        for header in headers {
+            if let Err(err) = validate_custom_header(&header.name, &header.value) {
+                self.header_error = Some(err);
+                return self;
+            }
+            self.custom_headers.push(header);
+        }
+        self
+    }
+
+    fn resolve_custom_headers(
+        &self,
+        session_id: Option<&str>,
+    ) -> BackendResult<Vec<(String, String)>> {
+        if let Some(err) = self.header_error {
+            return Err(BackendError::Permanent(format!(
+                "invalid custom header: {err}"
+            )));
+        }
+        let sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+        let mut resolved = Vec::with_capacity(self.custom_headers.len());
+        for header in &self.custom_headers {
+            let value = if header.value.contains(SESSION_ID_PLACEHOLDER) {
+                let Some(sid) = sid else {
+                    // 세션 ID가 없는 조회(`/models` 등)에서는 동적 헤더를 생략한다.
+                    continue;
+                };
+                let value = header.value.replace(SESSION_ID_PLACEHOLDER, sid);
+                if let Err(err) = validate_custom_header(&header.name, &value) {
+                    return Err(BackendError::Permanent(format!(
+                        "invalid custom header: {err}"
+                    )));
+                }
+                value
+            } else {
+                header.value.clone()
+            };
+            resolved.push((header.name.clone(), value));
+        }
+        Ok(resolved)
+    }
+
     /// 사용량을 셀 때 쓰는 이름.
     pub fn model(&self) -> &str {
         &self.model
@@ -128,18 +179,37 @@ impl OpenAi {
         if self.url.is_empty() {
             return Err(BackendError::NotConfigured("address"));
         }
+        if let Some(missing @ ("key" | "token")) = self.missing {
+            return Err(BackendError::NotConfigured(missing));
+        }
+        let custom_headers = self.resolve_custom_headers(None)?;
         let mut request = agent(LIST_TIMEOUT).get(format!("{}/models", self.url));
         if !self.key.is_empty() {
             request = request.header("Authorization", bearer(&self.key));
         }
+        for (name, value) in custom_headers {
+            request = request.header(&name, &value);
+        }
         let reply = cancellable(cancel, move || read_json(request.call()))?;
         let models = reply["data"].as_array().into_iter().flatten();
         Ok(models
-            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .filter_map(|m| {
+                m["id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
             .collect())
     }
 
-    fn send(&self, body: &Value, cancel: &Cancel) -> BackendResult<Value> {
+    fn send(
+        &self,
+        body: &Value,
+        session_id: Option<&str>,
+        cancel: &Cancel,
+    ) -> BackendResult<Value> {
+        let custom_headers = self.resolve_custom_headers(session_id)?;
         let mut request = agent(self.timeout).post(format!("{}/chat/completions", self.url));
         if !self.key.is_empty() {
             request = request.header("Authorization", bearer(&self.key));
@@ -149,6 +219,9 @@ impl OpenAi {
             if self.local_only {
                 request = request.header(LOCAL_ONLY_HEADER.0, LOCAL_ONLY_HEADER.1);
             }
+        }
+        for (name, value) in custom_headers {
+            request = request.header(&name, &value);
         }
         let body = body.clone();
         cancellable(cancel, move || read_json(request.send_json(body)))
@@ -184,8 +257,9 @@ impl LlmBackend for OpenAi {
             });
         }
         let fields = body.as_object_mut().expect("object");
+        let session_id = request.session_id.as_deref();
         let reply = loop {
-            match self.send(&Value::Object(fields.clone()), cancel) {
+            match self.send(&Value::Object(fields.clone()), session_id, cancel) {
                 // OpenAI의 추론 모델은 옛 이름을 거부하고, 다른 호환 서버는 새 이름을 모른다.
                 Err(BackendError::Permanent(m))
                     if m.contains("max_completion_tokens") && fields.contains_key("max_tokens") =>
@@ -247,6 +321,7 @@ mod tests {
             }],
             max_tokens: 10,
             json_schema,
+            session_id: None,
         }
     }
 
@@ -420,5 +495,142 @@ mod tests {
         assert_eq!(sent.line, "POST /v1/chat/completions");
         assert_eq!(sent.header("x-weft-protocol"), Some("1"));
         assert_eq!(sent.header("authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn custom_headers_substitute_session_id_and_skip_dynamic_on_models() {
+        let server = serve(|r| {
+            if r.line == "GET /models" {
+                ok(json!({"data": [{"id": "m1"}, {"id": "   "}]}))
+            } else {
+                reply()
+            }
+        });
+        let headers = vec![
+            CustomHeader {
+                name: "x-opencode-session".into(),
+                value: "weft-{{session_id}}".into(),
+            },
+            CustomHeader {
+                name: "x-static".into(),
+                value: "static-val".into(),
+            },
+        ];
+        let llm = OpenAi::custom(&server.url, "k", "m").with_headers(headers);
+
+        // models()는 정적 헤더만 보내고 동적 {{session_id}} 헤더는 생략한다.
+        assert_eq!(llm.models(&Cancel::default()).unwrap(), ["m1"]);
+        let models_req = server.request(0);
+        assert_eq!(models_req.header("x-static"), Some("static-val"));
+        assert_eq!(models_req.header("x-opencode-session"), None);
+
+        // session_id가 없으면 동적 헤더 생략.
+        llm.complete(&request(None), &Cancel::default()).unwrap();
+        let req_no_sid = server.request(1);
+        assert_eq!(req_no_sid.header("x-static"), Some("static-val"));
+        assert_eq!(req_no_sid.header("x-opencode-session"), None);
+
+        // session_id가 있으면 치환된 값을 전달.
+        let mut req_sid = request(None);
+        req_sid.session_id = Some("conv-42".into());
+        llm.complete(&req_sid, &Cancel::default()).unwrap();
+        let sent = server.request(2);
+        assert_eq!(sent.header("x-static"), Some("static-val"));
+        assert_eq!(sent.header("x-opencode-session"), Some("weft-conv-42"));
+    }
+
+    #[test]
+    fn invalid_custom_headers_and_errors_never_leak_header_values() {
+        let canary = "super-secret-header-value-canary";
+        let server = serve(|_| {
+            (
+                401,
+                String::new(),
+                r#"{"error":{"message":"denied"}}"#.into(),
+            )
+        });
+
+        // 잘못된 헤더는 요청을 전혀 보내지 않고 거부되며 값 원문을 오류에 넣지 않는다.
+        for bad in [
+            CustomHeader {
+                name: "Authorization".into(),
+                value: canary.into(),
+            },
+            CustomHeader {
+                name: "X-Bad".into(),
+                value: format!("{canary}\r\nX-Evil: 1"),
+            },
+            CustomHeader {
+                name: "".into(),
+                value: canary.into(),
+            },
+        ] {
+            let llm = OpenAi::custom(&server.url, "", "m").with_headers(vec![bad]);
+            let err = llm
+                .complete(&request(None), &Cancel::default())
+                .unwrap_err()
+                .to_string();
+            assert!(!err.contains(canary), "{err}");
+            let err_models = llm.models(&Cancel::default()).unwrap_err().to_string();
+            assert!(!err_models.contains(canary), "{err_models}");
+        }
+        assert!(server.lines().is_empty());
+
+        // 유효한 커스텀 헤더라도 401/연결 실패 오류에 값 원문이 새지 않는다.
+        let llm = OpenAi::custom(&server.url, "", "m").with_headers(vec![CustomHeader {
+            name: "x-secret-tag".into(),
+            value: canary.into(),
+        }]);
+        let err = llm
+            .complete(&request(None), &Cancel::default())
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains(canary), "{err}");
+
+        // session_id 안에 CR/LF가 들어와도 치환 후 재검증으로 차단한다.
+        let llm_dyn = OpenAi::custom(&server.url, "", "m").with_headers(vec![CustomHeader {
+            name: "x-opencode-session".into(),
+            value: "weft-{{session_id}}".into(),
+        }]);
+        let mut injected = request(None);
+        injected.session_id = Some(format!("{canary}\r\nX-Evil: 1"));
+        let err = llm_dyn
+            .complete(&injected, &Cancel::default())
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains(canary), "{err}");
+    }
+
+    #[test]
+    fn official_and_gemini_models_require_keys_and_hit_expected_paths() {
+        let server = serve(|_| ok(json!({"data": [{"id": "m-a"}, {"id": "m-b"}]})));
+        let mut official = OpenAi::official("k", "");
+        official.url = server.url.clone();
+        assert_eq!(official.models(&Cancel::default()).unwrap(), ["m-a", "m-b"]);
+        assert_eq!(server.request(0).header("authorization"), Some("Bearer k"));
+
+        let mut gemini = OpenAi::gemini("g", "");
+        gemini.url = server.url.clone();
+        assert_eq!(gemini.models(&Cancel::default()).unwrap(), ["m-a", "m-b"]);
+        assert_eq!(server.request(1).header("authorization"), Some("Bearer g"));
+
+        assert_eq!(
+            OpenAi::official("", "").models(&Cancel::default()),
+            Err(BackendError::NotConfigured("key"))
+        );
+        assert_eq!(
+            OpenAi::gemini("", "").models(&Cancel::default()),
+            Err(BackendError::NotConfigured("key"))
+        );
+        assert_eq!(
+            OpenAi::server(&server.url, "").models(&Cancel::default()),
+            Err(BackendError::NotConfigured("token"))
+        );
+        assert_eq!(server.lines().len(), 2);
+        assert_eq!(OPENAI_URL, "https://api.openai.com/v1");
+        assert_eq!(
+            GEMINI_URL,
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        );
     }
 }
